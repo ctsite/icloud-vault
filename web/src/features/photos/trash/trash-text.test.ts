@@ -127,6 +127,12 @@ describe('the headings of a day', () => {
     )
   })
 
+  it('says only how many while the items of a day have not arrived', () => {
+    expect(leftLine(t, 'en', [], accounts, 12)).toBe('12 items')
+    expect(leftLine(t, 'en', [], accounts, 1)).toBe('1 item')
+    expect(removedByLine(t, 'en', [], accounts)).toBe('')
+  })
+
   it('reviews the last 30 days, today included', () => {
     expect(reviewFrom(new Date(2026, 10, 24, 10))).toBe('2026-10-26')
     expect(reviewFrom(new Date(2026, 0, 5, 1))).toBe('2025-12-07')

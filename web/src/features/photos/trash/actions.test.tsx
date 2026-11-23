@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { LeftBar } from './left-bar'
 import { TrashBar } from './trash-bar'
 
 import { api, apiRequest } from '@/api/client'
@@ -144,5 +145,54 @@ describe("the trash's bar", () => {
       expect(button).toBeDisabled()
       expect(button).toHaveAccessibleDescription(reason)
     }
+  })
+})
+
+describe('the bar of the review of what left iCloud', () => {
+  it('says the photos wait in the trash first, and removes them through the dialog', async () => {
+    const wrap = await as('super-admin')
+    const items = (await list('accounts=a_ming&order=left&inIcloud=false&limit=4')).items
+    const done = vi.fn()
+    render(wrap(<LeftBar items={items} onCancel={() => undefined} onDone={done} />))
+    expect(screen.getByText('4 items selected', { exact: false }).closest('p')).toHaveTextContent(
+      '4 items selected; removed items stay in the trash for 30 days first',
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Remove from the vault' }))
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Remove 4 items from the vault?',
+    })
+    expect(dialog).toHaveTextContent('4 of them are only in the vault')
+    await user.click(within(dialog).getByRole('button', { name: 'Move to the trash' }))
+    await waitFor(() => expect(done).toHaveBeenCalled())
+    expect((await trashOf('a_ming')).sort()).toEqual(items.map((i) => i.id).sort())
+  })
+
+  it('says one photo in the singular', async () => {
+    const wrap = await as('super-admin')
+    const items = (await list('accounts=a_ming&order=left&inIcloud=false&limit=1')).items
+    render(wrap(<LeftBar items={items} onCancel={() => undefined} onDone={() => undefined} />))
+    expect(screen.getByText('1 item selected')).toBeInTheDocument()
+  })
+
+  it("disables removing a viewer's choice, saying why", async () => {
+    const wrap = await as('admin')
+    const items = (await list('accounts=a_ming&order=left&inIcloud=false&limit=2')).items
+    const cancel = vi.fn()
+    render(wrap(<LeftBar items={items} onCancel={cancel} onDone={() => undefined} />))
+    const remove = screen.getByRole('button', { name: 'Remove from the vault' })
+    expect(remove).toBeDisabled()
+    expect(remove).toHaveAccessibleDescription(
+      '2 of the chosen photos belong to iCloud accounts you only view. Only the owner or the super administrator can remove them from the vault.',
+    )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(cancel).toHaveBeenCalled()
+  })
+
+  it('has nothing to remove before anything is chosen', async () => {
+    const wrap = await as('user')
+    render(wrap(<LeftBar items={[]} onCancel={() => undefined} onDone={() => undefined} />))
+    expect(screen.getByText('0 items selected')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove from the vault' })).toBeDisabled()
   })
 })

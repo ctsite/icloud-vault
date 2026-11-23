@@ -127,10 +127,14 @@ export function leftLine(
   accounts: readonly Pick<AccountSummary, 'id' | 'name'>[] | undefined,
   count: number,
 ): string {
+  const n = formatNumber(count, language)
+  const names = accountNames(items, accounts)
+  // Until the day's items have arrived, only how many.
+  if (names.length === 0) return t('{n} items', { count, n, defaultValue_one: '{n} item' })
   return t('{accounts}, {n} items', {
-    accounts: joinNames(language, accountNames(items, accounts)),
+    accounts: joinNames(language, names),
     count,
-    n: formatNumber(count, language),
+    n,
     defaultValue_one: '{accounts}, {n} item',
   })
 }
