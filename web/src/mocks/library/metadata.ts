@@ -16,6 +16,8 @@ export interface Place {
 export interface ItemMetadata {
   /** The capture time's offset from UTC, `+08:00`. */
   timeZone: string
+  /** The capture time's zone (IANA), as iCloud names it. */
+  timeZoneName: string
   place: Place | null
   camera: { make: string; model: string; lens: string | null } | null
   exposure: {
@@ -25,6 +27,8 @@ export interface ItemMetadata {
     iso: number
     /** Millimetres. */
     focalLength: number
+    /** The 35 mm equivalent. */
+    focalLength35mm: number
   } | null
   title: string | null
   description: string | null
@@ -44,13 +48,25 @@ const home: Place[] = [
   { name: 'Zhongshan District, Taipei', latitude: 25.064, longitude: 121.533 },
 ]
 
-const away: [Place, string][] = [
-  [{ name: 'Shibuya, Tokyo', latitude: 35.659, longitude: 139.7 }, '+09:00'],
-  [{ name: 'Higashiyama, Kyoto', latitude: 34.996, longitude: 135.778 }, '+09:00'],
-  [{ name: 'West Central District, Tainan', latitude: 22.992, longitude: 120.197 }, '+08:00'],
-  [{ name: 'Hualien City, Hualien', latitude: 23.977, longitude: 121.604 }, '+08:00'],
-  [{ name: 'Jung-gu, Seoul', latitude: 37.563, longitude: 126.997 }, '+09:00'],
-  [{ name: '4th Arrondissement, Paris', latitude: 48.854, longitude: 2.357 }, '+01:00'],
+const away: [Place, string, string][] = [
+  [{ name: 'Shibuya, Tokyo', latitude: 35.659, longitude: 139.7 }, '+09:00', 'Asia/Tokyo'],
+  [{ name: 'Higashiyama, Kyoto', latitude: 34.996, longitude: 135.778 }, '+09:00', 'Asia/Tokyo'],
+  [
+    { name: 'West Central District, Tainan', latitude: 22.992, longitude: 120.197 },
+    '+08:00',
+    'Asia/Taipei',
+  ],
+  [
+    { name: 'Hualien City, Hualien', latitude: 23.977, longitude: 121.604 },
+    '+08:00',
+    'Asia/Taipei',
+  ],
+  [{ name: 'Jung-gu, Seoul', latitude: 37.563, longitude: 126.997 }, '+09:00', 'Asia/Seoul'],
+  [
+    { name: '4th Arrondissement, Paris', latitude: 48.854, longitude: 2.357 },
+    '+01:00',
+    'Europe/Paris',
+  ],
 ]
 
 /** The iPhone of each year (a household upgrading now and then). */
@@ -80,12 +96,19 @@ export function dayPlace(accountId: string, dayNumber: number): Place | null {
   return daySpent(accountId, dayNumber).place
 }
 
-function daySpent(accountId: string, dayNumber: number): { place: Place | null; timeZone: string } {
+function daySpent(
+  accountId: string,
+  dayNumber: number,
+): { place: Place | null; timeZone: string; timeZoneName: string } {
   const day = random(hash(`${accountId}:${dayNumber}:place`))
   const awayToday = day() < 0.22
   const trip = away[Math.floor(day() * away.length)] ?? away[0]
-  if (awayToday && trip) return { place: trip[0], timeZone: trip[1] }
-  return { place: home[Math.floor(day() * home.length)] ?? null, timeZone: '+08:00' }
+  if (awayToday && trip) return { place: trip[0], timeZone: trip[1], timeZoneName: trip[2] }
+  return {
+    place: home[Math.floor(day() * home.length)] ?? null,
+    timeZone: '+08:00',
+    timeZoneName: 'Asia/Taipei',
+  }
 }
 
 export function metadataOf(item: GeneratedItem): ItemMetadata {
@@ -95,6 +118,7 @@ export function metadataOf(item: GeneratedItem): ItemMetadata {
   // A day is at home or away, the same for the day's items.
   const spent = daySpent(item.accountId, item.dayNumber)
   const timeZone = spent.timeZone
+  const timeZoneName = spent.timeZoneName
   const place = !screenshot && r() < 0.86 ? spent.place : null
   const phone = [...phones].reverse().find(([since]) => year >= since)?.[1] ?? 'iPhone 7'
   const dslr = !screenshot && item.kind === 'photo' && r() < 0.04
@@ -107,7 +131,7 @@ export function metadataOf(item: GeneratedItem): ItemMetadata {
           model: phone,
           lens: item.flags.includes('selfie') ? `${phone} front camera` : `${phone} back camera`,
         }
-  const exposure =
+  const settings =
     camera && item.kind === 'photo'
       ? {
           fNumber: dslr ? 4 : ([1.5, 1.6, 1.78, 2.2, 2.8][Math.floor(r() * 5)] ?? 1.78),
@@ -118,6 +142,16 @@ export function metadataOf(item: GeneratedItem): ItemMetadata {
             : ([2.2, 4.2, 6.9, 9][Math.floor(r() * 4)] ?? 6.9),
         }
       : null
+  const exposure = settings
+    ? {
+        ...settings,
+        focalLength35mm: dslr
+          ? settings.focalLength
+          : (({ 2.2: 13, 4.2: 26, 6.9: 24, 9: 77 } as Record<number, number>)[
+              settings.focalLength
+            ] ?? 26),
+      }
+    : null
   const stem = String(1000 + (hash(item.id) % 9000)).padStart(4, '0')
   const raw = item.flags.includes('raw')
   const fileName = screenshot
@@ -137,6 +171,7 @@ export function metadataOf(item: GeneratedItem): ItemMetadata {
   const titled = r() < 0.04
   return {
     timeZone,
+    timeZoneName,
     place,
     camera,
     exposure,
@@ -146,5 +181,106 @@ export function metadataOf(item: GeneratedItem): ItemMetadata {
     fileName,
     fileSize,
     edited: !screenshot && r() < 0.12,
+  }
+}
+
+/** A box on the picture as shown, in fractions of its width and height from the top left. */
+export interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** What an integration wrote about an item, in the shapes the viewer knows (docs/api/viewer.md). */
+export interface ItemAnnotation {
+  namespace: string
+  /** The integration's name (its token's name in the integrations mock). */
+  source: string
+  body: {
+    labels?: string[]
+    description?: string
+    faces?: { box: Box; name?: string }[]
+    objects?: { label: string; box: Box; confidence: number }[]
+  }
+  /** Minutes after the capture when it was written. */
+  minutesAfter: number
+}
+
+const sceneWords = [
+  'sunset',
+  'coast',
+  'pier',
+  'sky',
+  'mountain',
+  'snow',
+  'street',
+  'food',
+  'cat',
+  'flowers',
+  'beach',
+  'night',
+  'temple',
+  'park',
+  'river',
+  'cake',
+]
+const objectWords = ['person', 'cup', 'bicycle', 'dog', 'bench', 'umbrella']
+
+/**
+ * The mock's annotations, from the integrations' tokens: "Scene tags" on
+ * Ming's and Meiling's accounts, "Face detection" on Ming's. Deterministic,
+ * and drawn from their own seed, so the rest of the metadata stays as it was.
+ */
+export function annotationsOf(item: GeneratedItem): ItemAnnotation[] {
+  if (item.flags.includes('screenshot')) return []
+  const r = random(hash(`${item.id}:annotations`))
+  const out: ItemAnnotation[] = []
+  if ((item.accountId === 'a_ming' || item.accountId === 'a_meiling') && r() < 0.45) {
+    const labels = new Set<string>()
+    const count = 2 + Math.floor(r() * 4)
+    while (labels.size < count) labels.add(sceneWords[Math.floor(r() * sceneWords.length)] ?? 'sky')
+    const body: ItemAnnotation['body'] = { labels: [...labels] }
+    if (r() < 0.25) {
+      body.objects = Array.from({ length: 1 + Math.floor(r() * 2) }, () => {
+        const width = 0.15 + r() * 0.25
+        const height = 0.15 + r() * 0.3
+        return {
+          label: objectWords[Math.floor(r() * objectWords.length)] ?? 'person',
+          box: box(r() * (1 - width), r() * (1 - height), width, height),
+          confidence: Math.round((0.7 + r() * 0.29) * 100) / 100,
+        }
+      })
+    }
+    out.push({
+      namespace: 'scene-tags',
+      source: 'Scene tags',
+      body,
+      minutesAfter: 20 + Math.floor(r() * 60),
+    })
+  }
+  if (item.accountId === 'a_ming' && item.kind === 'photo' && r() < 0.18) {
+    const faces = Array.from({ length: 1 + Math.floor(r() * 3) }, (_, i) => {
+      const width = 0.08 + r() * 0.06
+      const height = Math.min(0.4, (width * item.width) / item.height)
+      return { box: box(0.12 + i * 0.25 + r() * 0.08, 0.18 + r() * 0.25, width, height) }
+    })
+    out.push({
+      namespace: 'face-detection',
+      source: 'Face detection',
+      body: { faces },
+      minutesAfter: 25 + Math.floor(r() * 60),
+    })
+  }
+  return out
+}
+
+function box(x: number, y: number, width: number, height: number): Box {
+  const round = (n: number) => Math.round(n * 1000) / 1000
+  return {
+    x: round(Math.min(1 - width, Math.max(0, x))),
+    y: round(Math.min(1 - height, Math.max(0, y))),
+    width: round(width),
+    height: round(height),
   }
 }

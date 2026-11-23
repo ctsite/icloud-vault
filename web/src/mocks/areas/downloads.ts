@@ -1,7 +1,10 @@
 /**
- * Mock handlers: downloading originals and archives (docs/api/viewer.md).
- * The mock's "originals" are drawings (SVG) named after the item; the real
- * server sends the files as they came from iCloud.
+ * Mock handlers: downloads (docs/api/viewer.md). An item's original, each
+ * of its files, its web version and all of them in one archive; archives of
+ * several items. The mock's files are stand-ins: stills are drawings (SVG)
+ * and videos short clips (WebM), named after the real file with the stand-in's
+ * extension added (`IMG_4821.HEIC.svg`). The real server sends the files as
+ * they came from iCloud.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw'
 
@@ -9,42 +12,121 @@ import type { MockDb } from '../db'
 import type { MockKit } from '../kit'
 import type { GeneratedItem } from '../library/generate'
 import { metadataOf } from '../library/metadata'
+import { canMakeClips } from '../library/video'
 import { zip } from '../library/zip'
 
 import { findItem, thumbnailSvg } from './library'
+import { clipOf, filesOf, type MockFile } from './viewer'
 
 import type { DownloadTicket } from '@/api/types'
 
-/** The mock's stand-in for an original: a large drawing, named like the item's file in iCloud. */
-export function originalFile(item: GeneratedItem): {
+export interface StandIn {
   name: string
   type: string
   data: Uint8Array
-} {
-  const stem = metadataOf(item).fileName.replace(/\.\w+$/, '')
+}
+
+function still(item: GeneratedItem, name: string): StandIn {
   const svg = thumbnailSvg(item.id, item.color, item.width, item.height, 2048)
-  return { name: `${stem}.svg`, type: 'image/svg+xml', data: new TextEncoder().encode(svg) }
+  return { name: `${name}.svg`, type: 'image/svg+xml', data: new TextEncoder().encode(svg) }
+}
+
+async function moving(item: GeneratedItem, name: string, live: boolean): Promise<StandIn> {
+  const data = canMakeClips() ? await clipOf(item, live) : new Uint8Array()
+  return { name: `${name}.webm`, type: 'video/webm', data }
+}
+
+/** The mock's stand-in for an original: a large drawing, named like the item's file in iCloud. */
+export function originalFile(item: GeneratedItem): StandIn {
+  return still(item, metadataOf(item).fileName)
+}
+
+/** The stand-in for one of an item's files. */
+export function fileStandIn(item: GeneratedItem, file: MockFile): Promise<StandIn> | StandIn {
+  return file.moving
+    ? moving(item, file.name, file.kind.startsWith('live'))
+    : still(item, file.name)
+}
+
+function attachment(file: StandIn, cache: string): Response {
+  return new HttpResponse(file.data, {
+    headers: {
+      'Content-Type': file.type,
+      'Content-Disposition': `attachment; filename="${file.name}"`,
+      'Cache-Control': cache,
+    },
+  })
+}
+
+const forever = 'private, max-age=31536000, immutable'
+
+/** Unique names in an archive: `name (2).ext` for a repeat. */
+function uniqueName(names: Set<string>, name: string): string {
+  let out = name
+  for (let n = 2; names.has(out); n += 1) out = name.replace(/(\.\w+)$/, ` (${String(n)})$1`)
+  names.add(out)
+  return out
 }
 
 const tickets = new Map<string, { ids: string[]; expires: number; filename: string }>()
 
 export function handlers(kit: MockKit): HttpHandler[] {
   const { base, route } = kit
+  const visible = (id: unknown) => {
+    const db = kit.store.get()
+    const user = kit.signedIn(db)
+    if (!user) return { error: kit.problem(401, 'auth.unauthenticated') }
+    const item = findItem(kit, db, user, String(id))
+    if (!item) return { error: kit.problem(404, 'not_found') }
+    return { db, item }
+  }
   return [
     http.get(`${base}/assets/:id/original`, ({ params }) => {
-      const db = kit.store.get()
-      const user = kit.signedIn(db)
-      if (!user) return kit.problem(401, 'auth.unauthenticated')
-      const item = findItem(kit, db, user, String(params.id))
-      if (!item) return kit.problem(404, 'not_found')
-      const file = originalFile(item)
-      return new HttpResponse(file.data, {
-        headers: {
-          'Content-Type': file.type,
-          'Content-Disposition': `attachment; filename="${file.name}"`,
-          'Cache-Control': 'private, max-age=31536000, immutable',
-        },
-      })
+      const found = visible(params.id)
+      if ('error' in found) return found.error
+      return attachment(originalFile(found.item), forever)
+    }),
+
+    // One file of the item, as saved in the backup folder.
+    http.get(`${base}/assets/:id/files/:fileId`, async ({ params }) => {
+      const found = visible(params.id)
+      if ('error' in found) return found.error
+      const file = filesOf(found.db, found.item).find((f) => f.id === String(params.fileId))
+      if (file?.downloadedAt == null) return kit.problem(404, 'not_found')
+      return attachment(await fileStandIn(found.item, file), forever)
+    }),
+
+    // The web version: the still or video the browser shows.
+    http.get(`${base}/assets/:id/web`, async ({ params }) => {
+      const found = visible(params.id)
+      if ('error' in found) return found.error
+      const item = found.item
+      const stem = metadataOf(item).fileName.replace(/\.\w+$/, '')
+      const file =
+        item.kind === 'video'
+          ? await moving(item, `${stem}.mp4`, false)
+          : still(item, `${stem}.jpg`)
+      return attachment(file, forever)
+    }),
+
+    // Every file of the item in one archive.
+    http.get(`${base}/assets/:id/archive`, async ({ params }) => {
+      const found = visible(params.id)
+      if ('error' in found) return found.error
+      const item = found.item
+      const names = new Set<string>()
+      const entries = []
+      for (const file of filesOf(found.db, item)) {
+        if (file.downloadedAt === null) continue
+        const standIn = await fileStandIn(item, file)
+        entries.push({
+          name: uniqueName(names, standIn.name),
+          data: standIn.data,
+          date: new Date(item.localMs),
+        })
+      }
+      const name = `${metadataOf(item).fileName.replace(/\.\w+$/, '')}.zip`
+      return attachment({ name, type: 'application/zip', data: zip(entries) }, 'private, no-store')
     }),
 
     http.post(
@@ -81,17 +163,14 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const item = findItem(kit, db, user, id)
         if (!item) return []
         const file = originalFile(item)
-        let name = file.name
-        for (let n = 2; names.has(name); n += 1) name = file.name.replace(/(\.\w+)$/, ` (${n})$1`)
-        names.add(name)
-        return [{ name, data: file.data, date: new Date(item.localMs) }]
+        return [
+          { name: uniqueName(names, file.name), data: file.data, date: new Date(item.localMs) },
+        ]
       })
-      return new HttpResponse(zip(entries), {
-        headers: {
-          'Content-Type': 'application/zip',
-          'Content-Disposition': `attachment; filename="${ticket.filename}"`,
-        },
-      })
+      return attachment(
+        { name: ticket.filename, type: 'application/zip', data: zip(entries) },
+        'private, no-store',
+      )
     }),
   ]
 }

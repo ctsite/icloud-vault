@@ -17,6 +17,7 @@ import * as audit from './audit'
 import * as system from './system'
 import * as trash from './trash'
 import * as updates from './updates'
+import * as viewer from './viewer'
 import * as freeSpace from './free-space'
 import * as overview from './overview'
 import * as personal from './personal'
@@ -25,6 +26,7 @@ const areas = [
   library,
   trash,
   downloads,
+  viewer,
   accounts,
   link,
   users,
