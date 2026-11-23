@@ -1,0 +1,132 @@
+import { useEffect, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router'
+
+import { safeNext } from './next'
+import { usePreferenceSync } from './preferences'
+
+import { onUnauthenticated } from '@/api/client'
+import { queryKeys, useCurrentUser, useSession } from '@/api/queries'
+import type { Session } from '@/api/types'
+import { useQueryClient } from '@tanstack/react-query'
+import { ProductMark } from '@/components/icons/product-mark'
+import { AppShell } from '@/components/shell/app-shell'
+import { Button } from '@/components/ui/button'
+import { ErrorState } from '@/components/ui/states'
+import { errorMessage } from '@/api/errors'
+import { dynamicT } from '@/i18n/dynamic'
+import { ForbiddenPage } from '@/features/system/status-pages'
+
+/** An empty page with a status for screen readers, while the session or the first page loads. */
+export function BootSplash() {
+  const { t } = useTranslation()
+  return (
+    <div role="status" className="grid min-h-dvh place-items-center">
+      <span className="sr-only">{t('app.loading')}</span>
+    </div>
+  )
+}
+
+/** Loads the session before anything else; shows a quiet error when the server is unreachable. */
+export function SessionGate() {
+  const { t } = useTranslation()
+  const session = useSession()
+  const client = useQueryClient()
+  usePreferenceSync()
+  useEffect(
+    () =>
+      onUnauthenticated(() => {
+        void client.invalidateQueries({ queryKey: queryKeys.session })
+      }),
+    [client],
+  )
+  if (session.isPending) return <BootSplash />
+  if (session.isError) {
+    return (
+      <div className="grid min-h-dvh place-items-center px-4">
+        <div className="flex w-full max-w-[460px] flex-col items-center gap-6">
+          <ProductMark size={48} />
+          <ErrorState
+            as="h1"
+            title={t('app.unreachableTitle')}
+            details={errorMessage(dynamicT(t), session.error)}
+            action={
+              <Button size="sm" onClick={() => void session.refetch()}>
+                {t('common.retry')}
+              </Button>
+            }
+          >
+            {t('app.unreachableBody')}
+          </ErrorState>
+        </div>
+      </div>
+    )
+  }
+  return <Outlet />
+}
+
+function where(session: Session, path: string): string | null {
+  switch (session.state) {
+    case 'setup_required':
+      return '/setup'
+    case 'anonymous':
+      return path === '/' ? '/login' : `/login?next=${encodeURIComponent(path)}`
+    case 'totp_required':
+      return path === '/' ? '/login/totp' : `/login/totp?next=${encodeURIComponent(path)}`
+    case 'authenticated':
+      return null
+  }
+}
+
+/** The signed-in part of the site. */
+export function RequireAuth() {
+  const { data } = useSession()
+  const location = useLocation()
+  if (!data) return null
+  const redirect = where(data, `${location.pathname}${location.search}`)
+  if (redirect) return <Navigate to={redirect} replace />
+  return <AppShell />
+}
+
+/** Pages for administrators (and the super administrator) only. */
+export function RequireAdmin({ children }: { children?: ReactNode }) {
+  const user = useCurrentUser()
+  if (user.role !== 'admin' && user.role !== 'super_admin') return <ForbiddenPage />
+  return children ?? <Outlet />
+}
+
+/** Sign-in pages: away from here once signed in, or when the site still needs setting up. */
+export function SignedOutOnly({ step }: { step: 'password' | 'totp' }) {
+  const { data } = useSession()
+  const [params] = useSearchParams()
+  if (!data) return null
+  const next = safeNext(params.get('next'))
+  if (data.state === 'setup_required') return <Navigate to="/setup" replace />
+  if (data.state === 'authenticated') return <Navigate to={next} replace />
+  if (step === 'password' && data.state === 'totp_required') {
+    return <Navigate to={`/login/totp${params.size ? `?${params.toString()}` : ''}`} replace />
+  }
+  if (step === 'totp' && data.state === 'anonymous') {
+    return <Navigate to={`/login${params.size ? `?${params.toString()}` : ''}`} replace />
+  }
+  return <Outlet />
+}
+
+/** Setup steps 1–2 only while the site has no administrator. */
+export function SetupOnly() {
+  const { data } = useSession()
+  if (!data) return null
+  if (data.state !== 'setup_required') {
+    return <Navigate to={data.state === 'authenticated' ? '/' : '/login'} replace />
+  }
+  return <Outlet />
+}
+
+/** Setup steps 3–4 continue signed in as the new super administrator. */
+export function SetupSignedIn() {
+  const { data } = useSession()
+  if (!data) return null
+  if (data.state === 'setup_required') return <Navigate to="/setup" replace />
+  if (data.state !== 'authenticated') return <Navigate to="/login" replace />
+  return <Outlet />
+}

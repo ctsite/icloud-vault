@@ -7,5 +7,5 @@ export const devExtras: DevExtras = {
     const { startBrowserMock } = await import('@/mocks/browser')
     await startBrowserMock()
   },
-  routes: [],
+  routes: [{ path: 'design-system', lazy: () => import('./design-system/page') }],
 }

@@ -1,0 +1,76 @@
+import { createBrowserRouter, type RouteObject } from 'react-router'
+
+import {
+  BootSplash,
+  RequireAdmin,
+  RequireAuth,
+  SessionGate,
+  SetupOnly,
+  SetupSignedIn,
+  SignedOutOnly,
+} from './guards'
+
+import { devExtras } from '@/dev/extras'
+
+/**
+ * Routes. Each page is its own chunk (`lazy`), loaded on first visit; the
+ * shell, the session and the components are in the main bundle.
+ */
+const routes: RouteObject[] = [
+  {
+    element: <SessionGate />,
+    // Shown while the first page's code loads.
+    HydrateFallback: BootSplash,
+    children: [
+      {
+        element: <SignedOutOnly step="password" />,
+        children: [{ path: 'login', lazy: () => import('@/features/auth/login-page') }],
+      },
+      {
+        element: <SignedOutOnly step="totp" />,
+        children: [{ path: 'login/totp', lazy: () => import('@/features/auth/totp-page') }],
+      },
+      {
+        element: <SetupOnly />,
+        children: [
+          { path: 'setup', lazy: () => import('@/features/setup/setup-code-page') },
+          { path: 'setup/admin', lazy: () => import('@/features/setup/setup-admin-page') },
+        ],
+      },
+      {
+        element: <SetupSignedIn />,
+        children: [
+          { path: 'setup/totp', lazy: () => import('@/features/setup/setup-totp-page') },
+          { path: 'setup/icloud', lazy: () => import('@/features/setup/setup-icloud-page') },
+        ],
+      },
+      ...devExtras.routes,
+      {
+        element: <RequireAuth />,
+        children: [
+          { index: true, lazy: () => import('@/features/photos/photos-page') },
+          { path: 'albums', lazy: () => import('@/features/photos/albums-page') },
+          { path: 'albums/trash', lazy: () => import('@/features/photos/trash-page') },
+          { path: 'albums/from-icloud', lazy: () => import('@/features/photos/from-icloud-page') },
+          { path: 'search', lazy: () => import('@/features/photos/search-page') },
+          { path: 'me', lazy: () => import('@/features/me/me-page') },
+          { path: 'me/link-account', lazy: () => import('@/features/me/link-account-page') },
+          { path: 'free-space', lazy: () => import('@/features/me/free-space-page') },
+          {
+            path: 'admin',
+            element: <RequireAdmin />,
+            children: [
+              { index: true, lazy: () => import('@/features/admin/overview-page') },
+              { path: ':section', lazy: () => import('@/features/admin/section-page') },
+            ],
+          },
+          { path: '*', lazy: () => import('@/features/system/not-found-page') },
+        ],
+      },
+    ],
+  },
+]
+
+export function createRouter() {
+  return createBrowserRouter(routes)
+}

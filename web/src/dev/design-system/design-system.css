@@ -1,0 +1,6 @@
+/* Design-system page only: hold a navigation icon in the middle of its motion. */
+.ni.is-mid .ap {
+  animation: var(--a) var(--ni-dur) var(--ni-ease) calc(var(--ni-dur) * -0.42 + var(--d, 0ms)) 1
+    both;
+  animation-play-state: paused;
+}

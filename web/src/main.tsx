@@ -2,6 +2,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import '@/styles/index.css'
+import '@/i18n'
+import { App } from '@/app/app'
 import { devExtras } from '@/dev/extras'
 
 async function main() {
@@ -10,7 +12,7 @@ async function main() {
   if (!root) throw new Error('missing #root')
   createRoot(root).render(
     <StrictMode>
-      <p className="p-8 text-xl">Vault for iCloud</p>
+      <App />
     </StrictMode>,
   )
 }

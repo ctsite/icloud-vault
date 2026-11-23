@@ -46,7 +46,25 @@ export default defineConfig(({ mode }) => {
       // No data: URIs, so the policy can stay at font-src 'self'.
       assetsInlineLimit: 0,
       reportCompressedSize: true,
-      chunkSizeWarningLimit: 400,
+      // The React, router, query and i18n chunk is about 420 kB minified (130 kB gzip).
+      chunkSizeWarningLimit: 450,
+      rolldownOptions: {
+        output: {
+          // Libraries change less often than the app: separate, long-cached chunks.
+          codeSplitting: {
+            groups: [
+              {
+                name: 'react',
+                test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|cookie-es|@remix-run|@tanstack|i18next|react-i18next|use-sync-external-store)[\\/]/,
+              },
+              {
+                name: 'radix',
+                test: /[\\/]node_modules[\\/](radix-ui|@radix-ui|react-remove-scroll|react-remove-scroll-bar|react-style-singleton|use-callback-ref|use-sidecar|aria-hidden|@floating-ui|get-nonce|tslib|detect-node-es|class-variance-authority|clsx|tailwind-merge)[\\/]/,
+              },
+            ],
+          },
+        },
+      },
     },
     server: {
       port: 5173,

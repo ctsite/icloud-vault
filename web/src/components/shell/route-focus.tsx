@@ -1,0 +1,37 @@
+import { useEffect, useRef } from 'react'
+import { useLocation } from 'react-router'
+
+/**
+ * After a navigation inside the app, moves keyboard and screen-reader focus to
+ * the new page's main heading (or the main region), the way a page load
+ * would. The first load keeps the browser's own focus.
+ */
+export function useRouteFocus(mainId = 'main'): void {
+  const location = useLocation()
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) {
+      first.current = false
+      return
+    }
+    // Wait for the lazily loaded page to render its heading.
+    let tries = 0
+    let frame = 0
+    const focus = () => {
+      const main = document.getElementById(mainId)
+      const heading = main?.querySelector<HTMLElement>('h1')
+      if (!heading && tries < 30) {
+        tries += 1
+        frame = requestAnimationFrame(focus)
+        return
+      }
+      const target = heading ?? main
+      if (!target) return
+      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
+      target.focus({ preventScroll: true })
+      window.scrollTo({ top: 0 })
+    }
+    frame = requestAnimationFrame(focus)
+    return () => cancelAnimationFrame(frame)
+  }, [location.pathname, mainId])
+}
