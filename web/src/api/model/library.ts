@@ -6,6 +6,16 @@
  * `AssetFilter`); ids and cursors are opaque strings.
  */
 
+import { msg } from '@/i18n/server-messages'
+
+/** Messages the server sends about the library (codes in docs/api/library.md and trash.md). */
+export const libraryMessages = {
+  /** Addition (`library.remove_forbidden`). */
+  removeForbidden: msg(
+    "Only the account's owner or the super administrator can remove its photos from the vault.",
+  ),
+}
+
 /** The catalog's `MediaKind`. */
 export type MediaKind = 'photo' | 'video'
 
@@ -56,14 +66,30 @@ export interface AssetSummary {
   thumb: { url: string; widths: number[] } | null
   /** The thumbnail's dominant colour (`#rrggbb`), for the placeholder. Server addition. */
   color: string
+  /** When it went to the trash (ISO), in the trash only. Server addition (the catalog has it on the detail). */
+  trashedAt?: string
+  /** When it left iCloud's library (ISO), when it did. Server addition (the catalog has it on the detail). */
+  leftIcloudAt?: string
 }
 
-/** Days or months: how a list is grouped for the scrubber and headers. */
-export type Granularity = 'day' | 'month'
+/**
+ * What a list is sorted by, newest first: capture time (`taken`, the
+ * default), when items went to the trash (`removed`), when they left iCloud
+ * (`left`). An album lists in the album's order. Server addition: the
+ * catalog sorts by capture time only.
+ */
+export type ListOrder = 'taken' | 'removed' | 'left'
+
+/**
+ * Days or months: how a list is grouped for the scrubber and headers, by
+ * the day of its order (capture, removal, leaving iCloud). `none`: one
+ * group (an album in its own order).
+ */
+export type Granularity = 'day' | 'month' | 'none'
 
 /** One group of a list (the catalog's `Bucket`). */
 export interface Bucket {
-  /** `YYYY-MM` for months, `YYYY-MM-DD` for days. */
+  /** `YYYY-MM` for months, `YYYY-MM-DD` for days, `''` for `none`. */
   key: string
   count: number
   /** Pass as `after` to list the group from its newest item. */
@@ -94,10 +120,26 @@ export interface AssetPage {
  */
 export interface ListFilters {
   accounts?: string[]
+  area?: LibraryArea
+  order?: ListOrder
   kind?: MediaKind
   flag?: MediaFlag
   favorite?: boolean
   from?: string
   until?: string
   inIcloud?: boolean
+}
+
+/** `POST /library/remove`: what went to the trash. */
+export interface RemoveResult {
+  removed: number
+  /** Of those, how many were kept only in the vault (no longer in iCloud). */
+  vaultOnly: number
+}
+
+/** `POST /library/downloads`: where to fetch the archive (a short-lived URL). */
+export interface DownloadTicket {
+  url: string
+  filename: string
+  expiresAt: string
 }

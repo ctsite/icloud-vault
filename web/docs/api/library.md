@@ -1,70 +1,107 @@
-# The photo library (album site)
+# The photo library: lists and thumbnails
 
-What the timeline, albums, search, the hidden photos, the trash and the
-"recently deleted in iCloud" review read and change. Conventions, errors and
-the event stream are in [../api.md](../api.md). Types:
-`src/api/model/library.ts`; mock: `src/mocks/areas/library.ts` (items are
-generated: `src/mocks/library/generate.ts`).
+What every grid of the album site reads: the timeline, albums, search, the
+hidden photos, the trash and the review of what left iCloud. Conventions,
+errors and the event stream are in [../api.md](../api.md). Types:
+`src/api/model/library.ts`; calls: `src/api/library.ts`; mock:
+`src/mocks/areas/library.ts` (items are generated:
+`src/mocks/library/generate.ts`).
+
+The other parts of the album site have their own documents:
+
+- [viewer.md](viewer.md): one item's detail, its files and renditions, downloads.
+- [albums.md](albums.md): albums, folders, smart albums, search, the hidden photos.
+- [trash.md](trash.md): removing from the vault, the trash, the review of what left iCloud.
 
 The shapes follow the catalog's read API (`crates/icv-catalog/src/query.rs`:
 `AssetSummary`, `Bucket`, `Cursor`, `AssetFilter`, `SearchQuery`) and model
 (`model.rs`: `Area`, `IcloudState`, `MediaKind`, `MediaFlags`,
 `SmartAlbum`). Ids and cursors are opaque strings. None of these endpoints
-is on the server yet: all are additions written for the album package.
+is on the server yet: all of them are additions.
 
 ## Who sees what
 
-A user sees the items of the iCloud accounts they own, those shared with them
-(viewer), and every account if they are the super administrator. Other
-administrators see no photos of accounts they were not given (the account
-list says `access: 'none'`). A request naming an account the user cannot see
-leaves it out; an item of such an account answers `404 not_found`.
+A user sees the items of the iCloud accounts they own, of those shared with
+them (viewer), and of every account if they are the super administrator.
+Other administrators see no photos of accounts they were not given (the
+account list says `access: 'none'`). A list naming an account the user
+cannot see leaves it out; an item of such an account answers
+`404 not_found`, as does an item that does not exist.
 
 The vault keeps what left iCloud: such items look exactly like the others in
 every list (`inIcloud` is false; no badge, no dimming). Only the viewer's info
 names where an item is stored.
 
+Hidden items (the `hidden` area) need the password confirmed in the last
+15 minutes (`POST /session/elevate`, the session's `elevatedUntil`). Without
+it, a list of the hidden area answers `403 auth.reauth_required`, and a hidden
+item's thumbnail, detail or files answer `404 not_found`.
+
 ## Lists: buckets and pages
 
-Every grid lists through the same two endpoints, with the same filters:
+Every grid lists through the same two endpoints with the same parameters:
 
-| Parameter       | Meaning                                                                      |
-| --------------- | ---------------------------------------------------------------------------- |
-| `accounts`      | Comma-separated account ids; default every account the user sees             |
-| `area`          | `library` (default), `hidden` (needs the password again, see below), `trash` |
-| `kind`          | `photo` or `video`                                                           |
-| `flag`          | One of the `MediaFlag` names (`live`, `screenshot`, `panorama`, `burst`, …)  |
-| `favorite`      | `true` or `false`                                                            |
-| `inIcloud`      | `true` or `false` (only the review of what left iCloud uses it)              |
-| `from`, `until` | Local days `YYYY-MM-DD`, inclusive and exclusive                             |
+| Parameter       | Meaning                                                                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts`      | Comma-separated account ids; default every account the user sees. `account` (one id) is accepted too, for links from the account pages       |
+| `area`          | `library` (default), `hidden`, `trash`                                                                                                       |
+| `order`         | `taken` (capture time, the default), `removed` (when it went to the trash; the default of the trash), `left` (when it left iCloud). Addition |
+| `kind`          | `photo` or `video`                                                                                                                           |
+| `flag`          | One of the `MediaFlag` names (`live`, `screenshot`, `panorama`, `burst`, …)                                                                  |
+| `favorite`      | `true` or `false`                                                                                                                            |
+| `inIcloud`      | `true` or `false`                                                                                                                            |
+| `from`, `until` | Local days `YYYY-MM-DD` of the order's date, inclusive and exclusive                                                                         |
 
-Other areas add their own parameters to the same endpoints (an album, a
-search's words); see their sections.
+Albums and search add their own parameters to the same endpoints
+([albums.md](albums.md)). An unknown `area` or `order` answers
+`422 validation.failed`.
 
-`GET /library/buckets?granularity=month|day&…` → `200 BucketList`
+The website names a list by these parameters (sorted, as a query string):
+the viewer gets it as `?in=` and pages around the item it shows
+(`src/features/library/list-source.ts`).
+
+### Buckets
+
+`GET /library/buckets?granularity=month|day|none&…` → `200 BucketList`
 
 ```ts
 BucketList = {
-  granularity: 'day' | 'month',
-  buckets: { key: 'YYYY-MM' | 'YYYY-MM-DD', count: number, start: string }[],  // newest first
+  granularity: 'day' | 'month' | 'none',
+  buckets: { key: 'YYYY-MM' | 'YYYY-MM-DD' | '', count: number, start: string }[],  // newest first
   total: number
 }
 ```
 
-The website draws the whole list's height from the counts and the items'
-sizes before loading any page, and a scrubber jumps to any month with its
-`start` cursor.
+Buckets group by the day of the list's order (capture, removal, leaving
+iCloud). `none` gives one bucket (an album in its own order). A bucket's
+`start` is a cursor: `after=<start>` lists the bucket from its newest item.
+The counts add up to the list's length.
 
-`GET /library/assets?after=<cursor>&limit=120&…` → `200 AssetPage`, items older
-than the cursor (from the newest without one); `GET /library/assets?before=<cursor>`
-→ the items just newer than the cursor. `limit` is at most 500.
+Buckets carry counts, not sizes, so the grid estimates the height of a
+bucket it has not loaded from its count (an average aspect ratio and the
+row height) and corrects it when the bucket's items arrive, keeping the item
+at the top of the viewport where it was. A scrubber jumps to a bucket by its
+`start`.
+
+### Pages
+
+`GET /library/assets?limit=120&…` and one of:
+
+- nothing: from the newest item;
+- `after=<cursor>`: items older than the cursor;
+- `before=<cursor>`: the items just newer than the cursor (newest first, like every page);
+- `around=<id>`: a page holding the item, about half newer and half older
+  (the viewer, opened from a link). `404 not_found` when the list does not
+  hold the item.
+
+→ `200 AssetPage`. `limit` is at most 500.
 
 ```ts
 AssetPage = { items: AssetSummary[], next: string | null, prev: string | null }
 
 AssetSummary = {
   id, accountId,
-  localTime: 'YYYY-MM-DDTHH:mm:ss',   // local capture time, no zone: the sort key
+  localTime: 'YYYY-MM-DDTHH:mm:ss',   // local capture time, no zone
   day: 'YYYY-MM-DD',
   kind: 'photo' | 'video',
   flags: MediaFlag[],
@@ -74,21 +111,31 @@ AssetSummary = {
   width: number, height: number,      // as shown (orientation applied)
   durationMs: number | null,
   thumb: { url: string, widths: number[] } | null,
-  color: string                       // the thumbnail's dominant colour; server addition
+  color: string,                      // the thumbnail's dominant colour (addition)
+  trashedAt?: string,                 // in the trash (addition)
+  leftIcloudAt?: string               // when it left iCloud (addition)
 }
 ```
 
-Cursors are the catalog's keyset cursors (local time and id), so pages stay
-stable while items are added or removed elsewhere in the list.
+`next` continues with older items (`after`), `prev` with newer ones
+(`before`); each is null at its end of the list. Cursors are keyset
+positions (the order's key and the id), so pages stay stable while items
+are added or removed elsewhere in the list.
+
+Server additions: `before` and `around` (the catalog pages forward only),
+`order=removed|left` (the catalog sorts by capture time), `color`,
+`trashedAt` and `leftIcloudAt` on the summary (the catalog has the last two
+on the detail).
 
 ## Thumbnails
 
 `GET {thumb.url}?w=<one of thumb.widths>` → the image at that width (the
 height follows the aspect ratio). The URL does not change while the image
 stays the same, so it is sent with `Cache-Control: private, max-age=31536000,
-immutable`. The website picks the width by the tile's size and the device
-pixel ratio (`srcset`). The mock draws each one as an SVG from the item's id.
+immutable`. The grid picks the width by the tile's size and the device pixel
+ratio (`srcset`). The mock draws each one as an SVG from the item's id.
 
-<!-- The areas below add their sections: the viewer (asset detail, renditions,
-downloads), albums and smart albums, search, the hidden photos, the trash,
-the review of what left iCloud, and removal from the vault. -->
+## Events
+
+`library.changed` (`{ reason }`): items were removed, restored, purged, or
+a sync changed the library. Lists reload (`useLibraryEvents`).

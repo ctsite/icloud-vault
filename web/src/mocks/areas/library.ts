@@ -2,8 +2,18 @@
  * Mock handlers: the photo library's lists and thumbnails
  * (docs/api/library.md). Items come from the procedural generator
  * (../library/generate.ts); people's changes (the trash, removals) are kept
- * in this area's state. Every grid (timeline, album, search, hidden, trash)
- * lists through `GET /library/buckets` and `GET /library/assets`.
+ * in this area's state. Every grid (timeline, album, search, hidden, trash,
+ * the review of what left iCloud) lists through `GET /library/buckets` and
+ * `GET /library/assets`.
+ *
+ * Two kinds of list: by capture day (the timeline and its filters), which
+ * walks the generator's days and counts from a compact table of each item's
+ * attributes, so 150,000 items stay cheap; and materialised lists (another
+ * order, the trash, an album or a search), which collect their items once
+ * per state and keep them sorted.
+ *
+ * The handlers run on the page's main thread (the service worker hands each
+ * request to the page): keep them cheap, and measure the grid without them.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw'
 
@@ -29,6 +39,7 @@ import type {
   BucketList,
   Granularity,
   LibraryArea,
+  ListOrder,
   MediaFlag,
   MediaKind,
 } from '@/api/types'
@@ -36,35 +47,62 @@ import type {
 const dayMs = 86_400_000
 export const thumbWidths = [160, 320, 640]
 
+export interface TrashEntry {
+  /** When it went to the trash (ms). */
+  at: number
+  /** Who put it there (user id). */
+  by: string
+}
+
 export interface LibraryState {
   /** The day the library was made: what "today" is for leaving iCloud. */
   today: number
   /** Items per account (defaults to the account's item count). */
   totals: Record<string, number>
-  /** Items people put in the trash, with when (ms). */
-  trashed: Record<string, number>
+  /** Items people put in the trash. */
+  trashed: Record<string, TrashEntry>
   /** Items removed for good (purged from the trash). */
   purged: Record<string, true>
+  /** Bumped on every change, so cached lists know to collect again. */
+  version: number
 }
 
 export function libraryState(db: MockDb): LibraryState {
   return areaState(db, 'library', () => {
-    const today = dayNumber(new Date())
-    const state: LibraryState = { today, totals: {}, trashed: {}, purged: {} }
-    // The trash the vault summary counts (Meiling's nine), removed over the last weeks.
-    const meiling = db.accounts.find((a) => a.id === 'a_meiling')
-    if (meiling) {
-      const spec = specOf(state, meiling)
-      let found = 0
-      for (let i = 0; i < spec.days.length && found < 9; i += 7) {
-        const item = dayItems(spec, spec.days[i] ?? 0, today)[0]
-        if (!item) continue
-        state.trashed[item.id] = (today - 2 - found * 3) * dayMs + 20 * 3_600_000
-        found += 1
-      }
+    const state: LibraryState = {
+      today: dayNumber(new Date()),
+      totals: {},
+      trashed: {},
+      purged: {},
+      version: 0,
     }
+    seedTrash(db, state)
     return state
   })
+}
+
+/** The trash the vault summary counts: Meiling's nine, removed over the last weeks. */
+export function seedTrash(db: MockDb, state: LibraryState): void {
+  state.trashed = {}
+  state.version += 1
+  const meiling = db.accounts.find((a) => a.id === 'a_meiling')
+  if (!meiling) return
+  const spec = specOf(state, meiling)
+  let found = 0
+  for (let i = 0; i < spec.days.length && found < 9; i += 7) {
+    const item = cachedDay(spec, spec.days[i] ?? 0, state.today).find((it) => !it.hidden)
+    if (!item) continue
+    state.trashed[item.id] = {
+      at: (state.today - 2 - found * 3) * dayMs + 20 * 3_600_000,
+      by: meiling.ownerId,
+    }
+    found += 1
+  }
+}
+
+/** Marks a change: cached lists collect again. */
+export function touch(state: LibraryState): void {
+  state.version += 1
 }
 
 const specCache = new Map<string, LibrarySpec>()
@@ -73,28 +111,111 @@ const specCache = new Map<string, LibrarySpec>()
 export function specOf(state: LibraryState, account: MockAccount): LibrarySpec {
   const total = state.totals[account.id] ?? account.itemCount
   const firstDay = dayNumber(new Date(account.detail.createdAt)) - 365 * 9
-  const key = `${account.id}:${total}:${firstDay}:${state.today}`
+  const vaultOnly = account.detail.onlyInVaultCount
+  const key = `${account.id}:${total}:${firstDay}:${state.today}:${vaultOnly}`
   let spec = specCache.get(key)
   if (!spec) {
-    spec = specFor(account.id, total, firstDay, state.today)
+    spec = specFor(account.id, total, firstDay, state.today, vaultOnly)
     specCache.set(key, spec)
   }
   return spec
+}
+
+const dayCache = new WeakMap<LibrarySpec, Map<number, GeneratedItem[]>>()
+
+/** A day's generated items, cached (the newest few thousand days). */
+export function cachedDay(spec: LibrarySpec, day: number, today: number): GeneratedItem[] {
+  let days = dayCache.get(spec)
+  if (!days) {
+    days = new Map()
+    dayCache.set(spec, days)
+  }
+  let items = days.get(day)
+  if (!items) {
+    if (days.size > 4000) days.clear()
+    items = dayItems(spec, day, today)
+    days.set(day, items)
+  }
+  return items
+}
+
+// Each item's attributes in 16 bits, for counting without making the items.
+const bit = { video: 1, favorite: 2, hidden: 4, gone: 8 } as const
+const flagNames: MediaFlag[] = [
+  'live',
+  'screenshot',
+  'panorama',
+  'slow_motion',
+  'time_lapse',
+  'burst',
+  'selfie',
+  'portrait',
+  'hdr',
+  'raw',
+  'cinematic',
+]
+const flagBit = (flag: MediaFlag) => 1 << (4 + flagNames.indexOf(flag))
+
+interface AttributeTable {
+  /** Start of each day's items (in the spec's day order), and one past the end. */
+  offsets: Int32Array
+  attrs: Uint16Array
+}
+
+const tables = new WeakMap<LibrarySpec, AttributeTable>()
+
+function attributesOf(item: GeneratedItem): number {
+  let a = 0
+  if (item.kind === 'video') a |= bit.video
+  if (item.favorite) a |= bit.favorite
+  if (item.hidden) a |= bit.hidden
+  if (!item.inIcloud) a |= bit.gone
+  for (const flag of item.flags) a |= flagBit(flag)
+  return a
+}
+
+/** The attribute table of an account (made once: about 0.1 s per 100,000 items). */
+function tableOf(spec: LibrarySpec, today: number): AttributeTable {
+  let table = tables.get(spec)
+  if (!table) {
+    const offsets = new Int32Array(spec.days.length + 1)
+    const attrs = new Uint16Array(spec.total)
+    let k = 0
+    spec.days.forEach((day, i) => {
+      offsets[i] = k
+      for (const item of dayItems(spec, day, today)) attrs[k++] = attributesOf(item)
+    })
+    offsets[spec.days.length] = k
+    table = { offsets, attrs }
+    tables.set(spec, table)
+  }
+  return table
 }
 
 /** What a list asks for (the query parameters every list takes). */
 export interface ListQuery {
   accountIds: string[]
   area: LibraryArea
+  order: ListOrder
   kind?: MediaKind
   flag?: MediaFlag
   favorite?: boolean
   inIcloud?: boolean
-  /** Days, inclusive and exclusive. */
+  /** Days of the order's date, inclusive and exclusive. */
   from?: number
   until?: number
-  /** Extra tests other areas add (an album's members, a search's words). */
-  extra?: (item: GeneratedItem) => boolean
+  /**
+   * An area's own selection (an album's members, a search's words), with a
+   * key naming it for the cache. Its `key` sorts the list instead of the
+   * order's date when given (an album's position; larger is listed first).
+   */
+  extra?: {
+    cacheKey: string
+    test: (item: GeneratedItem) => boolean
+    key?: (item: GeneratedItem) => number
+    /** The items to consider, when the area knows them (faster than every item). */
+    candidates?: () => GeneratedItem[]
+  }
 }
 
 /** The accounts whose photos the user sees: owned, shared with them, or all for the super administrator. */
@@ -114,11 +235,14 @@ function matches(state: LibraryState, item: GeneratedItem, query: ListQuery): bo
   if (query.flag && !item.flags.includes(query.flag)) return false
   if (query.favorite !== undefined && item.favorite !== query.favorite) return false
   if (query.inIcloud !== undefined && item.inIcloud !== query.inIcloud) return false
-  if (query.extra && !query.extra(item)) return false
+  if (query.extra && !query.extra.test(item)) return false
   return true
 }
 
-function summary(state: LibraryState, item: GeneratedItem): AssetSummary {
+const iso = (ms: number) => new Date(ms).toISOString()
+
+export function summary(state: LibraryState, item: GeneratedItem): AssetSummary {
+  const trashed = state.trashed[item.id]
   return {
     id: item.id,
     accountId: item.accountId,
@@ -134,163 +258,9 @@ function summary(state: LibraryState, item: GeneratedItem): AssetSummary {
     durationMs: item.durationMs,
     thumb: { url: `/api/v1/assets/${encodeURIComponent(item.id)}/thumb`, widths: thumbWidths },
     color: item.color,
+    ...(trashed ? { trashedAt: iso(trashed.at) } : {}),
+    ...(item.leftIcloudAt !== null ? { leftIcloudAt: iso(item.leftIcloudAt) } : {}),
   }
-}
-
-/** A list over several accounts: its days, newest first, and each day's items. */
-export class LibraryList {
-  private readonly state: LibraryState
-  private readonly specs: LibrarySpec[]
-  private readonly query: ListQuery
-  private readonly days: number[]
-
-  constructor(state: LibraryState, specs: LibrarySpec[], query: ListQuery) {
-    this.state = state
-    this.specs = specs
-    this.query = query
-    const all = new Set<number>()
-    for (const spec of specs) for (const day of spec.days) all.add(day)
-    this.days = [...all]
-      .filter(
-        (day) =>
-          (query.from === undefined || day >= query.from) &&
-          (query.until === undefined || day < query.until),
-      )
-      .sort((a, b) => b - a)
-  }
-
-  /** One day's items of every account, filtered, newest first. */
-  itemsOf(day: number): GeneratedItem[] {
-    const items: GeneratedItem[] = []
-    for (const spec of this.specs) {
-      for (const item of dayItems(spec, day, this.state.today)) {
-        if (matches(this.state, item, this.query)) items.push(item)
-      }
-    }
-    return items.sort((a, b) => b.localMs - a.localMs || (a.id < b.id ? 1 : -1))
-  }
-
-  /** Whether the list counts straight from the generator's plan (no filter but the library area). */
-  private plain(): boolean {
-    const q = this.query
-    return (
-      q.area === 'library' &&
-      !q.kind &&
-      !q.flag &&
-      q.favorite === undefined &&
-      q.inIcloud === undefined &&
-      !q.extra &&
-      Object.keys(this.state.trashed).length === 0 &&
-      Object.keys(this.state.purged).length === 0
-    )
-  }
-
-  /** Count per day, newest first. */
-  dayCounts(): [number, number][] {
-    if (this.plain()) {
-      // Hidden items are not in the library: counted once per account and kept.
-      return this.days.map((day) => [
-        day,
-        this.specs.reduce((sum, spec) => sum + libraryCount(spec, day, this.state.today), 0),
-      ])
-    }
-    return this.days.map((day) => [day, this.itemsOf(day).length])
-  }
-
-  buckets(granularity: Granularity): BucketList {
-    const buckets: Bucket[] = []
-    let total = 0
-    for (const [day, count] of this.dayCounts()) {
-      if (count === 0) continue
-      total += count
-      const text = dayString(day)
-      const key = granularity === 'month' ? text.slice(0, 7) : text
-      const last = buckets.at(-1)
-      if (last?.key === key) {
-        last.count += count
-      } else {
-        // The bucket starts just after its newest day.
-        buckets.push({ key, count, start: cursorFor((day + 1) * dayMs, '') })
-      }
-    }
-    // A month's start is after its newest day, which is the first one met.
-    return { granularity, buckets, total }
-  }
-
-  /** Items older than `after` (or from the newest), up to `limit`. */
-  pageAfter(after: Cursor | null, limit: number): AssetPage {
-    const items: GeneratedItem[] = []
-    const startDay = after ? Math.floor((after.key - 1) / dayMs) : Number.POSITIVE_INFINITY
-    let hasMore = false
-    for (const day of this.days) {
-      if (day > startDay) continue
-      for (const item of this.itemsOf(day)) {
-        if (after && !olderThan(item, after)) continue
-        if (items.length === limit) {
-          hasMore = true
-          break
-        }
-        items.push(item)
-      }
-      if (hasMore) break
-    }
-    const first = items[0]
-    const last = items.at(-1)
-    return {
-      items: items.map((item) => summary(this.state, item)),
-      next: hasMore && last ? cursorFor(last.localMs, last.id) : null,
-      // Something newer exists exactly when the page did not start at the top.
-      prev: first && after !== null ? cursorFor(first.localMs, first.id) : null,
-    }
-  }
-
-  /** Items newer than `before`, the `limit` closest to it, newest first. */
-  pageBefore(before: Cursor, limit: number): AssetPage {
-    const collected: GeneratedItem[] = []
-    const startDay = Math.floor(before.key / dayMs)
-    let hasMore = false
-    for (let i = this.days.length - 1; i >= 0; i -= 1) {
-      const day = this.days[i] ?? 0
-      if (day < startDay) continue
-      const items = this.itemsOf(day)
-      for (let k = items.length - 1; k >= 0; k -= 1) {
-        const item = items[k]
-        if (!item || !newerThan(item, before)) continue
-        if (collected.length === limit) {
-          hasMore = true
-          break
-        }
-        collected.push(item)
-      }
-      if (hasMore) break
-    }
-    collected.reverse()
-    const first = collected[0]
-    const last = collected.at(-1)
-    return {
-      items: collected.map((item) => summary(this.state, item)),
-      next: last ? cursorFor(last.localMs, last.id) : null,
-      prev: hasMore && first ? cursorFor(first.localMs, first.id) : null,
-    }
-  }
-}
-
-const libraryCounts = new Map<string, Map<number, number>>()
-
-/** Items of an account's day in the library area (not hidden), from the generator. */
-function libraryCount(spec: LibrarySpec, day: number, today: number): number {
-  const key = `${spec.accountId}:${spec.total}:${today}`
-  let counts = libraryCounts.get(key)
-  if (!counts) {
-    counts = new Map()
-    libraryCounts.set(key, counts)
-  }
-  let count = counts.get(day)
-  if (count === undefined) {
-    count = dayItems(spec, day, today).filter((item) => !item.hidden).length
-    counts.set(day, count)
-  }
-  return count
 }
 
 export interface Cursor {
@@ -311,13 +281,389 @@ export function parseCursor(text: string | null): Cursor | null {
   return { key, id: text.slice(dot + 1) }
 }
 
-function olderThan(item: GeneratedItem, cursor: Cursor): boolean {
-  return item.localMs < cursor.key || (item.localMs === cursor.key && item.id < cursor.id)
+interface Entry {
+  item: GeneratedItem
+  key: number
 }
 
-function newerThan(item: GeneratedItem, cursor: Cursor): boolean {
-  return item.localMs > cursor.key || (item.localMs === cursor.key && item.id > cursor.id)
+/** Newer first: larger key, then larger id. */
+function compare(a: Entry, b: Entry): number {
+  return b.key - a.key || (a.item.id < b.item.id ? 1 : a.item.id > b.item.id ? -1 : 0)
 }
+
+function olderThan(entry: Entry, cursor: Cursor): boolean {
+  return entry.key < cursor.key || (entry.key === cursor.key && entry.item.id < cursor.id)
+}
+
+function newerThan(entry: Entry, cursor: Cursor): boolean {
+  return entry.key > cursor.key || (entry.key === cursor.key && entry.item.id > cursor.id)
+}
+
+/** A list's interface: buckets, pages both ways, and a page around one item. */
+export interface LibraryList {
+  buckets(granularity: Granularity): BucketList
+  pageAfter(after: Cursor | null, limit: number): AssetPage
+  pageBefore(before: Cursor, limit: number): AssetPage
+  /** A page with the item in it, about half newer and half older; null when it is not in the list. */
+  around(id: string, limit: number): AssetPage | null
+}
+
+function page(state: LibraryState, entries: Entry[], newer: boolean, older: boolean): AssetPage {
+  const first = entries[0]
+  const last = entries.at(-1)
+  return {
+    items: entries.map((e) => summary(state, e.item)),
+    next: older && last ? cursorFor(last.key, last.item.id) : null,
+    prev: newer && first ? cursorFor(first.key, first.item.id) : null,
+  }
+}
+
+function bucketsOf(
+  granularity: Granularity,
+  dayCounts: Iterable<[number, number]>,
+  start: (day: number) => string,
+): BucketList {
+  const buckets: Bucket[] = []
+  let total = 0
+  for (const [day, count] of dayCounts) {
+    if (count === 0) continue
+    total += count
+    if (granularity === 'none') {
+      const only = buckets[0]
+      if (only) only.count += count
+      else buckets.push({ key: '', count, start: start(day) })
+      continue
+    }
+    const text = dayString(day)
+    const key = granularity === 'month' ? text.slice(0, 7) : text
+    const last = buckets.at(-1)
+    // A bucket starts just after its newest day, which is the first one met.
+    if (last?.key === key) last.count += count
+    else buckets.push({ key, count, start: start(day) })
+  }
+  return { granularity, buckets, total }
+}
+
+/** The timeline and its filters, by capture day: walks days, counts from the attribute tables. */
+class DayList implements LibraryList {
+  private readonly state: LibraryState
+  private readonly specs: LibrarySpec[]
+  private readonly query: ListQuery
+  private readonly days: number[]
+  private counts: Map<number, number> | null = null
+
+  constructor(state: LibraryState, specs: LibrarySpec[], query: ListQuery) {
+    this.state = state
+    this.specs = specs
+    this.query = query
+    const all = new Set<number>()
+    for (const spec of specs) for (const day of spec.days) all.add(day)
+    this.days = [...all]
+      .filter(
+        (day) =>
+          (query.from === undefined || day >= query.from) &&
+          (query.until === undefined || day < query.until),
+      )
+      .sort((a, b) => b - a)
+  }
+
+  /** Count per day, newest first, from the attribute tables and the trash. */
+  private dayCounts(): Map<number, number> {
+    if (this.counts) return this.counts
+    const q = this.query
+    let require = 0
+    let forbid = 0
+    if (q.kind === 'video') require |= bit.video
+    if (q.kind === 'photo') forbid |= bit.video
+    if (q.favorite === true) require |= bit.favorite
+    if (q.favorite === false) forbid |= bit.favorite
+    if (q.area === 'hidden') require |= bit.hidden
+    else forbid |= bit.hidden
+    if (q.inIcloud === false) require |= bit.gone
+    if (q.inIcloud === true) forbid |= bit.gone
+    if (q.flag) require |= flagBit(q.flag)
+    const fits = (a: number) => (a & require) === require && (a & forbid) === 0
+    const wanted = new Set(this.days)
+    const counts = new Map<number, number>()
+    const gone = new Set([...Object.keys(this.state.trashed), ...Object.keys(this.state.purged)])
+    for (const spec of this.specs) {
+      const table = tableOf(spec, this.state.today)
+      spec.days.forEach((day, i) => {
+        if (!wanted.has(day)) return
+        let n = 0
+        for (let k = table.offsets[i] ?? 0; k < (table.offsets[i + 1] ?? 0); k += 1) {
+          if (fits(table.attrs[k] ?? 0)) n += 1
+        }
+        if (n) counts.set(day, (counts.get(day) ?? 0) + n)
+      })
+      // What left the library or the hidden area for the trash, or for good.
+      for (const id of gone) {
+        const parsed = parseAssetId(id)
+        if (parsed?.accountId !== spec.accountId || !wanted.has(parsed.day)) continue
+        const i = spec.index.get(parsed.day)
+        if (i === undefined) continue
+        if (fits(table.attrs[(table.offsets[i] ?? 0) + parsed.index] ?? 0)) {
+          counts.set(parsed.day, (counts.get(parsed.day) ?? 0) - 1)
+        }
+      }
+    }
+    this.counts = counts
+    return counts
+  }
+
+  private itemsOf(day: number): Entry[] {
+    const entries: Entry[] = []
+    for (const spec of this.specs) {
+      for (const item of cachedDay(spec, day, this.state.today)) {
+        if (matches(this.state, item, this.query)) entries.push({ item, key: item.localMs })
+      }
+    }
+    return entries.sort(compare)
+  }
+
+  private activeDays(): number[] {
+    const counts = this.dayCounts()
+    return this.days.filter((day) => (counts.get(day) ?? 0) > 0)
+  }
+
+  buckets(granularity: Granularity): BucketList {
+    const counts = this.dayCounts()
+    return bucketsOf(
+      granularity,
+      this.days.map((day) => [day, counts.get(day) ?? 0] as [number, number]),
+      (day) => cursorFor((day + 1) * dayMs, ''),
+    )
+  }
+
+  private collectOlder(after: Cursor | null, limit: number): [Entry[], boolean] {
+    const out: Entry[] = []
+    const startDay = after ? Math.floor((after.key - 1) / dayMs) : Number.POSITIVE_INFINITY
+    for (const day of this.activeDays()) {
+      if (day > startDay) continue
+      for (const entry of this.itemsOf(day)) {
+        if (after && !olderThan(entry, after)) continue
+        if (out.length === limit) return [out, true]
+        out.push(entry)
+      }
+    }
+    return [out, false]
+  }
+
+  private collectNewer(before: Cursor, limit: number): [Entry[], boolean] {
+    const out: Entry[] = []
+    const startDay = Math.floor(before.key / dayMs)
+    const days = this.activeDays()
+    for (let i = days.length - 1; i >= 0; i -= 1) {
+      const day = days[i] ?? 0
+      if (day < startDay) continue
+      const entries = this.itemsOf(day)
+      for (let k = entries.length - 1; k >= 0; k -= 1) {
+        const entry = entries[k]
+        if (!entry || !newerThan(entry, before)) continue
+        if (out.length === limit) return [out.reverse(), true]
+        out.push(entry)
+      }
+    }
+    return [out.reverse(), false]
+  }
+
+  pageAfter(after: Cursor | null, limit: number): AssetPage {
+    const [entries, more] = this.collectOlder(after, limit)
+    const first = entries[0]
+    const newer = !!first && this.collectNewer(cursorOf(first), 1)[0].length > 0
+    return page(this.state, entries, newer, more)
+  }
+
+  pageBefore(before: Cursor, limit: number): AssetPage {
+    const [entries, more] = this.collectNewer(before, limit)
+    const last = entries.at(-1)
+    const older = !!last && this.collectOlder(cursorOf(last), 1)[0].length > 0
+    return page(this.state, entries, more, older)
+  }
+
+  around(id: string, limit: number): AssetPage | null {
+    const parsed = parseAssetId(id)
+    if (!parsed || !this.days.includes(parsed.day)) return null
+    const entry = this.itemsOf(parsed.day).find((e) => e.item.id === id)
+    if (!entry) return null
+    const half = Math.floor((limit - 1) / 2)
+    const [newer, moreNewer] = this.collectNewer(cursorOf(entry), half)
+    const [older, moreOlder] = this.collectOlder(cursorOf(entry), limit - 1 - half)
+    return page(this.state, [...newer, entry, ...older], moreNewer, moreOlder)
+  }
+}
+
+function cursorOf(entry: Entry): Cursor {
+  return { key: entry.key, id: entry.item.id }
+}
+
+const collected = new Map<string, { version: number; entries: Entry[] }>()
+
+/** Another order, the trash, an album or a search: collected once per state, kept sorted. */
+class SortedList implements LibraryList {
+  private readonly state: LibraryState
+  private readonly entries: Entry[]
+  /** The day of a sort key, for buckets; null when the key is no date (an album's order). */
+  private readonly dayOf: ((key: number) => number) | null
+
+  constructor(state: LibraryState, entries: Entry[], dayOf: ((key: number) => number) | null) {
+    this.state = state
+    this.entries = entries
+    this.dayOf = dayOf
+  }
+
+  buckets(granularity: Granularity): BucketList {
+    const dayOf = this.dayOf
+    if (!dayOf) {
+      const first = this.entries[0]
+      return {
+        granularity: 'none',
+        buckets: first ? [{ key: '', count: this.entries.length, start: '' }] : [],
+        total: this.entries.length,
+      }
+    }
+    const counts: [number, number][] = []
+    for (const entry of this.entries) {
+      const day = dayOf(entry.key)
+      const last = counts.at(-1)
+      if (last?.[0] === day) last[1] += 1
+      else counts.push([day, 1])
+    }
+    return bucketsOf(granularity, counts, (day) => cursorFor((day + 1) * dayMs, ''))
+  }
+
+  /** Index of the first entry older than the cursor. */
+  private indexAfter(cursor: Cursor | null): number {
+    if (!cursor) return 0
+    let lo = 0
+    let hi = this.entries.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      const entry = this.entries[mid]
+      if (entry && olderThan(entry, cursor)) hi = mid
+      else lo = mid + 1
+    }
+    return lo
+  }
+
+  pageAfter(after: Cursor | null, limit: number): AssetPage {
+    const start = this.indexAfter(after)
+    const end = Math.min(this.entries.length, start + limit)
+    return page(this.state, this.entries.slice(start, end), start > 0, end < this.entries.length)
+  }
+
+  pageBefore(before: Cursor, limit: number): AssetPage {
+    // Entries newer than the cursor end where the older ones start, less an exact match.
+    let end = this.indexAfter(before)
+    const at = this.entries[end - 1]
+    if (at?.key === before.key && at.item.id === before.id) end -= 1
+    const start = Math.max(0, end - limit)
+    return page(this.state, this.entries.slice(start, end), start > 0, end < this.entries.length)
+  }
+
+  around(id: string, limit: number): AssetPage | null {
+    const index = this.entries.findIndex((e) => e.item.id === id)
+    if (index < 0) return null
+    const half = Math.floor((limit - 1) / 2)
+    const start = Math.max(0, index - half)
+    const end = Math.min(this.entries.length, start + limit)
+    return page(this.state, this.entries.slice(start, end), start > 0, end < this.entries.length)
+  }
+}
+
+/** Every item of the accounts, for a materialised list (cached per account and day). */
+function everyItem(state: LibraryState, specs: LibrarySpec[]): GeneratedItem[] {
+  const out: GeneratedItem[] = []
+  for (const spec of specs) {
+    for (const day of spec.days) out.push(...cachedDay(spec, day, state.today))
+  }
+  return out
+}
+
+function sortedList(
+  db: MockDb,
+  state: LibraryState,
+  accounts: MockAccount[],
+  query: ListQuery,
+): SortedList {
+  const specs = accounts.map((a) => specOf(state, a))
+  const cacheKey = JSON.stringify({ ...query, extra: query.extra?.cacheKey })
+  const cached = collected.get(cacheKey)
+  if (cached?.version === state.version) {
+    return new SortedList(
+      state,
+      cached.entries,
+      query.extra?.key ? null : (k) => Math.floor(k / dayMs),
+    )
+  }
+  const keyOf = (item: GeneratedItem): number | null => {
+    if (query.extra?.key) return query.extra.key(item)
+    if (query.order === 'removed') return state.trashed[item.id]?.at ?? null
+    if (query.order === 'left') return item.leftIcloudAt
+    return item.localMs
+  }
+  let candidates: GeneratedItem[]
+  if (query.extra?.candidates) candidates = query.extra.candidates()
+  else if (query.area === 'trash') {
+    candidates = Object.keys(state.trashed)
+      .map((id) => itemById(db, state, id))
+      .filter((item): item is GeneratedItem => !!item && query.accountIds.includes(item.accountId))
+  } else candidates = everyItem(state, specs)
+  const entries: Entry[] = []
+  for (const item of candidates) {
+    if (!matches(state, item, query)) continue
+    const key = keyOf(item)
+    if (key === null) continue
+    const day = Math.floor(key / dayMs)
+    if (!query.extra?.key) {
+      if (query.from !== undefined && day < query.from) continue
+      if (query.until !== undefined && day >= query.until) continue
+    }
+    entries.push({ item, key })
+  }
+  entries.sort(compare)
+  if (collected.size > 50) collected.clear()
+  collected.set(cacheKey, { version: state.version, entries })
+  return new SortedList(state, entries, query.extra?.key ? null : (k) => Math.floor(k / dayMs))
+}
+
+/** A generated item by id, whatever its area (no permission check). */
+export function itemById(db: MockDb, state: LibraryState, id: string): GeneratedItem | null {
+  const parsed = parseAssetId(id)
+  if (!parsed) return null
+  const account = db.accounts.find((a) => a.id === parsed.accountId)
+  if (!account) return null
+  return cachedDay(specOf(state, account), parsed.day, state.today)[parsed.index] ?? null
+}
+
+/** Whether the session confirmed the password in the last 15 minutes (the hidden photos need it). */
+export function elevated(db: MockDb): boolean {
+  return db.session.elevatedUntil > Date.now()
+}
+
+/**
+ * A generated item by id, if the user may see it: an account they see,
+ * not purged, and when hidden only with the password confirmed again.
+ */
+export function findItem(
+  kit: MockKit,
+  db: MockDb,
+  user: MockUser,
+  id: string,
+): GeneratedItem | null {
+  const state = libraryState(db)
+  const item = itemById(db, state, id)
+  if (!item) return null
+  const account = db.accounts.find((a) => a.id === item.accountId)
+  if (!account || !kit.canSee(user, account)) return null
+  const area = areaOf(state, item)
+  if (area === null) return null
+  if (area === 'hidden' && !elevated(db)) return null
+  return item
+}
+
+const orders: ListOrder[] = ['taken', 'removed', 'left']
+const areas: LibraryArea[] = ['library', 'hidden', 'trash']
 
 /** The list a request asks for, or an error to answer. */
 export function listFromRequest(
@@ -331,16 +677,22 @@ export function listFromRequest(
   const params = new URL(request.url).searchParams
   const state = libraryState(db)
   const visible = visibleAccounts(kit, db, user)
-  const asked = params.get('accounts')?.split(',').filter(Boolean)
+  // `account` (one id) is accepted too, for links from the account pages.
+  const asked = (params.get('accounts') ?? params.get('account'))?.split(',').filter(Boolean)
   const accounts = asked ? visible.filter((a) => asked.includes(a.id)) : visible
   const area = (params.get('area') ?? 'library') as LibraryArea
-  if (!['library', 'hidden', 'trash'].includes(area)) {
+  const order = (params.get('order') ?? (area === 'trash' ? 'removed' : 'taken')) as ListOrder
+  if (!areas.includes(area) || !orders.includes(order)) {
     return { error: kit.problem(422, 'validation.failed') }
+  }
+  if (area === 'hidden' && !elevated(db)) {
+    return { error: kit.problem(403, 'auth.reauth_required') }
   }
   const bool = (name: string) => (params.has(name) ? params.get(name) === 'true' : undefined)
   const query: ListQuery = {
     accountIds: accounts.map((a) => a.id),
     area,
+    order,
     kind: (params.get('kind') as MediaKind | null) ?? undefined,
     flag: (params.get('flag') as MediaFlag | null) ?? undefined,
     favorite: bool('favorite'),
@@ -349,29 +701,36 @@ export function listFromRequest(
     until: params.get('until') ? parseDay(params.get('until') ?? '') : undefined,
     extra,
   }
-  const list = new LibraryList(
-    state,
-    accounts.map((a) => specOf(state, a)),
-    query,
-  )
+  const list =
+    order === 'taken' && area !== 'trash' && !extra
+      ? new DayList(
+          state,
+          accounts.map((a) => specOf(state, a)),
+          query,
+        )
+      : sortedList(db, state, accounts, query)
   return { list, state, db, user }
 }
 
-/** A generated item by id, if the user may see it. */
-export function findItem(
-  kit: MockKit,
-  db: MockDb,
-  user: MockUser,
-  id: string,
-): GeneratedItem | null {
-  const parsed = parseAssetId(id)
-  if (!parsed) return null
-  const account = db.accounts.find((a) => a.id === parsed.accountId)
-  if (!account || !kit.canSee(user, account)) return null
-  const state = libraryState(db)
-  const item = dayItems(specOf(state, account), parsed.day, state.today)[parsed.index]
-  if (!item || state.purged[item.id]) return null
-  return item
+/** Answers `GET …/buckets` for a list (other areas reuse it with their own selection). */
+export function answerBuckets(list: LibraryList, request: Request): Response {
+  const asked = new URL(request.url).searchParams.get('granularity')
+  const granularity: Granularity = asked === 'day' || asked === 'none' ? asked : 'month'
+  return HttpResponse.json(list.buckets(granularity))
+}
+
+/** Answers `GET …/assets` for a list: `after`, `before` or `around`, and `limit`. */
+export function answerPage(kit: MockKit, list: LibraryList, request: Request): Response {
+  const params = new URL(request.url).searchParams
+  const limit = Math.min(500, Math.max(1, Number(params.get('limit') ?? 120) || 120))
+  const around = params.get('around')
+  if (around) {
+    const found = list.around(around, limit)
+    return found ? HttpResponse.json(found) : kit.problem(404, 'not_found')
+  }
+  const before = parseCursor(params.get('before'))
+  if (before) return HttpResponse.json(list.pageBefore(before, limit))
+  return HttpResponse.json(list.pageAfter(parseCursor(params.get('after')), limit))
 }
 
 /** A drawn stand-in for a photo: a sky, a sun and hills in the item's colours. */
@@ -407,9 +766,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
       route(({ request }) => {
         const found = listFromRequest(kit, request)
         if ('error' in found) return found.error
-        const granularity = (new URL(request.url).searchParams.get('granularity') ??
-          'month') as Granularity
-        return HttpResponse.json(found.list.buckets(granularity === 'day' ? 'day' : 'month'))
+        return answerBuckets(found.list, request)
       }),
     ),
 
@@ -418,13 +775,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
       route(({ request }) => {
         const found = listFromRequest(kit, request)
         if ('error' in found) return found.error
-        const params = new URL(request.url).searchParams
-        const limit = Math.min(500, Math.max(1, Number(params.get('limit') ?? 120) || 120))
-        const before = parseCursor(params.get('before'))
-        const after = parseCursor(params.get('after'))
-        return HttpResponse.json(
-          before ? found.list.pageBefore(before, limit) : found.list.pageAfter(after, limit),
-        )
+        return answerPage(kit, found.list, request)
       }),
     ),
 
@@ -457,5 +808,7 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
       const total = state.totals[account.id]
       if (total !== undefined) account.itemCount = total
     }
+    // The trash was chosen from the old plan; choose again from the new one.
+    seedTrash(db, state)
   },
 }

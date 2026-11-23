@@ -8,18 +8,22 @@ import type { MockDb } from '../db'
 import type { MockKit } from '../kit'
 
 import * as accounts from './accounts'
+import * as downloads from './downloads'
 import * as library from './library'
 import * as link from './link'
 import * as users from './users'
 import * as integrations from './integrations'
 import * as audit from './audit'
 import * as system from './system'
+import * as trash from './trash'
 import * as updates from './updates'
 import * as freeSpace from './free-space'
 import * as overview from './overview'
 
 const areas = [
   library,
+  trash,
+  downloads,
   accounts,
   link,
   users,

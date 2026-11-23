@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { api, apiRequest } from '@/api/client'
-import type { AssetPage, BucketList } from '@/api/types'
+import { ApiError } from '@/api/errors'
+import type { AssetPage, BucketList, DownloadTicket, RemoveResult } from '@/api/types'
 import { setupMockApi } from '@/test/server'
 
 const mock = setupMockApi()
@@ -11,69 +12,189 @@ async function as(scenario: 'user' | 'admin' | 'super-admin', ...tweaks: string[
   await api.session.get()
 }
 
-describe('the library mock', () => {
+const get = <T>(path: string) => apiRequest<T>('GET', path)
+const at = (cursor: string | null) => encodeURIComponent(cursor ?? '')
+
+async function failure(promise: Promise<unknown>): Promise<ApiError> {
+  try {
+    await promise
+  } catch (error) {
+    if (error instanceof ApiError) return error
+    throw error
+  }
+  throw new Error('expected a refusal')
+}
+
+describe('the library lists', () => {
   it('counts what the user can see, in months that add up', async () => {
     await as('super-admin')
-    const months = await apiRequest<BucketList>('GET', '/library/buckets?granularity=month')
+    const months = await get<BucketList>('/library/buckets?granularity=month')
     const total = months.buckets.reduce((sum, b) => sum + b.count, 0)
     expect(months.total).toBe(total)
-    // Every account's items but the hidden ones (about one in two hundred).
+    // Every account's items but the hidden ones (about one in two hundred) and the trash.
     const all = mock.db.accounts.reduce((sum, a) => sum + a.itemCount, 0)
     expect(total).toBeGreaterThan(all * 0.98)
-    expect(total).toBeLessThanOrEqual(all)
-    expect(months.buckets[0]?.key).toMatch(/^\d{4}-\d{2}$/)
+    expect(total).toBeLessThan(all)
     const keys = months.buckets.map((b) => b.key)
+    expect(keys[0]).toMatch(/^\d{4}-\d{2}$/)
     expect([...keys].sort().reverse()).toEqual(keys)
+    const days = await get<BucketList>('/library/buckets?granularity=day')
+    expect(days.total).toBe(total)
+  })
+
+  it('counts filters the same way it lists them', async () => {
+    await as('user')
+    const videos = await get<BucketList>('/library/buckets?kind=video&granularity=month')
+    let listed = 0
+    let cursor: string | null = null
+    do {
+      const page: AssetPage = await get<AssetPage>(
+        `/library/assets?kind=video&limit=500${cursor ? `&after=${at(cursor)}` : ''}`,
+      )
+      expect(page.items.every((i) => i.kind === 'video')).toBe(true)
+      listed += page.items.length
+      cursor = page.next
+    } while (cursor)
+    expect(listed).toBe(videos.total)
   })
 
   it('pages newest first, and back again, without gaps or repeats', async () => {
     await as('user')
-    const first = await apiRequest<AssetPage>('GET', '/library/assets?limit=50')
+    const first = await get<AssetPage>('/library/assets?limit=50')
     expect(first.items).toHaveLength(50)
     expect(first.prev).toBeNull()
     const times = first.items.map((i) => i.localTime)
     expect([...times].sort().reverse()).toEqual(times)
-    const second = await apiRequest<AssetPage>(
-      'GET',
-      `/library/assets?limit=50&after=${encodeURIComponent(first.next ?? '')}`,
-    )
-    expect((second.items[0]?.localTime ?? '') <= (first.items.at(-1)?.localTime ?? '')).toBe(true)
+    const second = await get<AssetPage>(`/library/assets?limit=50&after=${at(first.next)}`)
+    expect(second.prev).not.toBeNull()
     expect(new Set([...first.items, ...second.items].map((i) => i.id)).size).toBe(100)
-    const back = await apiRequest<AssetPage>(
-      'GET',
-      `/library/assets?limit=50&before=${encodeURIComponent(second.prev ?? '')}`,
-    )
+    const back = await get<AssetPage>(`/library/assets?limit=50&before=${at(second.prev)}`)
     expect(back.items.map((i) => i.id)).toEqual(first.items.map((i) => i.id))
+    expect(back.prev).toBeNull()
   })
 
-  it('jumps to a month from its bucket', async () => {
+  it('jumps to a month from its bucket, with something newer to page back to', async () => {
     await as('user')
-    const months = await apiRequest<BucketList>('GET', '/library/buckets')
+    const months = await get<BucketList>('/library/buckets')
     const bucket = months.buckets[5]
     if (!bucket) throw new Error('a sixth month')
-    const page = await apiRequest<AssetPage>(
-      'GET',
-      `/library/assets?limit=10&after=${encodeURIComponent(bucket.start)}`,
-    )
+    const page = await get<AssetPage>(`/library/assets?limit=10&after=${at(bucket.start)}`)
     expect(page.items[0]?.day.slice(0, 7)).toBe(bucket.key)
+    expect(page.prev).not.toBeNull()
+  })
+
+  it('pages around an item for the viewer', async () => {
+    await as('user')
+    const list = await get<AssetPage>('/library/assets?limit=300')
+    const target = list.items[200]
+    if (!target) throw new Error('an item')
+    const around = await get<AssetPage>(`/library/assets?around=${target.id}&limit=21`)
+    expect(around.items.map((i) => i.id)).toEqual(list.items.slice(190, 211).map((i) => i.id))
+    const top = await get<AssetPage>(`/library/assets?around=${list.items[0]?.id}&limit=21`)
+    expect(top.prev).toBeNull()
+    expect(top.items[0]?.id).toBe(list.items[0]?.id)
+    // An item the list does not hold (another filter) is not found in it.
+    const photo = list.items.find((i) => i.kind === 'photo')
+    const error = await failure(get(`/library/assets?kind=video&around=${photo?.id}`))
+    expect(error.status).toBe(404)
   })
 
   it("lists only accounts the user may see, and refuses others' thumbnails", async () => {
     await as('user')
-    const page = await apiRequest<AssetPage>('GET', '/library/assets?limit=200')
+    const page = await get<AssetPage>('/library/assets?limit=200')
     expect(new Set(page.items.map((i) => i.accountId))).toEqual(new Set(['a_hua']))
-    const other = await fetch(
-      new URL(`/api/v1/assets/${encodeURIComponent('a_ming~1~0')}/thumb`, window.location.href),
-    )
-    expect(other.status).toBe(404)
+    mock.reset('super-admin')
+    await api.session.get()
+    const other = (await get<AssetPage>('/library/assets?accounts=a_ming&limit=1')).items[0]
+    await as('user')
+    const refused = await fetch(new URL(`${other?.thumb?.url}?w=320`, window.location.href))
+    expect(refused.status).toBe(404)
     const own = page.items[0]
-    const thumb = await fetch(new URL(`${own?.thumb?.url ?? ''}?w=320`, window.location.href))
+    const thumb = await fetch(new URL(`${own?.thumb?.url}?w=320`, window.location.href))
     expect(thumb.headers.get('content-type')).toBe('image/svg+xml')
+  })
+
+  it('keeps exactly the vault-only figure of each account', async () => {
+    await as('super-admin')
+    for (const account of mock.db.accounts) {
+      const left = await get<BucketList>(`/library/buckets?accounts=${account.id}&inIcloud=false`)
+      // Hidden items and the trash are not in the library list: allow for a few.
+      expect(left.total).toBeLessThanOrEqual(account.detail.onlyInVaultCount)
+      expect(left.total).toBeGreaterThanOrEqual(Math.floor(account.detail.onlyInVaultCount * 0.98))
+    }
+  })
+
+  it('lists what left iCloud by the day it left, and the trash by the day it was removed', async () => {
+    await as('super-admin')
+    const left = await get<AssetPage>('/library/assets?order=left&inIcloud=false&limit=100')
+    const when = left.items.map((i) => i.leftIcloudAt ?? '')
+    expect(when.every(Boolean)).toBe(true)
+    expect([...when].sort().reverse()).toEqual(when)
+    const days = await get<BucketList>('/library/buckets?order=left&inIcloud=false&granularity=day')
+    expect(days.buckets[0]?.key).toBe(when[0]?.slice(0, 10))
+    const trash = await get<AssetPage>('/library/assets?area=trash')
+    expect(trash.items).toHaveLength(9)
+    const removed = trash.items.map((i) => i.trashedAt ?? '')
+    expect([...removed].sort().reverse()).toEqual(removed)
+  })
+
+  it('shows the hidden photos only after the password', async () => {
+    await as('user')
+    const refused = await failure(get('/library/assets?area=hidden'))
+    expect(refused.code).toBe('auth.reauth_required')
+    const user = mock.db.users.find((u) => u.id === mock.db.session.userId)
+    await apiRequest('POST', '/session/elevate', { password: user?.password })
+    const hidden = await get<AssetPage>('/library/assets?area=hidden&limit=5')
+    expect(hidden.items.length).toBeGreaterThan(0)
+    expect(hidden.items.every((i) => i.area === 'hidden')).toBe(true)
   })
 
   it('makes 150,000 items for the performance work', async () => {
     await as('super-admin', 'library-150k')
-    const months = await apiRequest<BucketList>('GET', '/library/buckets')
+    const months = await get<BucketList>('/library/buckets')
     expect(months.total).toBeGreaterThan(150_000 * 0.98)
+    const trash = await get<AssetPage>('/library/assets?area=trash')
+    expect(trash.items).toHaveLength(9)
+  })
+})
+
+describe('removing from the vault', () => {
+  it('lets the owner put items in the trash, and counts the vault-only ones', async () => {
+    await as('user')
+    const before = await get<BucketList>('/library/buckets')
+    const page = await get<AssetPage>('/library/assets?limit=3')
+    const ids = page.items.map((i) => i.id)
+    const result = await apiRequest<RemoveResult>('POST', '/library/remove', { ids })
+    expect(result.removed).toBe(3)
+    const after = await get<BucketList>('/library/buckets')
+    expect(after.total).toBe(before.total - 3)
+    const trash = await get<AssetPage>('/library/assets?area=trash')
+    expect(trash.items.map((i) => i.id).sort()).toEqual([...ids].sort())
+  })
+
+  it("refuses a viewer removing an account's photos", async () => {
+    await as('admin')
+    // Meiling (an administrator) views Ming's account but does not own it.
+    const page = await get<AssetPage>('/library/assets?accounts=a_ming&limit=1')
+    expect(page.items).toHaveLength(1)
+    const error = await failure(
+      apiRequest('POST', '/library/remove', { ids: page.items.map((i) => i.id) }),
+    )
+    expect(error.status).toBe(403)
+    expect(error.code).toBe('library.remove_forbidden')
+  })
+})
+
+describe('downloads', () => {
+  it('zips the originals of a selection', async () => {
+    await as('user')
+    const page = await get<AssetPage>('/library/assets?limit=2')
+    const ticket = await apiRequest<DownloadTicket>('POST', '/library/downloads', {
+      ids: page.items.map((i) => i.id),
+    })
+    const response = await fetch(new URL(ticket.url, window.location.href))
+    expect(response.headers.get('content-type')).toBe('application/zip')
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    expect([...bytes.slice(0, 4)]).toEqual([0x50, 0x4b, 0x03, 0x04])
   })
 })

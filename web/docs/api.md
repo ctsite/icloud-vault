@@ -397,6 +397,9 @@ documents too.
 | About, update checks, upgrading                           | [api/updates.md](api/updates.md)           |
 | Freeing iCloud space                                      | [api/free-space.md](api/free-space.md)     |
 | Administration overview                                   | [api/overview.md](api/overview.md)         |
+| Photo lists (every grid), thumbnails                      | [api/library.md](api/library.md)           |
+| The viewer: detail, files, downloads                      | [api/viewer.md](api/viewer.md)             |
+| Removing from the vault, the trash, what left iCloud      | [api/trash.md](api/trash.md)               |
 
 Where the server already has an endpoint (see its OpenAPI description,
 `GET /api/v1/openapi.json`), these documents follow it and mark what they

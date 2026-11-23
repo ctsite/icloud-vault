@@ -53,19 +53,23 @@ export interface LibrarySpec {
   /** Days with items, newest first, and their counts. */
   days: Int32Array
   counts: Int32Array
+  /** How many of each day's items are no longer in iCloud (kept only in the vault). */
+  left: Int32Array
   /** Index of each day in `days`. */
   index: Map<number, number>
 }
 
 /**
  * Spreads `total` items over the days from `firstDay` to `lastDay`: more in
- * recent years, on weekends, and on a few trips a year.
+ * recent years, on weekends, and on a few trips a year. Exactly `vaultOnly`
+ * of them are no longer in iCloud, older ones more often.
  */
 export function specFor(
   accountId: string,
   total: number,
   firstDay: number,
   lastDay: number,
+  vaultOnly = 0,
 ): LibrarySpec {
   const next = random(hash(accountId))
   const span = Math.max(1, lastDay - firstDay + 1)
@@ -122,12 +126,43 @@ export function specFor(
     total,
     days: Int32Array.from(days),
     counts: Int32Array.from(dayCounts),
+    left: spread(
+      vaultOnly,
+      dayCounts,
+      days.map((day) => Math.min(1, (lastDay - day) / 365)),
+    ),
     index,
   }
 }
 
+/** Shares `total` out over slots in proportion to `count × weight`, never more than a slot's count. */
+function spread(total: number, counts: number[], weights: number[]): Int32Array {
+  const out = new Int32Array(counts.length)
+  let left = Math.min(
+    total,
+    counts.reduce((sum, c) => sum + c, 0),
+  )
+  // A few rounds: slots that fill up pass the rest on.
+  for (let round = 0; round < 8 && left > 0; round += 1) {
+    let sum = 0
+    counts.forEach((c, i) => {
+      if ((out[i] ?? 0) < c) sum += c * (weights[i] ?? 0)
+    })
+    if (sum <= 0) break
+    const share = left
+    counts.forEach((c, i) => {
+      const room = c - (out[i] ?? 0)
+      if (room <= 0 || left <= 0) return
+      const want = Math.min(room, left, Math.ceil((share * c * (weights[i] ?? 0)) / sum))
+      out[i] = (out[i] ?? 0) + want
+      left -= want
+    })
+  }
+  return out
+}
+
 /** An item before people's changes: everything the generator decides. */
-export interface GeneratedItem extends Omit<AssetSummary, 'thumb'> {
+export interface GeneratedItem extends Omit<AssetSummary, 'thumb' | 'trashedAt' | 'leftIcloudAt'> {
   /** Milliseconds of local time since 1970 (the sort key). */
   localMs: number
   hidden: boolean
@@ -188,6 +223,13 @@ export function dayItems(spec: LibrarySpec, day: number, today: number): Generat
   }
   times.sort((a, b) => b - a)
   const age = (today - day) / 365
+  // Which of the day's items left iCloud: the first `left` of a shuffled order.
+  const order = times.map((_, k) => k)
+  for (let k = order.length - 1; k > 0; k -= 1) {
+    const j = Math.floor(next() * (k + 1))
+    ;[order[k], order[j]] = [order[j] ?? 0, order[k] ?? 0]
+  }
+  const leaving = new Set(order.slice(0, spec.left[i] ?? 0))
   return times.map((seconds, index) => {
     const r = random(hash(`${spec.accountId}:${day}:${index}`))
     const video = r() < 0.08
@@ -222,10 +264,15 @@ export function dayItems(spec: LibrarySpec, day: number, today: number): Generat
     }
     const kind: MediaKind = video ? 'video' : 'photo'
     const localMs = day * dayMs + seconds * 1000
-    // Older items more often left iCloud (someone freed space); they stay here.
-    const leftIcloud = age > 1 && r() < Math.min(0.35, 0.04 + age * 0.03)
+    // Left iCloud (deleted there, or space freed) some time after it was
+    // taken; about one in six in the last 30 days. It stays in the vault.
+    const leftIcloud = leaving.has(index)
+    const since = Math.max(0, today - day - 1)
     const leftIcloudAt = leftIcloud
-      ? (today - Math.floor(r() * Math.min(400, (today - day) * 0.8))) * dayMs + 3 * 3_600_000
+      ? (today -
+          (r() < 0.16 ? Math.floor(r() * Math.min(30, since + 1)) : Math.floor(r() * since))) *
+          dayMs +
+        Math.floor(8 + r() * 14) * 3_600_000
       : null
     const hue = Math.floor(r() * 360)
     const sat = 25 + Math.floor(r() * 35)
