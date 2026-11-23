@@ -7,6 +7,7 @@ import { linkShots } from './link'
 import { overviewShots } from './overview'
 import { personalShots } from './personal'
 import { systemShots } from './system'
+import { trashShots } from './trash'
 import { updatesShots } from './updates'
 import { usersShots } from './users'
 import { viewerShots } from './viewer'
@@ -46,4 +47,5 @@ export const shotLists: ShotList[] = [
   freeSpaceShots,
   personalShots,
   viewerShots,
+  trashShots,
 ]

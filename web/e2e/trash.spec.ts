@@ -1,0 +1,330 @@
+import { callApi, morning } from './admin-api'
+import { expect, expectNoHorizontalScroll, open, scan, test, zhT, enT } from './fixtures'
+import {
+  dayBuckets,
+  dayHeading,
+  emptyFlow,
+  itemIds,
+  leftFlow,
+  listedFlow,
+  toastText,
+} from './trash-flows'
+
+test.describe('the trash', () => {
+  test('lists what was removed by day, who removed it, and the days left', async ({ page }) => {
+    await listedFlow(page, zhT)
+    await scan(page)
+  })
+
+  test('empties the trash after asking, and says how things get here', async ({ page }) => {
+    await emptyFlow(page, zhT)
+    await scan(page)
+    // The figures follow: no count beside the trash on Me any more.
+    await page.goto('/me')
+    await expect(page.getByRole('link', { name: zhT('Trash'), exact: true })).toBeVisible()
+  })
+
+  test('shows removals as they happen, with the figures on Me', async ({ page }) => {
+    await page.clock.install({ time: morning })
+    await open(page, '/me', 'user')
+    const row = page.getByRole('link', { name: zhT('Trash') })
+    await expect(row).toBeVisible()
+    const ids = await itemIds(page, 'limit=2')
+    const removed = await callApi(page, 'POST', '/library/remove', { ids })
+    expect(removed.status).toBe(200)
+    await page.reload()
+    await expect(page.getByRole('link', { name: new RegExp(zhT('Trash')) })).toContainText(
+      zhT('{n} items', { n: 2 }),
+    )
+    await page.getByRole('link', { name: new RegExp(zhT('Trash')) }).click()
+    await expect(dayHeading(page, zhT('Removed today'))).toBeVisible()
+    await expect(
+      page.getByText(zhT('{people}, {accounts}', { people: 'Hua Wang', accounts: "Hua's iCloud" })),
+    ).toBeVisible()
+    await expect(page.getByText(zhT('{n} days left', { n: 30 }), { exact: true })).toHaveCount(3)
+    // The owner may empty their own trash.
+    await page.getByRole('button', { name: zhT('Empty the trash') }).click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: zhT('Empty the trash') })
+      .click()
+    await expect(toastText(page, zhT('Cleared {n} items', { n: 2 }))).toBeVisible()
+    await expect(page.getByRole('heading', { name: zhT('The trash is empty') })).toBeVisible()
+  })
+
+  test('records removing and clearing in the audit log', async ({ page }) => {
+    await page.clock.install({ time: morning })
+    await open(page, '/trash', 'super-admin', 'trash-filled')
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Trash') })).toBeVisible()
+    const ids = await itemIds(page, 'accounts=a_ming&inIcloud=true&limit=1')
+    await callApi(page, 'POST', '/library/remove', { ids })
+    await callApi(page, 'POST', '/library/empty-trash', { accounts: ['a_ming'] })
+    await page.goto('/admin/audit')
+    await expect(
+      page.getByText(
+        zhT('{actor} removed {count} item of {account} from the vault.', {
+          actor: 'Ming Wang',
+          count: 1,
+          account: "Ming's iCloud",
+        }),
+      ),
+    ).toBeVisible()
+    await expect(
+      page.getByText(
+        zhT('{actor} cleared {count} items of {account} from the trash.', {
+          actor: 'Ming Wang',
+          count: 6,
+          account: "Ming's iCloud",
+        }),
+      ),
+    ).toBeVisible()
+  })
+
+  test('deletes items from the NAS once their trash days have passed', async ({ page }) => {
+    await page.clock.install({ time: morning })
+    await open(page, '/trash', 'super-admin', 'trash-filled')
+    await expect(page.getByText(zhT('{n} items', { n: 9 }), { exact: true })).toBeVisible()
+    await page.clock.fastForward(18 * 86_400_000)
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Trash') })).toBeVisible()
+    await expect(page.getByText(zhT('{n} items', { n: 5 }), { exact: true })).toBeVisible()
+    await expect(page.getByText(zhT('{n} items', { n: 9 }), { exact: true })).toHaveCount(0)
+    await expect(page.getByText(zhT('{n} days left', { n: 12 }), { exact: true })).toHaveCount(6)
+  })
+})
+
+test.describe('the trash and who may change it', () => {
+  test('a viewer sees the trash of an account they view but cannot clear it, and is told why', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: morning })
+    // Meiling views Ming's account and owns her own.
+    await open(page, '/trash', 'admin', 'trash-filled')
+    await page.getByRole('button', { name: zhT('Empty the trash') }).click()
+    const dialog = page.getByRole('alertdialog', { name: zhT('Empty the trash?') })
+    await expect(dialog).toContainText(
+      zhT(
+        "The {n} items in the trash are deleted from the NAS and can't be restored. Photos in iCloud aren't affected.",
+        { n: 9 },
+      ),
+    )
+    await expect(dialog).toContainText(
+      zhT(
+        '{n} more items belong to iCloud accounts you only view; they stay in the trash for their owner to decide.',
+        { n: 5 },
+      ),
+    )
+    await scan(page)
+    await dialog.getByRole('button', { name: zhT('Empty the trash') }).click()
+    await expect(toastText(page, zhT('Cleared {n} items', { n: 9 }))).toBeVisible()
+    // Ming's five stay, and nothing here may clear them.
+    await expect(dayHeading(page, zhT('Removed today'))).toBeVisible()
+    const empty = page.getByRole('button', { name: zhT('Empty the trash') })
+    await expect(empty).toBeDisabled()
+    await expect(empty).toHaveAccessibleDescription(
+      zhT("Only the account's owner or the super administrator can clear its trash."),
+    )
+    await scan(page)
+
+    // The API refuses too, whatever the page offers.
+    const his = await itemIds(page, 'area=trash&accounts=a_ming')
+    expect(his).toHaveLength(5)
+    for (const path of ['/library/restore', '/library/purge']) {
+      const refused = await callApi(page, 'POST', path, { ids: his })
+      expect([path, refused.status, refused.body?.code]).toEqual([
+        path,
+        403,
+        'library.trash_forbidden',
+      ])
+    }
+    const named = await callApi(page, 'POST', '/library/empty-trash', { accounts: ['a_ming'] })
+    expect(named.status).toBe(403)
+    const removing = await callApi(page, 'POST', '/library/remove', {
+      ids: await itemIds(page, 'accounts=a_ming&limit=1'),
+    })
+    expect([removing.status, removing.body?.code]).toEqual([403, 'library.remove_forbidden'])
+  })
+
+  test('the super administrator clears an account he only views', async ({ page }) => {
+    await page.clock.install({ time: morning })
+    // Ming is a viewer of Meiling's account, and the super administrator.
+    await open(page, '/trash?account=a_meiling', 'super-admin', 'trash-filled')
+    await expect(
+      page.getByText(zhT('Showing {account} only.', { account: "Meiling's iCloud" })),
+    ).toBeVisible()
+    await page.getByRole('button', { name: zhT('Empty the trash') }).click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: zhT('Empty the trash') })
+      .click()
+    await expect(toastText(page, zhT('Cleared {n} items', { n: 9 }))).toBeVisible()
+    await page.getByRole('button', { name: zhT('Show all iCloud accounts') }).click()
+    await expect(page.getByText(zhT('{n} items', { n: 5 }), { exact: true })).toBeVisible()
+  })
+
+  test("a user's trash shows only their accounts, also by a direct address", async ({ page }) => {
+    await open(page, '/trash?account=a_meiling', 'user')
+    await expect(page.getByRole('heading', { name: zhT('The trash is empty') })).toBeVisible()
+    await expect(
+      page.getByText(zhT('Showing {account} only.', { account: "Meiling's iCloud" })),
+    ).toHaveCount(0)
+    const hers = await callApi(page, 'GET', '/library/assets?area=trash&accounts=a_meiling')
+    expect((hers.body as unknown as { items: unknown[] }).items).toEqual([])
+    await scan(page)
+  })
+
+  test('works by keyboard: emptying the trash', async ({ page }) => {
+    await page.clock.install({ time: morning })
+    await open(page, '/trash', 'super-admin', 'trash-filled')
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Trash') })).toBeVisible()
+    const empty = page.getByRole('button', { name: zhT('Empty the trash') })
+    for (
+      let i = 0;
+      i < 40 && !(await empty.evaluate((el) => el === document.activeElement));
+      i += 1
+    ) {
+      await page.keyboard.press('Tab')
+    }
+    await expect(empty).toBeFocused()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('alertdialog', { name: zhT('Empty the trash?') })
+    await expect(dialog.getByRole('button', { name: zhT('Cancel') })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(empty).toBeFocused()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByRole('button', { name: zhT('Empty the trash') })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: zhT('The trash is empty') })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Trash') })).toBeFocused()
+  })
+
+  test('fits 1024 and 768 px without scrolling sideways', async ({ page }) => {
+    for (const width of [1024, 768]) {
+      await page.setViewportSize({ width, height: 900 })
+      await open(page, '/trash', 'super-admin', 'trash-filled')
+      await expect(page.getByRole('heading', { level: 1, name: zhT('Trash') })).toBeVisible()
+      await expectNoHorizontalScroll(page)
+      await open(page, '/left-icloud', 'super-admin')
+      await expect(page.getByRole('button', { name: zhT('Select') })).toBeVisible()
+      await expectNoHorizontalScroll(page)
+    }
+  })
+})
+
+test.describe('recently deleted in iCloud', () => {
+  test('lists the last 30 days by the day photos left, for one account or all', async ({
+    page,
+  }) => {
+    await leftFlow(page, zhT)
+    await scan(page)
+  })
+
+  test('the account page leads here with the account chosen', async ({ page }) => {
+    await open(page, '/admin/accounts/a_ming', 'super-admin', 'held-deletions')
+    await page.getByRole('link', { name: zhT('View these photos') }).click()
+    await expect(page).toHaveURL(/\/left-icloud\?account=a_ming$/)
+    await expect(
+      page.getByText(zhT('Showing {account} only.', { account: "Ming's iCloud" })),
+    ).toBeVisible()
+  })
+
+  test('is never counted: no number on the way here', async ({ page }) => {
+    await open(page, '/albums', 'super-admin')
+    const albums = page.getByRole('link', { name: zhT('Recently deleted in iCloud') })
+    await expect(albums).toHaveText(zhT('Recently deleted in iCloud'))
+    await open(page, '/me', 'super-admin')
+    const me = page.getByRole('link', { name: zhT('Recently deleted in iCloud') })
+    await expect(me).toHaveText(zhT('Recently deleted in iCloud'))
+    await expect(page.getByRole('navigation').first()).not.toContainText(
+      zhT('Recently deleted in iCloud'),
+    )
+  })
+
+  test('says when nothing left iCloud lately', async ({ page }) => {
+    // Hua's account has nothing that left iCloud.
+    await open(page, '/left-icloud', 'user')
+    await expect(
+      page.getByRole('heading', {
+        name: zhT('No photos left iCloud in the last {days} days', { days: 30 }),
+      }),
+    ).toBeVisible()
+    await expect(page.getByRole('button', { name: zhT('Select') })).toHaveCount(0)
+    await scan(page)
+  })
+
+  test('mirror mode puts the photos it held back in the trash, named as mirror mode', async ({
+    page,
+  }) => {
+    await page.clock.install({ time: morning })
+    await open(page, '/admin/accounts/a_ming', 'super-admin', 'held-deletions')
+    await page.getByRole('button', { name: zhT('Confirm, delete them too') }).click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: zhT('Delete them too') })
+      .click()
+    await expect(
+      page.getByText(zhT('The {n} photos went to the trash.', { n: '1,240' }), { exact: true }),
+    ).toBeVisible()
+    await page.goto('/trash?account=a_ming')
+    await expect(dayHeading(page, zhT('Removed today'))).toBeVisible()
+    await expect(
+      page.getByText(
+        zhT('{people}, {accounts}', { people: zhT('Mirror mode'), accounts: "Ming's iCloud" }),
+      ),
+    ).toBeVisible()
+    // Hidden photos among them are listed only after the password: the page counts what it lists.
+    const [today] = await dayBuckets(page, 'area=trash&order=removed&accounts=a_ming')
+    expect(today?.count).toBeGreaterThan(1_200)
+    await expect(
+      page.getByText(zhT('{n} items', { n: (today?.count ?? 0).toLocaleString('en') }), {
+        exact: true,
+      }),
+    ).toBeVisible()
+  })
+})
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`the trash pages, ${scheme}`, () => {
+    test.use({ colorScheme: scheme })
+    test('pass the accessibility scan in every state', async ({ page }) => {
+      await page.clock.install({ time: morning })
+      await open(page, '/trash', 'super-admin', 'trash-filled')
+      await expect(dayHeading(page, zhT('Removed today'))).toBeVisible()
+      await scan(page)
+      await page.getByRole('button', { name: zhT('Select') }).click()
+      await expect(page.getByText(zhT('{n} items selected', { n: 0 }))).toBeVisible()
+      await scan(page)
+      await open(page, '/trash', 'super-admin', 'trash-empty')
+      await expect(page.getByRole('heading', { name: zhT('The trash is empty') })).toBeVisible()
+      await scan(page)
+      await open(page, '/left-icloud?account=a_ming', 'super-admin')
+      await expect(
+        page.getByText(zhT('Showing {account} only.', { account: "Ming's iCloud" })),
+      ).toBeVisible()
+      await scan(page)
+      await page.getByRole('button', { name: zhT('Select') }).click()
+      await expect(page.getByRole('button', { name: zhT('Remove from the vault') })).toBeDisabled()
+      await scan(page)
+    })
+  })
+}
+
+test.describe('the trash in English', () => {
+  test.use({ locale: 'en-US' })
+
+  test('lists what was removed', async ({ page }) => {
+    await listedFlow(page, enT)
+    await scan(page)
+  })
+
+  test('empties the trash', async ({ page }) => {
+    await emptyFlow(page, enT)
+  })
+
+  test('reviews what left iCloud', async ({ page }) => {
+    await leftFlow(page, enT)
+    await scan(page)
+  })
+})
