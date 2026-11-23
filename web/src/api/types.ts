@@ -61,6 +61,14 @@ export interface SuperAdministrator {
  */
 export type SessionState = 'setup_required' | 'anonymous' | 'totp_required' | 'authenticated'
 
+/**
+ * What a signed-in user must do before anything else; until then every
+ * endpoint but a few answers `403` with this code (see docs/api.md).
+ * - `auth.password_change_required`: an administrator set the password.
+ * - `auth.totp_enrollment_required`: the site requires two-step verification.
+ */
+export type Restriction = 'auth.password_change_required' | 'auth.totp_enrollment_required'
+
 export interface Session {
   state: SessionState
   /** Send back as `X-CSRF-Token` on POST, PUT, PATCH and DELETE. Changes when the session does. */
@@ -71,6 +79,12 @@ export interface Session {
   superAdministrator: SuperAdministrator | null
   /** Present when `totp_required`: the name the authenticator app shows. */
   pendingUsername: string | null
+  /** When `authenticated`: what must happen first, if anything. */
+  restriction?: Restriction | null
+  /** Until when hidden photos are open (the password was confirmed again). */
+  elevatedUntil?: string | null
+  /** When the session ends unless used. */
+  expiresAt?: string | null
 }
 
 export interface SignInRequest {

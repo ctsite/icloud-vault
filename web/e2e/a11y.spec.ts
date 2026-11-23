@@ -31,6 +31,13 @@ for (const dark of [false, true]) {
       await scan(page)
     })
 
+    test('new password required', async ({ page }) => {
+      await open(page, '/login')
+      await signIn(page, 'qiang')
+      await expect(page.getByRole('heading', { name: zhT('Choose a new password') })).toBeVisible()
+      await scan(page)
+    })
+
     test('sign-in error', async ({ page }) => {
       await open(page, '/login')
       await signIn(page, 'hua', 'nope nope nope')

@@ -52,6 +52,15 @@ export const englishScreens: [string, string, Scenario, (page: Page) => Promise<
     },
   ],
   [
+    'new password required',
+    '/login',
+    'signed-out',
+    async (page) => {
+      await signInEnglish(page, 'qiang')
+      await expect(page.getByRole('heading', { name: enT('Choose a new password') })).toBeVisible()
+    },
+  ],
+  [
     'setup code',
     '/setup',
     'first-run',

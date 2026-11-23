@@ -30,6 +30,8 @@ export const errorMessages = {
   ),
   'auth.recovery_code_invalid': msg('That recovery code is wrong or has been used.'),
   'auth.password_incorrect': msg('That password is not right.'),
+  'auth.password_change_required': msg('Choose a new password before you continue.'),
+  'auth.totp_enrollment_required': msg('Set up two-step verification before you continue.'),
   'auth.forbidden': msg("You don't have permission to do that."),
   'csrf.invalid': msg('This page has expired. Reload it and try again.'),
   'setup.code_invalid': msg(

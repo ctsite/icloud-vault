@@ -36,9 +36,13 @@ export function setCsrfToken(token: string | null): void {
 }
 
 type Listener = (error: ApiError) => void
+const restrictionCodes = new Set(['auth.password_change_required', 'auth.totp_enrollment_required'])
 const unauthenticatedListeners = new Set<Listener>()
 
-/** Called when a request finds the session gone (401), so the app can show sign-in. */
+/**
+ * Called when a request finds the session gone (401) or restricted (403 with
+ * a restriction code), so the app reloads the session and shows what is due.
+ */
 export function onUnauthenticated(listener: Listener): () => void {
   unauthenticatedListeners.add(listener)
   return () => unauthenticatedListeners.delete(listener)
@@ -113,7 +117,11 @@ async function send<T>(
       await getSession(options)
       return send<T>(method, path, body, options, true)
     }
-    if (error.status === 401 && error.code === 'auth.unauthenticated') {
+    if (
+      (error.status === 401 && error.code === 'auth.unauthenticated') ||
+      (error.status === 403 && restrictionCodes.has(error.code))
+    ) {
+      // Signed out, or something must happen first: the session says what.
       for (const listener of unauthenticatedListeners) listener(error)
     }
     throw error

@@ -179,6 +179,9 @@ describe('when the session ends', () => {
     // The session expires on the server; the next request finds it gone.
     mock.db.session.state = 'anonymous'
     mock.db.session.userId = null
+    // Qiang's temporary password was replaced long ago in this story.
+    const qiang = mock.db.users.find((u) => u.username === 'qiang')
+    if (qiang) qiang.mustChangePassword = false
     const user = userEvent.setup()
     await user.click(screen.getByRole('switch', { name: /ntfy/ }))
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
@@ -190,5 +193,42 @@ describe('when the session ends', () => {
     expect(screen.queryByText("Hua's iCloud")).toBeNull()
     expect(await screen.findAllByText("Dad's iCloud")).not.toHaveLength(0)
     expect(screen.queryByText("Hua's iCloud")).toBeNull()
+  })
+})
+
+describe('when something is due first', () => {
+  it('asks for a new password after an administrator set one, then goes on', async () => {
+    await renderAt('/me')
+    const user = await signIn('qiang')
+    expect(
+      await screen.findByRole('heading', { name: 'Choose a new password' }),
+    ).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/required')
+    expect(window.location.search).toBe('?next=%2Fme')
+    // The API refuses everything else meanwhile.
+    const refused = await fetch(new URL('/api/v1/accounts', window.location.href))
+    expect(refused.status).toBe(403)
+    expect(((await refused.json()) as { code: string }).code).toBe('auth.password_change_required')
+    await user.type(screen.getByLabelText('Temporary password'), mockPassword)
+    await user.type(screen.getByLabelText('New password'), 'a brand new sentence of mine')
+    await user.type(
+      screen.getByLabelText('Enter the new password again'),
+      'a brand new sentence of mine',
+    )
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }))
+    expect(await screen.findByRole('heading', { name: 'Me', level: 1 })).toBeInTheDocument()
+    expect(mock.db.users.find((u) => u.username === 'qiang')?.mustChangePassword).toBe(false)
+  })
+
+  it('asks for two-step verification when the site requires it', async () => {
+    mock.reset('signed-out')
+    mock.db.settings.requireTotp = true
+    await renderAt('/')
+    await signIn('hua')
+    expect(
+      await screen.findByRole('heading', { name: 'Set up two-step verification' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/asks everyone to use two-step verification/)).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/required')
   })
 })

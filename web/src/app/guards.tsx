@@ -86,9 +86,29 @@ export function RequireAuth() {
   const { data } = useSession()
   const location = useLocation()
   if (!data) return null
+  const path = `${location.pathname}${location.search}`
+  const redirect = where(data, path)
+  if (redirect) return <Navigate to={redirect} replace />
+  if (data.restriction) {
+    // Something is due first (a new password, two-step verification).
+    return (
+      <Navigate
+        to={path === '/' ? '/required' : `/required?next=${encodeURIComponent(path)}`}
+        replace
+      />
+    )
+  }
+  return <AppShell />
+}
+
+/** The page for what is due first; signed-in only. It leaves by itself once done. */
+export function SignedInOnly() {
+  const { data } = useSession()
+  const location = useLocation()
+  if (!data) return null
   const redirect = where(data, `${location.pathname}${location.search}`)
   if (redirect) return <Navigate to={redirect} replace />
-  return <AppShell />
+  return <Outlet />
 }
 
 /** Pages for administrators (and the super administrator) only. */

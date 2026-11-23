@@ -100,6 +100,8 @@ export interface MockDb {
   vault: Record<string, { freedBytes: number; onlyInVaultCount: number; trashCount: number }>
   update: { version: string } | null
   systemWarnings: number
+  /** Instance settings the mock needs across areas. */
+  settings: { requireTotp: boolean; usersMayLinkAccounts: boolean }
   session: MockSession
   nextId: number
 }
@@ -173,12 +175,14 @@ function household(now: Date): Pick<MockDb, 'users' | 'accounts' | 'notification
       recoveryCodes: mockRecoveryCodes.slice(),
     }),
     user({ id: 'u_hua', username: 'hua', displayName: 'Hua Wang', role: 'user', avatarColor: 2 }),
+    // An administrator created this account with a temporary password.
     user({
       id: 'u_qiang',
       username: 'qiang',
       displayName: 'Qiang Wang',
       role: 'user',
       avatarColor: 3,
+      mustChangePassword: true,
     }),
   ]
   const accounts: MockAccount[] = [
@@ -355,6 +359,7 @@ export function createDb(scenario: Scenario, now = new Date()): MockDb {
     ...base,
     update: scenario === 'first-run' ? null : { version: '1.4.0' },
     systemWarnings: scenario === 'first-run' ? 0 : 1,
+    settings: { requireTotp: false, usersMayLinkAccounts: true },
     session: {
       state: userId ? 'authenticated' : 'anonymous',
       userId,

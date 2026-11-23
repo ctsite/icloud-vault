@@ -159,8 +159,11 @@ export function useUpdatePreferences() {
 }
 
 export function useChangePassword() {
+  const client = useQueryClient()
   return useMutation({
     mutationFn: (body: ChangePasswordRequest) => api.me.changePassword(body),
+    // The server renews the session (new cookie and CSRF token) and may lift a restriction.
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.session }),
   })
 }
 

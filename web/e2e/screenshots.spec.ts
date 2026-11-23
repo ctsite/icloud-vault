@@ -35,6 +35,15 @@ function screensIn(
         await expect(page.getByRole('heading', { name: tr('Two-step verification') })).toBeVisible()
       },
     ],
+    [
+      'required-password',
+      '/login',
+      'signed-out',
+      async (page) => {
+        await signIn(page, 'qiang', undefined, tr)
+        await expect(page.getByRole('heading', { name: tr('Choose a new password') })).toBeVisible()
+      },
+    ],
     ['setup-code', '/setup', 'first-run'],
     [
       'setup-admin',
@@ -144,6 +153,7 @@ const languages = [
       'login',
       'login-error',
       'totp',
+      'required-password',
       'setup-code',
       'setup-admin',
       'setup-totp',

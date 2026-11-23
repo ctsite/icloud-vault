@@ -7,6 +7,7 @@ import {
   SessionGate,
   SetupOnly,
   SetupSignedIn,
+  SignedInOnly,
   SignedOutOnly,
 } from './guards'
 
@@ -43,6 +44,10 @@ const routes: RouteObject[] = [
           { path: 'setup/totp', lazy: () => import('@/features/setup/setup-totp-page') },
           { path: 'setup/icloud', lazy: () => import('@/features/setup/setup-icloud-page') },
         ],
+      },
+      {
+        element: <SignedInOnly />,
+        children: [{ path: 'required', lazy: () => import('@/features/auth/required-page') }],
       },
       ...devExtras.routes,
       {

@@ -18,16 +18,17 @@ import {
 } from './db'
 
 import type {
-  MessageArgs,
   AccountList,
   AccountSummary,
   Attention,
   CurrentUser,
+  MessageArgs,
   Notification,
   NotificationChannel,
   NotificationList,
   Preferences,
   Problem,
+  Restriction,
   Session,
   SetupStatus,
   UserSummary,
@@ -126,6 +127,7 @@ function sessionBody(db: MockDb): Session {
         ? { id: superAdmin.id, displayName: superAdmin.displayName }
         : null,
       pendingUsername: null,
+      restriction: restrictionOf(db, user),
     }
   }
   if (db.session.state === 'totp_required' && user) {
@@ -145,6 +147,24 @@ function sessionBody(db: MockDb): Session {
     pendingUsername: null,
   }
 }
+
+/** What a signed-in user must do first, as the server decides it. */
+export function restrictionOf(db: MockDb, user: MockUser): Restriction | null {
+  if (user.mustChangePassword) return 'auth.password_change_required'
+  if (db.settings.requireTotp && !user.totpEnabled) return 'auth.totp_enrollment_required'
+  return null
+}
+
+/** What a restricted session may still call (the server's AnyUser routes). */
+const allowedWhileRestricted = [
+  'GET /session',
+  'DELETE /session',
+  'GET /me',
+  'PATCH /me/preferences',
+  'POST /me/password',
+  'POST /me/totp/setup',
+  'POST /me/totp/enable',
+]
 
 function canSee(user: MockUser, account: MockAccount): boolean {
   return (
@@ -250,6 +270,17 @@ export function createHandlers(store: MockStore) {
         path === `${base}/session` || path === `${base}/setup` || path.startsWith(`${base}/setup/`)
       if (open || setupDone(store.get())) return undefined
       return problem(403, 'setup.code_required')
+    }),
+
+    // A signed-in user with something due first may call only a few endpoints.
+    http.all(`${base}/*`, ({ request }) => {
+      const db = store.get()
+      const user = signedIn(db)
+      const restriction = user ? restrictionOf(db, user) : null
+      if (!restriction) return undefined
+      const path = new URL(request.url).pathname.slice(base.length)
+      if (allowedWhileRestricted.includes(`${request.method} ${path}`)) return undefined
+      return problem(403, restriction)
     }),
 
     http.get(
@@ -456,6 +487,8 @@ export function createHandlers(store: MockStore) {
         if (next === user.password) return validation({ newPassword: 'password.same_as_current' })
         user.password = next
         user.mustChangePassword = false
+        // A new password renews the session, as the server does.
+        rotate(store.get())
         return new HttpResponse(null, { status: 204 })
       }),
     ),
