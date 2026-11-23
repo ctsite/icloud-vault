@@ -6,7 +6,7 @@
  * reloads once it answers.
  */
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api, isReachable, onReachability } from '@/api/client'
@@ -40,17 +40,14 @@ export function ConnectionBanner() {
   }, [online, reachable])
 
   // Back: reload what is shown.
+  const wasAway = useRef(false)
   useEffect(() => {
-    if (away) return
-    return onReachability(() => {
-      if (isReachable()) void client.invalidateQueries()
-    })
+    if (away) wasAway.current = true
+    else if (wasAway.current) {
+      wasAway.current = false
+      void client.invalidateQueries()
+    }
   }, [away, client])
-  useEffect(() => {
-    const back = () => void client.invalidateQueries()
-    window.addEventListener('online', back)
-    return () => window.removeEventListener('online', back)
-  }, [client])
 
   return (
     <div role="status" aria-live="polite" className="sticky top-0 z-30">
