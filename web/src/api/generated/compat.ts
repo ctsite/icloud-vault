@@ -54,6 +54,10 @@ export const responses: {
   superAdmin: Fits<Server.SuperAdminView, Web.SuperAdminView>
   siteRules: Fits<Server.InstanceSettings, Web.SiteRules>
   auditPage: Fits<Server.AuditPage, Web.AuditPage>
+  instanceInfo: Fits<Server.InstanceInfo, Web.InstanceInfo>
+  instanceSettings: Fits<Server.InstanceSettings, Web.InstanceSettings>
+  networkView: Fits<Server.NetworkView, Web.NetworkView>
+  certificateInfo: Fits<Server.CertificateInfo, Web.CertificateInfo>
 } = {
   session: true,
   currentUser: true,
@@ -73,6 +77,10 @@ export const responses: {
   superAdmin: true,
   siteRules: true,
   auditPage: true,
+  instanceInfo: true,
+  instanceSettings: true,
+  networkView: true,
+  certificateInfo: true,
 }
 
 // What the website sends, as the server reads it.
@@ -88,6 +96,9 @@ export const requests: {
   userUpdate: Fits<Web.UserUpdate, Server.UserUpdate>
   passwordReset: Fits<Web.PasswordReset, Server.PasswordReset>
   transfer: Fits<Web.TransferRequest, Server.TransferRequest>
+  settingsUpdate: Fits<Web.InstanceSettingsUpdate, Server.InstanceSettingsUpdate>
+  networkSettings: Fits<Web.NetworkSettings, Server.NetworkSettings>
+  certificateCheck: Fits<Web.CertificateCheck, Server.CertificateCheck>
 } = {
   signIn: true,
   totp: true,
@@ -100,4 +111,7 @@ export const requests: {
   userUpdate: true,
   passwordReset: true,
   transfer: true,
+  settingsUpdate: true,
+  networkSettings: true,
+  certificateCheck: true,
 }
