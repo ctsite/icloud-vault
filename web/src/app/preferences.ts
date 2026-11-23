@@ -3,7 +3,13 @@ import { useTranslation } from 'react-i18next'
 
 import { useSession, useUpdatePreferences } from '@/api/queries'
 import type { Language, ThemePreference } from '@/api/types'
-import { initialLanguage, languageFor, rememberLanguage, storedLanguage } from '@/i18n'
+import {
+  initialLanguage,
+  languageFor,
+  rememberLanguage,
+  storedLanguage,
+  switchLanguage,
+} from '@/i18n'
 import { getThemePreference, setThemePreference } from '@/lib/theme'
 
 /** Applies the signed-in user's saved theme and language when they sign in. */
@@ -21,11 +27,11 @@ export function usePreferenceSync(): void {
     // sign-in page, say), else follow the browser.
     if (language === null) {
       const next = storedLanguage() ?? languageFor(null)
-      if (next !== i18n.language) void i18n.changeLanguage(next)
+      if (next !== i18n.language) void switchLanguage(next)
       return
     }
     rememberLanguage(language)
-    if (language !== i18n.language) void i18n.changeLanguage(language)
+    if (language !== i18n.language) void switchLanguage(language)
   }, [language, i18n])
 }
 
@@ -41,12 +47,11 @@ export function useSetTheme(): (theme: ThemePreference) => void {
 
 /** Changes the language now (null: follow the browser), and saves it when signed in. */
 export function useSetLanguage(): (language: Language | null) => void {
-  const { i18n } = useTranslation()
   const signedIn = !!useSession().data?.user
   const update = useUpdatePreferences()
   return (language) => {
     rememberLanguage(language)
-    void i18n.changeLanguage(languageFor(language))
+    void switchLanguage(languageFor(language))
     if (signedIn) update.mutate({ language })
   }
 }

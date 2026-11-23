@@ -2,6 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
 import { afterEach } from 'vitest'
 
+import { languages, loadLanguage } from '@/i18n'
+
 // jsdom lacks a few browser APIs the app and Radix use.
 if (typeof window.matchMedia !== 'function') {
   Object.defineProperty(window, 'matchMedia', {
@@ -42,3 +44,6 @@ afterEach(() => {
   window.localStorage.clear()
   window.sessionStorage.clear()
 })
+
+// Translation files load on demand in the website; tests read every language.
+await Promise.all(languages.map((language) => loadLanguage(language)))

@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import tailwindcss from '@tailwindcss/vite'
@@ -26,7 +26,14 @@ export default defineConfig(({ mode }) => {
   const apiTarget = process.env.ICV_API_TARGET ?? 'http://127.0.0.1:8484'
 
   return {
-    plugins: [react(), tailwindcss(), mock && msw(), preloadLatinFont(), fontLicences()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      mock && msw(),
+      languageNames(),
+      preloadLatinFont(),
+      fontLicences(),
+    ],
     resolve: {
       alias: [
         {
@@ -89,6 +96,34 @@ export default defineConfig(({ mode }) => {
     },
   }
 })
+
+/**
+ * `virtual:language-names`: each translation file's `@language` (its own
+ * name), read at build time, so the language menus can name every language
+ * without loading its whole file.
+ */
+function languageNames(): Plugin {
+  const id = 'virtual:language-names'
+  const locales = `${src}/i18n/locales`
+  return {
+    name: 'icv-language-names',
+    resolveId: (source) => (source === id ? `\0${id}` : null),
+    load(loaded) {
+      if (loaded !== `\0${id}`) return null
+      const names: Record<string, string> = {}
+      for (const file of readdirSync(locales)) {
+        if (!file.endsWith('.json')) continue
+        this.addWatchFile(`${locales}/${file}`)
+        const catalog = JSON.parse(readFileSync(`${locales}/${file}`, 'utf8')) as Record<
+          string,
+          string
+        >
+        names[file.slice(0, -'.json'.length)] = catalog['@language'] ?? file
+      }
+      return `export default ${JSON.stringify(names)}`
+    },
+  }
+}
 
 /** Preloads the Latin Instrument Sans file, so the first paint already uses it. */
 function preloadLatinFont(): Plugin {

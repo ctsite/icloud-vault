@@ -15,21 +15,28 @@ import { initReactI18next } from 'react-i18next'
 
 import { markValue, resolveValueMarks, spacesBesideLatin } from './spacing'
 
+import languageNames from 'virtual:language-names'
+
 export const productName = 'Vault for iCloud'
 export const sourceLanguage = 'en'
 
 type Catalog = Record<string, string>
 
-const files = import.meta.glob<Catalog>('./locales/*.json', { eager: true, import: 'default' })
-
-const catalogs: Record<string, Catalog> = {}
-for (const [path, catalog] of Object.entries(files)) {
+/**
+ * Each translation file is its own chunk, loaded when its language is used:
+ * English (the source) needs none, and nobody downloads a language they do
+ * not read. Their names come from `virtual:language-names` (read at build).
+ */
+const loaders: Record<string, () => Promise<Catalog>> = {}
+for (const [path, load] of Object.entries(
+  import.meta.glob<Catalog>('./locales/*.json', { import: 'default' }),
+)) {
   const tag = /([\w-]+)\.json$/.exec(path)?.[1]
-  if (tag) catalogs[tag] = catalog
+  if (tag) loaders[tag] = load
 }
 
 /** Every language the website can show: English, then each translation file. */
-export const languages: readonly string[] = [sourceLanguage, ...Object.keys(catalogs).sort()]
+export const languages: readonly string[] = [sourceLanguage, ...Object.keys(loaders).sort()]
 
 export function isLanguage(value: unknown): value is string {
   return typeof value === 'string' && languages.includes(value)
@@ -38,7 +45,7 @@ export function isLanguage(value: unknown): value is string {
 /** A language's name in that language ("English", and the `@language` entry of its file). */
 export function nativeName(language: string): string {
   if (language === sourceLanguage) return 'English'
-  return catalogs[language]?.['@language'] ?? language
+  return languageNames[language] ?? language
 }
 
 const traditionalChinese = /^zh-(hant|tw|hk|mo)\b/i
@@ -107,9 +114,27 @@ export function rememberLanguage(language: string | null): void {
   }
 }
 
-const resources = Object.fromEntries(
-  Object.entries(catalogs).map(([language, catalog]) => [language, { translation: catalog }]),
-)
+const loading = new Map<string, Promise<void>>()
+
+/** Loads a language's translations once (English needs none). */
+export function loadLanguage(language: string): Promise<void> {
+  const load = loaders[language]
+  if (!load || i18n.hasResourceBundle(language, 'translation')) return Promise.resolve()
+  let pending = loading.get(language)
+  if (!pending) {
+    pending = load().then((catalog) => {
+      i18n.addResourceBundle(language, 'translation', catalog)
+    })
+    loading.set(language, pending)
+  }
+  return pending
+}
+
+/** Shows the website in a language, loading its translations first. */
+export async function switchLanguage(language: string): Promise<void> {
+  await loadLanguage(language)
+  if (i18n.language !== language) await i18n.changeLanguage(language)
+}
 
 const valueSpacing = {
   type: 'postProcessor',
@@ -131,8 +156,9 @@ void i18n
   .use(initReactI18next)
   .use(valueSpacing)
   .init({
-    resources,
-    lng: typeof window === 'undefined' ? sourceLanguage : initialLanguage(),
+    resources: {},
+    // English first; the chosen language is loaded and switched to before the first render.
+    lng: sourceLanguage,
     // A missing translation shows the English key itself.
     fallbackLng: false,
     supportedLngs: [...languages],
