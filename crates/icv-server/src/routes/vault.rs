@@ -229,11 +229,20 @@ fn check_new_root(path: &str, current: &[PathBuf], own: &[PathBuf]) -> ApiResult
     let p = backup::lexical(t)
         .map_err(|_| root_refusal("root.not_absolute", m::BACKUP_PATH_INVALID, t))?;
     let shown = p.display().to_string();
-    // The service's own data and cache folders, and folders around them.
-    let system = SYSTEM_EXACT.iter().any(|s| p == std::path::Path::new(s))
-        || SYSTEM_TREES.iter().any(|s| p.starts_with(s))
-        || own.iter().any(|o| o.starts_with(&p));
-    if system {
+    // Also where the path really leads (a link on the way could lead
+    // into a system folder), and the service's own data and cache
+    // folders: neither them, inside them, nor around them.
+    let real = std::fs::canonicalize(&p).ok();
+    let real_own: Vec<PathBuf> = own
+        .iter()
+        .map(|o| std::fs::canonicalize(o).unwrap_or_else(|_| o.clone()))
+        .collect();
+    let system_at = |q: &std::path::Path, owns: &[PathBuf]| {
+        SYSTEM_EXACT.iter().any(|s| q == std::path::Path::new(s))
+            || SYSTEM_TREES.iter().any(|s| q.starts_with(s))
+            || owns.iter().any(|o| o.starts_with(q) || q.starts_with(o))
+    };
+    if system_at(&p, own) || real.as_deref().is_some_and(|r| system_at(r, &real_own)) {
         return Err(root_refusal("root.system", m::ROOT_SYSTEM, &shown));
     }
     if let Some(other) = current

@@ -477,14 +477,22 @@ async fn backup_roots_are_real_folders_and_backups_stay_inside_them() {
     let (ann, _) = t.user(&root, "ann", "user").await;
     let photos = t.photos();
     std::fs::create_dir_all(&photos).unwrap();
-    let vol = t.dir.path().join("vol");
+    // Mounted folders, apart from the service's data folder.
+    let mounts = tempfile::tempdir().unwrap();
+    let vol = mounts.path().join("vol");
     std::fs::create_dir_all(vol.join("family/2024")).unwrap();
     std::fs::create_dir_all(vol.join("ann")).unwrap();
-    let outside = t.dir.path().join("outside");
+    std::fs::create_dir_all(mounts.path().join("other")).unwrap();
+    let outside = mounts.path().join("outside");
     std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(t.dir.path().join("inside")).unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, t.dir.path().join("sneaky")).unwrap();
-    let d = |s: &str| t.dir.path().join(s).display().to_string();
+    {
+        std::os::unix::fs::symlink(&outside, mounts.path().join("sneaky")).unwrap();
+        // A link on the way into the data folder.
+        std::os::unix::fs::symlink(t.dir.path(), mounts.path().join("detour")).unwrap();
+    }
+    let d = |s: &str| mounts.path().join(s).display().to_string();
     let v = |s: &str| vol.join(s).display().to_string();
     // The roots start as the mounts.
     let r = root.get("/api/v1/settings/roots").await;
@@ -500,9 +508,15 @@ async fn backup_roots_are_real_folders_and_backups_stay_inside_them() {
         ("/".to_owned(), "root.system"),
         ("/etc/ssl".to_owned(), "root.system"),
         ("/var".to_owned(), "root.system"),
-        // Around the service's own data folder.
+        // The service's own data folder, around it, inside it, or there
+        // through a link.
         (t.dir.path().display().to_string(), "root.system"),
-        (photos.join("family").display().to_string(), "root.overlaps"),
+        (
+            t.dir.path().join("inside").display().to_string(),
+            "root.system",
+        ),
+        #[cfg(unix)]
+        (format!("{}/inside", d("detour")), "root.system"),
         (d("missing"), "root.missing"),
         #[cfg(unix)]
         (d("sneaky"), "root.missing"),
@@ -513,12 +527,6 @@ async fn backup_roots_are_real_folders_and_backups_stay_inside_them() {
             .await;
         assert_eq!(r.status, 422, "{path}: {}", r.text);
         assert_eq!(r.body["fields"]["path"]["code"], code, "{path}: {}", r.text);
-        if code == "root.overlaps" {
-            assert_eq!(
-                r.body["fields"]["path"]["args"]["other"],
-                photos.display().to_string()
-            );
-        }
     }
     let r = ann
         .post(
@@ -536,6 +544,19 @@ async fn backup_roots_are_real_folders_and_backups_stay_inside_them() {
     assert_eq!(r.status, 201, "{}", r.text);
     assert_eq!(r.body["path"], vol.display().to_string());
     assert!(r.body["totalBytes"].as_u64().unwrap() > 0);
+    // Not inside (or around) a root already allowed.
+    let r = root
+        .post("/api/v1/settings/roots", json!({ "path": v("family") }))
+        .await;
+    assert_eq!(
+        r.body["fields"]["path"]["code"], "root.overlaps",
+        "{}",
+        r.text
+    );
+    assert_eq!(
+        r.body["fields"]["path"]["args"]["other"],
+        vol.display().to_string()
+    );
     let audit = root.get("/api/v1/audit?action=roots.add").await;
     assert_eq!(
         audit.body["items"][0]["message"],
@@ -605,11 +626,10 @@ async fn backup_roots_are_real_folders_and_backups_stay_inside_them() {
             .check_backup_dir(std::path::Path::new(&v("ann")))
             .is_ok()
     );
-    root.post(
-        "/api/v1/settings/roots",
-        json!({"path": photos.display().to_string()}),
-    )
-    .await;
+    let r = root
+        .post("/api/v1/settings/roots", json!({ "path": d("other") }))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
     let r = del(vol.display().to_string()).await;
     assert_eq!((r.status, r.code()), (409, "root.in_use"), "{}", r.text);
     assert_eq!(

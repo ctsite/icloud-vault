@@ -71,14 +71,23 @@ impl Scheduler {
                 .await?
                 .into_iter()
                 .find(|r| r.kind != icv_catalog::RunKind::DryRun);
-            // A run the service stopped in the middle of goes on at once
-            // (as far as the schedule's windows allow).
+            // A run the service stopped in the middle of goes on: one a
+            // person asked for (or a retry of failures) at once, a
+            // scheduled one as far as the schedule's windows allow.
             if let Some(r) = &last
                 && r.status == icv_catalog::RunStatus::Interrupted
-                && settings.schedule.enabled
             {
-                out.insert(id, settings.schedule.next_allowed(now + offset) - offset);
-                continue;
+                if matches!(
+                    r.cause,
+                    icv_catalog::RunCause::Manual | icv_catalog::RunCause::Retry
+                ) {
+                    out.insert(id, now);
+                    continue;
+                }
+                if settings.schedule.enabled {
+                    out.insert(id, settings.schedule.next_allowed(now + offset) - offset);
+                    continue;
+                }
             }
             if let Some(due) = settings
                 .schedule

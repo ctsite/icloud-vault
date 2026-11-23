@@ -22,6 +22,17 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
+/// A daily schedule whose start window begins two hours from now.
+fn not_now() -> serde_json::Value {
+    let local = icv_catalog::time::now_ms() + icv_engine::scheduler::local_offset_ms();
+    let minute = |ms: i64| (ms.div_euclid(60_000)).rem_euclid(1440);
+    let hm = |m: i64| format!("{:02}:{:02}", m / 60, m % 60);
+    let start = minute(local + 2 * 3_600_000);
+    let end = minute(local + 3 * 3_600_000);
+    json!({"enabled": true, "everyMinutes": 1440, "cron": null,
+           "windows": [{"start": hm(start), "end": hm(end)}]})
+}
+
 #[test]
 fn a_restart_in_the_middle_of_a_sync_picks_up_cleanly() {
     let fake = Fake::start();
@@ -39,8 +50,9 @@ fn a_restart_in_the_middle_of_a_sync_picks_up_cleanly() {
             &ann,
             "ann@example.invalid",
             PW,
-            // No start window: it resumes whatever the time of day.
-            json!({"firstRun": "none", "schedule": {"enabled": true, "everyMinutes": 1440, "cron": null, "windows": []}}),
+            // Scheduled runs only start in a window that is not now; a
+            // run someone started goes on after a restart all the same.
+            json!({"firstRun": "none", "schedule": not_now()}),
         )
         .await;
         sync_now(&ann, &account).await;
