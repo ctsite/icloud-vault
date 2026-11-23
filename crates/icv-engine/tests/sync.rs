@@ -364,3 +364,43 @@ fn the_scheduler_runs_due_and_requested_syncs() {
     assert_eq!(runs[1].cause, icv_catalog::RunCause::Schedule);
     h.check_invariants();
 }
+
+#[test]
+fn recent_and_date_filters() {
+    let h = Harness::new();
+    // One photo an hour from 2020-01-01 00:00 UTC, an hour ahead locally.
+    h.fake.add_photos(0, 30);
+    let set = |filters: serde_json::Value| {
+        let cat = h.catalog();
+        let mut w = cat.writer().unwrap();
+        w.update_account(
+            &icv_catalog::Actor::system(),
+            h.account,
+            &icv_catalog::AccountUpdate {
+                filters: Some(filters),
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        // As the command line does when filters change.
+        for k in [
+            icv_catalog::FileKind::Original,
+            icv_catalog::FileKind::Thumb,
+        ] {
+            w.set_kind_wanted(h.account, k, true, 0).unwrap();
+        }
+    };
+    set(serde_json::json!({"recent": 3}));
+    // Also on the first run: downloads wait until the listing is done.
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(h.files_in_backup(), 3, "{:?}", r.downloads);
+    // 2020-01-02 local: items 23 to 29 (seven of the thirty).
+    set(serde_json::json!({"from": "2020-01-02", "to": "2020-01-02"}));
+    h.sync(SyncMode::Auto);
+    assert_eq!(h.files_in_backup(), 7);
+    set(serde_json::json!({"media": ["video"]}));
+    h.sync(SyncMode::Auto);
+    assert_eq!(h.files_in_backup(), 7, "no videos: nothing more");
+    h.check_invariants();
+}

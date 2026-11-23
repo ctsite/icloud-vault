@@ -473,15 +473,7 @@ impl Engine {
         let urls = Arc::new(UrlCache::default());
         let (done_tx, done_rx) = watch::channel(false);
         let downloader = if !dry && req.download {
-            let recent_from = match settings.filters.recent {
-                Some(n) if n > 0 => {
-                    inner
-                        .db(move |c| c.writer()?.recent_cutoff(account, n))
-                        .await?
-                }
-                _ => None,
-            };
-            let filter = FilterState::new(&settings.filters, recent_from)?;
+            let filter = FilterState::new(&settings.filters)?;
             let mut d = Downloader::new(
                 inner.clone(),
                 api.clone(),

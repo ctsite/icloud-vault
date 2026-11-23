@@ -159,8 +159,11 @@ pub(crate) struct FilterState {
     to: Option<i64>,
     media: Vec<String>,
     albums: Vec<String>,
-    /// Local capture time from which on items are among the most recent N.
-    recent_from: Option<i64>,
+    /// Keep only the most recent N items.
+    recent: Option<u64>,
+    /// Local capture time from which on items are among the most recent N;
+    /// known once the listing is complete.
+    recent_from: std::sync::OnceLock<Option<i64>>,
 }
 
 fn day_ms(text: &str, end: bool) -> Result<i64> {
@@ -177,7 +180,7 @@ fn day_ms(text: &str, end: bool) -> Result<i64> {
 }
 
 impl FilterState {
-    pub fn new(f: &Filters, recent_from: Option<i64>) -> Result<Option<Self>> {
+    pub fn new(f: &Filters) -> Result<Option<Self>> {
         if f.is_empty() {
             return Ok(None);
         }
@@ -186,7 +189,8 @@ impl FilterState {
             to: f.to.as_deref().map(|t| day_ms(t, true)).transpose()?,
             media: f.media.iter().map(|m| m.to_ascii_lowercase()).collect(),
             albums: f.albums.clone(),
-            recent_from,
+            recent: f.recent.filter(|n| *n > 0),
+            recent_from: std::sync::OnceLock::new(),
         }))
     }
 
@@ -199,7 +203,9 @@ impl FilterState {
         if self.from.is_some_and(|f| local < f) || self.to.is_some_and(|to| local > to) {
             return false;
         }
-        if self.recent_from.is_some_and(|r| local < r) {
+        if let Some(Some(r)) = self.recent_from.get()
+            && local < *r
+        {
             return false;
         }
         if !self.media.is_empty() {
@@ -306,6 +312,23 @@ impl Downloader {
 
     /// Runs until the listing is done (`listing_done`) and nothing is due.
     pub async fn run(self: Arc<Self>, mut listing_done: watch::Receiver<bool>) -> Result<()> {
+        // "The most recent N" is known only once everything is listed.
+        if let Some(f) = &self.filter
+            && let Some(n) = f.recent
+        {
+            while !*listing_done.borrow() {
+                tokio::select! {
+                    r = listing_done.changed() => { if r.is_err() { break; } }
+                    () = self.api.cancel.cancelled() => return Err(EngineError::Cancelled),
+                }
+            }
+            let account = self.account.id;
+            let cutoff = self
+                .inner
+                .db(move |c| c.writer()?.recent_cutoff(account, n))
+                .await?;
+            let _ = f.recent_from.set(cutoff);
+        }
         let mut queue: VecDeque<DownloadTask> = VecDeque::new();
         let mut running: JoinSet<Result<()>> = JoinSet::new();
         let slots = self.concurrency();
