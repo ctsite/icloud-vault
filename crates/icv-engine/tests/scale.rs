@@ -24,6 +24,18 @@ fn ten_thousand_items_end_to_end() {
     let r = h.sync(SyncMode::Auto);
     let full = t0.elapsed();
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    if r.downloads.failed > 0 {
+        let failures = h
+            .catalog()
+            .reader()
+            .unwrap()
+            .sync_failures(h.account, None, false, 20)
+            .unwrap();
+        panic!(
+            "failed downloads: {:?}\nrecorded: {failures:?}",
+            r.downloads.errors
+        );
+    }
     assert_eq!(r.totals().assets_new, ITEMS);
     assert_eq!(r.totals().memberships, 150);
     assert_eq!(r.downloads.failed, 0, "{:?}", r.downloads);
@@ -31,9 +43,10 @@ fn ten_thousand_items_end_to_end() {
     assert!(r.libraries[0].pages >= 100);
     h.check_invariants();
     eprintln!(
-        "full sync of {ITEMS} items: {:.1} s, {} requests",
+        "full sync of {ITEMS} items: {:.1} s, {} requests; file system steps tried again: {:?}",
         full.as_secs_f64(),
-        r.requests.total
+        r.requests.total,
+        icv_engine::fsx::retried()
     );
 
     // Nothing to do.

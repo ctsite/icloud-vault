@@ -61,7 +61,23 @@ pub struct DownloadReport {
     pub url_lookups: u64,
     pub checksum_verified: u64,
     pub checksum_unknown: u64,
+    /// The files that failed in this run and why (the first few).
+    pub errors: Vec<DownloadError>,
 }
+
+/// Why a file failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DownloadError {
+    pub file: i64,
+    pub kind: String,
+    /// The step it failed in: `url`, `prepare`, `request`, `receive`,
+    /// `check`, `place`, `record`.
+    pub step: String,
+    pub error: String,
+}
+
+/// How many failures a report lists.
+const REPORTED_ERRORS: usize = 20;
 
 #[derive(Default)]
 struct Stats {
@@ -74,6 +90,7 @@ struct Stats {
     lookups: AtomicU64,
     verified: AtomicU64,
     unknown: AtomicU64,
+    errors: Mutex<Vec<DownloadError>>,
 }
 
 /// Fresh download URLs by (record, file kind).
@@ -291,6 +308,7 @@ impl Downloader {
             url_lookups: s.lookups.load(Ordering::Relaxed),
             checksum_verified: s.verified.load(Ordering::Relaxed),
             checksum_unknown: s.unknown.load(Ordering::Relaxed),
+            errors: s.errors.lock().map(|e| e.clone()).unwrap_or_default(),
         }
     }
 
@@ -556,8 +574,10 @@ impl Downloader {
         let mut tries = 0;
         let mut url_refreshes = 0;
         let mut partial = task.partial.clone();
+        let mut step: &'static str;
         let last_error: String = loop {
-            match self.try_once(task, &mut partial).await {
+            step = "url";
+            match self.try_once(task, &mut partial, &mut step).await {
                 Ok(()) => {
                     self.failures_in_row.store(0, Ordering::SeqCst);
                     return Ok(());
@@ -600,7 +620,18 @@ impl Downloader {
         if let Ok(mut f) = self.failed_here.lock() {
             f.insert(task.file);
         }
+        let last_error = format!("{step}: {last_error}");
         tracing::warn!(file = task.file.get(), kind = task.kind.as_str(), error = %last_error, "download failed");
+        if let Ok(mut e) = self.stats.errors.lock()
+            && e.len() < REPORTED_ERRORS
+        {
+            e.push(DownloadError {
+                file: task.file.get(),
+                kind: task.kind.as_str().to_owned(),
+                step: step.to_owned(),
+                error: last_error.clone(),
+            });
+        }
         self.stats.failed.fetch_add(1, Ordering::Relaxed);
         let file = task.file;
         let retry = cfg.retry;
@@ -669,6 +700,7 @@ impl Downloader {
         &self,
         task: &DownloadTask,
         resume: &mut Option<(String, i64)>,
+        step: &mut &'static str,
     ) -> Result<(), Fail> {
         let cfg = &self.inner.config;
         let (root, rel) = self.target(task);
@@ -696,6 +728,7 @@ impl Downloader {
             Some(u) => u,
             None => return Err(Fail::UrlExpired),
         };
+        *step = "prepare";
         let work = fsx::ensure_dir(&root, Path::new(WORK_DIR).join("partial").as_path())
             .map_err(|e| Fail::Local(format!("cannot create the work folder: {e}")))?;
         let partial_rel = format!("{WORK_DIR}/partial/{}.part", task.file.get());
@@ -760,6 +793,7 @@ impl Downloader {
         let mut written = offset;
         let mut expected = record_size;
         if !complete {
+            *step = "request";
             let permit = self.api.permit().await?;
             let range = (offset > 0).then(|| ByteRange::from(offset));
             let mut dl = match self.api.client.download(&url, range).await {
@@ -792,6 +826,7 @@ impl Downloader {
                     "iCloud serves {t} bytes but the record says {e}"
                 )));
             }
+            *step = "receive";
             let mut since_checkpoint = 0u64;
             let mut last_checkpoint = Instant::now();
             let stream_result: Result<(), Fail> = loop {
@@ -864,6 +899,7 @@ impl Downloader {
         drop(out);
 
         // Checks.
+        *step = "check";
         if let Some(e) = expected
             && written != e
         {
@@ -910,6 +946,7 @@ impl Downloader {
         )
         .await;
 
+        *step = "place";
         let local = self
             .place(task, &root, &rel, &item, &partial, written, &digest)
             .await?;
@@ -920,6 +957,7 @@ impl Downloader {
             },
         )
         .await;
+        *step = "record";
         let done = Done {
             path: local,
             size: written,

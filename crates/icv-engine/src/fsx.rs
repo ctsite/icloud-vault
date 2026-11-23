@@ -4,6 +4,8 @@
 use std::fs::{self, File};
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The engine's own folder inside each root (partial downloads).
 pub const WORK_DIR: &str = ".icloud-vault";
@@ -24,12 +26,67 @@ pub fn join_relative(root: &Path, relative: &str) -> io::Result<PathBuf> {
     Ok(root.join(rel))
 }
 
+/// How often a step on the file system was tried again after an
+/// unexpected answer, and the last such answer (for reports).
+static RETRIED: AtomicU64 = AtomicU64::new(0);
+static LAST_RETRY: Mutex<Option<String>> = Mutex::new(None);
+
+fn note_retry(what: &str, path: &Path, e: &io::Error) {
+    RETRIED.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut l) = LAST_RETRY.lock() {
+        *l = Some(format!("{what} {}: {e}", path.display()));
+    }
+    tracing::warn!(path = %path.display(), error = %e, "{what} answered unexpectedly; trying again");
+}
+
+/// How many file system steps were tried again since the program started,
+/// and the last unexpected answer.
+pub fn retried() -> (u64, Option<String>) {
+    (
+        RETRIED.load(Ordering::Relaxed),
+        LAST_RETRY.lock().ok().and_then(|l| l.clone()),
+    )
+}
+
+/// Tries before a folder or a file move is given up.
+const TRIES: u32 = 4;
+
+fn pause(attempt: u32) {
+    std::thread::sleep(std::time::Duration::from_millis(10 << attempt.min(6)));
+}
+
+/// Whether an error says the step can never work (no use trying again).
+fn is_final(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::PermissionDenied
+            | io::ErrorKind::ReadOnlyFilesystem
+            | io::ErrorKind::StorageFull
+            | io::ErrorKind::InvalidInput
+            | io::ErrorKind::NotADirectory
+    )
+}
+
 /// Creates the folders of `relative_dir` under `root`, one level at a
 /// time, refusing any level that exists as a symbolic link or a file, so a
 /// link planted inside the backup folder cannot lead the engine out of it.
 /// `root` itself is created if missing (it may be a link the administrator
 /// set up).
+///
+/// Several downloads may create the same new folder at once. Whatever
+/// `mkdir` answers, the folder is looked at again: if it is there, the
+/// step succeeded. Other answers are tried again a few times: on the NAS
+/// this runs on, `mkdir` was seen answering "No child process" (ECHILD)
+/// under load while concurrent downloads wrote into the same parent.
 pub fn ensure_dir(root: &Path, relative_dir: &Path) -> io::Result<PathBuf> {
+    ensure_dir_with(root, relative_dir, &|p| fs::create_dir(p))
+}
+
+pub(crate) fn ensure_dir_with(
+    root: &Path,
+    relative_dir: &Path,
+    mkdir: &dyn Fn(&Path) -> io::Result<()>,
+) -> io::Result<PathBuf> {
     fs::create_dir_all(root)?;
     let mut path = root.to_path_buf();
     for c in relative_dir.components() {
@@ -40,33 +97,65 @@ pub fn ensure_dir(root: &Path, relative_dir: &Path) -> io::Result<PathBuf> {
             ));
         };
         path.push(name);
-        match fs::symlink_metadata(&path) {
+        make_level(&path, mkdir)?;
+    }
+    Ok(path)
+}
+
+/// Makes sure `path` is a real folder (not a link, not a file).
+fn make_level(path: &Path, mkdir: &dyn Fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    let mut last: Option<io::Error> = None;
+    for attempt in 0..TRIES {
+        match fs::symlink_metadata(path) {
             Ok(m) if m.file_type().is_symlink() => {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     format!("refusing the symbolic link {}", path.display()),
                 ));
             }
-            Ok(m) if m.is_dir() => {}
+            Ok(m) if m.is_dir() => return Ok(()),
             Ok(_) => {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!("{} is a file", path.display()),
                 ));
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => match fs::create_dir(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    if !fs::symlink_metadata(&path)?.is_dir() {
-                        return Err(e);
-                    }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) if is_final(&e) => return Err(e),
+            Err(e) => {
+                note_retry("lstat", path, &e);
+                last = Some(e);
+                pause(attempt);
+                continue;
+            }
+        }
+        match mkdir(path) {
+            Ok(()) => return Ok(()),
+            // Made by another writer meanwhile: the next look tells.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) if is_final(&e) => return Err(e),
+            Err(e) => {
+                // The folder may be there although mkdir said otherwise.
+                if fs::symlink_metadata(path)
+                    .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+                {
+                    note_retry("mkdir", path, &e);
+                    return Ok(());
                 }
-                Err(e) => return Err(e),
-            },
-            Err(e) => return Err(e),
+                note_retry("mkdir", path, &e);
+                last = Some(e);
+                pause(attempt);
+            }
         }
     }
-    Ok(path)
+    // A last look, then give up with what was seen.
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() && !m.file_type().is_symlink() => Ok(()),
+        _ => {
+            Err(last
+                .unwrap_or_else(|| io::Error::other(format!("cannot create {}", path.display()))))
+        }
+    }
 }
 
 /// Checks that an existing file below `root` is reached without symbolic
@@ -111,6 +200,27 @@ pub enum Placed {
 /// existence check and a rename (the engine also reserves names, so no
 /// other writer of its own races it). With `replace`, a plain rename.
 pub fn place(tmp: &Path, target: &Path, replace: bool) -> io::Result<Placed> {
+    let mut last = None;
+    for attempt in 0..TRIES {
+        match place_once(tmp, target, replace) {
+            Ok(p) => return Ok(p),
+            Err(e) if is_final(&e) => return Err(e),
+            Err(e) => {
+                // The move may have happened although the answer says not.
+                if !tmp.exists() && target.exists() {
+                    note_retry("place", target, &e);
+                    return Ok(Placed::Done);
+                }
+                note_retry("place", target, &e);
+                last = Some(e);
+                pause(attempt);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::other("cannot place the file")))
+}
+
+fn place_once(tmp: &Path, target: &Path, replace: bool) -> io::Result<Placed> {
     if replace {
         fs::rename(tmp, target)?;
         return Ok(Placed::Done);
@@ -156,6 +266,81 @@ pub fn prune_empty_dirs(root: &Path, dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Diagnostic: what `mkdir` answers when several threads create the
+    /// same new folder at once (run with `--ignored --nocapture`).
+    #[test]
+    #[ignore = "diagnostic"]
+    fn concurrent_mkdir_answers() {
+        use std::collections::BTreeMap;
+        use std::sync::{Arc, Barrier, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let threads = 8;
+        let rounds = 400;
+        let barrier = Arc::new(Barrier::new(threads));
+        let seen = Arc::new(Mutex::new(BTreeMap::<String, u64>::new()));
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                let (b, seen, root) = (barrier.clone(), seen.clone(), root.clone());
+                std::thread::spawn(move || {
+                    for r in 0..rounds {
+                        b.wait();
+                        let key = match fs::create_dir(root.join(format!("d{r}"))) {
+                            Ok(()) => "ok".to_owned(),
+                            Err(e) => format!("{:?} {:?}", e.kind(), e.raw_os_error()),
+                        };
+                        *seen.lock().unwrap().entry(key).or_default() += 1;
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        eprintln!("mkdir answers: {:?}", seen.lock().unwrap());
+    }
+
+    #[test]
+    fn odd_mkdir_answers_do_not_fail_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        let echild = || io::Error::from_raw_os_error(10);
+        // Another writer made the folder, and mkdir answered ECHILD.
+        let made_anyway = |p: &Path| -> io::Result<()> {
+            fs::create_dir(p)?;
+            Err(echild())
+        };
+        let before = retried().0;
+        let p = ensure_dir_with(&root, Path::new("2020/01"), &made_anyway).unwrap();
+        assert!(p.is_dir());
+        assert!(retried().0 >= before + 2);
+        // ECHILD once without making it, then it works.
+        let calls = std::cell::Cell::new(0);
+        let flaky = |p: &Path| -> io::Result<()> {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                Err(echild())
+            } else {
+                fs::create_dir(p)
+            }
+        };
+        assert!(
+            ensure_dir_with(&root, Path::new("2021"), &flaky)
+                .unwrap()
+                .is_dir()
+        );
+        assert_eq!(calls.get(), 2);
+        // Never works: the error comes back after a few tries.
+        let never = |_: &Path| -> io::Result<()> { Err(echild()) };
+        let e = ensure_dir_with(&root, Path::new("2022"), &never).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(10));
+        // Refusals are not tried again.
+        let denied =
+            |_: &Path| -> io::Result<()> { Err(io::Error::from(io::ErrorKind::PermissionDenied)) };
+        let e = ensure_dir_with(&root, Path::new("2023"), &denied).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+    }
 
     #[test]
     fn plain_relative_paths_only() {
