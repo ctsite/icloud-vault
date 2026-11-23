@@ -1,0 +1,598 @@
+/**
+ * The info about an item: a side panel on wider screens, a bottom sheet on
+ * phones. Date and zone, place, camera, the iCloud account, where it is
+ * stored (a plain fact, never a warning), keywords, albums, what
+ * integrations wrote (labels, face and object boxes to draw on the photo),
+ * and the files with their verification.
+ */
+import { useId, useRef, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
+
+import { readAnnotation, type ShownAnnotation } from './annotations'
+import {
+  cameraName,
+  dimensionsText,
+  exposureTimeText,
+  fileType,
+  formatOffset,
+  formatTaken,
+  lensName,
+  opticsText,
+  zoneName,
+} from './format'
+import { fileKindLabel, fileStateLabel } from './labels'
+
+import { saveDownload } from '@/api/downloads'
+import type { AccountSummary, AlbumRef, AssetDetail, AssetFile } from '@/api/types'
+import { CloseIcon, DownloadIcon, HeartIcon } from '@/components/icons/icons'
+import { Avatar } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Pill } from '@/components/ui/status'
+import { Switch } from '@/components/ui/switch'
+import { formatBytes, formatDateTime, formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+export interface InfoProps {
+  detail: AssetDetail
+  account: AccountSummary | undefined
+  /** Annotations whose boxes are drawn on the photo. */
+  shownBoxes: ReadonlySet<string>
+  onShowBoxes: (id: string, shown: boolean) => void
+}
+
+/** Joins parts the language's way: "a, b" or "a，b". */
+function useJoin(): (parts: readonly (string | null | undefined)[]) => string {
+  const { t } = useTranslation()
+  return (parts) =>
+    parts
+      .filter((p): p is string => !!p)
+      .reduce((before, after) => (before ? t('{before}, {after}', { before, after }) : after), '')
+}
+
+function albumPath(album: AlbumRef, untitled: string): string {
+  return [...album.folders, album.name ?? untitled].join(' › ')
+}
+
+/** The backup files, in the order the file list shows them. */
+function backupFiles(detail: AssetDetail): AssetFile[] {
+  return detail.files.filter((f) => f.destination === 'backup' && f.kind !== 'sidecar')
+}
+
+function AccountValue({ account, fallback }: { account?: AccountSummary; fallback: string }) {
+  return (
+    <span className="flex items-center gap-2">
+      {account ? (
+        <Avatar size="sm" name={account.owner.displayName} colorIndex={account.owner.avatarColor} />
+      ) : null}
+      <span className="min-w-0 break-words">{account?.name ?? fallback}</span>
+    </span>
+  )
+}
+
+function useStoredText() {
+  const { t } = useTranslation()
+  return (inIcloud: boolean) => (inIcloud ? t('In the vault and iCloud') : t('Only in the vault'))
+}
+
+function Labels({ labels }: { labels: readonly string[] }) {
+  return (
+    <ul className="flex flex-wrap gap-1.5">
+      {labels.map((label) => (
+        <li key={label}>
+          <Badge>{label}</Badge>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Section({
+  title,
+  aside,
+  children,
+}: {
+  title: string
+  aside?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="flex flex-col gap-2.5">
+      <div className="flex items-center gap-2">
+        <h3 className="flex-1 text-sm font-semibold">{title}</h3>
+        {aside}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function Albums({ albums }: { albums: readonly AlbumRef[] }) {
+  const { t } = useTranslation()
+  return (
+    <ul className="flex flex-col gap-1">
+      {albums.map((album) => (
+        <li key={album.id}>
+          <Link
+            to={`/albums/${encodeURIComponent(album.id)}`}
+            className="flex min-h-8 items-center gap-2.5 rounded-md text-sm hover:underline max-md:min-h-11"
+          >
+            {album.cover ? (
+              <img
+                alt=""
+                src={`${album.cover.url}?w=${String(album.cover.widths[0] ?? 160)}`}
+                className="size-7 shrink-0 rounded-md object-cover"
+              />
+            ) : (
+              <span aria-hidden="true" className="size-7 shrink-0 rounded-md bg-muted" />
+            )}
+            <span className="min-w-0 break-words">{albumPath(album, t('Untitled album'))}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function AnnotationCard({
+  annotation,
+  photo,
+  shown,
+  onShow,
+}: {
+  annotation: ShownAnnotation
+  photo: boolean
+  shown: boolean
+  onShow: (shown: boolean) => void
+}) {
+  const { t, i18n } = useTranslation()
+  const faces = annotation.faces.length
+  const objects = annotation.objects.length
+  const objectLabels = [
+    ...new Set(annotation.objects.map((o) => o.label).filter((l): l is string => !!l)),
+  ]
+  const aside =
+    faces > 0
+      ? t('{n} faces', { count: faces, n: formatNumber(faces), defaultValue_one: '{n} face' })
+      : objects > 0
+        ? t('{n} objects', {
+            count: objects,
+            n: formatNumber(objects),
+            defaultValue_one: '{n} object',
+          })
+        : formatDateTime(annotation.updatedAt, i18n.language)
+  const switchText =
+    faces > 0 && objects > 0
+      ? t('Show the boxes on the photo')
+      : faces > 0
+        ? t('Show face boxes on the photo')
+        : t('Show object boxes on the photo')
+  return (
+    <li className="flex flex-col gap-2 rounded-[10px] bg-muted p-3" data-testid="viewer-annotation">
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 flex-1 text-sm font-semibold break-words">{annotation.source}</p>
+        <span className="text-cap text-muted-foreground tabular-nums">{aside}</span>
+      </div>
+      {annotation.labels.length > 0 ? <Labels labels={annotation.labels} /> : null}
+      {objectLabels.length > 0 ? <Labels labels={objectLabels} /> : null}
+      {annotation.description ? <p className="text-sm">{annotation.description}</p> : null}
+      {photo && faces + objects > 0 ? (
+        <label className="flex min-h-8 items-center justify-between gap-3 text-sm">
+          <span>{switchText}</span>
+          <Switch checked={shown} onCheckedChange={onShow} />
+        </label>
+      ) : null}
+      {annotation.other !== null ? (
+        <details className="text-cap">
+          <summary className="cursor-pointer text-muted-foreground">{t('Other data')}</summary>
+          <pre className="mt-1.5 mono text-cap break-words whitespace-pre-wrap">
+            {JSON.stringify(annotation.other, null, 2)}
+          </pre>
+        </details>
+      ) : null}
+    </li>
+  )
+}
+
+function Integrations({
+  detail,
+  annotations,
+  shownBoxes,
+  onShowBoxes,
+}: Omit<InfoProps, 'account'> & { annotations: readonly ShownAnnotation[] }) {
+  const { t } = useTranslation()
+  const n = annotations.length
+  return (
+    <Section
+      title={t('From integrations')}
+      aside={
+        <span className="text-cap text-muted-foreground">
+          {t('{n} sources', { count: n, n: formatNumber(n), defaultValue_one: '{n} source' })}
+        </span>
+      }
+    >
+      <ul className="flex flex-col gap-2">
+        {annotations.map((annotation) => (
+          <AnnotationCard
+            key={annotation.id}
+            annotation={annotation}
+            photo={detail.summary.kind === 'photo'}
+            shown={shownBoxes.has(annotation.id)}
+            onShow={(shown) => onShowBoxes(annotation.id, shown)}
+          />
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+function Files({ detail }: { detail: AssetDetail }) {
+  const { t, i18n } = useTranslation()
+  const files = backupFiles(detail)
+  const original = files.find((f) => f.kind === 'original')
+  return (
+    <Section title={t('Files')}>
+      <ul className="flex flex-col">
+        {files.map((file, index) => {
+          const kind = fileKindLabel(t, file)
+          const state = fileStateLabel(t, file)
+          return (
+            <li
+              key={file.id}
+              className={cn(
+                'flex items-center gap-2.5 py-2',
+                index > 0 && 'border-t border-border',
+              )}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-sm">{kind}</p>
+                <p className="text-cap break-words text-muted-foreground tabular-nums">
+                  {file.size !== null
+                    ? t('{name}, {size}', {
+                        name: file.name ?? '',
+                        size: formatBytes(file.size, i18n.language),
+                      })
+                    : file.name}
+                </p>
+              </div>
+              <Pill tone={state.tone}>{state.text}</Pill>
+              {file.url ? (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t('Download {version}', { version: kind })}
+                  onClick={() => saveDownload({ url: file.url ?? '' })}
+                >
+                  <DownloadIcon size={18} />
+                </Button>
+              ) : null}
+            </li>
+          )
+        })}
+      </ul>
+      {original?.path ? (
+        <p className="text-cap break-words text-muted-foreground">
+          {t('Location in the backup folder: {path}', { path: original.path })}
+        </p>
+      ) : null}
+    </Section>
+  )
+}
+
+function useCameraLines(detail: AssetDetail): { first: string | null; second: string | null } {
+  const { t } = useTranslation()
+  const join = useJoin()
+  const exif = detail.exif
+  const dims = dimensionsText(detail.summary.width, detail.summary.height)
+  if (!exif) return { first: null, second: null }
+  const first = join([cameraName(exif), lensName(exif), opticsText(exif)])
+  const second = join([
+    exif.exposureTime !== null
+      ? t('{time} s', { time: exposureTimeText(exif.exposureTime) })
+      : null,
+    exif.iso !== null ? `ISO ${String(exif.iso)}` : null,
+    dims,
+  ])
+  return { first: first || null, second }
+}
+
+/** When it was taken, with the zone: lines for the panel. */
+function useTakenLines(detail: AssetDetail): { date: string; zone: string | null } {
+  const { t, i18n } = useTranslation()
+  const date = formatTaken(detail.summary.localTime, i18n.language, {
+    weekday: true,
+    year: 'always',
+  })
+  if (detail.tzOffset === null) return { date, zone: null }
+  const offset = formatOffset(detail.tzOffset)
+  const name = zoneName(detail.tzName, detail.summary.localTime, detail.tzOffset, i18n.language)
+  return { date, zone: name ? t('{offset}, {zone}', { offset, zone: name }) : offset }
+}
+
+/** The panel beside the photo (wider screens). */
+export function InfoPanel({
+  detail,
+  account,
+  shownBoxes,
+  onShowBoxes,
+  onClose,
+}: InfoProps & { onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const headingId = useId()
+  const storedText = useStoredText()
+  const camera = useCameraLines(detail)
+  const taken = useTakenLines(detail)
+  const annotations = detail.annotations.map(readAnnotation)
+  const original = backupFiles(detail).find((f) => f.kind === 'original')
+  return (
+    <aside
+      aria-labelledby={headingId}
+      className="flex max-h-dvh max-w-full min-w-0 flex-[1_1_360px] flex-col overflow-y-auto border-l border-border bg-card"
+      data-testid="viewer-info"
+    >
+      <div className="flex items-center justify-between pt-4 pr-3 pb-2 pl-5">
+        <h2 id={headingId} className="text-md">
+          {t('Info')}
+        </h2>
+        <Button variant="ghost" size="icon" aria-label={t('Close info')} onClick={onClose}>
+          <CloseIcon />
+        </Button>
+      </div>
+      <div className="flex flex-col gap-[22px] px-5 pt-1 pb-7">
+        {detail.title || detail.description ? (
+          <div className="flex flex-col gap-1">
+            {detail.title ? (
+              <p className="text-md font-semibold break-words">{detail.title}</p>
+            ) : null}
+            {detail.description ? (
+              <p className="text-sm break-words text-muted-foreground">{detail.description}</p>
+            ) : null}
+          </div>
+        ) : null}
+        <dl className="grid grid-cols-[minmax(96px,max-content)_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm">
+          <dt className="text-muted-foreground">{t('Date')}</dt>
+          <dd className="tabular-nums">
+            {taken.date}
+            {taken.zone ? (
+              <>
+                <br />
+                <span className="text-muted-foreground">{taken.zone}</span>
+              </>
+            ) : null}
+          </dd>
+          {detail.place ? (
+            <>
+              <dt className="text-muted-foreground">{t('Place')}</dt>
+              <dd className="break-words">{detail.place}</dd>
+            </>
+          ) : null}
+          {camera.first || camera.second ? (
+            <>
+              <dt className="text-muted-foreground">{t('Camera')}</dt>
+              <dd className="tabular-nums">
+                {camera.first}
+                {camera.first && camera.second ? <br /> : null}
+                {camera.second ? (
+                  <span className="text-muted-foreground">{camera.second}</span>
+                ) : null}
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-muted-foreground">{t('Size')}</dt>
+              <dd className="tabular-nums">
+                {original?.size
+                  ? t('{name}, {size}', {
+                      name: dimensionsText(detail.summary.width, detail.summary.height),
+                      size: formatBytes(original.size, i18n.language),
+                    })
+                  : dimensionsText(detail.summary.width, detail.summary.height)}
+              </dd>
+            </>
+          )}
+          <dt className="text-muted-foreground">{t('iCloud account')}</dt>
+          <dd>
+            <AccountValue account={account} fallback={detail.summary.accountId} />
+          </dd>
+          <dt className="text-muted-foreground">{t('Stored')}</dt>
+          <dd data-testid="viewer-stored">{storedText(detail.summary.inIcloud)}</dd>
+        </dl>
+        {detail.keywords.length > 0 || detail.albums.length > 0 ? (
+          <>
+            <hr className="border-0 border-t border-border" />
+            {detail.keywords.length > 0 ? (
+              <Section title={t('Keywords')}>
+                <Labels labels={detail.keywords} />
+              </Section>
+            ) : null}
+            {detail.albums.length > 0 ? (
+              <Section title={t('In albums')}>
+                <Albums albums={detail.albums} />
+              </Section>
+            ) : null}
+          </>
+        ) : null}
+        {annotations.length > 0 ? (
+          <>
+            <hr className="border-0 border-t border-border" />
+            <Integrations
+              detail={detail}
+              annotations={annotations}
+              shownBoxes={shownBoxes}
+              onShowBoxes={onShowBoxes}
+            />
+          </>
+        ) : null}
+        <hr className="border-0 border-t border-border" />
+        <Files detail={detail} />
+      </div>
+    </aside>
+  )
+}
+
+/** The sheet over the lower part of the screen (phones). Swipe its top down to close it. */
+export function InfoSheet({
+  detail,
+  account,
+  shownBoxes,
+  onShowBoxes,
+  onClose,
+}: InfoProps & { onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const headingId = useId()
+  const join = useJoin()
+  const storedText = useStoredText()
+  const annotations = detail.annotations.map(readAnnotation)
+  const labelled = annotations.find((a) => a.labels.length > 0)
+  const rest = annotations.filter(
+    (a) =>
+      a !== labelled ||
+      a.faces.length + a.objects.length > 0 ||
+      a.description !== null ||
+      a.other !== null,
+  )
+  const exif = detail.exif
+  const camera = exif
+    ? join([
+        cameraName(exif),
+        opticsText(exif),
+        exif.iso !== null ? `ISO ${String(exif.iso)}` : null,
+      ])
+    : ''
+  const date = formatTaken(detail.summary.localTime, i18n.language, {
+    weekday: false,
+    year: 'always',
+  })
+  const web = detail.downloads.find((d) => d.variant === 'web')
+  const original = detail.downloads.find((d) => d.variant === 'original')
+  const drag = useRef<number | null>(null)
+  return (
+    <section
+      aria-labelledby={headingId}
+      data-testid="viewer-sheet"
+      className="absolute inset-x-0 bottom-0 z-10 flex h-[min(500px,64dvh)] flex-col rounded-t-[20px] border-t border-border bg-popover shadow-e3"
+    >
+      <div
+        className="flex h-6 shrink-0 touch-none justify-center"
+        onPointerDown={(event) => {
+          drag.current = event.clientY
+          event.currentTarget.setPointerCapture(event.pointerId)
+        }}
+        onPointerUp={(event) => {
+          if (drag.current !== null && event.clientY - drag.current > 40) onClose()
+          drag.current = null
+        }}
+        onPointerCancel={() => (drag.current = null)}
+        data-testid="viewer-sheet-grabber"
+      >
+        <span aria-hidden="true" className="mt-2 h-[5px] w-9 rounded-full bg-muted-2" />
+      </div>
+      <h2 id={headingId} className="sr-only">
+        {t('Info')}
+      </h2>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pt-2 pb-4">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            {detail.title ? (
+              <p className="text-md font-semibold break-words">{detail.title}</p>
+            ) : null}
+            {detail.description ? (
+              <p className="text-sm break-words text-muted-foreground">{detail.description}</p>
+            ) : null}
+          </div>
+          {detail.summary.favorite ? (
+            <span
+              role="img"
+              aria-label={t('A favourite in iCloud')}
+              className="inline-grid size-8 shrink-0 place-items-center text-foreground"
+            >
+              <HeartIcon className="fill-current" />
+            </span>
+          ) : null}
+        </div>
+        <dl className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm">
+          <dt className="text-muted-foreground">{t('Date')}</dt>
+          <dd className="tabular-nums">
+            {detail.tzOffset !== null
+              ? t('{before}, {after}', { before: date, after: formatOffset(detail.tzOffset) })
+              : date}
+          </dd>
+          {detail.place ? (
+            <>
+              <dt className="text-muted-foreground">{t('Place')}</dt>
+              <dd className="break-words">{detail.place}</dd>
+            </>
+          ) : null}
+          {camera ? (
+            <>
+              <dt className="text-muted-foreground">{t('Camera')}</dt>
+              <dd className="tabular-nums">{camera}</dd>
+            </>
+          ) : null}
+          {detail.albums.length > 0 ? (
+            <>
+              <dt className="text-muted-foreground">{t('Albums')}</dt>
+              <dd className="break-words">
+                {detail.albums.map((album) => (
+                  <Link
+                    key={album.id}
+                    className="block hover:underline"
+                    to={`/albums/${encodeURIComponent(album.id)}`}
+                  >
+                    {albumPath(album, t('Untitled album'))}
+                  </Link>
+                ))}
+              </dd>
+            </>
+          ) : null}
+          {detail.keywords.length > 0 ? (
+            <>
+              <dt className="text-muted-foreground">{t('Keywords')}</dt>
+              <dd className="break-words">{join(detail.keywords)}</dd>
+            </>
+          ) : null}
+          <dt className="text-muted-foreground">{t('Account')}</dt>
+          <dd>
+            <AccountValue account={account} fallback={detail.summary.accountId} />
+          </dd>
+          <dt className="text-muted-foreground">{t('Stored')}</dt>
+          <dd data-testid="viewer-stored">{storedText(detail.summary.inIcloud)}</dd>
+        </dl>
+        {labelled ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {labelled.labels.map((label) => (
+              <Badge key={label}>{label}</Badge>
+            ))}
+            <span className="text-cap text-muted-foreground">
+              {t('From {source}', { source: labelled.source })}
+            </span>
+          </div>
+        ) : null}
+        {rest.length > 0 ? (
+          <Integrations
+            detail={detail}
+            annotations={rest}
+            shownBoxes={shownBoxes}
+            onShowBoxes={onShowBoxes}
+          />
+        ) : null}
+        <Files detail={detail} />
+      </div>
+      <div className="grid shrink-0 grid-cols-2 gap-2.5 border-t border-border px-4 pt-3.5 pb-[max(30px,env(safe-area-inset-bottom))]">
+        {web ? (
+          <Button size="lg" className="bg-transparent" onClick={() => saveDownload(web)}>
+            <DownloadIcon />
+            {t('Web version')}
+          </Button>
+        ) : null}
+        {original ? (
+          <Button variant="primary" size="lg" onClick={() => saveDownload(original)}>
+            <DownloadIcon />
+            {t('Original {type}', { type: fileType(original.name) })}
+          </Button>
+        ) : null}
+      </div>
+    </section>
+  )
+}

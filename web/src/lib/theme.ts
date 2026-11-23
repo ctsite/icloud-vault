@@ -25,6 +25,8 @@ function readStored(): ThemePreference {
 }
 
 let preference: ThemePreference = typeof window === 'undefined' ? 'system' : readStored()
+/** A colour that replaces the theme's in the browser's title or status bar (the black viewer). */
+let colorOverride: string | null = null
 const listeners = new Set<() => void>()
 
 export function resolveTheme(choice: ThemePreference): 'light' | 'dark' {
@@ -37,7 +39,18 @@ function apply() {
   const root = document.documentElement
   root.classList.toggle('dark', resolved === 'dark')
   root.style.colorScheme = resolved
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColor[resolved])
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', colorOverride ?? themeColor[resolved])
+}
+
+/**
+ * Colours the browser's title or status bar (`theme-color`) while a page
+ * needs its own, such as the black viewer; null gives it back to the theme.
+ */
+export function setThemeColorOverride(color: string | null): void {
+  colorOverride = color
+  apply()
 }
 
 /** Sets the theme on this device (the server keeps the signed-in user's choice too). */

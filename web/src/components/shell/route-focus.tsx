@@ -9,11 +9,14 @@ import { useLocation } from 'react-router'
 export function useRouteFocus(mainId = 'main'): void {
   const location = useLocation()
   const first = useRef(true)
+  // A page that moves within itself (the viewer, item to item) keeps the focus where it is.
+  const keep = (location.state as { keepFocus?: boolean } | null)?.keepFocus === true
   useEffect(() => {
     if (first.current) {
       first.current = false
       return
     }
+    if (keep) return
     // Wait for the lazily loaded page to render its heading.
     let tries = 0
     let frame = 0
@@ -34,5 +37,5 @@ export function useRouteFocus(mainId = 'main'): void {
     }
     frame = requestAnimationFrame(focus)
     return () => cancelAnimationFrame(frame)
-  }, [location.pathname, mainId])
+  }, [location.pathname, mainId, keep])
 }
