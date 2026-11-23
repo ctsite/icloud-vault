@@ -53,6 +53,10 @@ export function Component() {
       ? runToShow(runs.data.items, accountId, openedAt)
       : null
   const backTo = accountParam ? `/me/accounts/${encodeURIComponent(accountParam)}` : '/me'
+  // A step, a run or another account replaces the page in place: focus its heading.
+  useHeadingFocus(
+    ['account', 'step', 'retry', 'run'].map((name) => params.get(name) ?? '').join('|'),
+  )
 
   // A run counting down, moving, or just finished: show it.
   useEffect(() => {
@@ -76,7 +80,7 @@ export function Component() {
             { state: { pushed: true } },
           )
         }
-        onChooseAgain={() => chooseAccount(accountParam ?? '')}
+        onChooseAgain={(run) => chooseAccount(run.account.id)}
       />
     )
   }
@@ -186,7 +190,8 @@ function ChoosingFlow({
   // A later step without what it confirms (a reload): back to the start.
   const lost = asked > 1 && !confirmation && !(retryOf && retryPlan.isPending)
   const step: StepNumber = lost ? 1 : asked
-  useHeadingFocus(String(step))
+  // The step's heading appears once the account (and a run's rest) has loaded: focus it then.
+  useHeadingFocus(detail.data && !(retryOf && !retryPlan.data) ? 'ready' : 'loading')
 
   useEffect(() => {
     if (!lost) return

@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 
-import { expect, mock, type Translate } from './fixtures'
+import { expect, mock, open, scan, test, zhT, type Translate } from './fixtures'
+import { freeSpaceShots } from './shots/free-space'
 
 /**
  * Steps of the free-space flow, written once for both languages (a
@@ -96,4 +97,24 @@ export async function startAsDesigned(page: Page, tr: Translate) {
   await typeCount(page, tr)
   await verify(page, tr)
   await expectCountdown(page, tr)
+}
+
+/**
+ * Every screen and state of the screenshot list, scanned with axe in light
+ * and dark (the desktop and phone specs both call this).
+ */
+export function scanEveryState() {
+  for (const scheme of ['light', 'dark'] as const) {
+    test.describe(`every state, ${scheme}`, () => {
+      test.use({ colorScheme: scheme })
+      for (const [name, path, scenario, step] of freeSpaceShots.shots(zhT)) {
+        test(name, async ({ page }) => {
+          await open(page, path, scenario)
+          await page.waitForLoadState('networkidle')
+          if (step) await step(page)
+          await scan(page)
+        })
+      }
+    })
+  }
 }

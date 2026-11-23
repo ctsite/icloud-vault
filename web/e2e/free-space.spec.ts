@@ -172,6 +172,38 @@ test.describe('freeing iCloud storage', () => {
     ).toBeVisible()
   })
 
+  test('stops a run and tries the rest again with the keyboard alone', async ({ page }) => {
+    await page.clock.install()
+    await open(page, '/free-space', 'super-admin', 'free-running')
+    await expect(page.getByText(zhT('Batch {n}, waiting for iCloud', { n: 7 }))).toBeVisible()
+    await tabTo(page, page.getByRole('button', { name: zhT('Stop'), exact: true }))
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: zhT('Stopping…') })).toBeDisabled()
+    await advance(page, '00:30')
+    const result = page.getByRole('heading', {
+      level: 1,
+      name: zhT('Moved {moved}; {left} were not moved', { moved: '1,400', left: '748' }),
+    })
+    await expect(result).toBeFocused()
+    await tabTo(page, page.getByRole('button', { name: zhT('View log') }))
+    await page.keyboard.press('Enter')
+    const log = page.getByRole('dialog', { name: zhT('Log of this run') })
+    await expect(log).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(log).toBeHidden()
+    await tabTo(
+      page,
+      page.getByRole('button', { name: zhT('Try the remaining {n} again', { n: '748' }) }),
+    )
+    await page.keyboard.press('Enter')
+    await expect(
+      page.getByRole('heading', {
+        level: 1,
+        name: zhT('{n} photos will leave iCloud', { n: '748' }),
+      }),
+    ).toBeFocused()
+  })
+
   test('goes back a step with the browser, keeping the choice; a reload starts over', async ({
     page,
   }) => {

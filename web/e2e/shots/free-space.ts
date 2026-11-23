@@ -36,6 +36,7 @@ async function toCount(page: Page, tr: Translate, typed: string | null) {
   const field = page.getByLabel(tr('Number of photos to take out of iCloud'))
   const count = (await page.locator('main p.font-mono').textContent()) ?? ''
   await field.fill(typed ?? count)
+  await page.mouse.move(0, 0)
   return count
 }
 
@@ -43,6 +44,20 @@ async function toPassword(page: Page, tr: Translate) {
   await toCount(page, tr, null)
   await page.getByRole('button', { name: tr('Continue'), exact: true }).click()
   await expect(page.getByLabel(tr('Vault for iCloud password'), { exact: true })).toBeVisible()
+  await page.mouse.move(0, 0)
+}
+
+async function wrongPassword(page: Page, tr: Translate, times: number) {
+  for (let i = 0; i < times; i += 1) {
+    await page
+      .getByLabel(tr('Vault for iCloud password'), { exact: true })
+      .fill(`not it ${String(i)}`)
+    await page.getByRole('button', { name: tr('Verify and start the countdown') }).click()
+    await expect(
+      page.getByRole('button', { name: tr('Verify and start the countdown') }),
+    ).toBeEnabled()
+  }
+  await page.mouse.move(0, 0)
 }
 
 /** Holds the clock eight seconds before the run starts, as the design shows. */
@@ -127,12 +142,51 @@ export const freeSpaceShots: ShotList = {
       'super-admin',
       async (page) => {
         await toPassword(page, tr)
-        await page.getByLabel(tr('Vault for iCloud password'), { exact: true }).fill('not it')
-        await page.getByRole('button', { name: tr('Verify and start the countdown') }).click()
+        await wrongPassword(page, tr, 1)
         await expect(page.getByText(tr('That password is not right.'))).toBeVisible()
       },
     ],
+    [
+      'free-choose-empty',
+      '/free-space',
+      'super-admin',
+      async (page) => {
+        if (phone(page)) {
+          await page.getByRole('button', { name: tr('Change conditions') }).click()
+        }
+        await page.getByRole('radio').nth(2).click()
+        await page.locator('input[type="date"]').first().fill('2001-01-01')
+        await page.locator('input[type="date"]').nth(1).fill('2001-12-31')
+        if (phone(page)) {
+          await page
+            .getByRole('dialog')
+            .getByRole('button', { name: tr('Done') })
+            .click()
+        }
+        await expect(page.getByText(tr('No photos match these conditions'))).toBeVisible()
+      },
+    ],
+    [
+      'free-password-locked',
+      '/free-space',
+      'super-admin',
+      async (page) => {
+        await toPassword(page, tr)
+        await wrongPassword(page, tr, 5)
+        await expect(page.getByRole('alert')).toBeVisible()
+      },
+    ],
     ['free-countdown', '/free-space?tweak=free-countdown', 'super-admin', eightSecondsLeft],
+    [
+      'free-stopping',
+      '/free-space?tweak=free-running',
+      'super-admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Stop'), exact: true }).click()
+        await expect(page.getByRole('button', { name: tr('Stopping…') })).toBeDisabled()
+        await page.mouse.move(0, 0)
+      },
+    ],
     ['free-run', '/free-space?tweak=free-running', 'super-admin'],
     [
       'free-run-busy',

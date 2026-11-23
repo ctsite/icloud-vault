@@ -33,7 +33,7 @@ export function RunView({
 }: {
   runId: string
   onRetry: (run: FreeSpaceRun) => void
-  onChooseAgain: () => void
+  onChooseAgain: (run: FreeSpaceRun) => void
 }) {
   const { t } = useTranslation()
   const query = useFreeSpaceRun(runId)
@@ -69,7 +69,7 @@ export function RunView({
     case 'stopping':
       return frame(<Running run={run} />, name)
     case 'cancelled':
-      return frame(<Cancelled run={run} onChooseAgain={onChooseAgain} />, name)
+      return frame(<Cancelled run={run} onChooseAgain={() => onChooseAgain(run)} />, name)
     case 'finished':
       return frame(
         run.outcome === 'partial' ? (
