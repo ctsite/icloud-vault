@@ -373,7 +373,7 @@ function Done({ run }: { run: FreeSpaceRun }) {
           </Link>
         </Button>
         <Button variant="ghost" size="lg" asChild>
-          <Link to="/albums/from-icloud" onClick={leave}>
+          <Link to="/left-icloud" onClick={leave}>
             {t('See these photos')}
           </Link>
         </Button>

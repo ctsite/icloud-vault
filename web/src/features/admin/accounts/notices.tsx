@@ -83,7 +83,7 @@ export function HeldNotice({ account, held }: { account: AccountDetail; held: He
       </div>
       <div className="flex flex-wrap gap-2 max-md:w-full max-md:flex-col-reverse max-md:[&>*]:h-11 max-md:[&>*]:w-full">
         <Button variant="ghost" asChild>
-          <Link to={`/albums/from-icloud?account=${encodeURIComponent(account.id)}`}>
+          <Link to={`/left-icloud?account=${encodeURIComponent(account.id)}`}>
             {t('View these photos')}
           </Link>
         </Button>

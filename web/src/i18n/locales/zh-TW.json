@@ -930,6 +930,7 @@
   "Signed in on {count} browsers": "在{count}個瀏覽器登入中",
   "Signed in to Apple": "已登入 Apple",
   "Signed {name} out of {count} browsers": "已讓{name}在{count}個瀏覽器登出",
+  "Signed-in browsers": "已登入的瀏覽器",
   "Signing in as {target} was locked after too many failed attempts.": "{target}失敗太多次，登入已暫時鎖住。",
   "Signing in asks for the 6 digits from your authenticator app. {count} recovery codes left.": "登入時要輸入驗證器 App 上的 6 位數字。還剩{count}組復原碼。",
   "Signing in will need only your password. Enter your password to confirm it's you.": "關閉後登入只需要密碼。輸入密碼確認是你本人。",

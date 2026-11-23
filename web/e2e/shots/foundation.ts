@@ -73,7 +73,7 @@ export function foundationShots(tr: Translate): ShotTuple[] {
     ['me-super-admin', '/me', 'super-admin'],
     ['admin-overview', '/admin', 'admin'],
     ['admin-about', '/admin/about', 'admin'],
-    ['trash', '/albums/trash', 'admin'],
+    ['trash', '/trash', 'admin'],
     [
       'notifications',
       '/me',

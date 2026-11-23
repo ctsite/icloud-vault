@@ -8,6 +8,7 @@ import type { MockDb } from '../db'
 import type { MockKit } from '../kit'
 
 import * as accounts from './accounts'
+import * as library from './library'
 import * as link from './link'
 import * as users from './users'
 import * as integrations from './integrations'
@@ -17,7 +18,18 @@ import * as updates from './updates'
 import * as freeSpace from './free-space'
 import * as overview from './overview'
 
-const areas = [accounts, link, users, integrations, audit, system, updates, freeSpace, overview]
+const areas = [
+  library,
+  accounts,
+  link,
+  users,
+  integrations,
+  audit,
+  system,
+  updates,
+  freeSpace,
+  overview,
+]
 
 export function areaHandlers(kit: MockKit): HttpHandler[] {
   return areas.flatMap((area) => area.handlers(kit))

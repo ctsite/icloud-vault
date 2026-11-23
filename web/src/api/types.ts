@@ -18,6 +18,7 @@ export * from './model/system'
 export * from './model/updates'
 export * from './model/free-space'
 export * from './model/overview'
+export * from './model/library'
 
 /** A user's role on the website (the catalog's `role` column). */
 export type Role = 'super_admin' | 'admin' | 'user'

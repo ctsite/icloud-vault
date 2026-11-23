@@ -440,7 +440,7 @@ function VaultCard() {
           </Link>
         </Button>
         <Button asChild size="sm" variant="ghost">
-          <Link to="/albums/from-icloud">{t('Recently deleted in iCloud')}</Link>
+          <Link to="/left-icloud">{t('Recently deleted in iCloud')}</Link>
         </Button>
       </div>
     </Card>

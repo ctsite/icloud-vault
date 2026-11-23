@@ -58,6 +58,8 @@ const routes: RouteObject[] = [
           { path: 'link', lazy: () => import('@/features/link/link-page') },
           { path: 'accounts/:id/verify', lazy: () => import('@/features/link/verify-page') },
           { path: 'free-space', lazy: () => import('@/features/free-space/free-space-page') },
+          // The viewer: full screen, always dark; `?in=` names the list it came from.
+          { path: 'photo/:id', lazy: () => import('@/features/viewer/viewer-page') },
           {
             path: 'upgrade',
             element: <RequireAdmin />,
@@ -70,9 +72,16 @@ const routes: RouteObject[] = [
         children: [
           { index: true, lazy: () => import('@/features/photos/photos-page') },
           { path: 'albums', lazy: () => import('@/features/photos/albums-page') },
-          { path: 'albums/trash', lazy: () => import('@/features/photos/trash-page') },
-          { path: 'albums/from-icloud', lazy: () => import('@/features/photos/from-icloud-page') },
+          { path: 'photos', element: <Navigate to="/" replace /> },
+          { path: 'albums/:id', lazy: () => import('@/features/photos/album-page') },
+          { path: 'albums/smart/:kind', lazy: () => import('@/features/photos/album-page') },
+          { path: 'hidden', lazy: () => import('@/features/photos/hidden-page') },
+          { path: 'trash', lazy: () => import('@/features/photos/trash-page') },
+          { path: 'left-icloud', lazy: () => import('@/features/photos/left-icloud-page') },
+          { path: 'albums/trash', element: <Navigate to="/trash" replace /> },
+          { path: 'albums/from-icloud', element: <Navigate to="/left-icloud" replace /> },
           { path: 'search', lazy: () => import('@/features/photos/search-page') },
+          { path: 'me/sessions', lazy: () => import('@/features/me/sessions-page') },
           { path: 'me', lazy: () => import('@/features/me/me-page') },
           // The owner's own account (and a viewer's), outside administration.
           { path: 'me/accounts/:id', lazy: () => import('@/features/admin/accounts/account-page') },

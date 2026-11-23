@@ -9,11 +9,11 @@ test.describe('translation files load on demand', () => {
       page.on('request', (request) => requests.push(new URL(request.url()).pathname))
       await open(page, '/login')
       await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
-      expect(requests.filter((path) => /zh-TW/.test(path))).toEqual([])
+      expect(requests.filter((path) => path.includes('zh-TW'))).toEqual([])
       // Choosing the language loads it then.
       await page.getByRole('button', { name: zhT('@language') }).click()
       await expect(page.getByRole('heading', { name: zhT('Sign in') })).toBeVisible()
-      expect(requests.some((path) => /zh-TW/.test(path))).toBe(true)
+      expect(requests.some((path) => path.includes('zh-TW'))).toBe(true)
     })
   })
 

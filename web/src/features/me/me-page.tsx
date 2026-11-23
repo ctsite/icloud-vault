@@ -265,12 +265,12 @@ function Vault() {
             <FreeSpaceIcon className="text-primary" />
             <span className="flex-1">{t('Free up iCloud storage')}</span>
           </RowLink>
-          <RowLink to="/albums/from-icloud">
+          <RowLink to="/left-icloud">
             <HistoryIcon className="text-muted-foreground" />
             <span className="flex-1">{t('Recently deleted in iCloud')}</span>
           </RowLink>
           <RowLink
-            to="/albums/trash"
+            to="/trash"
             trailing={
               vault && vault.trashCount > 0 ? (
                 <span className="text-cap text-muted-foreground tabular-nums">

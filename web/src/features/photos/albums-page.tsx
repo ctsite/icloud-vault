@@ -40,11 +40,11 @@ export function Component() {
             {t('Other')}
           </h2>
           <div className="overflow-hidden rounded-xl border border-border bg-card md:max-w-[480px]">
-            <RowLink to="/albums/from-icloud">
+            <RowLink to="/left-icloud">
               <HistoryIcon className="text-muted-foreground" />
               <span className="flex-1">{t('Recently deleted in iCloud')}</span>
             </RowLink>
-            <RowLink to="/albums/trash">
+            <RowLink to="/trash">
               <TrashIcon className="text-muted-foreground" />
               <span className="flex-1">{t('Trash')}</span>
             </RowLink>

@@ -275,7 +275,7 @@ test.describe('an iCloud account', () => {
     await expect(held.getByText(/Ming Wang/)).toBeVisible()
     await expect(held.getByRole('link', { name: zhT('View these photos') })).toHaveAttribute(
       'href',
-      '/albums/from-icloud?account=a_ming',
+      '/left-icloud?account=a_ming',
     )
     await scan(page)
     await held.getByRole('button', { name: zhT('Keep them, not this time') }).click()
