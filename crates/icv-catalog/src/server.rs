@@ -152,7 +152,7 @@ impl Writer<'_> {
         audit::record(
             &tx,
             actor,
-            &AuditEntry::new("channels.update").target("channel", id.get()),
+            &AuditEntry::new("channel.update").target("channel", id.get()),
             now,
         )?;
         tx.commit()?;

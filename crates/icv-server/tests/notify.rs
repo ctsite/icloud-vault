@@ -294,7 +294,7 @@ async fn account_problems_reach_their_people_in_their_language() {
             .status,
         204
     );
-    let audit = root.get("/api/v1/audit?action=channels.remove").await;
+    let audit = root.get("/api/v1/audit?action=channel.delete").await;
     assert_eq!(
         audit.body["items"][0]["message"], "{actor} removed the notification channel {name}.",
         "{}",

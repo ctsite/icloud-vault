@@ -224,7 +224,7 @@ impl Writer<'_> {
         audit::record(
             &tx,
             actor,
-            &AuditEntry::new("channels.add").target("channel", id.get()),
+            &AuditEntry::new("channel.create").target("channel", id.get()),
             now,
         )?;
         tx.commit()?;
@@ -239,7 +239,7 @@ impl Writer<'_> {
         audit::record(
             &tx,
             actor,
-            &AuditEntry::new("channels.remove").target("channel", id.get()),
+            &AuditEntry::new("channel.delete").target("channel", id.get()),
             now,
         )?;
         tx.execute("DELETE FROM notification_channels WHERE id = ?1", [id])?;

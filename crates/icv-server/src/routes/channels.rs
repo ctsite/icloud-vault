@@ -33,7 +33,7 @@ pub struct ChannelSettingsView {
     pub kind: String,
     pub server_url: String,
     /// The topic for everyone who chose none of their own.
-    pub topic: Option<String>,
+    pub topic: String,
     pub token_set: bool,
 }
 
@@ -95,7 +95,7 @@ async fn view(state: &AppState, c: &Channel) -> ApiResult<ChannelConfig> {
         settings: ChannelSettingsView {
             kind: c.kind.clone(),
             server_url: cfg.server.clone(),
-            topic: cfg.topic.clone(),
+            topic: cfg.topic.clone().unwrap_or_default(),
             token_set: cfg.token.as_deref().is_some_and(|t| !t.is_empty()),
         },
         recipients,
