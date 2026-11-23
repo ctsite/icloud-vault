@@ -16,4 +16,6 @@ export interface ShotList {
   english?: readonly string[]
   /** Main pages: also at 1024 and 768 px. */
   main?: readonly string[]
+  /** Screens where a request fails on purpose before any answer (the server out of reach). */
+  serverMayGoAway?: readonly string[]
 }

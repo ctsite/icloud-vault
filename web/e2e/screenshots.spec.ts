@@ -16,6 +16,9 @@ import { shotLists } from './shots'
 const dir = process.env.ICV_SHOTS_DIR
 test.skip(!dir, 'set ICV_SHOTS_DIR to take screenshots')
 
+/** For screens where a request fails on purpose before any answer (`serverMayGoAway` in a list). */
+const testAway = test.extend({ serverMayGoAway: true })
+
 const sizes = [
   { name: '1440', width: 1440, height: 900, all: true },
   { name: '1024', width: 1024, height: 800, all: false },
@@ -43,7 +46,8 @@ for (const language of languages) {
             .filter(([name]) => !language.english || list.english?.includes(name))
             .filter(([name]) => size.all || list.main?.includes(name))
           for (const [name, path, scenario, step] of shots) {
-            test(name, async ({ page }) => {
+            const shot = list.serverMayGoAway?.includes(name) ? testAway : test
+            shot(name, async ({ page }) => {
               await open(page, path, scenario)
               await page.waitForLoadState('networkidle')
               if (step) await step(page)

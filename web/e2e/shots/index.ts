@@ -5,6 +5,7 @@ import { freeSpaceShots } from './free-space'
 import { integrationsShots } from './integrations'
 import { linkShots } from './link'
 import { overviewShots } from './overview'
+import { personalShots } from './personal'
 import { systemShots } from './system'
 import { updatesShots } from './updates'
 import { usersShots } from './users'
@@ -42,4 +43,5 @@ export const shotLists: ShotList[] = [
   systemShots,
   updatesShots,
   freeSpaceShots,
+  personalShots,
 ]
