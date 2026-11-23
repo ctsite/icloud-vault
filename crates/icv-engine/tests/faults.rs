@@ -218,3 +218,30 @@ fn a_run_that_stops_itself_does_not_stop_others() {
     let r = rt.block_on(engine.sync_account(h.account, req)).unwrap();
     assert_eq!(r.status, RunStatus::Cancelled, "{:?}", r.error);
 }
+
+#[test]
+fn a_transfer_that_breaks_after_the_last_byte_is_not_asked_again() {
+    let h = Harness::new();
+    let mut big = NewItem::photo(1);
+    big.size = 300_000;
+    big.thumb = false;
+    h.fake.add(1, big);
+    // All bytes arrive, then the connection breaks.
+    h.fake
+        .fail_next(Endpoint::Download, Fault::Truncate(300_000));
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(
+        (r.downloads.files, r.downloads.failed),
+        (1, 0),
+        "{:?}",
+        r.downloads
+    );
+    assert_eq!(
+        h.fake.count(Endpoint::Download),
+        1,
+        "nothing left to ask for"
+    );
+    assert_eq!(h.partial_files(), 0);
+    h.check_invariants();
+}

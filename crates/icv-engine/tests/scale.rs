@@ -26,8 +26,8 @@ fn ten_thousand_items_end_to_end() {
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
     assert_eq!(r.totals().assets_new, ITEMS);
     assert_eq!(r.totals().memberships, 150);
-    assert_eq!(r.downloads.files, 2 * ITEMS);
-    assert_eq!(r.downloads.failed, 0);
+    assert_eq!(r.downloads.failed, 0, "{:?}", r.downloads);
+    assert_eq!(r.downloads.files, 2 * ITEMS, "{:?}", r.downloads);
     assert!(r.libraries[0].pages >= 100);
     h.check_invariants();
     eprintln!(

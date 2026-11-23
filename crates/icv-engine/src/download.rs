@@ -751,100 +751,112 @@ impl Downloader {
         out.seek(SeekFrom::Start(offset))
             .map_err(|e| Fail::Local(e.to_string()))?;
 
-        let permit = self.api.permit().await?;
-        let range = (offset > 0).then(|| ByteRange::from(offset));
-        let mut dl = match self.api.client.download(&url, range).await {
-            Ok(d) => d,
-            Err(e) => return Err(classify_download_error(e)),
-        };
-        if offset > 0 && dl.offset == 0 {
-            // The whole file came back: start over.
-            offset = 0;
-            sha = Sha256::new();
-            verifier = checksum.as_ref().and_then(FileChecksum::verifier);
-            out.set_len(0).map_err(|e| Fail::Local(e.to_string()))?;
-            out.seek(SeekFrom::Start(0))
-                .map_err(|e| Fail::Local(e.to_string()))?;
-        } else if offset > 0 {
-            self.stats.resumed.fetch_add(1, Ordering::Relaxed);
-        }
-        let expected = task
+        let record_size = task
             .expected_size
             .and_then(|s| u64::try_from(s).ok())
-            .filter(|s| *s > 0)
-            .or(dl.total_size);
-        if let (Some(e), Some(t)) = (task.expected_size.filter(|s| *s > 0), dl.total_size)
-            && u64::try_from(e).ok() != Some(t)
-        {
-            return Err(Fail::Bad(format!(
-                "iCloud serves {t} bytes but the record says {e}"
-            )));
-        }
+            .filter(|s| *s > 0);
+        // Everything had arrived when the transfer broke off: nothing to ask.
+        let complete = offset > 0 && record_size == Some(offset);
         let mut written = offset;
-        let mut since_checkpoint = 0u64;
-        let mut last_checkpoint = Instant::now();
-        let stream_result: Result<(), Fail> = loop {
-            if self.api.cancel.is_cancelled() {
-                break Err(Fail::Cancelled);
-            }
-            let chunk = match dl.chunk().await {
-                Ok(Some(c)) => c,
-                Ok(None) => break Ok(()),
-                Err(e) => break Err(Fail::Transient(format!("the transfer broke off: {e}"))),
+        let mut expected = record_size;
+        if !complete {
+            let permit = self.api.permit().await?;
+            let range = (offset > 0).then(|| ByteRange::from(offset));
+            let mut dl = match self.api.client.download(&url, range).await {
+                Ok(d) => d,
+                Err(PhotosError::Server { status: 416, .. }) => {
+                    // The recorded part does not fit the file any more.
+                    *resume = None;
+                    return Err(Fail::Transient(
+                        "the server refused to resume; starting over".into(),
+                    ));
+                }
+                Err(e) => return Err(classify_download_error(e)),
             };
-            if let Err(e) = out.write_all(&chunk) {
-                break Err(Fail::Local(format!("cannot write: {e}")));
+            if offset > 0 && dl.offset == 0 {
+                // The whole file came back: start over.
+                offset = 0;
+                sha = Sha256::new();
+                verifier = checksum.as_ref().and_then(FileChecksum::verifier);
+                out.set_len(0).map_err(|e| Fail::Local(e.to_string()))?;
+                out.seek(SeekFrom::Start(0))
+                    .map_err(|e| Fail::Local(e.to_string()))?;
+            } else if offset > 0 {
+                self.stats.resumed.fetch_add(1, Ordering::Relaxed);
             }
-            sha.update(&chunk);
-            if let Some(v) = verifier.as_mut() {
-                v.update(&chunk);
-            }
-            written += chunk.len() as u64;
-            since_checkpoint += chunk.len() as u64;
-            self.api
-                .counter
-                .bytes
-                .fetch_add(chunk.len() as u64, Ordering::Relaxed);
-            if expected.is_some_and(|e| written > e) {
-                break Err(Fail::Bad("more bytes than the file has".into()));
-            }
-            if since_checkpoint >= cfg.checkpoint_bytes
-                || last_checkpoint.elapsed() >= cfg.checkpoint_interval
+            expected = expected.or(dl.total_size);
+            if let (Some(e), Some(t)) = (task.expected_size.filter(|s| *s > 0), dl.total_size)
+                && u64::try_from(e).ok() != Some(t)
             {
-                self.checkpoint(task, &out, &partial_rel, written).await?;
-                *resume = Some((partial_rel.clone(), i64::try_from(written).unwrap_or(0)));
-                since_checkpoint = 0;
-                last_checkpoint = Instant::now();
-                reach(
-                    &cfg.hooks,
-                    HookPoint::Checkpointed {
-                        file: task.file.get(),
-                        bytes: written,
-                    },
-                )
-                .await;
+                return Err(Fail::Bad(format!(
+                    "iCloud serves {t} bytes but the record says {e}"
+                )));
             }
-        };
-        drop(permit);
-        if let Err(f) = stream_result {
-            // Keep what arrived for a resume, unless it is wrong.
-            if !matches!(f, Fail::Bad(_))
-                && written > offset
-                && self
-                    .checkpoint(task, &out, &partial_rel, written)
-                    .await
-                    .is_ok()
-            {
-                *resume = Some((partial_rel.clone(), i64::try_from(written).unwrap_or(0)));
+            let mut since_checkpoint = 0u64;
+            let mut last_checkpoint = Instant::now();
+            let stream_result: Result<(), Fail> = loop {
+                if self.api.cancel.is_cancelled() {
+                    break Err(Fail::Cancelled);
+                }
+                let chunk = match dl.chunk().await {
+                    Ok(Some(c)) => c,
+                    Ok(None) => break Ok(()),
+                    Err(e) => break Err(Fail::Transient(format!("the transfer broke off: {e}"))),
+                };
+                if let Err(e) = out.write_all(&chunk) {
+                    break Err(Fail::Local(format!("cannot write: {e}")));
+                }
+                sha.update(&chunk);
+                if let Some(v) = verifier.as_mut() {
+                    v.update(&chunk);
+                }
+                written += chunk.len() as u64;
+                since_checkpoint += chunk.len() as u64;
+                self.api
+                    .counter
+                    .bytes
+                    .fetch_add(chunk.len() as u64, Ordering::Relaxed);
+                if expected.is_some_and(|e| written > e) {
+                    break Err(Fail::Bad("more bytes than the file has".into()));
+                }
+                if since_checkpoint >= cfg.checkpoint_bytes
+                    || last_checkpoint.elapsed() >= cfg.checkpoint_interval
+                {
+                    self.checkpoint(task, &out, &partial_rel, written).await?;
+                    *resume = Some((partial_rel.clone(), i64::try_from(written).unwrap_or(0)));
+                    since_checkpoint = 0;
+                    last_checkpoint = Instant::now();
+                    reach(
+                        &cfg.hooks,
+                        HookPoint::Checkpointed {
+                            file: task.file.get(),
+                            bytes: written,
+                        },
+                    )
+                    .await;
+                }
+            };
+            drop(permit);
+            if let Err(f) = stream_result {
+                // Keep what arrived for a resume, unless it is wrong.
+                if !matches!(f, Fail::Bad(_))
+                    && written > offset
+                    && self
+                        .checkpoint(task, &out, &partial_rel, written)
+                        .await
+                        .is_ok()
+                {
+                    *resume = Some((partial_rel.clone(), i64::try_from(written).unwrap_or(0)));
+                }
+                if matches!(f, Fail::Bad(_)) {
+                    *resume = None;
+                }
+                if matches!(f, Fail::Bad(_)) {
+                    drop(out);
+                    let _ = fsx::remove_if_exists(&partial);
+                }
+                return Err(f);
             }
-            if matches!(f, Fail::Bad(_)) {
-                *resume = None;
-            }
-            if matches!(f, Fail::Bad(_)) {
-                drop(out);
-                let _ = fsx::remove_if_exists(&partial);
-            }
-            return Err(f);
         }
         if cfg.fsync {
             out.sync_all().map_err(|e| Fail::Local(e.to_string()))?;
