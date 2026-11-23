@@ -443,7 +443,7 @@ export async function filtersFlow(page: Page, tr: Tr, locale: string) {
   )
   await one(
     async () => {
-      const place = filters.getByRole('searchbox', { name: tr('Place') })
+      const place = filters.getByRole('searchbox', { name: tr('Place', {}, 'search') })
       await place.fill('Kyoto')
       await place.press('Enter')
     },

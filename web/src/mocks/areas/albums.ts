@@ -22,7 +22,6 @@ import { http, HttpResponse, type HttpHandler } from 'msw'
 
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { areaState, type MockKit } from '../kit'
-import { annotationSources, annotationsOf, sceneLabels } from '../library/annotations'
 import {
   assetId,
   dayItems,
@@ -33,7 +32,7 @@ import {
   type GeneratedItem,
   type LibrarySpec,
 } from '../library/generate'
-import { metadataOf } from '../library/metadata'
+import { annotationsOf, metadataOf } from '../library/metadata'
 
 import {
   answerBuckets,
@@ -53,6 +52,7 @@ import {
 
 import type {
   AlbumCover,
+  AlbumRef,
   AlbumList,
   AlbumSummary,
   LibraryCounts,
@@ -332,19 +332,32 @@ function albumsOf(db: MockDb, state: LibraryState, accounts: MockAccount[]): Alb
 }
 
 /**
- * The albums an item is in (not folders), for the viewer's info: its
- * account's albums whose members include it. Folders and the order are the
- * album list's business.
+ * The albums an item is in, for the viewer's info (`albums` of
+ * `GET /assets/{id}`, through ../library/item-albums.ts): its account's
+ * albums whose members include it, with the folders they are in and their
+ * covers, in iCloud's order.
  */
-export function albumsOfItem(db: MockDb, item: GeneratedItem): { id: string; name: string }[] {
+export function albumRefsOf(db: MockDb, item: GeneratedItem): AlbumRef[] {
   const account = db.accounts.find((a) => a.id === item.accountId)
   if (!account) return []
   const state = libraryState(db)
   const spec = specOf(state, account)
-  return accountAlbums(db, account.id)
+  const defs = accountAlbums(db, account.id)
+  const byId = new Map(defs.map((def) => [def.id, def]))
+  const folders = (def: AlbumDef): string[] => {
+    const out: string[] = []
+    for (let parent = def.parentId; parent; parent = byId.get(parent)?.parentId ?? null) {
+      out.unshift(byId.get(parent)?.name ?? '')
+    }
+    return out
+  }
+  return defs
     .filter((def) => def.kind === 'album')
     .filter((def) => membersOf(spec, def, state.today).keys.has(item.id))
-    .map((def) => ({ id: def.id, name: def.name }))
+    .map((def) => {
+      const thumb = summarise(state, spec, def)?.covers[0]?.thumb ?? null
+      return { id: def.id, name: def.name, folders: folders(def), cover: thumb }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -440,7 +453,12 @@ const vocabulary = {
   title: new Vocabulary(),
   extension: new Vocabulary(),
 }
-const labelTokens = sceneLabels.map((label) => tokenize(label))
+/** Labels integrations wrote (at most 32: the index keeps them as bits), and their sources. */
+const labels = new Vocabulary()
+const sources = new Vocabulary()
+/** The name of each source (its token's), and the source each label first came from. */
+const sourceNames = new Map<string, string>()
+const labelSource = new Map<number, string>()
 const descriptionWords = new Set<string>()
 
 /** Words for search: lower case, split at anything that is not a letter or a digit. */
@@ -508,11 +526,17 @@ function indexOf(spec: LibrarySpec, today: number): SpecIndex {
       index.stem[k] = Number(stem)
       index.extension[k] = vocabulary.extension.id(ext.toLowerCase())
       for (const annotation of annotationsOf(item)) {
-        const source = annotationSources.findIndex((s) => s.namespace === annotation.namespace)
-        if (source >= 0) index.sources[k] = (index.sources[k] ?? 0) | (1 << source)
-        for (const label of annotation.body.labels) {
-          const bit = sceneLabels.indexOf(label.name as (typeof sceneLabels)[number])
-          if (bit >= 0) index.labels[k] = (index.labels[k] ?? 0) | (1 << bit)
+        const source = sources.id(annotation.namespace)
+        sourceNames.set(annotation.namespace, annotation.source)
+        if (source < 8) index.sources[k] = (index.sources[k] ?? 0) | (1 << source)
+        const words = [
+          ...(annotation.body.labels ?? []),
+          ...(annotation.body.objects ?? []).map((o) => o.label),
+        ]
+        for (const word of words) {
+          const bit = labels.id(word)
+          if (!labelSource.has(bit)) labelSource.set(bit, annotation.namespace)
+          if (bit < 32) index.labels[k] = (index.labels[k] ?? 0) | (1 << bit)
         }
       }
       let a = 0
@@ -587,7 +611,8 @@ interface Selection {
   camera: string | null
   place: string | null
   hasLocation: boolean | null
-  source: number | null
+  /** An annotation namespace. */
+  source: string | null
   media: MediaType[]
   /** The album's members (in its order) or the shared library's. */
   members: GeneratedItem[] | null
@@ -624,9 +649,9 @@ function compile(
         for (const item of membersOf(spec, def, state.today).items) inAlbums.add(item.id)
       }
     }
-    let labels = 0
-    labelTokens.forEach((tokens, bit) => {
-      if (tokens.some((t) => t.startsWith(word))) labels |= 1 << bit
+    let mask = 0
+    labels.tokens.forEach((tokens, bit) => {
+      if (bit < 32 && tokens.some((t) => t.startsWith(word))) mask |= 1 << bit
     })
     return {
       places: matchingIds(vocabulary.place, word),
@@ -637,7 +662,7 @@ function compile(
       described: [...descriptionWords].some((t) => t.startsWith(word)),
       everyFile: 'img'.startsWith(word),
       stem: /^\d+$/.test(word) ? word : null,
-      labels,
+      labels: mask,
       inAlbums,
     }
   })
@@ -658,6 +683,8 @@ function compile(
             .map(([, id]) => id),
         )
   const media = selection.media
+  // After the index is made, the namespace has its number (−1: no item of this account has it).
+  const source = selection.source === null ? null : sources.names.indexOf(selection.source)
   return (k, id) => {
     const a = index.attrs[k] ?? 0
     if (media.length > 0) {
@@ -674,7 +701,7 @@ function compile(
     if (selection.hasLocation === false && place >= 0) return false
     if (places && !places.has(place)) return false
     if (camera !== null && (index.camera[k] ?? -1) !== camera) return false
-    if (selection.source !== null && ((index.sources[k] ?? 0) & (1 << selection.source)) === 0) {
+    if (source !== null && (source < 0 || ((index.sources[k] ?? 0) & (1 << source)) === 0)) {
       return false
     }
     for (const word of words) {
@@ -747,7 +774,7 @@ function readSelection(
       camera: nonEmpty(params.get('camera')),
       place: nonEmpty(params.get('place')?.trim()),
       hasLocation: bool('hasLocation'),
-      source: source ? annotationSources.findIndex((s) => s.namespace === source) : null,
+      source: nonEmpty(source),
       media,
       members,
       albumKeys,
@@ -925,8 +952,8 @@ interface Tally {
   place: Map<number, number>
   camera: Map<number, number>
   keyword: Map<number, number>
-  labels: number[]
-  sources: number[]
+  labels: Map<number, number>
+  sources: Map<number, number>
 }
 
 const tallies = new WeakMap<LibraryState, Map<LibrarySpec, Tally>>()
@@ -946,8 +973,8 @@ function tallyOf(state: LibraryState, spec: LibrarySpec): Tally {
     place: new Map(),
     camera: new Map(),
     keyword: new Map(),
-    labels: sceneLabels.map(() => 0),
-    sources: annotationSources.map(() => 0),
+    labels: new Map(),
+    sources: new Map(),
   }
   const add = (k: number, by: number) => {
     const bump = (map: Map<number, number>, id: number) => {
@@ -956,13 +983,13 @@ function tallyOf(state: LibraryState, spec: LibrarySpec): Tally {
     bump(tally.place, index.place[k] ?? -1)
     bump(tally.camera, index.camera[k] ?? -1)
     bump(tally.keyword, index.keyword[k] ?? -1)
-    const labels = index.labels[k] ?? 0
-    if (labels)
-      tally.labels.forEach((n, bit) => (tally.labels[bit] = n + ((labels >> bit) & 1) * by))
-    const sources = index.sources[k] ?? 0
-    if (sources) {
-      tally.sources.forEach((n, bit) => (tally.sources[bit] = n + ((sources >> bit) & 1) * by))
+    const bits = (map: Map<number, number>, value: number) => {
+      for (let bit = 0; value !== 0 && bit < 32; bit += 1) {
+        if ((value >>> bit) & 1) bump(map, bit)
+      }
     }
+    bits(tally.labels, index.labels[k] ?? 0)
+    bits(tally.sources, index.sources[k] ?? 0)
   }
   const total = index.offsets[spec.days.length] ?? 0
   for (let k = 0; k < total; k += 1) {
@@ -1026,23 +1053,21 @@ function suggestions(db: MockDb, state: LibraryState, accounts: MockAccount[], q
       model: name,
       count,
     })),
-    labels: sceneLabels
-      .map((name, bit) => ({
-        name,
-        bit,
-        count: counted.reduce((sum, t) => sum + (t.labels[bit] ?? 0), 0),
+    labels: [...sumTallies(counted, (t) => t.labels)]
+      .filter(([bit, n]) => n > 0 && fits(labels.tokens[bit] ?? []))
+      .map(([bit, count]) => ({
+        name: labels.names[bit] ?? '',
+        source: sourceRef(labelSource.get(bit) ?? ''),
+        count,
       }))
-      .filter((label) => label.count > 0 && fits(labelTokens[label.bit] ?? []))
       .sort(byCount)
-      .slice(0, 5)
-      .map(({ name, count }) => ({ name, source: sourceRef(0), count })),
+      .slice(0, 5),
   }
   return out
 }
 
-function sourceRef(i: number) {
-  const source = annotationSources[i] ?? annotationSources[0]
-  return { namespace: source?.namespace ?? '', name: source?.name ?? '' }
+function sourceRef(namespace: string) {
+  return { namespace, name: sourceNames.get(namespace) ?? namespace }
 }
 
 function options(state: LibraryState, accounts: MockAccount[]): SearchOptions {
@@ -1052,13 +1077,10 @@ function options(state: LibraryState, accounts: MockAccount[]): SearchOptions {
       .filter(([, n]) => n > 0)
       .map(([id, count]) => ({ model: vocabulary.camera.names[id] ?? '', count }))
       .sort((a, b) => a.model.localeCompare(b.model)),
-    sources: annotationSources
-      .map((source, i) => ({
-        namespace: source.namespace,
-        name: source.name,
-        count: counted.reduce((sum, t) => sum + (t.sources[i] ?? 0), 0),
-      }))
-      .filter((source) => source.count > 0),
+    sources: [...sumTallies(counted, (t) => t.sources)]
+      .filter(([, n]) => n > 0)
+      .map(([id, count]) => ({ ...sourceRef(sources.names[id] ?? ''), count }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
   }
 }
 

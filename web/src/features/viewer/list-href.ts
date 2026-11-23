@@ -3,15 +3,15 @@
  * go back to (it was opened from a link): the page that shows its list.
  */
 import type { ListSource } from '@/features/library/list-source'
+import { albumsListPage } from '@/features/photos/list-page'
 
 export function listHref(source: ListSource): string {
-  const { area, order, album, smart } = source.params
+  const { area, order } = source.params
   if (area === 'trash') return '/trash'
   if (area === 'hidden') return '/hidden'
   if (order === 'left') return '/left-icloud'
-  if (album) return `/albums/${encodeURIComponent(album)}`
-  if (smart) return `/albums/smart/${encodeURIComponent(smart)}`
-  return '/'
+  // An album, the shared library, a smart album or a search.
+  return albumsListPage(source.params) ?? '/'
 }
 
 /** Whether the browser's previous entry is a page of this site (the router counts them). */

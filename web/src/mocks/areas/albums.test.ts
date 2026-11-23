@@ -13,11 +13,10 @@ import type {
   SearchSuggestions,
 } from '@/api/types'
 import { libraryState } from '@/mocks/areas/library'
-import { annotationsOf } from '@/mocks/library/annotations'
-import { metadataOf } from '@/mocks/library/metadata'
+import { albumsOf } from '@/mocks/library/item-albums'
+import { annotationsOf, metadataOf } from '@/mocks/library/metadata'
 import { setupMockApi } from '@/test/server'
 
-import { albumsOfItem } from './albums'
 import { itemById } from './library'
 
 const mock = setupMockApi()
@@ -202,8 +201,19 @@ describe("an album's items", () => {
     await as('super-admin')
     const japan = byName(await get<AlbumList>('/albums'), 'Japan 2024')
     const [first] = await everything(`album=${japan.id}`)
-    const albums = albumsOfItem(mock.db, item(first?.id ?? ''))
-    expect(albums).toContainEqual({ id: japan.id, name: 'Japan 2024' })
+    // As the viewer's detail has them: the folders above, and the album's cover.
+    expect(albumsOf(mock.db, item(first?.id ?? ''))).toContainEqual({
+      id: japan.id,
+      name: 'Japan 2024',
+      folders: ['Trips'],
+      cover: japan.covers[0]?.thumb ?? null,
+    })
+    const paris = byName(await get<AlbumList>('/albums'), 'Paris 2019')
+    const [there] = await everything(`album=${paris.id}`)
+    expect(albumsOf(mock.db, item(there?.id ?? '')).map((a) => a.folders)).toContainEqual([
+      'Trips',
+      'Earlier trips',
+    ])
   })
 })
 
@@ -239,13 +249,16 @@ describe('search', () => {
     expect(items.length).toBeGreaterThan(10)
     for (const found of items.slice(0, 50)) {
       const meta = metadataOf(item(found.id))
-      const inAlbum = albumsOfItem(mock.db, item(found.id)).some((a) => /kyoto/i.test(a.name))
+      const inAlbum = albumsOf(mock.db, item(found.id)).some((a) => /kyoto/i.test(a.name ?? ''))
       expect(/kyoto/i.test(meta.place?.name ?? '') || inAlbum).toBe(true)
     }
     const labelled = await everything('q=coa&accounts=a_meiling&from=2026-01-01')
     expect(labelled.length).toBeGreaterThan(0)
     for (const found of labelled) {
-      const labels = annotationsOf(item(found.id)).flatMap((a) => a.body.labels.map((l) => l.name))
+      const labels = annotationsOf(item(found.id)).flatMap((a) => [
+        ...(a.body.labels ?? []),
+        ...(a.body.objects ?? []).map((o) => o.label),
+      ])
       expect(labels).toContain('coast')
     }
     const named = await everything('q=img+1234&accounts=a_ming')

@@ -126,6 +126,22 @@ test.describe('albums', () => {
     await expect(page.getByRole('button', { name: zhT('Select'), exact: true })).toBeVisible()
   })
 
+  test('a viewer opened from a link to an album item shows its albums and closes to the album', async ({
+    page,
+  }) => {
+    await open(page, '/albums', 'super-admin')
+    const list = await get<AlbumList>(page, '/albums')
+    const japan = list.albums.find((a) => a.name === 'Japan 2024')
+    const [first] = await firstIds(page, `album=${japan?.id}`, 1)
+    await open(page, viewerPath(first ?? '', { album: japan?.id ?? '' }), 'super-admin')
+    await page
+      .getByRole('button', { name: zhT('Close the viewer') })
+      .first()
+      .click()
+    await expect(page).toHaveURL(`/albums/${japan?.id}`)
+    await expect(page.getByRole('heading', { level: 1, name: 'Japan 2024' })).toBeVisible()
+  })
+
   test("the top bar's search field leads to search with the words", async ({ page }) => {
     await open(page, '/albums', 'user')
     const field = page.getByRole('search').getByRole('searchbox', { name: zhT('Search') })

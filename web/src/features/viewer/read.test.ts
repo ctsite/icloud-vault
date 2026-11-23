@@ -165,7 +165,10 @@ describe('how the viewer words an item', () => {
 describe('closing a viewer opened from a link', () => {
   it('goes to the page of its list', () => {
     expect(listHref(listSource())).toBe('/')
-    expect(listHref(listSource({ accounts: ['a_ming'], kind: 'video' }))).toBe('/')
+    expect(listHref(listSource({ accounts: ['a_ming'] }))).toBe('/')
+    expect(listHref(listSource({ accounts: ['a_ming'], kind: 'video' }))).toBe(
+      '/albums/smart/videos?account=a_ming',
+    )
     expect(listHref(listSource({ area: 'trash' }))).toBe('/trash')
     expect(listHref(listSource({ area: 'hidden' }))).toBe('/hidden')
     expect(listHref(listSource({ order: 'left', inIcloud: false }))).toBe('/left-icloud')
