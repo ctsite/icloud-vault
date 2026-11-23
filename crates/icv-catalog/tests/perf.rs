@@ -90,6 +90,15 @@ fn timed<T>(runs: usize, mut f: impl FnMut() -> T) -> (Duration, Duration, T) {
     (first, samples[samples.len() / 2], last)
 }
 
+fn r_grants_empty(w: &World) -> bool {
+    w.cat
+        .reader()
+        .unwrap()
+        .user_grants(w.root)
+        .unwrap()
+        .is_empty()
+}
+
 fn ms(d: Duration) -> String {
     format!("{:.2} ms", d.as_secs_f64() * 1000.0)
 }
@@ -262,10 +271,17 @@ fn hundred_thousand_assets() {
         .unwrap();
     let both = viewer(&w.cat, w.alice);
     let one = viewer(&w.cat, w.bob);
+    // The super administrator: every library, without a single grant.
+    let root = viewer(&w.cat, w.root);
+    assert!(r_grants_empty(&w));
     let r = w.cat.reader().unwrap();
     let runs = 25;
     let all = AssetFilter::default();
-    for (label, v) in [("2 accounts", &both), ("1 account", &one)] {
+    for (label, v) in [
+        ("2 accounts through a grant", &both),
+        ("1 account", &one),
+        ("all accounts as the super administrator, no grants", &root),
+    ] {
         println!("-- viewer sees {label} (first run / median of {runs})");
         let (f, m, page) = timed(runs, || r.timeline(v, &all, None, 100).unwrap());
         println!("timeline first page (100): {} / {}", ms(f), ms(m));
