@@ -39,7 +39,8 @@ fn a_restart_in_the_middle_of_a_sync_picks_up_cleanly() {
             &ann,
             "ann@example.invalid",
             PW,
-            json!({"firstRun": "none"}),
+            // No start window: it resumes whatever the time of day.
+            json!({"firstRun": "none", "schedule": {"enabled": true, "everyMinutes": 1440, "cron": null, "windows": []}}),
         )
         .await;
         sync_now(&ann, &account).await;
