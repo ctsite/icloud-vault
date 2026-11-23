@@ -76,7 +76,8 @@ pub struct VisibleAccount {
     pub display_name: String,
     pub status: AccountStatus,
     pub last_success_at: Option<i64>,
-    /// The viewing user's relation; `None` for an API token.
+    /// The viewing user's relation; `None` for an API token, and for an
+    /// account the super administrator sees without a grant.
     pub role: Option<AccessRole>,
 }
 

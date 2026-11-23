@@ -162,11 +162,31 @@ pub(crate) fn require_admin(conn: &Connection, actor: &Actor) -> Result<()> {
     let Some(user) = actor.user else {
         return Err(crate::Error::Forbidden("only administrators may do this"));
     };
-    if role_of(conn, user)? == Some(Role::Admin) {
+    if role_of(conn, user)?.is_some_and(Role::is_admin) {
         Ok(())
     } else {
         Err(crate::Error::Forbidden("only administrators may do this"))
     }
+}
+
+/// Errors unless the actor is the system or `user` themselves. Guards
+/// what would let someone take over the super administrator.
+pub(crate) fn require_self_or_system(actor: &Actor, user: UserId) -> Result<()> {
+    if actor.is_system() || actor.user == Some(user) {
+        Ok(())
+    } else {
+        Err(crate::Error::Forbidden(
+            "only the super administrator may do this to their own user",
+        ))
+    }
+}
+
+/// The super administrator, if set up (enabled or not).
+pub(crate) fn super_admin(conn: &Connection) -> Result<Option<UserId>> {
+    Ok(conn
+        .prepare_cached("SELECT id FROM users WHERE role = 'super_admin'")?
+        .query_row([], |r| r.get(0))
+        .optional()?)
 }
 
 /// The role of an enabled user.

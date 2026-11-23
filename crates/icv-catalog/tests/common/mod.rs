@@ -15,6 +15,9 @@ pub const DAY: i64 = 24 * HOUR;
 pub struct World {
     pub dir: TempDir,
     pub cat: Catalog,
+    /// The super administrator, made at setup.
+    pub root: UserId,
+    /// An administrator without any grant.
     pub admin: UserId,
     pub alice: UserId,
     pub bob: UserId,
@@ -87,9 +90,11 @@ pub fn library(cat: &Catalog, account: AccountId, zone: &str, kind: LibraryKind)
         .unwrap()
 }
 
-/// An administrator, Alice (owns account A) and Bob (owns account B).
+/// The super administrator, an administrator, Alice (owns account A) and
+/// Bob (owns account B). Neither administrator has a grant.
 pub fn world() -> World {
     let (dir, cat) = catalog();
+    let root = user(&cat, "root", Role::SuperAdmin);
     let admin = user(&cat, "admin", Role::Admin);
     let alice = user(&cat, "alice", Role::User);
     let bob = user(&cat, "bob", Role::User);
@@ -100,6 +105,7 @@ pub fn world() -> World {
     World {
         dir,
         cat,
+        root,
         admin,
         alice,
         bob,

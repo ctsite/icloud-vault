@@ -793,13 +793,26 @@ fn account_rules() {
     let r = w.cat.reader().unwrap();
     assert!(r.account_secret(id, "password").unwrap().is_none());
     assert_eq!(r.owned_accounts(w.alice).unwrap(), vec![w.acc_a, id]);
-    // The last administrator stays.
     drop(r);
+    // An administrator may step down while the super administrator stays.
+    w.cat
+        .writer()
+        .unwrap()
+        .set_role(&Actor::user(w.admin), w.admin, Role::User, T0)
+        .unwrap();
+}
+
+#[test]
+fn the_last_administrator_stays_before_setup() {
+    let (_dir, cat) = catalog();
+    let only = user(&cat, "only", Role::Admin);
+    let mut wr = cat.writer().unwrap();
     assert!(matches!(
-        w.cat
-            .writer()
-            .unwrap()
-            .set_role(&Actor::user(w.admin), w.admin, Role::User, T0),
+        wr.set_role(&Actor::user(only), only, Role::User, T0),
+        Err(Error::Conflict(_))
+    ));
+    assert!(matches!(
+        wr.set_user_disabled(&Actor::user(only), only, true, T0),
         Err(Error::Conflict(_))
     ));
 }

@@ -12,9 +12,10 @@
 //! such read resolves the viewer's scope again inside its own read
 //! transaction and narrows its SQL to the viewer's libraries. An object
 //! outside the scope reads as absent, the same as one that does not exist.
-//! Administrators see no photos without a grant of their own, which is
-//! audited; API tokens and webhooks never reach further than the
-//! administrator who made them.
+//! The one super administrator sees every account; other administrators
+//! see no photos without a grant of their own, which is audited. API
+//! tokens and webhooks never reach further than the administrator who made
+//! them can see at the time they are used.
 //!
 //! Methods without a viewer that return photo data ([`Writer::claim_downloads`],
 //! [`Writer::raw_records`], ...) are for the sync engine, not for answering
@@ -88,7 +89,7 @@ pub use query::{
 };
 pub use scope::{Narrowing, Principal, Session, Viewer};
 pub use tokens::{Annotation, ApiToken, MAX_ANNOTATION_BYTES, NewApiToken};
-pub use users::{NewUser, TotpSecret, User, UserCredentials};
+pub use users::{NewUser, SuperAdministrator, TotpSecret, User, UserCredentials};
 pub use work::{
     Job, JobState, NewJob, Recovery, RunCause, RunKind, RunStatus, SyncFailure, SyncRun,
 };

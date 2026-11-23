@@ -56,8 +56,18 @@ pub(crate) use word_enum;
 word_enum! {
     /// A user's role on the website.
     Role {
+        /// The one administrator who also sees every account's photos.
+        SuperAdmin = "super_admin",
         Admin = "admin",
         User = "user",
+    }
+}
+
+impl Role {
+    /// Whether the role may administer the service (both administrator
+    /// roles).
+    pub fn is_admin(self) -> bool {
+        matches!(self, Self::SuperAdmin | Self::Admin)
     }
 }
 

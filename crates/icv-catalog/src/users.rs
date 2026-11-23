@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::audit::{self, Actor, AuditEntry, require_admin};
+use crate::audit::{self, Actor, AuditEntry, require_admin, require_self_or_system, super_admin};
 use crate::db::{Reader, Writer};
 use crate::error::{Error, Result, conflict_on_unique};
 use crate::ids::{SessionId, UserId};
@@ -54,6 +54,14 @@ pub struct UserCredentials {
     pub totp_enabled: bool,
 }
 
+/// The super administrator, as other users may learn it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuperAdministrator {
+    pub id: UserId,
+    pub username: String,
+    pub display_name: String,
+}
+
 /// A user's stored TOTP secret (ciphertext).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TotpSecret {
@@ -87,7 +95,7 @@ fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
 
 fn enabled_admins(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row(
-        "SELECT count(*) FROM users WHERE role = 'admin' AND disabled_at IS NULL",
+        "SELECT count(*) FROM users WHERE role IN ('super_admin', 'admin') AND disabled_at IS NULL",
         [],
         |r| r.get(0),
     )?)
@@ -102,8 +110,9 @@ fn user_exists(conn: &Connection, user: UserId) -> Result<()> {
 }
 
 impl Writer<'_> {
-    /// Creates a user. Administrators (or the system, for the first
-    /// administrator) only.
+    /// Creates a user. Administrators only. The super administrator is
+    /// made once, at first-time setup, by the system; afterwards the role
+    /// only moves with [`Writer::transfer_super_admin`].
     pub fn create_user(&mut self, actor: &Actor, user: &NewUser<'_>, now: i64) -> Result<UserId> {
         let username = user.username.trim();
         if username.is_empty() || username.len() > 64 {
@@ -111,6 +120,18 @@ impl Writer<'_> {
         }
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
+        if user.role == Role::SuperAdmin {
+            if !actor.is_system() {
+                return Err(Error::Forbidden(
+                    "the super administrator is created at first-time setup",
+                ));
+            }
+            if super_admin(&tx)?.is_some() {
+                return Err(Error::Conflict(
+                    "there is already a super administrator".into(),
+                ));
+            }
+        }
         tx.execute(
             "INSERT INTO users (username, display_name, password_hash, role, locale,
                                 must_change_password, created_at, updated_at)
@@ -153,6 +174,10 @@ impl Writer<'_> {
         if actor.user != Some(user) {
             require_admin(&tx, actor)?;
         }
+        if super_admin(&tx)? == Some(user) {
+            // Whoever can reset this password can read every photo.
+            require_self_or_system(actor, user)?;
+        }
         let n = tx.execute(
             "UPDATE users SET password_hash = ?2, must_change_password = ?3, failed_logins = 0,
                               locked_until = NULL, updated_at = ?4 WHERE id = ?1",
@@ -176,11 +201,23 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Changes a user's role. Refuses to remove the last administrator.
+    /// Changes a user's role between administrator and user. Refuses to
+    /// remove the last administrator. The super administrator role is
+    /// neither given nor taken here: see [`Writer::transfer_super_admin`].
     pub fn set_role(&mut self, actor: &Actor, user: UserId, role: Role, now: i64) -> Result<()> {
+        if role == Role::SuperAdmin {
+            return Err(Error::Invalid(
+                "the super administrator role moves only by a transfer".into(),
+            ));
+        }
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
         user_exists(&tx, user)?;
+        if super_admin(&tx)? == Some(user) {
+            return Err(Error::Conflict(
+                "transfer the super administrator role to someone else first".into(),
+            ));
+        }
         tx.execute(
             "UPDATE users SET role = ?2, updated_at = ?3 WHERE id = ?1",
             params![user, role, now],
@@ -213,6 +250,11 @@ impl Writer<'_> {
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
         user_exists(&tx, user)?;
+        if disabled && super_admin(&tx)? == Some(user) {
+            return Err(Error::Conflict(
+                "the super administrator cannot be disabled; transfer the role first".into(),
+            ));
+        }
         tx.execute(
             "UPDATE users SET disabled_at = CASE WHEN ?2 THEN coalesce(disabled_at, ?3) END,
                               updated_at = ?3 WHERE id = ?1",
@@ -241,11 +283,55 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Hands the super administrator role to another enabled user; the
+    /// previous holder becomes an administrator. Only the current holder
+    /// (or the system, from the host) may do this, and it is audited. The
+    /// blanket access to photos moves at once: both users' next reads see
+    /// the change.
+    pub fn transfer_super_admin(&mut self, actor: &Actor, to: UserId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        let from = super_admin(&tx)?.ok_or(Error::NotFound("super administrator"))?;
+        require_self_or_system(actor, from)?;
+        if actor.user.is_some() && audit::role_of(&tx, from)?.is_none() {
+            return Err(Error::Forbidden("a disabled user cannot transfer the role"));
+        }
+        if to == from {
+            return Err(Error::Invalid("the user already holds the role".into()));
+        }
+        if audit::role_of(&tx, to)?.is_none() {
+            return Err(Error::NotFound("enabled user"));
+        }
+        // In this order, so there is never a second holder.
+        tx.execute(
+            "UPDATE users SET role = 'admin', updated_at = ?2 WHERE id = ?1",
+            params![from, now],
+        )?;
+        tx.execute(
+            "UPDATE users SET role = 'super_admin', updated_at = ?2 WHERE id = ?1",
+            params![to, now],
+        )?;
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("user.super_admin_transfer")
+                .target("user", to.get())
+                .detail(json!({ "from": from, "to": to })),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Deletes a user, their sessions, grants and notifications.
     pub fn delete_user(&mut self, actor: &Actor, user: UserId, now: i64) -> Result<()> {
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
         user_exists(&tx, user)?;
+        if super_admin(&tx)? == Some(user) {
+            return Err(Error::Conflict(
+                "the super administrator cannot be deleted; transfer the role first".into(),
+            ));
+        }
         tx.execute("DELETE FROM users WHERE id = ?1", [user])?;
         if enabled_admins(&tx)? == 0 {
             return Err(Error::Conflict(
@@ -491,6 +577,9 @@ impl Writer<'_> {
         if actor.user != Some(user) {
             require_admin(&tx, actor)?;
         }
+        if super_admin(&tx)? == Some(user) {
+            require_self_or_system(actor, user)?;
+        }
         tx.execute("DELETE FROM user_totp WHERE user_id = ?1", [user])?;
         tx.execute("DELETE FROM totp_recovery_codes WHERE user_id = ?1", [user])?;
         audit::record(
@@ -603,9 +692,28 @@ impl Reader<'_> {
         })
     }
 
-    /// Whether any administrator exists (first-time setup is done).
+    /// Whether any administrator exists.
     pub fn has_admin(&self) -> Result<bool> {
         self.snapshot(|c| Ok(enabled_admins(c)? > 0))
+    }
+
+    /// Who the super administrator is: the one user who sees every
+    /// account's photos, which the website tells everyone. `None` until
+    /// first-time setup. Needs no viewer: it reveals no photos.
+    pub fn super_admin(&self) -> Result<Option<SuperAdministrator>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(
+                "SELECT id, username, display_name FROM users WHERE role = 'super_admin'",
+            )?
+            .query_row([], |r| {
+                Ok(SuperAdministrator {
+                    id: r.get(0)?,
+                    username: r.get(1)?,
+                    display_name: r.get(2)?,
+                })
+            })
+            .optional()?)
+        })
     }
 
     /// A session by its cookie hash, also one that waits for the second

@@ -181,23 +181,28 @@ pub struct Delivery {
 }
 
 /// The accounts a webhook may receive events of right now: its own, as
-/// far as its creator may still see them.
+/// far as its creator may still see them (all of them while the creator is
+/// the super administrator).
 fn integration_accounts(conn: &Connection, id: IntegrationId) -> Result<Vec<AccountId>> {
     let mut stmt = conn.prepare_cached(
         "SELECT ia.account_id FROM integration_accounts ia
          JOIN integrations i ON i.id = ia.integration_id
          JOIN users u ON u.id = i.created_by AND u.disabled_at IS NULL
-         JOIN account_access g ON g.account_id = ia.account_id AND g.user_id = i.created_by
-         WHERE ia.integration_id = ?1 ORDER BY ia.account_id",
+         WHERE ia.integration_id = ?1
+           AND (u.role = 'super_admin'
+                OR EXISTS (SELECT 1 FROM account_access g
+                           WHERE g.account_id = ia.account_id AND g.user_id = i.created_by))
+         ORDER BY ia.account_id",
     )?;
     Ok(stmt
         .query_map([id], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Checks that every account is visible to `actor` (the system may use
-/// any). Tokens and webhooks pass photos to third parties, so an
-/// administrator cannot give one access they do not have themselves.
+/// Checks that every account is visible to `actor` (the system and the
+/// super administrator may use any). Tokens and webhooks pass photos to
+/// third parties, so an administrator cannot give one access they do not
+/// have themselves.
 pub(crate) fn require_accounts_visible(
     conn: &Connection,
     actor: &Actor,
@@ -215,6 +220,9 @@ pub(crate) fn require_accounts_visible(
             return Err(Error::NotFound("account"));
         }
         if let Some(user) = actor.user {
+            if crate::audit::role_of(conn, user)? == Some(crate::model::Role::SuperAdmin) {
+                continue;
+            }
             let granted: Option<i64> = conn
                 .prepare_cached(
                     "SELECT 1 FROM account_access WHERE account_id = ?1 AND user_id = ?2",

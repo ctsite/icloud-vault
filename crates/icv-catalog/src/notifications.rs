@@ -69,7 +69,9 @@ pub(crate) fn notify_account(
     now: i64,
 ) -> Result<usize> {
     let mut users: Vec<UserId> = conn
-        .prepare_cached("SELECT id FROM users WHERE role = 'admin' AND disabled_at IS NULL")?
+        .prepare_cached(
+            "SELECT id FROM users WHERE role IN ('super_admin', 'admin') AND disabled_at IS NULL",
+        )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     if let Some(owner) = owner_of(conn, account)?
@@ -126,7 +128,9 @@ impl Writer<'_> {
     ) -> Result<usize> {
         let tx = self.tx()?;
         let admins: Vec<UserId> = tx
-            .prepare_cached("SELECT id FROM users WHERE role = 'admin' AND disabled_at IS NULL")?
+            .prepare_cached(
+                "SELECT id FROM users WHERE role IN ('super_admin', 'admin') AND disabled_at IS NULL",
+            )?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         for a in &admins {

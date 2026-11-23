@@ -1204,3 +1204,380 @@ fn people_libraries_and_single_annotations_are_scoped() {
     assert!(r.annotation(&alice, b1, "tags").unwrap().is_none());
     assert!(r.annotations(&alice, b1).unwrap().is_none());
 }
+
+/// Every photo read, by count, for one viewer over `populated()`.
+fn reach(cat: &Catalog, v: &Viewer, b1: AssetId) -> (usize, bool, usize, usize, usize, usize) {
+    let r = cat.reader().unwrap();
+    let timeline = timeline_ids(cat, v, &AssetFilter::default()).len();
+    let albums = r.albums(v, &Narrowing::default()).unwrap().len();
+    let events = r
+        .events(v, None, 1000)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == ASSET_ADDED)
+        .count();
+    let libraries = r.visible_libraries(v).unwrap().len();
+    let accounts = r.visible_account_list(v).unwrap().len();
+    (
+        timeline,
+        sees_asset(cat, v, b1),
+        albums,
+        events,
+        libraries,
+        accounts,
+    )
+}
+
+#[test]
+fn the_super_administrator_sees_every_account_without_grants() {
+    let w = populated();
+    for (lib, name) in [(w.lib_a, "pa"), (w.lib_b, "pb")] {
+        apply(
+            &w.cat,
+            lib,
+            &[RecordChange::Person(PersonRecord {
+                record_name: name.into(),
+                ..PersonRecord::default()
+            })],
+        );
+    }
+    let root = viewer(&w.cat, w.root);
+    let admin = viewer(&w.cat, w.admin);
+    let b1 = b1_id(&w);
+    assert!(
+        w.cat
+            .reader()
+            .unwrap()
+            .user_grants(w.root)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(reach(&w.cat, &root, b1), (3, true, 2, 3, 2, 2));
+    // A plain administrator still sees nothing.
+    assert_eq!(reach(&w.cat, &admin, b1), (0, false, 0, 0, 0, 0));
+
+    let r = w.cat.reader().unwrap();
+    let who = r.super_admin().unwrap().unwrap();
+    assert_eq!((who.id, who.username.as_str()), (w.root, "root"));
+    let accounts = r.visible_account_list(&root).unwrap();
+    assert!(accounts.iter().all(|a| a.role.is_none()));
+    assert_eq!(r.people(&root, &Narrowing::default()).unwrap().len(), 2);
+    assert_eq!(r.counts(&root, &Narrowing::default()).unwrap().library, 3);
+    let buckets = r
+        .timeline_buckets(&root, &AssetFilter::default(), Granularity::Month)
+        .unwrap();
+    assert_eq!(buckets.iter().map(|b| b.count).sum::<i64>(), 3);
+    let secret = r
+        .search(
+            &root,
+            &SearchQuery {
+                text: Some("secret"),
+                ..SearchQuery::default()
+            },
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(secret.items.iter().map(|s| s.id).collect::<Vec<_>>(), [b1]);
+    let original = r
+        .asset_file_of_kind(&root, b1, FileKind::Original)
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.root, "/photos/bravo");
+    assert!(r.asset_records(&root, b1).unwrap().is_some());
+    assert!(r.annotations(&root, b1).unwrap().is_some());
+    let album_b = r
+        .albums(&root, &Narrowing::default())
+        .unwrap()
+        .into_iter()
+        .find(|a| a.account == w.acc_b)
+        .unwrap();
+    assert_eq!(album_b.count, 1);
+    assert!(
+        r.album_assets(&root, album_b.id, None, 10)
+            .unwrap()
+            .is_some()
+    );
+    // An account added later is covered at once.
+    drop(r);
+    let carol = user(&w.cat, "carol", Role::User);
+    let acc_c = account(&w.cat, &Actor::user(w.admin), carol, "charlie");
+    let lib_c = library(&w.cat, acc_c, "PrimarySync", LibraryKind::Primary);
+    apply(&w.cat, lib_c, &pair("c1", T0, "C1.HEIC"));
+    assert_eq!(
+        timeline_ids(&w.cat, &root, &AssetFilter::default()).len(),
+        4
+    );
+    assert_eq!(
+        timeline_ids(&w.cat, &admin, &AssetFilter::default()).len(),
+        0
+    );
+}
+
+#[test]
+fn the_super_administrator_needs_a_confirmed_password_for_hidden_photos() {
+    let w = areas();
+    // A hidden photo in Bob's account as well.
+    let mut hidden = pair("bh", T0, "BH.HEIC");
+    if let RecordChange::Asset(a) = &mut hidden[0] {
+        a.hidden = true;
+    }
+    apply(&w.cat, w.lib_b, &hidden);
+    let plain = session_viewer(&w.cat, w.root, b"root-plain", false);
+    let elevated = session_viewer(&w.cat, w.root, b"root-elevated", true);
+    let r = w.cat.reader().unwrap();
+    assert!(matches!(
+        r.timeline(&plain, &area(Area::Hidden), None, 10),
+        Err(Error::HiddenLocked)
+    ));
+    assert_eq!(names(&w.cat, &plain, &area(Area::RecentlyDeleted)), ["t"]);
+    assert_eq!(names(&w.cat, &elevated, &area(Area::Hidden)), ["bh", "h"]);
+    assert_eq!(
+        names(&w.cat, &elevated, &area(Area::RecentlyDeleted)),
+        ["ht", "t"]
+    );
+    let h = asset_id(&w.cat, &elevated, Area::Hidden, "h").unwrap();
+    assert!(!sees_asset(&w.cat, &plain, h));
+    assert!(sees_asset(&w.cat, &elevated, h));
+}
+
+#[test]
+fn a_signed_out_super_administrator_sees_nothing() {
+    let w = populated();
+    let session = session_viewer(&w.cat, w.root, b"root-cookie", true);
+    assert_eq!(
+        timeline_ids(&w.cat, &session, &AssetFilter::default()).len(),
+        3
+    );
+    w.cat
+        .writer()
+        .unwrap()
+        .delete_session(session.session().unwrap())
+        .unwrap();
+    let r = w.cat.reader().unwrap();
+    assert!(matches!(
+        r.timeline(&session, &AssetFilter::default(), None, 10),
+        Err(Error::Unauthenticated)
+    ));
+    assert!(r.viewer_for_session(b"root-cookie").unwrap().is_none());
+}
+
+#[test]
+fn the_super_administrator_role_moves_only_by_a_transfer() {
+    let w = populated();
+    let root_actor = Actor::user(w.root);
+    let admin_actor = Actor::user(w.admin);
+    let mut wr = w.cat.writer().unwrap();
+    let new_user = |role| NewUser {
+        username: "second",
+        display_name: "second",
+        password_hash: None,
+        role,
+        locale: None,
+        must_change_password: false,
+    };
+    // Never a second one.
+    assert!(matches!(
+        wr.create_user(&Actor::system(), &new_user(Role::SuperAdmin), T0),
+        Err(Error::Conflict(_))
+    ));
+    assert!(matches!(
+        wr.create_user(&root_actor, &new_user(Role::SuperAdmin), T0),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        wr.set_role(&root_actor, w.admin, Role::SuperAdmin, T0),
+        Err(Error::Invalid(_))
+    ));
+    // Never none: not demoted, disabled or deleted, also not by itself.
+    for actor in [&root_actor, &admin_actor, &Actor::system()] {
+        assert!(matches!(
+            wr.set_role(actor, w.root, Role::Admin, T0),
+            Err(Error::Conflict(_))
+        ));
+        assert!(matches!(
+            wr.set_user_disabled(actor, w.root, true, T0),
+            Err(Error::Conflict(_))
+        ));
+        assert!(matches!(
+            wr.delete_user(actor, w.root, T0),
+            Err(Error::Conflict(_))
+        ));
+    }
+    // Other administrators cannot take the account over.
+    assert!(matches!(
+        wr.set_password_hash(&admin_actor, w.root, "$argon2id$x", false, T0),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        wr.remove_totp(&admin_actor, w.root, T0),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        wr.transfer_super_admin(&admin_actor, w.admin, T0),
+        Err(Error::Forbidden(_))
+    ));
+    // Not to a disabled user, not to the holder.
+    wr.set_user_disabled(&admin_actor, w.bob, true, T0).unwrap();
+    assert!(matches!(
+        wr.transfer_super_admin(&root_actor, w.bob, T0),
+        Err(Error::NotFound(_))
+    ));
+    assert!(matches!(
+        wr.transfer_super_admin(&root_actor, w.root, T0),
+        Err(Error::Invalid(_))
+    ));
+    drop(wr);
+
+    // The transfer: blanket access moves at once, for viewers already held.
+    let root = viewer(&w.cat, w.root);
+    let admin = viewer(&w.cat, w.admin);
+    assert_eq!(
+        timeline_ids(&w.cat, &root, &AssetFilter::default()).len(),
+        3
+    );
+    assert!(timeline_ids(&w.cat, &admin, &AssetFilter::default()).is_empty());
+    w.cat
+        .writer()
+        .unwrap()
+        .transfer_super_admin(&root_actor, w.admin, T0)
+        .unwrap();
+    assert!(timeline_ids(&w.cat, &root, &AssetFilter::default()).is_empty());
+    assert_eq!(
+        timeline_ids(&w.cat, &admin, &AssetFilter::default()).len(),
+        3
+    );
+    let r = w.cat.reader().unwrap();
+    assert_eq!(r.super_admin().unwrap().unwrap().id, w.admin);
+    assert_eq!(r.user(w.root).unwrap().unwrap().role, Role::Admin);
+    let log = r
+        .audit_log(&AuditFilter {
+            action: Some("user.super_admin_transfer"),
+            ..AuditFilter::default()
+        })
+        .unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].actor_user, Some(w.root));
+    assert_eq!(log[0].detail, json!({"from": w.root, "to": w.admin}));
+    let admins = r
+        .users()
+        .unwrap()
+        .into_iter()
+        .filter(|u| u.role == Role::SuperAdmin)
+        .count();
+    assert_eq!(admins, 1);
+    drop(r);
+    // The former holder is an ordinary administrator now.
+    let mut wr = w.cat.writer().unwrap();
+    assert!(matches!(
+        wr.transfer_super_admin(&root_actor, w.root, T0),
+        Err(Error::Forbidden(_))
+    ));
+    wr.set_user_disabled(&Actor::user(w.admin), w.root, true, T0)
+        .unwrap();
+    // The host can still move the role (for a lost account).
+    wr.set_user_disabled(&Actor::user(w.admin), w.root, false, T0)
+        .unwrap();
+    wr.transfer_super_admin(&Actor::system(), w.root, T0)
+        .unwrap();
+}
+
+#[test]
+fn tokens_and_webhooks_of_the_super_administrator() {
+    let w = world();
+    let root_actor = Actor::user(w.root);
+    // No grant needed for a token or a webhook on any account.
+    w.cat
+        .writer()
+        .unwrap()
+        .create_api_token(
+            &root_actor,
+            &NewApiToken {
+                name: "all",
+                token_hash: b"root-token",
+                hint: None,
+                scopes: &[TokenScope::CatalogRead],
+                accounts: &[w.acc_a, w.acc_b],
+                namespace: None,
+                expires_at: None,
+            },
+            T0,
+        )
+        .unwrap();
+    w.cat
+        .writer()
+        .unwrap()
+        .create_integration(
+            &root_actor,
+            &NewIntegration {
+                name: "all",
+                url: "http://192.0.2.10/hook",
+                sealed_secret: b"sealed",
+                key_id: "k1",
+                event_kinds: &[],
+                filter: json!({}),
+                batch: false,
+                accounts: &[w.acc_a, w.acc_b],
+            },
+            T0,
+        )
+        .unwrap();
+    apply(&w.cat, w.lib_a, &pair("a1", T0, "A1.HEIC"));
+    apply(&w.cat, w.lib_b, &pair("b1", T0, "B1.HEIC"));
+    download_all(&w.cat, w.acc_a, None);
+    download_all(&w.cat, w.acc_b, None);
+    let tv = w
+        .cat
+        .reader()
+        .unwrap()
+        .viewer_for_api_token(b"root-token")
+        .unwrap()
+        .unwrap();
+    assert_eq!(timeline_ids(&w.cat, &tv, &AssetFilter::default()).len(), 2);
+    assert_eq!(
+        w.cat
+            .writer()
+            .unwrap()
+            .fan_out_deliveries(1000, T0)
+            .unwrap(),
+        2
+    );
+
+    // After the role moves to the plain administrator (no grants), the
+    // former holder's token and webhook narrow to their grants: none.
+    w.cat
+        .writer()
+        .unwrap()
+        .transfer_super_admin(&root_actor, w.admin, T0)
+        .unwrap();
+    assert!(timeline_ids(&w.cat, &tv, &AssetFilter::default()).is_empty());
+    apply(&w.cat, w.lib_b, &pair("b2", T0, "B2.HEIC"));
+    download_all(&w.cat, w.acc_b, None);
+    assert_eq!(
+        w.cat
+            .writer()
+            .unwrap()
+            .fan_out_deliveries(1000, T0)
+            .unwrap(),
+        0
+    );
+    // A grant brings back exactly that account.
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(
+            &Actor::user(w.admin),
+            w.acc_b,
+            w.root,
+            AccessRole::Viewer,
+            T0,
+        )
+        .unwrap();
+    let seen = timeline_ids(&w.cat, &tv, &AssetFilter::default());
+    assert_eq!(seen.len(), 2);
+    let r = w.cat.reader().unwrap();
+    assert!(
+        seen.iter()
+            .all(|id| r.asset(&tv, *id).unwrap().unwrap().summary.account == w.acc_b)
+    );
+}

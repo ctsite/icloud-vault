@@ -33,7 +33,10 @@ CREATE TABLE users (
     display_name         TEXT NOT NULL,
     -- A password hash in PHC string form; NULL means no password sign-in.
     password_hash        TEXT,
-    -- 'admin' or 'user'.
+    -- 'super_admin', 'admin' or 'user'. The super administrator is the one
+    -- user who sees every account's photos without a grant; there is at
+    -- most one (index below), and once set up always one: the role only
+    -- moves by a transfer, and its holder cannot be disabled or deleted.
     role                 TEXT NOT NULL,
     locale               TEXT,
     preferences          TEXT NOT NULL DEFAULT '{}',
@@ -45,6 +48,8 @@ CREATE TABLE users (
     created_at           INTEGER NOT NULL,
     updated_at           INTEGER NOT NULL
 );
+
+CREATE UNIQUE INDEX users_super_admin ON users(role) WHERE role = 'super_admin';
 
 -- A user's TOTP secret (ciphertext). confirmed_at is set once the user has
 -- entered a first valid code; last_used_step blocks replays.
@@ -130,8 +135,9 @@ CREATE TABLE account_secrets (
 );
 
 -- Who may see an account's photos: one owner and any number of viewers.
--- This is the only source of photo access for users; administrators are
--- not exempt. Every change is written to audit_log in the same transaction.
+-- This is the only source of photo access for users other than the super
+-- administrator, who sees every account; other administrators are not
+-- exempt. Every change is written to audit_log in the same transaction.
 CREATE TABLE account_access (
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
