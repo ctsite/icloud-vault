@@ -76,15 +76,24 @@ function useBlackThemeColor(): void {
   }, [])
 }
 
-/** The position in the list, when it is known exactly (the pages reach the list's start). */
+/**
+ * The position in the list, when it is known exactly: the pages reach the
+ * list's start, or the page fetched around the item says where it starts.
+ */
 function usePosition(
   source: ListSource,
-  pages: readonly { prev: string | null }[] | undefined,
+  pages: readonly { prev: string | null; offset?: number; items: readonly unknown[] }[] | undefined,
   index: number,
 ): { n: number; total: number } | null {
   const total = useBuckets(source, 'none').data?.total
-  if (index < 0 || pages?.[0]?.prev !== null || total === undefined) return null
-  return { n: index + 1, total }
+  if (index < 0 || !pages || total === undefined) return null
+  if (pages[0]?.prev === null) return { n: index + 1, total }
+  let before = 0
+  for (const page of pages) {
+    if (page.offset !== undefined) return { n: page.offset - before + index + 1, total }
+    before += page.items.length
+  }
+  return null
 }
 
 export function Component() {

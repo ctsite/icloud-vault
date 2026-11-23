@@ -464,3 +464,22 @@ for (const width of [1440, 1024, 768]) {
     })
   })
 }
+
+test('says where an item opened from a link stands in its list', async ({ page }) => {
+  const list = 'accounts=a_hua'
+  const items = await openFromList(page, 'user', list, { index: 240, list, limit: 241 })
+  const total = await page.evaluate(
+    async (query) =>
+      (
+        (await (await fetch(`/api/v1/library/buckets?${query}&granularity=none`)).json()) as {
+          total: number
+        }
+      ).total,
+    list,
+  )
+  expect(items).toHaveLength(241)
+  // Far from the list's start, the page fetched around the item knows its place.
+  await expect(page.getByTestId('viewer')).toContainText(
+    zhT('Item {n} of {total}', { n: '241', total: total.toLocaleString('zh-TW') }),
+  )
+})
