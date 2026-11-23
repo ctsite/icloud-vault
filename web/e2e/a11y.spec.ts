@@ -121,7 +121,7 @@ test.describe('accessibility of open menus, dialogs and the remaining pages', ()
     await scan(page)
     await page.getByRole('button', { name: zhT('Skip for now, set it up later under Me') }).click()
     await expect(
-      page.getByRole('heading', { name: zhT("Linking an iCloud account isn't ready yet") }),
+      page.getByRole('heading', { level: 2, name: zhT('Link an iCloud account') }),
     ).toBeVisible()
     await scan(page)
   })

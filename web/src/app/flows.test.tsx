@@ -165,7 +165,7 @@ describe('first-run setup', () => {
     expect(
       await screen.findByRole('heading', { name: 'Add the first iCloud account' }),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Finish setup and go to Photos' }))
+    await user.click(screen.getByRole('button', { name: 'Skip for now and go to Photos' }))
     expect(await screen.findByRole('heading', { name: 'Photos', level: 1 })).toBeInTheDocument()
     await waitFor(() => expect(screen.getByText('Super administrator')).toBeInTheDocument())
   })

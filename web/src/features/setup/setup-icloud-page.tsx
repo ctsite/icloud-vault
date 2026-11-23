@@ -6,9 +6,17 @@ import { SetupLayout } from './setup-layout'
 import { setupContinuesKey } from '@/api/queries'
 import { IdCardIcon } from '@/components/icons/icons'
 import { Button } from '@/components/ui/button'
-import { EmptyState } from '@/components/ui/states'
 
-/** Setup step 4: the first iCloud account. Linking is not built yet; the step says so. */
+/** Setup is over once the person leaves step 4 (for Photos or for the link flow). */
+function endSetup() {
+  try {
+    window.sessionStorage.removeItem(setupContinuesKey)
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+/** Setup step 4: the first iCloud account, linked in the link flow, or skipped. */
 export function Component() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -21,29 +29,41 @@ export function Component() {
       )}
       markSize={40}
     >
-      <EmptyState
-        as="h2"
-        icon={<IdCardIcon />}
-        title={t("Linking an iCloud account isn't ready yet")}
-      >
-        {t(
-          "This version can't link iCloud accounts from the website yet. Finish setup now and add accounts under Administration › iCloud accounts in a later version.",
-        )}
-      </EmptyState>
+      <div className="flex flex-col gap-5 rounded-xl border border-border bg-card p-6">
+        <div className="flex items-start gap-3.5">
+          <span className="grid size-10 flex-none place-items-center rounded-[10px] bg-primary-soft text-primary-soft-foreground">
+            <IdCardIcon />
+          </span>
+          <div className="flex flex-col gap-1">
+            <h2 className="text-md">{t('Link an iCloud account')}</h2>
+            <p className="text-sm text-muted-foreground">
+              {t(
+                'Sign in to Apple with the code from a trusted device, choose a backup folder, and start the first sync. It takes a few minutes.',
+              )}
+            </p>
+          </div>
+        </div>
+        <Button
+          variant="primary"
+          size="lg"
+          block
+          onClick={() => {
+            endSetup()
+            void navigate('/link?from=setup')
+          }}
+        >
+          {t('Link an iCloud account')}
+        </Button>
+      </div>
       <Button
-        variant="primary"
-        size="lg"
-        block
+        variant="ghost"
+        className="-mt-3 self-start text-primary"
         onClick={() => {
-          try {
-            window.sessionStorage.removeItem(setupContinuesKey)
-          } catch {
-            // Nothing to clear.
-          }
+          endSetup()
           void navigate('/', { replace: true })
         }}
       >
-        {t('Finish setup and go to Photos')}
+        {t('Skip for now and go to Photos')}
       </Button>
     </SetupLayout>
   )

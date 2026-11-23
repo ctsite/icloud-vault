@@ -49,9 +49,9 @@ test('first-run setup: code, super administrator, two-step verification, iCloud 
 
   await expect(page).toHaveURL(/\/setup\/icloud$/)
   await expect(
-    page.getByRole('heading', { name: zhT("Linking an iCloud account isn't ready yet") }),
+    page.getByRole('heading', { level: 2, name: zhT('Link an iCloud account') }),
   ).toBeVisible()
-  await page.getByRole('button', { name: zhT('Finish setup and go to Photos') }).click()
+  await page.getByRole('button', { name: zhT('Skip for now and go to Photos') }).click()
 
   await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
   const sidebar = page.getByRole('complementary')
