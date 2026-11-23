@@ -35,12 +35,12 @@ function SessionFacts({ session, id }: { session: DescribedSession; id?: string 
   const { t } = useTranslation()
   const used = activeNow(session)
     ? t('Active now')
-    : t('Last active {when}', { when: formatWhen(session.lastSeenAt) })
+    : t('Last active: {when}', { when: formatWhen(session.lastSeenAt) })
   const lines = [
     [session.ip, used].filter((part): part is string => !!part),
     [
-      t('Signed in {when}', { when: formatWhen(session.createdAt) }),
-      t('Expires {when}', { when: formatWhen(session.expiresAt) }),
+      t('Signed in: {when}', { when: formatWhen(session.createdAt) }),
+      t('Expires: {when}', { when: formatWhen(session.expiresAt) }),
     ],
   ]
   return (

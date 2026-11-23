@@ -71,7 +71,7 @@ export async function listAsDrawn(page: Page, tr: Translate) {
   await expect(rows.nth(2)).toContainText(label(tr, 'edge'))
   await expect(rows.nth(2)).toContainText(browsers.edge.ip)
   await expect(rows.nth(2)).toContainText(
-    tr('Last active {when}', { when: tr('Yesterday {time}', { time: '17:48' }) }),
+    tr('Last active: {when}', { when: tr('Yesterday {time}', { time: '17:48' }) }),
   )
   await expect(rows.nth(3)).toContainText(label(tr, 'samsung'))
   for (const row of [1, 2, 3]) await expect(rows.nth(row).getByRole('button')).toHaveCount(1)
