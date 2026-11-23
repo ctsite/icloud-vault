@@ -53,7 +53,9 @@ Every grid lists through the same two endpoints with the same parameters:
 | `from`, `until` | Local days `YYYY-MM-DD` of the order's date, inclusive and exclusive                                                                         |
 
 Albums and search add their own parameters to the same endpoints
-([albums.md](albums.md)). An unknown `area` or `order` answers
+([albums.md](albums.md)): `album` (an album, in its order), `library` (a
+shared library), and for search `q`, `media`, `camera`, `place`,
+`hasLocation` and `annotationSource`. An unknown `area` or `order` answers
 `422 validation.failed`.
 
 The website names a list by these parameters (sorted, as a query string):
@@ -168,6 +170,9 @@ Server additions: `before` and `around` (the catalog pages forward only),
 on the detail), and `trashedBy` and `purgeAt` on items in the trash.
 
 ## Thumbnails
+
+The mock's thumbnail URLs are `/api/v1/assets/{id}/thumb`; the website takes
+whatever `thumb.url` says.
 
 `GET {thumb.url}?w=<one of thumb.widths>` → the image at that width (the
 height follows the aspect ratio). The URL does not change while the image
