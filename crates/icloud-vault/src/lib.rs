@@ -14,10 +14,21 @@
 //! stopped (Ctrl-C or SIGTERM) at a safe point before it finished (the next
 //! one carries on). `healthcheck` exits 0 when healthy and 1 otherwise.
 //!
+//! `serve` runs the website, its API and the scheduled syncs (the
+//! container's command). The rescue commands (`setup-code`, `user`,
+//! `super-admin`, `network`) work beside a running server: they do not take
+//! the data folder's lock, and the server notices their changes.
+//!
+//! iCloud sessions are kept sealed in the catalog with the master key (see
+//! `icv_server::secrets`); a session file linked with `account session
+//! --link` stays where it is, and plain copies left by earlier versions are
+//! moved into the catalog when first used.
+//!
 //! The program is installed under two names, `icloud-vault` and the short
 //! `icv`; both are the same command line.
 
 mod output;
+mod serve;
 mod settings;
 
 use std::fs::File;
@@ -127,8 +138,25 @@ enum Command {
         #[arg(long)]
         max: Option<usize>,
     },
-    /// Exit 0 when the catalog and the folders are usable.
+    /// Exit 0 when the running server answers (or, with no server
+    /// running, when the catalog and the folders are usable).
     Healthcheck,
+    /// Run the website, its API and the scheduled syncs.
+    Serve,
+    /// Print the first-run setup code (while no administrator exists).
+    SetupCode,
+    /// Users of the website (rescue: works beside a running server).
+    #[command(subcommand)]
+    User(serve::UserCommand),
+    /// The super administrator (rescue).
+    #[command(subcommand)]
+    SuperAdmin(serve::SuperAdminCommand),
+    /// The website's ports and HTTPS (rescue: a running server applies
+    /// changes by itself).
+    #[command(subcommand)]
+    Network(serve::NetworkCommand),
+    /// Print the OpenAPI description of the HTTP API.
+    Openapi,
 }
 
 #[derive(Subcommand)]
@@ -366,7 +394,7 @@ pub fn main() -> ExitCode {
 fn init_logging(verbose: u8, format: &str) {
     use tracing_subscriber::EnvFilter;
     let default = match verbose {
-        0 => "warn,icv_engine=info,icloud_vault=info,nom_exif=error",
+        0 => "warn,icv_engine=info,icv_server=info,icloud_vault=info,nom_exif=error",
         1 => "info,nom_exif=error",
         _ => "debug,hyper=info,reqwest=info,rustls=info",
     };
@@ -409,6 +437,63 @@ fn lock(settings: &Settings) -> Result<DataLock> {
     }
 }
 
+/// The engine's settings from the program's.
+fn engine_config(settings: &Settings, stop_on_throttle: bool) -> EngineConfig {
+    let mut config = EngineConfig::new(&settings.cache_dir);
+    config.allowed_roots = settings.photo_roots.clone();
+    config.account_concurrency = settings.account_concurrency;
+    config.global_downloads = settings.global_downloads;
+    config.media_concurrency = settings.media_concurrency;
+    config.stop_on_throttle = settings.stop_on_throttle || stop_on_throttle;
+    // The program's own tests point it at a stand-in for iCloud. Only
+    // debug builds listen, so a release never sends a session elsewhere.
+    #[cfg(debug_assertions)]
+    if let Ok(base) = std::env::var("ICV_TEST_ICLOUD_BASE") {
+        config.realm_override = Some(icv_icloud::Realm {
+            auth: format!("{base}/appleauth/auth"),
+            home: base.clone(),
+            setup: format!("{base}/setup/ws/1"),
+        });
+    }
+    config
+}
+
+/// The media tools, as found on this host.
+fn media_processor() -> icv_media::MediaProcessor {
+    let p = icv_media::MediaProcessor::detect(icv_media::MediaConfig::default());
+    for line in p.capabilities().summary() {
+        tracing::debug!("{line}");
+    }
+    if !p.capabilities().problems.is_empty() {
+        tracing::warn!(
+            problems = p.capabilities().problems.len(),
+            "some media tools are missing; metadata is still read, derivatives wait"
+        );
+    }
+    p
+}
+
+/// The master key (`ICV_SECRET_KEY_FILE`, `ICV_SECRET_KEY`, or
+/// `<data>/secret.key`, made when nothing sealed exists yet).
+fn master_key(settings: &Settings, catalog: &Catalog) -> Result<Arc<icv_server::KeyRing>> {
+    let sealed = catalog.reader()?.sealed_secret_count()? > 0;
+    let source = icv_server::KeySource::from_env(&settings.data_dir);
+    Ok(Arc::new(icv_server::KeyRing::load(&source, sealed)?))
+}
+
+/// The iCloud sessions, sealed in the catalog.
+fn session_store(
+    settings: &Settings,
+    catalog: &Catalog,
+) -> Result<Arc<icv_server::CatalogSessionStore>> {
+    let keys = master_key(settings, catalog)?;
+    Ok(Arc::new(icv_server::CatalogSessionStore::new(
+        catalog.clone(),
+        keys,
+        Some(&settings.sessions_dir()),
+    )))
+}
+
 struct Ctx {
     settings: Settings,
     catalog: Catalog,
@@ -423,42 +508,19 @@ impl Ctx {
     /// An engine; with `media`, one that also plans and runs media work
     /// (the tools are looked for).
     fn engine_with(&self, stop_on_throttle: bool, media: bool) -> Result<Engine> {
-        let mut config = EngineConfig::new(&self.settings.cache_dir);
-        config.allowed_roots = self.settings.photo_roots.clone();
-        config.account_concurrency = self.settings.account_concurrency;
-        config.global_downloads = self.settings.global_downloads;
-        config.media_concurrency = self.settings.media_concurrency;
-        config.stop_on_throttle = self.settings.stop_on_throttle || stop_on_throttle;
-        // The program's own tests point it at a stand-in for iCloud. Only
-        // debug builds listen, so a release never sends a session elsewhere.
-        #[cfg(debug_assertions)]
-        if let Ok(base) = std::env::var("ICV_TEST_ICLOUD_BASE") {
-            config.realm_override = Some(icv_icloud::Realm {
-                auth: format!("{base}/appleauth/auth"),
-                home: base.clone(),
-                setup: format!("{base}/setup/ws/1"),
-            });
-        }
-        let store = FileSessionStore::new(self.settings.sessions_dir())?;
-        let media = (media && self.settings.media).then(|| {
-            let p = icv_media::MediaProcessor::detect(icv_media::MediaConfig::default());
-            for line in p.capabilities().summary() {
-                tracing::debug!("{line}");
-            }
-            if !p.capabilities().problems.is_empty() {
-                tracing::warn!(
-                    problems = p.capabilities().problems.len(),
-                    "some media tools are missing; metadata is still read, derivatives wait"
-                );
-            }
-            p
-        });
+        let config = engine_config(&self.settings, stop_on_throttle);
+        let media = (media && self.settings.media).then(media_processor);
         Ok(Engine::new(
             self.catalog.clone(),
             config,
-            Arc::new(store),
+            self.session_store()?,
             media,
         ))
+    }
+
+    /// The iCloud sessions, sealed in the catalog.
+    fn session_store(&self) -> Result<Arc<icv_server::CatalogSessionStore>> {
+        session_store(&self.settings, &self.catalog)
     }
 
     fn account(&self, word: &str) -> Result<Account> {
@@ -487,8 +549,18 @@ async fn run(cli: Cli) -> Result<u8> {
         cli.cache_dir.as_deref(),
         cli.config.as_deref(),
     )?;
-    if let Command::Healthcheck = cli.command {
-        return Ok(healthcheck(&settings));
+    match cli.command {
+        Command::Healthcheck => return Ok(healthcheck(&settings)),
+        Command::Openapi => {
+            println!("{}", icv_server::openapi_json());
+            return Ok(0);
+        }
+        Command::Serve => return serve::serve(settings).await,
+        Command::SetupCode => return serve::setup_code(&settings, cli.json),
+        Command::User(c) => return serve::user(&settings, c),
+        Command::SuperAdmin(c) => return serve::super_admin(&settings, c),
+        Command::Network(c) => return serve::network(&settings, c, cli.json),
+        _ => {}
     }
     let read_only = matches!(
         cli.command,
@@ -622,11 +694,29 @@ async fn run(cli: Cli) -> Result<u8> {
                 0
             })
         }
-        Command::Healthcheck => unreachable!(),
+        Command::Healthcheck
+        | Command::Openapi
+        | Command::Serve
+        | Command::SetupCode
+        | Command::User(_)
+        | Command::SuperAdmin(_)
+        | Command::Network(_) => unreachable!(),
     }
 }
 
 fn healthcheck(settings: &Settings) -> u8 {
+    if let Some(result) = serve::server_health(settings) {
+        return match result {
+            Ok(()) => {
+                println!("ok");
+                0
+            }
+            Err(e) => {
+                println!("unhealthy: {e:#}");
+                1
+            }
+        };
+    }
     let check = || -> Result<()> {
         let path = settings.catalog_path();
         if !path.exists() {
@@ -709,23 +799,27 @@ async fn account_command(ctx: &Ctx, c: AccountCommand) -> Result<u8> {
             forget,
         } => {
             let a = ctx.account(&account)?;
-            let store = FileSessionStore::new(ctx.settings.sessions_dir())?;
+            let files = FileSessionStore::new(ctx.settings.sessions_dir())?;
             if let Some(f) = import {
-                store.import(a.id, &absolute(&f)?)?;
-                println!("session imported");
+                let text = std::fs::read_to_string(absolute(&f)?)
+                    .with_context(|| format!("cannot read {}", f.display()))?;
+                let state: icv_icloud::SessionState = serde_json::from_str(&text)
+                    .map_err(|_| anyhow!("{} is not a session file", f.display()))?;
+                ctx.session_store()?.import(a.id, &state)?;
+                println!("session imported (sealed in the catalog)");
             } else if let Some(f) = link {
-                store.link(a.id, &absolute(&f)?)?;
+                files.link(a.id, &absolute(&f)?)?;
                 println!("session linked; it is read and written in place");
             } else if forget {
-                store.remove(a.id)?;
+                ctx.session_store()?.forget(a.id)?;
                 println!("session forgotten");
             } else {
                 use icv_engine::SessionStore;
-                let has = store.load(a.id)?.is_some();
+                let has = ctx.session_store()?.load(a.id)?.is_some();
                 println!(
                     "session: {}{}",
                     if has { "stored" } else { "none" },
-                    if store.is_linked(a.id) {
+                    if files.is_linked(a.id) {
                         " (linked)"
                     } else {
                         ""
@@ -742,6 +836,7 @@ async fn account_command(ctx: &Ctx, c: AccountCommand) -> Result<u8> {
             ctx.catalog
                 .writer()?
                 .delete_account(&Actor::system(), a.id, now)?;
+            // The sealed session went with the account's rows.
             FileSessionStore::new(ctx.settings.sessions_dir())?.remove(a.id)?;
             println!("account {} removed; its files were not touched", a.id);
             Ok(0)
@@ -1020,7 +1115,7 @@ async fn sync(ctx: &Ctx, args: SyncArgs) -> Result<u8> {
     Ok(code)
 }
 
-async fn wait_for_signal() {
+pub(crate) async fn wait_for_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
