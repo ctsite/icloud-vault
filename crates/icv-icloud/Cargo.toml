@@ -1,0 +1,31 @@
+[package]
+name = "icv-icloud"
+description = "Apple ID sign-in and iCloud web service client for icloud-vault"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+cookie = "0.18"
+getrandom = { version = "0.3", features = ["std"] }
+num-bigint = "0.4"
+pbkdf2 = "0.12"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "cookies"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
