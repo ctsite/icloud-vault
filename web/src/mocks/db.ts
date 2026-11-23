@@ -413,7 +413,25 @@ export function createDb(scenario: Scenario, now = new Date()): MockDb {
     roots,
     cache: { path: '/cache', usedBytes: scenario === 'first-run' ? 0 : 42_000_000_000 },
     serverDownUntil: 0,
-    audit: [],
+    audit:
+      scenario === 'first-run'
+        ? []
+        : [
+            // Yesterday 21:15: Ming let Meiling see his iCloud.
+            {
+              id: 'au_seed_grant',
+              at: new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 21, 15).getTime(),
+              actorUserId: 'u_ming',
+              actorName: 'Ming Wang',
+              action: 'account.viewer_grant',
+              message: '{actor} gave {target} access to an iCloud account.',
+              args: { actor: 'Ming Wang', target: 'Meiling Chen' },
+              accountId: 'a_ming',
+              targetType: 'user',
+              targetId: 'u_meiling',
+              detail: {},
+            },
+          ],
     areas: {},
     session: {
       state: userId ? 'authenticated' : 'anonymous',

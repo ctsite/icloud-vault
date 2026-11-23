@@ -85,7 +85,8 @@ function startOfDay(date: Date): number {
 
 /**
  * When something happened, as the notification centre and activity lists say
- * it: today 03:12, yesterday 21:15, 2 days ago, then the date.
+ * it: today 03:12, yesterday 21:15, 2 days ago, then the date; ahead,
+ * tomorrow 03:00, then the date.
  */
 export function formatWhen(
   value: Date | string | number,
@@ -96,7 +97,9 @@ export function formatWhen(
   const l = lang(language)
   const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000)
   const t = i18n.getFixedT(l)
-  if (days <= 0) return t('Today {time}', { time: formatTime(date, l) })
+  if (days === -1) return t('Tomorrow {time}', { time: formatTime(date, l) })
+  if (days < -1) return formatDay(date, l, now)
+  if (days === 0) return t('Today {time}', { time: formatTime(date, l) })
   if (days === 1) return t('Yesterday {time}', { time: formatTime(date, l) })
   if (days < 7) return new Intl.RelativeTimeFormat(l, { numeric: 'always' }).format(-days, 'day')
   return formatDay(date, l, now)

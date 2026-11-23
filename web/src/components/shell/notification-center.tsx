@@ -96,10 +96,12 @@ export function notificationAction(
 ): { to: string; kind: NotificationActionKind } | null {
   if (!link) return null
   switch (link.kind) {
-    case 'account':
-      return { to: isAdmin(role) ? '/admin/accounts' : '/me', kind: 'account' }
+    case 'account': {
+      const id = encodeURIComponent(link.accountId)
+      return { to: isAdmin(role) ? `/admin/accounts/${id}` : `/me/accounts/${id}`, kind: 'account' }
+    }
     case 'system':
-      return isAdmin(role) ? { to: '/admin/system', kind: link.section } : null
+      return isAdmin(role) ? { to: `/admin/system/${link.section}`, kind: link.section } : null
     case 'about':
       return isAdmin(role) ? { to: '/admin/about', kind: 'about' } : null
   }

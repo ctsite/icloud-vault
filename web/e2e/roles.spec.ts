@@ -50,9 +50,6 @@ test.describe('navigation by role', () => {
     for (const key of adminLinks) {
       await admin.getByRole('link', { name: new RegExp(zhT(key)) }).click()
       await expect(page.getByRole('heading', { level: 1, name: zhT(key) })).toBeVisible()
-      await expect(
-        page.getByRole('heading', { name: zhT("This page isn't ready yet") }),
-      ).toBeVisible()
     }
   })
 

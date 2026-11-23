@@ -55,11 +55,11 @@ describe('notification wording', () => {
 
   it('sends administrators to administration and owners to Me', () => {
     const link = { kind: 'account', accountId: 'a' } as const
-    expect(notificationAction(link, 'admin')?.to).toBe('/admin/accounts')
-    expect(notificationAction(link, 'user')?.to).toBe('/me')
+    expect(notificationAction(link, 'admin')?.to).toBe(`/admin/accounts/${link.accountId}`)
+    expect(notificationAction(link, 'user')?.to).toBe(`/me/accounts/${link.accountId}`)
     expect(notificationAction({ kind: 'system', section: 'network' }, 'user')).toBeNull()
     expect(notificationAction({ kind: 'system', section: 'network' }, 'super_admin')).toEqual({
-      to: '/admin/system',
+      to: '/admin/system/network',
       kind: 'network',
     })
     expect(actionLabel(en, 'network')).toBe('Network and HTTPS')

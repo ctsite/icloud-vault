@@ -1,0 +1,81 @@
+import { expect, open, scan, test, zhT } from './fixtures'
+
+test.describe('administration overview', () => {
+  test('shows what needs attention, each backup, the vault, storage and activity', async ({
+    page,
+  }) => {
+    await open(page, '/admin', 'super-admin')
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Overview') })).toBeVisible()
+    await expect(
+      page.getByText(
+        zhT('{count} iCloud accounts: {ok} OK, {syncing} syncing, {attention} need attention', {
+          count: 5,
+          ok: 1,
+          syncing: 1,
+          attention: 2,
+        }),
+      ),
+    ).toBeVisible()
+    const attention = page.getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
+    await expect(attention.getByRole('listitem')).toHaveCount(3)
+    await expect(
+      attention.getByText(zhT('{account} needs sign-in', { account: "Meiling's iCloud" })),
+    ).toBeVisible()
+    const backups = page.getByRole('region', { name: zhT('iCloud account backups') })
+    await expect(backups.getByRole('link')).toHaveCount(6) // five cards and "All accounts"
+    await expect(backups.getByText(zhT('After sign-in'))).toBeVisible()
+    await expect(backups.getByText(zhT('Not scheduled'))).toBeVisible()
+    await expect(page.getByText(zhT('Freed in iCloud'))).toBeVisible()
+    await expect(page.getByRole('heading', { name: zhT('Storage') })).toBeVisible()
+    await expect(
+      page.getByText(zhT('{size} left', { size: '2.1 GB' }), { exact: true }),
+    ).toBeVisible()
+    const activity = page.getByRole('region', { name: zhT('Recent activity') })
+    await expect(activity.getByRole('listitem')).toHaveCount(4)
+    await scan(page)
+  })
+
+  test('the live progress of the first sync moves on its own', async ({ page }) => {
+    await page.clock.install()
+    await open(page, '/admin', 'admin')
+    const card = page.getByRole('link', { name: new RegExp("Hua's iCloud") })
+    await expect(card.getByText(/1,284 \/ 3,208/)).toBeVisible()
+    await page.clock.fastForward('02:00')
+    await expect(card.getByText(/1,284 \/ 3,208/)).toBeHidden()
+  })
+
+  test('retrying a failed account starts a sync', async ({ page }) => {
+    await open(page, '/admin', 'admin')
+    const failed = page
+      .getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
+      .getByRole('listitem')
+      .filter({ hasText: "Dad's iCloud" })
+    await failed.getByRole('button', { name: zhT('Retry') }).click()
+    await expect(page.getByText(zhT('Syncing again')).first()).toBeVisible()
+  })
+
+  test('the actions lead to the account and to network settings', async ({ page }) => {
+    await open(page, '/admin', 'admin')
+    const attention = page.getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
+    await attention.getByRole('link', { name: zhT('Network and HTTPS') }).click()
+    await expect(page).toHaveURL(/\/admin\/system\/network$/)
+    await page.goBack()
+    await page
+      .getByRole('region', { name: zhT('iCloud account backups') })
+      .getByRole('link', { name: new RegExp("Ming's iCloud") })
+      .first()
+      .click()
+    await expect(page).toHaveURL(/\/admin\/accounts\/a_ming$/)
+  })
+
+  test('is for administrators only, in the page and in the API', async ({ page }) => {
+    await open(page, '/admin', 'user')
+    await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(zhT('Overview'))
+    const status = await page.evaluate(async () =>
+      Promise.all(
+        ['/api/v1/storage', '/api/v1/activity'].map(async (u) => (await fetch(u)).status),
+      ),
+    )
+    expect(status).toEqual([403, 403])
+  })
+})

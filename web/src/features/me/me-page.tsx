@@ -32,6 +32,7 @@ import {
 import { PageBody, PageHeader } from '@/components/shell/page'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { Progress } from '@/components/ui/progress'
 import { Row, RowButton, RowLink } from '@/components/ui/row-link'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { EmptyState, Skeleton } from '@/components/ui/states'
@@ -133,7 +134,11 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
       <div className="flex items-center gap-3">
         <Avatar name={account.owner.displayName} colorIndex={account.owner.avatarColor} />
         <div className="min-w-0 flex-1">
-          <p className="font-semibold">{account.name}</p>
+          <p className="font-semibold">
+            <Link to={`/me/accounts/${encodeURIComponent(account.id)}`} className="hover:underline">
+              {account.name}
+            </Link>
+          </p>
           <p className="truncate text-cap text-muted-foreground">{account.appleId}</p>
         </div>
       </div>
@@ -142,6 +147,24 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
           <StatusPill status={account.status} />
         </span>
         <p className="text-sm text-muted-foreground tabular-nums">{accountLine(t, account)}</p>
+        {account.sync?.total ? (
+          <div className="mt-1.5 flex flex-col gap-1.5">
+            <Progress
+              value={Math.round((account.sync.done / account.sync.total) * 100)}
+              tone="sync"
+              label={t('Downloading {done} / {total}', {
+                done: formatNumber(account.sync.done),
+                total: formatNumber(account.sync.total),
+              })}
+            />
+            <p aria-hidden="true" className="text-cap text-muted-foreground tabular-nums">
+              {t('Downloading {done} / {total}', {
+                done: formatNumber(account.sync.done),
+                total: formatNumber(account.sync.total),
+              })}
+            </p>
+          </div>
+        ) : null}
       </div>
       {account.status === 'needs_reauth' ? (
         <Button

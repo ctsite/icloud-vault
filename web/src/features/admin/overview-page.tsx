@@ -1,79 +1,650 @@
-import { useTranslation } from 'react-i18next'
+import type { ReactNode } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 
-import { useAttention } from '@/api/queries'
-import { NavOverviewIcon } from '@/components/icons/nav-icons'
+import { useManagedAccounts, useSyncControl } from '@/api/accounts'
+import { errorMessage, serverText } from '@/api/errors'
+import { useActivity, useStorage } from '@/api/overview'
+import { useAttention, useCurrentUser, useNotifications, useVaultSummary } from '@/api/queries'
+import type { AccountSummary, ActivityTone, Notification, StorageRoot } from '@/api/types'
+import {
+  AlertCircleIcon,
+  FreeSpaceIcon,
+  IdCardIcon,
+  KeyIcon,
+  ShieldIcon,
+  UpgradeIcon,
+} from '@/components/icons/icons'
 import { adminNav } from '@/components/shell/nav-config'
+import {
+  actionLabel,
+  notificationAction,
+  notificationText,
+} from '@/components/shell/notification-center'
 import { PageBody, PageHeader } from '@/components/shell/page'
+import { Avatar } from '@/components/ui/avatar'
 import { Count } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Progress } from '@/components/ui/progress'
 import { RowLink } from '@/components/ui/row-link'
-import { Dot } from '@/components/ui/status'
-import { NotBuilt } from '@/features/system/not-built'
+import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
+import { Dot, StatusPill } from '@/components/ui/status'
+import { toast } from '@/components/ui/toast'
 import { adminDescription, navLabel } from '@/i18n/labels'
-import { formatNumber } from '@/lib/format'
+import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
+
+type T = ReturnType<typeof useTranslation>['t']
 
 /**
- * Administration › Overview. On phones this is also the way into the other
- * administration pages (there is no sidebar), so it lists them first.
+ * Administration › Overview: what needs attention, each account's backup,
+ * the vault, a new version, storage and recent activity. On phones it is also
+ * the way into the other administration pages (there is no sidebar).
  */
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
-  const attention = useAttention().data
-  const needing = attention?.accounts.length ?? 0
+  const accounts = useManagedAccounts()
+  const items = accounts.data?.items ?? []
+  const count = (test: (a: AccountSummary) => boolean) => items.filter(test).length
+  const summary = accounts.data
+    ? t('{count} iCloud accounts: {ok} OK, {syncing} syncing, {attention} need attention', {
+        count: items.length,
+        ok: count((a) => a.status === 'ok'),
+        syncing: count((a) => a.status === 'syncing' || a.status === 'new'),
+        attention: count((a) => a.status === 'needs_reauth' || a.status === 'error'),
+        defaultValue_one:
+          '{count} iCloud account: {ok} OK, {syncing} syncing, {attention} need attention',
+      })
+    : adminDescription(t, 'overview')
   return (
     <PageBody>
       <PageHeader
         title={t('Overview')}
-        description={adminDescription(t, 'overview')}
-        back={{ to: '/me', label: t('Me') }}
+        description={summary}
+        back={desktop ? undefined : { to: '/me', label: t('Me') }}
         bell={desktop}
       />
-      {desktop ? null : (
-        <nav
-          aria-label={t('Administration pages')}
-          className="overflow-hidden rounded-xl border border-border bg-card"
-        >
-          {adminNav
-            .filter((entry) => entry.key !== 'overview')
-            .map((entry) => {
-              const Icon = entry.icon
-              return (
-                <RowLink
-                  key={entry.key}
-                  to={entry.to}
-                  trailing={
-                    entry.key === 'accounts' && needing > 0 ? (
-                      <>
-                        <Count aria-hidden="true">{formatNumber(needing)}</Count>
-                        <span className="sr-only">
-                          {t('{count} need attention', {
-                            defaultValue_one: '{count} needs attention',
-                            count: needing,
-                          })}
-                        </span>
-                      </>
-                    ) : entry.key === 'about' && attention?.update ? (
-                      <>
-                        <Dot className="bg-primary" aria-hidden="true" />
-                        <span className="sr-only">{t('New version available')}</span>
-                      </>
-                    ) : entry.key === 'system' && (attention?.systemWarnings ?? 0) > 0 ? (
-                      <>
-                        <Dot tone="warn" aria-hidden="true" />
-                        <span className="sr-only">{t('Needs attention')}</span>
-                      </>
-                    ) : undefined
-                  }
-                >
-                  <Icon className="text-muted-foreground" />
-                  <span className="flex-1">{navLabel(t, entry.key)}</span>
-                </RowLink>
-              )
-            })}
-        </nav>
-      )}
-      <NotBuilt page={t('Overview')} icon={<NavOverviewIcon size={24} />} />
+      {desktop ? null : <AdminPages />}
+      <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-7">
+        <div className="flex min-w-0 flex-col gap-8">
+          <AttentionSection />
+          <BackupSection accounts={accounts} />
+        </div>
+        <div className="flex min-w-0 flex-col gap-7">
+          <VaultCard />
+          <UpdateCard />
+          <StorageCard accounts={items} />
+          <ActivitySection />
+        </div>
+      </div>
     </PageBody>
+  )
+}
+
+/** Phones: the administration pages, with their markers. */
+function AdminPages() {
+  const { t } = useTranslation()
+  const attention = useAttention().data
+  const needing = attention?.accounts.length ?? 0
+  return (
+    <nav
+      aria-label={t('Administration pages')}
+      className="overflow-hidden rounded-xl border border-border bg-card"
+    >
+      {adminNav
+        .filter((entry) => entry.key !== 'overview')
+        .map((entry) => {
+          const Icon = entry.icon
+          return (
+            <RowLink
+              key={entry.key}
+              to={entry.to}
+              trailing={
+                entry.key === 'accounts' && needing > 0 ? (
+                  <>
+                    <Count aria-hidden="true">{formatNumber(needing)}</Count>
+                    <span className="sr-only">
+                      {t('{count} need attention', {
+                        defaultValue_one: '{count} needs attention',
+                        count: needing,
+                      })}
+                    </span>
+                  </>
+                ) : entry.key === 'about' && attention?.update ? (
+                  <>
+                    <Dot className="bg-primary" aria-hidden="true" />
+                    <span className="sr-only">{t('New version available')}</span>
+                  </>
+                ) : entry.key === 'system' && (attention?.systemWarnings ?? 0) > 0 ? (
+                  <>
+                    <Dot tone="warn" aria-hidden="true" />
+                    <span className="sr-only">{t('Needs attention')}</span>
+                  </>
+                ) : undefined
+              }
+            >
+              <Icon className="text-muted-foreground" />
+              <span className="flex-1">{navLabel(t, entry.key)}</span>
+            </RowLink>
+          )
+        })}
+    </nav>
+  )
+}
+
+function SectionTitle({
+  id,
+  children,
+  more,
+}: {
+  id: string
+  children: ReactNode
+  more?: ReactNode
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <h2 id={id} className="text-lg font-semibold">
+        {children}
+      </h2>
+      {more}
+    </div>
+  )
+}
+
+function attentionLook(code: string): { icon: ReactNode; tone: 'warn' | 'err' } {
+  if (code === 'account.needs_reauth') return { icon: <KeyIcon size={18} />, tone: 'warn' }
+  if (code.startsWith('sync.')) return { icon: <AlertCircleIcon size={18} />, tone: 'err' }
+  if (code.startsWith('tls.')) return { icon: <ShieldIcon size={18} />, tone: 'warn' }
+  return { icon: <AlertCircleIcon size={18} />, tone: 'warn' }
+}
+
+/** What needs someone: the notifications that ask for action. */
+function AttentionSection() {
+  const { t } = useTranslation()
+  const notes = useNotifications('needs_action')
+  const items = (notes.data?.items ?? []).filter((item) => item.needsAction)
+  return (
+    <section aria-labelledby="ov-attention" className="flex flex-col gap-3.5">
+      <SectionTitle id="ov-attention">{t('Needs attention', { context: 'heading' })}</SectionTitle>
+      {notes.isPending ? (
+        <Skeleton className="h-24 rounded-xl" />
+      ) : notes.isError ? (
+        <ErrorState as="h3" title={t("Couldn't load this")} details={errorMessage(t, notes.error)}>
+          {t('Try again in a moment.')}
+        </ErrorState>
+      ) : items.length === 0 ? (
+        <Card className="px-5 py-4 text-sm text-muted-foreground">
+          {t('Nothing needs attention. Backups run on schedule.')}
+        </Card>
+      ) : (
+        <Card className="overflow-hidden p-0">
+          <ul className="m-0 list-none p-0">
+            {items.map((item, index) => (
+              <AttentionItem key={item.id} item={item} first={index === 0} />
+            ))}
+          </ul>
+        </Card>
+      )}
+    </section>
+  )
+}
+
+const tileTone = {
+  warn: 'bg-st-warn-bg text-st-warn',
+  err: 'bg-st-err-bg text-st-err',
+}
+
+function AttentionItem({ item, first }: { item: Notification; first: boolean }) {
+  const { t } = useTranslation()
+  const user = useCurrentUser()
+  const text = notificationText(t, item)
+  const look = attentionLook(item.code)
+  const action = notificationAction(item.link, user.role)
+  const accountId = item.link?.kind === 'account' ? item.link.accountId : null
+  const retry = useSyncControl(accountId ?? '')
+  return (
+    <li
+      className={cn(
+        'flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4',
+        !first && 'border-t border-border',
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'grid size-9 flex-none place-items-center rounded-[10px]',
+          tileTone[look.tone],
+        )}
+      >
+        {look.icon}
+      </span>
+      <div className="flex min-w-[12rem] flex-1 flex-col gap-0.5">
+        <p className="font-semibold">{text.title}</p>
+        {text.body ? <p className="text-sm text-muted-foreground">{text.body}</p> : null}
+      </div>
+      <div className="flex flex-none items-center gap-2">
+        {item.code.startsWith('sync.failed') && accountId ? (
+          <>
+            <Button asChild variant="ghost" size="sm">
+              <Link to={`/admin/accounts/${encodeURIComponent(accountId)}`}>{t('Details')}</Link>
+            </Button>
+            <Button
+              size="sm"
+              disabled={retry.isPending}
+              onClick={() =>
+                retry.mutate('start', {
+                  onSuccess: () => toast({ title: t('Syncing again') }),
+                  onError: (error) => toast({ title: errorMessage(t, error) }),
+                })
+              }
+            >
+              {t('Retry')}
+            </Button>
+          </>
+        ) : action ? (
+          <Button asChild size="sm">
+            <Link to={action.to}>{actionLabel(t, action.kind)}</Link>
+          </Button>
+        ) : null}
+      </div>
+    </li>
+  )
+}
+
+/** Each account's backup, as cards. */
+function BackupSection({ accounts }: { accounts: ReturnType<typeof useManagedAccounts> }) {
+  const { t } = useTranslation()
+  return (
+    <section aria-labelledby="ov-backups" className="flex flex-col gap-3.5">
+      <SectionTitle
+        id="ov-backups"
+        more={
+          <Button asChild variant="ghost" size="sm">
+            <Link to="/admin/accounts">{t('All accounts')}</Link>
+          </Button>
+        }
+      >
+        {t('iCloud account backups')}
+      </SectionTitle>
+      {accounts.isPending ? (
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <Skeleton className="h-36 rounded-xl" />
+          <Skeleton className="h-36 rounded-xl" />
+        </div>
+      ) : accounts.isError ? (
+        <ErrorState
+          as="h3"
+          title={t("Couldn't load this")}
+          details={errorMessage(t, accounts.error)}
+        >
+          {t('Try again in a moment.')}
+        </ErrorState>
+      ) : accounts.data.items.length === 0 ? (
+        <EmptyState
+          as="h3"
+          icon={<IdCardIcon />}
+          title={t('No iCloud accounts yet')}
+          action={
+            <Button asChild size="sm" variant="primary">
+              <Link to="/link?admin=1">{t('Add iCloud account')}</Link>
+            </Button>
+          }
+        >
+          {t('Add the first one; its photos start backing up right away.')}
+        </EmptyState>
+      ) : (
+        <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 lg:grid-cols-2">
+          {accounts.data.items.map((account) => (
+            <li key={account.id} className="flex min-w-0">
+              <BackupCard account={account} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function lastSuccessText(t: T, account: AccountSummary): string {
+  if (!account.lastSuccessAt) return t('First sync')
+  if (account.status === 'disabled') return formatDay(account.lastSuccessAt)
+  return formatWhen(account.lastSuccessAt)
+}
+
+function nextRunText(t: T, account: AccountSummary): string {
+  switch (account.status) {
+    case 'needs_reauth':
+      return t('After sign-in')
+    case 'error':
+      return t('Paused', { context: 'schedule' })
+    case 'disabled':
+      return t('Not scheduled')
+    case 'syncing':
+    case 'new':
+      return account.lastSuccessAt && account.nextRunAt
+        ? formatWhen(account.nextRunAt)
+        : t('After this sync')
+    case 'ok':
+      return account.nextRunAt ? formatWhen(account.nextRunAt) : t('Not scheduled')
+  }
+}
+
+function BackupCard({ account }: { account: AccountSummary }) {
+  const { t } = useTranslation()
+  const sync = account.sync
+  const total = sync?.total ?? null
+  const percent = sync && total ? Math.round((sync.done / total) * 100) : 0
+  return (
+    <Link
+      to={`/admin/accounts/${encodeURIComponent(account.id)}`}
+      className="flex min-w-0 flex-1 flex-col gap-3.5 rounded-xl border border-border bg-card p-5 hover:bg-muted"
+    >
+      <span className="flex items-start gap-3">
+        <Avatar name={account.owner.displayName} colorIndex={account.owner.avatarColor} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate font-semibold">{account.name}</span>
+          <span className="text-cap text-muted-foreground tabular-nums">
+            {t('{n} items', {
+              count: account.itemCount,
+              n: formatNumber(account.itemCount),
+              defaultValue_one: '{n} item',
+            })}
+          </span>
+        </span>
+        <StatusPill status={account.status} />
+      </span>
+      {sync ? (
+        <span className="flex flex-col gap-2">
+          <Progress value={percent} tone="sync" />
+          <span className="text-cap text-muted-foreground tabular-nums">
+            {total === null
+              ? t('Listing what changed in iCloud…')
+              : sync.secondsLeft !== null && sync.secondsLeft > 60
+                ? t('Downloading {done} / {total}, about {minutes} minutes', {
+                    done: formatNumber(sync.done),
+                    total: formatNumber(total),
+                    minutes: formatNumber(Math.round(sync.secondsLeft / 60)),
+                  })
+                : t('Downloading {done} / {total}', {
+                    done: formatNumber(sync.done),
+                    total: formatNumber(total),
+                  })}
+          </span>
+        </span>
+      ) : null}
+      <span className="mt-auto grid grid-cols-2 gap-3 border-t border-border pt-3.5">
+        <span className="flex flex-col gap-0.5">
+          <span className="text-cap text-muted-foreground">{t('Last success')}</span>
+          <span
+            className={cn(
+              'text-sm font-semibold tabular-nums',
+              account.status === 'needs_reauth' && 'text-st-warn',
+              account.status === 'error' && 'text-st-err',
+            )}
+          >
+            {lastSuccessText(t, account)}
+          </span>
+        </span>
+        <span className="flex flex-col gap-0.5">
+          <span className="text-cap text-muted-foreground">{t('Next run')}</span>
+          <span className="text-sm font-semibold tabular-nums">{nextRunText(t, account)}</span>
+        </span>
+      </span>
+    </Link>
+  )
+}
+
+/** What the vault keeps that iCloud no longer has. */
+function VaultCard() {
+  const { t } = useTranslation()
+  const vault = useVaultSummary().data
+  return (
+    <Card className="flex flex-col gap-4 p-5">
+      <h2 className="text-lg font-semibold">{t('Vault')}</h2>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="flex flex-col">
+          <span className="text-xl font-semibold text-primary tabular-nums">
+            {vault ? formatBytes(vault.freedBytes) : '—'}
+          </span>
+          <span className="text-cap text-muted-foreground">{t('Freed in iCloud')}</span>
+        </div>
+        <div className="flex flex-col">
+          <span className="text-xl font-semibold tabular-nums">
+            {vault
+              ? t('{n} photos', {
+                  count: vault.onlyInVaultCount,
+                  n: formatNumber(vault.onlyInVaultCount),
+                  defaultValue_one: '{n} photo',
+                })
+              : '—'}
+          </span>
+          <span className="text-cap text-muted-foreground">{t('Kept only here')}</span>
+        </div>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        {t(
+          'These photos are no longer in iCloud and the vault keeps them as always; in the timeline and albums they look like any other photo.',
+        )}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button asChild size="sm">
+          <Link to="/free-space">
+            <FreeSpaceIcon size={16} />
+            {t('Free up iCloud storage')}
+          </Link>
+        </Button>
+        <Button asChild size="sm" variant="ghost">
+          <Link to="/albums/from-icloud">{t('Recently deleted in iCloud')}</Link>
+        </Button>
+      </div>
+    </Card>
+  )
+}
+
+/** A new version, for administrators; not something that needs attention. */
+function UpdateCard() {
+  const { t } = useTranslation()
+  const update = useAttention().data?.update
+  if (!update) return null
+  return (
+    <Card className="flex flex-col gap-3.5 p-5">
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden="true"
+          className="grid size-9 flex-none place-items-center rounded-[10px] bg-primary-soft text-primary-soft-foreground"
+        >
+          <UpgradeIcon size={18} />
+        </span>
+        <h2 className="text-md font-semibold">
+          {t('Version {version} is available', { version: update.version })}
+        </h2>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button asChild size="sm">
+          <Link to="/admin/about">{t("See what's new")}</Link>
+        </Button>
+      </div>
+    </Card>
+  )
+}
+
+const avatarBar = ['bg-avatar-1', 'bg-avatar-2', 'bg-avatar-3', 'bg-avatar-4'] as const
+
+/** Where the backups are and how much room is left. */
+function StorageCard({ accounts }: { accounts: AccountSummary[] }) {
+  const { t } = useTranslation()
+  const storage = useStorage()
+  const colour = (id: string, disabled: boolean): string => {
+    if (disabled) return 'bg-st-off-dot'
+    const owner = accounts.find((a) => a.id === id)?.owner.avatarColor ?? 0
+    return avatarBar[owner]
+  }
+  return (
+    <Card className="flex flex-col gap-4 p-5">
+      <h2 className="text-lg font-semibold">{t('Storage')}</h2>
+      {storage.isPending ? (
+        <Skeleton className="h-40 rounded-lg" />
+      ) : storage.isError ? (
+        <p className="text-sm text-muted-foreground">{errorMessage(t, storage.error)}</p>
+      ) : (
+        <>
+          {storage.data.roots.map((root, index) => (
+            <StorageRootView key={root.path} root={root} first={index === 0} colour={colour} />
+          ))}
+          <p className="flex items-center justify-between gap-3 border-t border-border pt-4 text-cap text-muted-foreground">
+            <span>{t('Thumbnails and previews ({path})', { path: storage.data.cache.path })}</span>
+            <span className="tabular-nums">{formatBytes(storage.data.cache.usedBytes)}</span>
+          </p>
+        </>
+      )}
+    </Card>
+  )
+}
+
+/** A disk is short of space when less than this share is free. */
+const lowShare = 0.05
+
+function StorageRootView({
+  root,
+  first,
+  colour,
+}: {
+  root: StorageRoot
+  first: boolean
+  colour: (id: string, disabled: boolean) => string
+}) {
+  const { t } = useTranslation()
+  const used = root.accounts.reduce((sum, a) => sum + a.usedBytes, 0)
+  const only = root.accounts[0]
+  if (root.freeBytes < root.totalBytes * lowShare) {
+    return (
+      <div className={cn('flex flex-col gap-2', !first && 'border-t border-border pt-4')}>
+        <p className="flex items-center justify-between gap-3">
+          <span className="mono text-cap text-muted-foreground">{root.path}</span>
+          <span className="text-sm font-semibold text-st-err tabular-nums">
+            {t('{size} left', { size: formatBytes(root.freeBytes) })}
+          </span>
+        </p>
+        <Progress
+          value={100 - (root.freeBytes / root.totalBytes) * 100}
+          tone="err"
+          label={t('{path}: {used} used, {free} left', {
+            path: root.path,
+            used: formatBytes(root.totalBytes - root.freeBytes),
+            free: formatBytes(root.freeBytes),
+          })}
+        />
+        {only ? (
+          <p className="text-cap text-muted-foreground">
+            {root.accounts.length === 1
+              ? t("{account}'s backup folder is here, using {size}", {
+                  account: only.name,
+                  size: formatBytes(only.usedBytes),
+                })
+              : t('{count} backup folders are here, using {size}', {
+                  count: root.accounts.length,
+                  size: formatBytes(used),
+                })}
+          </p>
+        ) : null}
+      </div>
+    )
+  }
+  return (
+    <div className={cn('flex flex-col gap-3', !first && 'border-t border-border pt-4')}>
+      <p className="flex items-baseline justify-between gap-3">
+        <Trans
+          i18nKey="<big>{used}</big> used, {free} left"
+          values={{ used: formatBytes(used), free: formatBytes(root.freeBytes) }}
+          components={{
+            big: <span className="text-lg font-semibold text-foreground tabular-nums" />,
+          }}
+          parent="span"
+          className="text-sm text-muted-foreground"
+        />
+        <span className="mono text-cap text-muted-foreground">{root.path}</span>
+      </p>
+      <div
+        role="img"
+        aria-label={t('{path}: {used} used, {free} left', {
+          path: root.path,
+          used: formatBytes(used),
+          free: formatBytes(root.freeBytes),
+        })}
+        className="flex h-2 overflow-hidden rounded-full bg-muted-2"
+      >
+        {root.accounts.map((a) => (
+          <span
+            key={a.id}
+            className={cn('h-full', colour(a.id, a.disabled))}
+            style={{ width: `${(a.usedBytes / root.totalBytes) * 100}%` }}
+          />
+        ))}
+      </div>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {root.accounts.map((a) => (
+          <li key={a.id} className="flex items-center gap-2.5 text-sm">
+            <span
+              aria-hidden="true"
+              className={cn('size-2 rounded-full', colour(a.id, a.disabled))}
+            />
+            <span className="flex-1">
+              {a.disabled ? t('{account} (disabled)', { account: a.name }) : a.name}
+            </span>
+            <span className="text-muted-foreground tabular-nums">{formatBytes(a.usedBytes)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+const activityDot: Record<ActivityTone, 'ok' | 'sync' | 'off' | 'err'> = {
+  ok: 'ok',
+  sync: 'sync',
+  neutral: 'off',
+  err: 'err',
+}
+
+function ActivitySection() {
+  const { t } = useTranslation()
+  const activity = useActivity(4)
+  return (
+    <section aria-labelledby="ov-activity" className="flex flex-col gap-2">
+      <SectionTitle
+        id="ov-activity"
+        more={
+          <Button asChild variant="ghost" size="sm">
+            <Link to="/admin/audit">{t('Audit log')}</Link>
+          </Button>
+        }
+      >
+        {t('Recent activity')}
+      </SectionTitle>
+      {activity.isPending ? (
+        <Skeleton className="h-32 rounded-lg" />
+      ) : activity.isError ? (
+        <p className="text-sm text-muted-foreground">{errorMessage(t, activity.error)}</p>
+      ) : activity.data.items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t('Nothing has happened yet.')}</p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col p-0">
+          {activity.data.items.map((item) => (
+            <li key={item.id} className="flex gap-3 border-b border-border py-3">
+              <Dot tone={activityDot[item.tone]} className="mt-1.5" aria-hidden="true" />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-sm">{serverText(t, item.message, item.args)}</span>
+                <span className="text-cap text-muted-foreground tabular-nums">
+                  {formatWhen(item.at)}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
