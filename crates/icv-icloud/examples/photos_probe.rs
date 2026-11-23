@@ -149,6 +149,9 @@ enum Command {
     Lookup {
         #[arg(long)]
         names_file: PathBuf,
+        /// Ask only for these fields (comma-separated).
+        #[arg(long)]
+        desired_keys: Option<String>,
         #[arg(long, value_enum, default_value = "private")]
         db: Db,
         #[arg(long, default_value = "PrimarySync")]
@@ -404,7 +407,11 @@ async fn run_command(args: &Args, auth: &mut AuthClient, capture: &Capture) -> R
             names_file,
             db,
             zone,
+            desired_keys,
         } => {
+            let desired: Option<Vec<String>> = desired_keys
+                .as_deref()
+                .map(|k| k.split(',').map(|s| s.trim().to_owned()).collect());
             let text = fs::read_to_string(names_file)?;
             let names: Vec<&str> = text
                 .lines()
@@ -412,7 +419,7 @@ async fn run_command(args: &Args, auth: &mut AuthClient, capture: &Capture) -> R
                 .filter(|l| !l.is_empty())
                 .collect();
             let records = client
-                .lookup((*db).into(), &ZoneId::named(zone), &names, None)
+                .lookup((*db).into(), &ZoneId::named(zone), &names, desired)
                 .await?;
             println!("lookup: asked {}, got {}", names.len(), records.len());
             summarize(&records);

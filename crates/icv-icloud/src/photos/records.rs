@@ -262,7 +262,8 @@ pub struct Asset {
     /// Seconds, for videos.
     pub duration: Option<f64>,
     pub subtype: Option<i64>,
-    /// 3 on screenshots.
+    /// 3 on every screenshot seen so far (no other kind was there to
+    /// compare with).
     pub subtype_v2: Option<i64>,
     pub hdr_type: Option<i64>,
     pub burst_id: Option<String>,
@@ -356,7 +357,8 @@ pub struct Master {
     pub imported_by_name: Option<String>,
     /// The file's own metadata as Image I/O reads it (`mediaMetaDataEnc`, a
     /// property list whose `mediaMetaDataType` is `CGImageProperties`):
-    /// pixel size, `{Exif}`, `{TIFF}`, `{GPS}`, … dictionaries.
+    /// pixel size, colour model and per-format dictionaries such as
+    /// `{Exif}` and `{PNG}`.
     pub media_metadata: Option<plist::Dictionary>,
     /// In "Recently Deleted" (`isDeleted`), like its asset.
     pub trashed: bool,

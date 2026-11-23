@@ -5,6 +5,12 @@
 //! returns `CPLAsset` + `CPLMaster` pairs (`…AndMaster…`), the count
 //! (`HyperionIndexCountLookup`, see [`super::PhotosClient::count`]) takes the
 //! asset-only name. The asset-only names cannot be listed (`NOT_FOUND`).
+//!
+//! Exercised against a live library: listing [`ALL`], [`HIDDEN`],
+//! [`RECENTLY_DELETED`], [`ALBUMS`], [`ALBUM_ITEMS`] and [`SMART_ALBUM`]
+//! with the screenshot and favourite filters, and every count name except
+//! [`count::album`]. The other smart album filter values are the ones
+//! other iCloud Photos clients send.
 
 use super::wire::{Filter, QueryRequest, ZoneId};
 
