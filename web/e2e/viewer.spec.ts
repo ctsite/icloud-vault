@@ -62,10 +62,16 @@ function moving(tr: Translate) {
     await expect(menu).toBeVisible()
     await expect(menu.getByRole('menuitem').first()).toBeFocused()
     const download = page.waitForEvent('download')
-    for (let i = 0; i < 5; i += 1) {
-      const focused = await page.evaluate(() => document.activeElement?.textContent ?? '')
-      if (focused.includes(tr('Original ({type})', { type: fileType(original.name) }))) break
+    // Step down to the original, waiting for focus to arrive at each item (a fast loop could overshoot).
+    const entries = menu.getByRole('menuitem')
+    const texts = await entries.allTextContents()
+    const target = texts.findIndex((text) =>
+      text.includes(tr('Original ({type})', { type: fileType(original.name) })),
+    )
+    expect(target).toBeGreaterThanOrEqual(0)
+    for (let i = 1; i <= target; i += 1) {
       await page.keyboard.press('ArrowDown')
+      await expect(entries.nth(i)).toBeFocused()
     }
     await page.keyboard.press('Enter')
     expect((await download).suggestedFilename()).toBe(`${original.name}.svg`)
