@@ -684,6 +684,24 @@ function Components() {
           </Button>
           <Button variant="danger-ghost">{t('Sign out')}</Button>
         </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="soft">{t('Remind me later')}</Button>
+          <Button variant="link">{t('Release notes')}</Button>
+          <Button size="icon-sm" aria-label={t('Download')}>
+            <Icons.DownloadIcon size={16} />
+          </Button>
+          <Button size="icon-lg" aria-label={t('Download')}>
+            <Icons.DownloadIcon />
+          </Button>
+          <Button variant="ghost" size="touch" aria-label={t('More actions')}>
+            <Icons.MoreIcon />
+          </Button>
+          <span className="inline-flex rounded-xl bg-[linear-gradient(160deg,#2b1d24,#46302f)] p-3">
+            <Button variant="glass" size="sm">
+              {t('Over a photo')}
+            </Button>
+          </span>
+        </div>
         <p className="text-cap text-muted-foreground">
           {t(
             'One primary button per screen; a button says what happens, and a flow keeps the same name throughout.',
@@ -723,6 +741,20 @@ function Components() {
           </Field>
           <Field label={t('Password')}>
             <PasswordInput defaultValue="correct horse battery" />
+          </Field>
+          <Field label={t('Large field')}>
+            <Input size="lg" placeholder={t('48 high at every width')} />
+          </Field>
+          <Field label={t('Unavailable field')} hint={t('Disabled')}>
+            <Input disabled defaultValue={t('Ming Wang')} />
+          </Field>
+          <Field label={t('Unavailable choice')}>
+            <Select
+              disabled
+              value="daily"
+              onValueChange={() => undefined}
+              options={[{ value: 'daily', label: t('Once a day') }]}
+            />
           </Field>
         </div>
         <div className="flex flex-col gap-1.5">
@@ -802,6 +834,13 @@ function Components() {
             <Icons.CloseIcon />
           </Chip>
           <Checkbox aria-label={t('Videos')} defaultChecked />
+          <label className="flex items-center gap-2.5 text-muted-foreground">
+            <Switch disabled checked aria-label={t('Unavailable switch')} />
+            {t('Unavailable switch')}
+          </label>
+          <CheckboxLabel disabled defaultChecked>
+            {t('Unavailable checkbox')}
+          </CheckboxLabel>
         </div>
       </Panel>
 
@@ -960,6 +999,9 @@ function Components() {
         </Alert>
         <Alert tone="ok">
           <p>{t('The new settings are applied.')}</p>
+        </Alert>
+        <Alert tone="neutral">
+          <p>{t('Reloading the page during an upgrade is fine.')}</p>
         </Alert>
         <div className="flex w-fit items-center gap-3 rounded-xl bg-foreground py-3 pr-3.5 pl-4 text-[14px] leading-5 text-background shadow-e3">
           <Icons.CheckIcon />
