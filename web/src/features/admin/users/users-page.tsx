@@ -161,7 +161,7 @@ function SuperAdminNote({ users, caller }: { users: UserListItem[]; caller: Call
   if (!holder) return null
   return (
     <Alert tone="neutral" icon={<ShieldIcon />} className="flex-wrap items-center">
-      <p className="min-w-0 flex-[1_1_320px] text-sm">
+      <p className="min-w-0 flex-[1_1_240px] text-sm">
         {t(
           'There is one super administrator, who sees the photos of every iCloud account. Other administrators add themselves as viewers to see photos, and that is written to the audit log. Only {name} can hand this role to someone else.',
           { name: holder.displayName },
@@ -188,7 +188,7 @@ function SiteRulesNote({ users }: { users: UserListItem[] }) {
   return (
     <div className="flex flex-wrap items-start gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
       <ShieldCheckIcon className="mt-0.5 shrink-0 text-muted-foreground" />
-      <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-0.5 text-sm">
+      <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-0.5 text-sm">
         <p>
           {rules.requireTotp
             ? t('Two-step verification is required for everyone.')
