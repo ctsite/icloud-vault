@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
-import { expect, expectNoHorizontalScroll, open, scan, test, zhT } from './fixtures'
+import { enT, expect, expectNoHorizontalScroll, open, scan, test, zhT } from './fixtures'
 
 async function expectTouchTargets(buttons: Locator[]) {
   for (const button of buttons) {
@@ -86,4 +86,24 @@ test.describe('system settings on a phone', () => {
       }
     })
   }
+})
+
+test.describe('system settings on a phone, in English', () => {
+  test.use({ locale: 'en-US' })
+
+  test('every section fits the screen', async ({ page }) => {
+    for (const section of ['network', 'security', 'storage', 'notifications', 'general']) {
+      await open(page, `/admin/system/${section}`, 'admin')
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+      await page.waitForLoadState('networkidle')
+      await expectNoHorizontalScroll(page)
+      await scan(page)
+    }
+    await open(page, '/admin/system/network', 'admin', 'port-9443-in-use')
+    await page.getByRole('textbox', { name: new RegExp(`^${enT('HTTPS port')}`) }).fill('9443')
+    await page.getByRole('button', { name: enT('Apply') }).tap()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expectNoHorizontalScroll(page)
+  })
 })

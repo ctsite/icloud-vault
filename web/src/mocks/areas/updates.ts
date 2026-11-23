@@ -61,6 +61,13 @@ interface MockUpgrade {
   pausedAccountIds: string[]
   /** The outcome has been applied to the state (the version, the audit log). */
   settled: boolean
+  /** Screenshots: the upgrade stays where it was at this moment (it never restarts the server). */
+  heldAt?: number
+}
+
+/** The upgrade's own clock: held ones stop. */
+function clockOf(u: MockUpgrade, now: number): number {
+  return u.heldAt === undefined ? now : Math.min(now, u.heldAt)
 }
 
 interface UpdatesState {
@@ -213,7 +220,7 @@ type Phase = { step: UpgradeStep; stepStartedAt: number } | { finishedAt: number
 /** Where an upgrade is at `now`. */
 export function phaseAt(u: MockUpgrade, now: number): Phase {
   const t = upgradeTimeline
-  const e = now - u.startedAt
+  const e = clockOf(u, now) - u.startedAt
   const at = (ms: number) => u.startedAt + ms
   if (e < t.backup) return { step: 'download', stepStartedAt: at(0) }
   if (e < t.stop) return { step: 'backup', stepStartedAt: at(t.backup) }
@@ -253,7 +260,10 @@ export function settleUpdates(db: MockDb, now = Date.now()): boolean {
   let finished = false
   if (u && !u.settled) {
     const [from, until] = awayWindow(u)
-    if (now >= from && now < until && db.serverDownUntil < until) db.serverDownUntil = until
+    const held = u.heldAt !== undefined
+    if (!held && now >= from && now < until && db.serverDownUntil < until) {
+      db.serverDownUntil = until
+    }
     const phase = phaseAt(u, now)
     if ('finishedAt' in phase) {
       u.settled = true
@@ -323,7 +333,8 @@ function clock(ms: number): string {
 }
 
 /** The upgrade's log (English, as the service writes it), up to `now`. */
-export function upgradeLog(u: MockUpgrade, now: number): string[] {
+export function upgradeLog(u: MockUpgrade, when: number): string[] {
+  const now = clockOf(u, when)
   const t = upgradeTimeline
   const at = (ms: number) => u.startedAt + ms
   const lines: [number, string][] = [
@@ -358,7 +369,7 @@ export function upgradeLog(u: MockUpgrade, now: number): string[] {
 function upgradeBody(db: MockDb, state: UpdatesState, u: MockUpgrade, now: number): Upgrade {
   const t = upgradeTimeline
   const phase = phaseAt(u, now)
-  const e = now - u.startedAt
+  const e = clockOf(u, now) - u.startedAt
   const user = db.users.find((x) => x.id === u.startedById)
   const release = state.releases.find((r) => r.version === u.to)
   const running = 'step' in phase
@@ -473,7 +484,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
     for (const timer of timers) clearTimeout(timer)
     timers.clear()
     const u = updatesState(store.get()).upgrade
-    if (!u || u.settled) return
+    if (!u || u.settled || u.heldAt !== undefined) return
     const [away] = awayWindow(u)
     const end = u.startedAt + (u.fails ? upgradeTimeline.rolledBack : upgradeTimeline.done)
     for (const when of [away, end]) {
@@ -676,7 +687,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
   ]
 }
 
-function startUpgrade(db: MockDb, agoMs: number, fails = false) {
+function startUpgrade(db: MockDb, agoMs: number, fails = false, held = false) {
   const state = updatesState(db)
   const offer = available(db, state)
   const to = offer?.version ?? '1.4.0'
@@ -690,6 +701,7 @@ function startUpgrade(db: MockDb, agoMs: number, fails = false) {
     fails,
     pausedAccountIds: ['a_hua'],
     settled: false,
+    ...(held ? { heldAt: Date.now() } : {}),
   }
   settleUpdates(db)
 }
@@ -740,9 +752,9 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     updatesState(db).remindAfter = Date.now() + 7 * day
     settleUpdates(db)
   },
-  /** An upgrade to 1.4.0 has been downloading for 24 seconds (62%). */
+  /** An upgrade to 1.4.0 has been downloading for 24 seconds (62%), and stays there. */
   'upgrade-downloading': (db) => {
-    startUpgrade(db, 23_560)
+    startUpgrade(db, 23_560, false, true)
   },
   /** An upgrade is about to restart the server (in 8 seconds). */
   'upgrade-stopping': (db) => {

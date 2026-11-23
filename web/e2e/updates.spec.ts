@@ -71,6 +71,72 @@ async function aboutReads(page: Page, tr: Translate) {
   ).toBeVisible()
 }
 
+/** The whole upgrade: confirm, the steps, the restart (the server away), the result. */
+async function upgradeFlow(page: Page, tr: Translate) {
+  await page.clock.install()
+  await openAbout(page, tr, 'super-admin')
+  await page.getByRole('button', { name: tr('Upgrade to {version}', { version: '1.4.0' }) }).click()
+  const dialog = page.getByRole('dialog', {
+    name: tr('Upgrade to {version}?', { version: '1.4.0' }),
+  })
+  await expect(dialog.getByRole('listitem')).toHaveCount(4)
+  await expect(dialog).toContainText("Hua's iCloud")
+  await expect(dialog).toContainText(tr('Run by the management package on QTS'))
+  await scan(page)
+  await dialog
+    .getByRole('button', { name: tr('Upgrade to {version}', { version: '1.4.0' }) })
+    .click()
+
+  await expect(page).toHaveURL(/\/upgrade$/)
+  await expect(
+    page.getByRole('heading', { name: tr('Upgrading to {version}', { version: '1.4.0' }) }),
+  ).toBeVisible()
+  await expect(page.getByRole('img', { name: tr('Upgrading') })).toBeVisible()
+  await expect(
+    page.getByText(tr('Downloading the new version; the website still works')),
+  ).toBeVisible()
+  await scan(page)
+
+  // The service stops and the server goes away.
+  await page.clock.runFor(50_000)
+  await expect(
+    page.getByText(tr('Restarting; this page comes back by itself when done')),
+  ).toBeVisible()
+  const steps = page.getByRole('list', { name: tr('Upgrade steps') })
+  await expect(steps.getByRole('listitem').nth(3)).toHaveAttribute('aria-current', 'step')
+  const reached = await page.evaluate(async () => {
+    try {
+      return (await fetch('/api/v1/session')).status
+    } catch {
+      return 'unreachable'
+    }
+  })
+  expect(reached).toBe('unreachable')
+  // A tab switch while it is away reloads the session in vain; the page stays.
+  await page.clock.runFor(31_000)
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  })
+  await page.clock.runFor(6_000)
+  await expect(
+    page.getByText(tr('Restarting; this page comes back by itself when done')),
+  ).toBeVisible()
+  await scan(page)
+  await saveShot(page, 'upgrade-restarting')
+
+  // Back, checked, done.
+  await page.clock.runFor(40_000)
+  await expect(
+    page.getByRole('heading', { name: tr('Upgraded to {version}', { version: '1.4.0' }) }),
+  ).toBeVisible()
+  await expect(page.getByRole('region', { name: tr('New features you can use now') })).toBeVisible()
+  await scan(page)
+  await page.getByRole('link', { name: tr('Back to overview') }).click()
+  await expect(page).toHaveURL(/\/admin$/)
+  await page.goto('/admin/about')
+  await expect(page.getByRole('heading', { name: tr('Up to date') })).toBeVisible()
+}
+
 test.describe('about and updates', () => {
   test('shows the new version, its notes and this host', async ({ page }) => {
     await aboutReads(page, zhT)
@@ -132,7 +198,7 @@ test.describe('about and updates', () => {
       'docker compose pull\ndocker compose up -d',
     )
     await page.getByRole('button', { name: zhT('Copy commands') }).click()
-    await expect(page.getByText(zhT('Commands copied'))).toBeVisible()
+    await expect(page.getByText(zhT('Commands copied')).first()).toBeVisible()
     const guide = /<guide>(.*)<\/guide>/.exec(
       zhT(
         "The new version backs up the database when it starts. When it's done, reload this page to see {version}. To upgrade from the website instead, give the container the Docker socket: <guide>how, and the risks</guide>",
@@ -191,71 +257,7 @@ test.describe('upgrading', () => {
   test('confirms, follows the steps, rides out the restart and shows the result', async ({
     page,
   }) => {
-    await page.clock.install()
-    await openAbout(page, zhT, 'super-admin')
-    await page
-      .getByRole('button', { name: zhT('Upgrade to {version}', { version: '1.4.0' }) })
-      .click()
-    const dialog = page.getByRole('dialog', {
-      name: zhT('Upgrade to {version}?', { version: '1.4.0' }),
-    })
-    await expect(dialog.getByRole('listitem')).toHaveCount(4)
-    await expect(dialog).toContainText("Hua's iCloud")
-    await expect(dialog).toContainText(zhT('Run by the management package on QTS'))
-    await scan(page)
-    await dialog
-      .getByRole('button', { name: zhT('Upgrade to {version}', { version: '1.4.0' }) })
-      .click()
-
-    await expect(page).toHaveURL(/\/upgrade$/)
-    await expect(
-      page.getByRole('heading', { name: zhT('Upgrading to {version}', { version: '1.4.0' }) }),
-    ).toBeVisible()
-    await expect(page.getByRole('img', { name: zhT('Upgrading') })).toBeVisible()
-    await expect(
-      page.getByText(zhT('Downloading the new version; the website still works')),
-    ).toBeVisible()
-    await scan(page)
-
-    // The service stops and the server goes away.
-    await page.clock.runFor(50_000)
-    await expect(
-      page.getByText(zhT('Restarting; this page comes back by itself when done')),
-    ).toBeVisible()
-    const steps = page.getByRole('list', { name: zhT('Upgrade steps') })
-    await expect(steps.getByRole('listitem').nth(3)).toHaveAttribute('aria-current', 'step')
-    const reached = await page.evaluate(async () => {
-      try {
-        return (await fetch('/api/v1/session')).status
-      } catch {
-        return 'unreachable'
-      }
-    })
-    expect(reached).toBe('unreachable')
-    // A tab switch while it is away reloads the session in vain; the page stays.
-    await page.clock.runFor(31_000)
-    await page.evaluate(() => {
-      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
-    })
-    await page.clock.runFor(6_000)
-    await expect(
-      page.getByText(zhT('Restarting; this page comes back by itself when done')),
-    ).toBeVisible()
-    await saveShot(page, 'upgrade-restarting')
-
-    // Back, checked, done.
-    await page.clock.runFor(40_000)
-    await expect(
-      page.getByRole('heading', { name: zhT('Upgraded to {version}', { version: '1.4.0' }) }),
-    ).toBeVisible()
-    await expect(
-      page.getByRole('region', { name: zhT('New features you can use now') }),
-    ).toBeVisible()
-    await scan(page)
-    await page.getByRole('link', { name: zhT('Back to overview') }).click()
-    await expect(page).toHaveURL(/\/admin$/)
-    await page.goto('/admin/about')
-    await expect(page.getByRole('heading', { name: zhT('Up to date') })).toBeVisible()
+    await upgradeFlow(page, zhT)
   })
 
   test('leaving during the restart: the site says it cannot reach the server, then the result', async ({
@@ -360,6 +362,21 @@ test.describe('upgrading', () => {
   })
 })
 
+for (const [name, options, tr] of [
+  ['dark', { colorScheme: 'dark' }, zhT],
+  ['at phone width', { viewport: { width: 390, height: 844 } }, zhT],
+  ['in English', { locale: 'en-US' }, enT],
+] as const) {
+  test.describe(`upgrading, ${name}`, () => {
+    test.use({ serverMayGoAway: true, ...options })
+    test('confirms, follows the steps, rides out the restart and shows the result', async ({
+      page,
+    }) => {
+      await upgradeFlow(page, tr)
+    })
+  })
+}
+
 test.describe('who may', () => {
   test('users get neither About and updates nor the upgrade, from the page or the API', async ({
     page,
@@ -434,7 +451,8 @@ async function saveShot(page: Page, name: string) {
   const scheme = await page.evaluate(() =>
     window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
   )
-  const out = join(dir, `${size?.width ?? 1440}-${scheme}`)
+  const english = (await page.evaluate(() => document.documentElement.lang)) === 'en'
+  const out = join(dir, `${english ? 'en-' : ''}${size?.width ?? 1440}-${scheme}`)
   mkdirSync(out, { recursive: true })
   await page.screenshot({ path: join(out, `${name}.png`), fullPage: true })
 }

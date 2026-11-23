@@ -1,4 +1,4 @@
-import { expect, expectNoHorizontalScroll, open, scan, test, zhT } from './fixtures'
+import { enT, expect, expectNoHorizontalScroll, open, scan, test, zhT } from './fixtures'
 
 test.describe('about and updates on a phone', () => {
   test('the upgrade sits at the bottom, above the tab bar, within reach', async ({ page }) => {
@@ -81,4 +81,40 @@ test.describe('about and updates on a phone', () => {
       }
     })
   }
+})
+
+test.describe('about and updates on a phone, in English', () => {
+  test.use({ locale: 'en-US' })
+
+  for (const [path, tweak] of [
+    ['/admin/about', 'update-skipped'],
+    ['/admin/about', 'preview-channel'],
+    ['/admin/about', 'install-manual'],
+    ['/upgrade', 'upgrade-downloading'],
+    ['/upgrade', 'upgrade-succeeded'],
+    ['/upgrade', 'upgrade-rolled-back'],
+  ] as const) {
+    test(`${tweak} fits the screen`, async ({ page }) => {
+      await open(page, path, 'admin', tweak)
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+      await expectNoHorizontalScroll(page)
+      // The bottom bar is fixed, so check its buttons against the screen too.
+      for (const button of await page.locator('#main button').all()) {
+        if (!(await button.isVisible())) continue
+        const box = await button.boundingBox()
+        expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390)
+      }
+      await scan(page)
+    })
+  }
+
+  test('a skipped version can be reminded about again from the bottom bar', async ({ page }) => {
+    await open(page, '/admin/about', 'admin', 'update-skipped')
+    const again = page.getByRole('button', { name: enT('Remind me about this version') })
+    const box = await again.boundingBox()
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+    await again.tap()
+    await expect(page.getByRole('button', { name: enT('Skip this version') })).toBeVisible()
+  })
 })

@@ -87,10 +87,13 @@ function LaterButtons({
   status,
   large,
   className,
+  buttonClassName,
 }: {
   status: UpdateStatus
   large: boolean
   className?: string
+  /** Replaces the buttons' own size on phones (the bottom bar lets long labels wrap). */
+  buttonClassName?: string
 }) {
   const { t } = useTranslation()
   const skip = useSkipVersion()
@@ -100,7 +103,7 @@ function LaterButtons({
   const skipped = status.skippedVersion === offer.version
   const postponed = status.remindAfter !== null
   const size = large ? 'lg' : 'default'
-  const phone = large ? undefined : 'max-md:h-11'
+  const phone = buttonClassName ?? (large ? undefined : 'max-md:h-11')
   return (
     <div className={cn('flex flex-wrap gap-2.5', className)}>
       {skipped ? (
@@ -625,7 +628,12 @@ function PhoneUpgradeBar({ status, onUpgrade }: { status: UpdateStatus; onUpgrad
         <UpgradeIcon />
         {t('Upgrade to {version}', { version: offer.version })}
       </Button>
-      <LaterButtons status={status} large={false} className="grid grid-cols-2 gap-2 [&>*]:h-11" />
+      <LaterButtons
+        status={status}
+        large={false}
+        className="grid grid-cols-2 gap-2 [&>*:only-child]:col-span-2"
+        buttonClassName="h-auto min-h-11 py-2 whitespace-normal"
+      />
     </div>
   )
 }

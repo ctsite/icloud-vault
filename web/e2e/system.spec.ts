@@ -222,6 +222,47 @@ test.describe('network and HTTPS', () => {
   })
 })
 
+test.describe('keyboard: focus comes back after a dialog', () => {
+  test('choosing a file', async ({ page }) => {
+    await openNetwork(page, zhT)
+    const choose = page.getByRole('button', { name: zhT('Choose file for the certificate') })
+    await choose.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: zhT('Choose the certificate file') })
+    const file = dialog.getByRole('button', { name: /^old-fullchain\.pem/ })
+    await expect(file).toBeVisible()
+    let found = false
+    for (let i = 0; i < 12 && !found; i += 1) {
+      await page.keyboard.press('Tab')
+      found = await file.evaluate((el) => el === document.activeElement)
+    }
+    expect(found).toBe(true)
+    await page.keyboard.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('textbox', { name: zhT('Certificate file') })).toHaveValue(
+      '/data/tls/old-fullchain.pem',
+    )
+    await expect(choose).toBeFocused()
+  })
+
+  test('adding a channel', async ({ page }) => {
+    await open(page, '/admin/system/notifications', 'admin')
+    const add = page.getByRole('button', { name: zhT('Add a channel') })
+    await add.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: zhT('Add a channel') })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('textbox', { name: zhT('Name') }).focus()
+    await page.keyboard.type('Phones')
+    await dialog.getByRole('textbox', { name: zhT('Topic') }).focus()
+    await page.keyboard.type('wang-phones')
+    await page.keyboard.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('listitem').filter({ hasText: 'Phones' })).toBeVisible()
+    await expect(add).toBeFocused()
+  })
+})
+
 test.describe('the other sections', () => {
   test('requiring two-step verification says whom it affects, the actor included', async ({
     page,
@@ -343,7 +384,7 @@ test.describe('the other sections', () => {
     await page.getByRole('combobox', { name: zhT('Default language') }).click()
     await page.getByRole('option', { name: 'English' }).click()
     await page.getByRole('button', { name: zhT('Save') }).click()
-    await expect(page.getByText(zhT('Saved'))).toBeVisible()
+    await expect(page.getByText(zhT('Saved')).first()).toBeVisible()
     await page.reload()
     await expect(name).toHaveValue('Wang family photos')
     await expect(page.getByRole('combobox', { name: zhT('Default language') })).toHaveText(
