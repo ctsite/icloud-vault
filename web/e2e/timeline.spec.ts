@@ -1,6 +1,7 @@
 import { enT, test, zhT, type Translate } from './fixtures'
 import {
   accountFilter,
+  closingTheViewerShowsTheLastItem,
   download,
   emptyStates,
   keyboardOnly,
@@ -22,6 +23,8 @@ function flows(tr: Translate) {
   test('comes back to the same place on back and forward', ({ page }) => scrollComesBack(page, tr))
   test('brings the item the viewer showed last into view', ({ page }) =>
     viewerReturnShowsLastViewed(page, tr))
+  test('closing the viewer after stepping on shows the item it showed last', ({ page }) =>
+    closingTheViewerShowsTheLastItem(page, tr))
   test('filters by account, listing only accounts the user sees', ({ page }) =>
     accountFilter(page, tr))
   test('selects with clicks, shift, a drag and a whole day', ({ page }) =>

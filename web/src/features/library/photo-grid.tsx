@@ -91,7 +91,8 @@ export interface PhotoGridProps {
   /**
    * Replaces a group's title (the trash: removal day and days left). It is
    * shown in the group's one-line heading, beside the grid's own controls;
-   * `items` is empty until the group's items have arrived.
+   * `items` is empty until the group's items have arrived. With it, groups
+   * stay days at every size (`day` is always `YYYY-MM-DD`).
    */
   header?: (day: string, items: readonly AssetSummary[]) => ReactNode
   /** Where an item opens; the viewer in this list by default. */
@@ -222,7 +223,8 @@ function GridView({
     return () => observer.disconnect()
   }, [])
 
-  const heading: Heading = !dated ? 'none' : gridSize === 'small' ? 'month' : 'day'
+  // Zoomed out, groups are months; a page's own heading always gets its day.
+  const heading: Heading = !dated ? 'none' : gridSize === 'small' && !header ? 'month' : 'day'
   const metrics = useMemo(
     () => metricsFor(desktop, gridSize, width, dated),
     [desktop, gridSize, width, dated],
@@ -1085,7 +1087,7 @@ function GridView({
         <section
           ref={container}
           aria-label={label}
-          aria-busy={!ready || fetching > 0}
+          aria-busy={!ready || fetching > 0 || inView.some((block) => !engine.block(block))}
           data-keep-scroll={restore ? '' : undefined}
           className="relative touch-pan-y [overflow-anchor:none]"
           style={{ height: ready ? engine.height : view.height }}

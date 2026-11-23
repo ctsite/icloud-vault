@@ -6,7 +6,8 @@
  * scrolls slowly, flings down and up, and flings far, at desktop size
  * (1440 × 900, unthrottled, wheel) and at phone size (390 × 844, touch, CPU
  * slowed four times). Each profile runs again without thumbnails, which
- * leaves the grid's own cost. It reports frame times (from
+ * leaves the grid's layout and windowing (without the mock's drawing nor
+ * the decoding and mounting of images). It reports frame times (from
  * requestAnimationFrame), long frames, dropped frames, the JS heap, the
  * number of elements, and the time the mock's handlers took on the main
  * thread (they run there, answering for the server). Results also go to
@@ -170,6 +171,11 @@ for (const profile of profiles) {
       p50: +percentile(sorted, 50).toFixed(1),
       p95: +percentile(sorted, 95).toFixed(1),
       p99: +percentile(sorted, 99).toFixed(1),
+      // Later than one display frame (plus timer jitter): what p95 = 16.8 ms hides or not.
+      slowFrames: recording.frames.filter((d) => d > 20).length,
+      slowShare: +(recording.frames.filter((d) => d > 20).length / recording.frames.length).toFixed(
+        3,
+      ),
       longFrames: recording.frames.filter((d) => d > 50).length,
       droppedFrames: recording.frames.reduce(
         (sum, d) => sum + Math.max(0, Math.round(d / frame) - 1),

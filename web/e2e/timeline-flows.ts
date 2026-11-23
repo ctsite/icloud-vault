@@ -203,6 +203,29 @@ export async function scrollComesBack(page: Page, tr: Translate) {
   await expectSame()
 }
 
+export async function closingTheViewerShowsTheLastItem(page: Page, tr: Translate) {
+  await open(page, '/', 'user')
+  await settled(page, tr)
+  await tile(page, tr, 0).click()
+  await expect(page).toHaveURL(/\/photo\//)
+  const opened = page.url()
+  // Step through the list in the viewer, to an item well below the first screen.
+  const next = page.getByRole('button', { name: tr('Next item') })
+  for (let i = 0; i < 40; i += 1) {
+    await expect(next).toBeEnabled()
+    await page.keyboard.press('ArrowRight')
+  }
+  await expect(page).not.toHaveURL(opened)
+  const url = new URL(page.url())
+  const id = decodeURIComponent(url.pathname.replace(/^\/photo\//, ''))
+  await page.getByRole('button', { name: tr('Close the viewer') }).click()
+  await expect(page).toHaveURL(/\/$/)
+  const shown = photos(page, tr).locator(`[href^="/photo/${encodeURIComponent(id)}"]`)
+  await expect(shown).toBeInViewport()
+  await expect(shown).toBeFocused()
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(300)
+}
+
 export async function viewerReturnShowsLastViewed(page: Page, tr: Translate) {
   await open(page, '/', 'super-admin')
   await settled(page, tr)

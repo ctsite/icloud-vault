@@ -80,9 +80,11 @@ the same scan, the layout check and the text checks in an English browser at
 timeline with 150,000 items (`?mock=super-admin&tweak=library-150k`) and
 scrolls, flings down and up and flings far: at 1440 × 900 with the wheel,
 and at 390 × 844 with touch and the CPU slowed four times. Each runs again
-without thumbnails (`tweak=library-no-thumbs`), which leaves the grid's own
-cost. It prints and writes to `test-results/perf-grid.json` the frame times
-(p50, p95, p99), long frames over 50 ms, dropped frames, the JS heap, the
+without thumbnails (`tweak=library-no-thumbs`), which leaves the grid's
+layout and windowing (no drawn images, and no images to decode and mount). It
+prints and writes to `test-results/perf-grid.json` the frame times (p50, p95,
+p99), frames later than one display frame (over 20 ms), long frames over 50
+ms, dropped frames, the JS heap, the
 number of elements, and the time the mock's handlers took on the main
 thread (they answer for the server there). Run it on a quiet machine.
 
