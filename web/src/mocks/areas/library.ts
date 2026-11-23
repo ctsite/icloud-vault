@@ -15,10 +15,11 @@
  * The handlers run on the page's main thread (the service worker hands each
  * request to the page): keep them cheap, and measure the grid without them.
  */
-import { http, HttpResponse, type HttpHandler } from 'msw'
+import { http, HttpResponse, type HttpHandler, type HttpResponseResolver } from 'msw'
 
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { areaState, type MockKit } from '../kit'
+import { dayPlace } from '../library/metadata'
 import {
   dayItems,
   dayNumber,
@@ -65,6 +66,8 @@ export interface LibraryState {
   purged: Record<string, true>
   /** Bumped on every change, so cached lists know to collect again. */
   version: number
+  /** No thumbnails at all (the performance harness measures the grid without them). */
+  noThumbs?: boolean
 }
 
 export function libraryState(db: MockDb): LibraryState {
@@ -256,7 +259,9 @@ export function summary(state: LibraryState, item: GeneratedItem): AssetSummary 
     width: item.width,
     height: item.height,
     durationMs: item.durationMs,
-    thumb: { url: `/api/v1/assets/${encodeURIComponent(item.id)}/thumb`, widths: thumbWidths },
+    thumb: state.noThumbs
+      ? null
+      : { url: `/api/v1/assets/${encodeURIComponent(item.id)}/thumb`, widths: thumbWidths },
     color: item.color,
     ...(trashed ? { trashedAt: iso(trashed.at) } : {}),
     ...(item.leftIcloudAt !== null ? { leftIcloudAt: iso(item.leftIcloudAt) } : {}),
@@ -351,6 +356,7 @@ class DayList implements LibraryList {
   private readonly query: ListQuery
   private readonly days: number[]
   private counts: Map<number, number> | null = null
+  private active: number[] | null = null
 
   constructor(state: LibraryState, specs: LibrarySpec[], query: ListQuery) {
     this.state = state
@@ -422,17 +428,38 @@ class DayList implements LibraryList {
   }
 
   private activeDays(): number[] {
-    const counts = this.dayCounts()
-    return this.days.filter((day) => (counts.get(day) ?? 0) > 0)
+    if (!this.active) {
+      const counts = this.dayCounts()
+      this.active = this.days.filter((day) => (counts.get(day) ?? 0) > 0)
+    }
+    return this.active
   }
 
   buckets(granularity: Granularity): BucketList {
     const counts = this.dayCounts()
-    return bucketsOf(
+    const list = bucketsOf(
       granularity,
       this.days.map((day) => [day, counts.get(day) ?? 0] as [number, number]),
       (day) => cursorFor((day + 1) * dayMs, ''),
     )
+    if (granularity === 'day') {
+      // Where the day was spent: the place of the account with the most items that day.
+      for (const bucket of list.buckets) {
+        const day = parseDay(bucket.key)
+        let best: LibrarySpec | null = null
+        let most = 0
+        for (const spec of this.specs) {
+          const i = spec.index.get(day)
+          const n = i === undefined ? 0 : (spec.counts[i] ?? 0)
+          if (n > most) {
+            most = n
+            best = spec
+          }
+        }
+        bucket.place = best ? (dayPlace(best.accountId, day)?.name ?? null) : null
+      }
+    }
+    return list
   }
 
   private collectOlder(after: Cursor | null, limit: number): [Entry[], boolean] {
@@ -493,28 +520,66 @@ class DayList implements LibraryList {
   }
 }
 
+const dayLists = new Map<string, { version: number; list: DayList }>()
+
+/** The timeline's list for a query, kept while the library stays the same (counting is the costly part). */
+function dayList(state: LibraryState, accounts: MockAccount[], query: ListQuery): DayList {
+  const specs = accounts.map((a) => specOf(state, a))
+  const key = JSON.stringify({ ...query, totals: specs.map((s) => `${s.accountId}:${s.total}`) })
+  const cached = dayLists.get(key)
+  if (cached?.version === state.version) return cached.list
+  const list = new DayList(state, specs, query)
+  if (dayLists.size > 30) dayLists.clear()
+  dayLists.set(key, { version: state.version, list })
+  return list
+}
+
 function cursorOf(entry: Entry): Cursor {
   return { key: entry.key, id: entry.item.id }
 }
 
 const collected = new Map<string, { version: number; entries: Entry[] }>()
 
+/** How a list's sort keys fall into days, and where each day starts. */
+interface Days {
+  of: (key: number) => number
+  start: (day: number) => number
+}
+
+/** Capture times are local times already (milliseconds as if they were UTC). */
+const localTimes: Days = {
+  of: (key) => Math.floor(key / dayMs),
+  start: (day) => day * dayMs,
+}
+
+/**
+ * Removals and leaving iCloud are moments: their day is the server's local
+ * day (in the mock, the browser's), so the grid's headings and the buckets agree.
+ */
+const moments: Days = {
+  of: (key) => dayNumber(new Date(key)),
+  start: (day) => {
+    const date = new Date(day * dayMs)
+    return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()).getTime()
+  },
+}
+
 /** Another order, the trash, an album or a search: collected once per state, kept sorted. */
 class SortedList implements LibraryList {
   private readonly state: LibraryState
   private readonly entries: Entry[]
   /** The day of a sort key, for buckets; null when the key is no date (an album's order). */
-  private readonly dayOf: ((key: number) => number) | null
+  private readonly days: Days | null
 
-  constructor(state: LibraryState, entries: Entry[], dayOf: ((key: number) => number) | null) {
+  constructor(state: LibraryState, entries: Entry[], days: Days | null) {
     this.state = state
     this.entries = entries
-    this.dayOf = dayOf
+    this.days = days
   }
 
   buckets(granularity: Granularity): BucketList {
-    const dayOf = this.dayOf
-    if (!dayOf) {
+    const days = this.days
+    if (!days) {
       const first = this.entries[0]
       return {
         granularity: 'none',
@@ -524,12 +589,12 @@ class SortedList implements LibraryList {
     }
     const counts: [number, number][] = []
     for (const entry of this.entries) {
-      const day = dayOf(entry.key)
+      const day = days.of(entry.key)
       const last = counts.at(-1)
       if (last?.[0] === day) last[1] += 1
       else counts.push([day, 1])
     }
-    return bucketsOf(granularity, counts, (day) => cursorFor((day + 1) * dayMs, ''))
+    return bucketsOf(granularity, counts, (day) => cursorFor(days.start(day + 1), ''))
   }
 
   /** Index of the first entry older than the cursor. */
@@ -587,15 +652,14 @@ function sortedList(
   query: ListQuery,
 ): SortedList {
   const specs = accounts.map((a) => specOf(state, a))
+  const days = query.extra?.key
+    ? null
+    : query.order === 'removed' || query.order === 'left'
+      ? moments
+      : localTimes
   const cacheKey = JSON.stringify({ ...query, extra: query.extra?.cacheKey })
   const cached = collected.get(cacheKey)
-  if (cached?.version === state.version) {
-    return new SortedList(
-      state,
-      cached.entries,
-      query.extra?.key ? null : (k) => Math.floor(k / dayMs),
-    )
-  }
+  if (cached?.version === state.version) return new SortedList(state, cached.entries, days)
   const keyOf = (item: GeneratedItem): number | null => {
     if (query.extra?.key) return query.extra.key(item)
     if (query.order === 'removed') return state.trashed[item.id]?.at ?? null
@@ -614,8 +678,8 @@ function sortedList(
     if (!matches(state, item, query)) continue
     const key = keyOf(item)
     if (key === null) continue
-    const day = Math.floor(key / dayMs)
-    if (!query.extra?.key) {
+    if (days) {
+      const day = days.of(key)
       if (query.from !== undefined && day < query.from) continue
       if (query.until !== undefined && day >= query.until) continue
     }
@@ -624,7 +688,7 @@ function sortedList(
   entries.sort(compare)
   if (collected.size > 50) collected.clear()
   collected.set(cacheKey, { version: state.version, entries })
-  return new SortedList(state, entries, query.extra?.key ? null : (k) => Math.floor(k / dayMs))
+  return new SortedList(state, entries, days)
 }
 
 /** A generated item by id, whatever its area (no permission check). */
@@ -703,11 +767,7 @@ export function listFromRequest(
   }
   const list =
     order === 'taken' && area !== 'trash' && !extra
-      ? new DayList(
-          state,
-          accounts.map((a) => specOf(state, a)),
-          query,
-        )
+      ? dayList(state, accounts, query)
       : sortedList(db, state, accounts, query)
   return { list, state, db, user }
 }
@@ -758,43 +818,69 @@ export function thumbnailSvg(
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="#1d2a2e"/></linearGradient></defs><rect width="${w}" height="${h}" fill="url(#g)"/><circle cx="${sun.x.toFixed(1)}" cy="${sun.y.toFixed(1)}" r="${sun.r.toFixed(1)}" fill="#f6e7c8" opacity="0.85"/><path d="${hill(0.68, 0.18)}" fill="#000" opacity="0.28"/><path d="${hill(0.82, 0.12)}" fill="#000" opacity="0.38"/></svg>`
 }
 
+/**
+ * Time spent in the library's handlers, which run on the page's main thread:
+ * the performance harness reads it to tell the mock's cost from the grid's.
+ */
+export const mockTime = { ms: 0, count: 0 }
+;(globalThis as { icvMockTime?: typeof mockTime }).icvMockTime = mockTime
+
+function measured(resolver: HttpResponseResolver): HttpResponseResolver {
+  return async (info) => {
+    const start = performance.now()
+    try {
+      return await resolver(info)
+    } finally {
+      mockTime.ms += performance.now() - start
+      mockTime.count += 1
+    }
+  }
+}
+
 export function handlers(kit: MockKit): HttpHandler[] {
   const { base, route } = kit
   return [
     http.get(
       `${base}/library/buckets`,
-      route(({ request }) => {
-        const found = listFromRequest(kit, request)
-        if ('error' in found) return found.error
-        return answerBuckets(found.list, request)
-      }),
+      measured(
+        route(({ request }) => {
+          const found = listFromRequest(kit, request)
+          if ('error' in found) return found.error
+          return answerBuckets(found.list, request)
+        }),
+      ),
     ),
 
     http.get(
       `${base}/library/assets`,
-      route(({ request }) => {
-        const found = listFromRequest(kit, request)
-        if ('error' in found) return found.error
-        return answerPage(kit, found.list, request)
-      }),
+      measured(
+        route(({ request }) => {
+          const found = listFromRequest(kit, request)
+          if ('error' in found) return found.error
+          return answerPage(kit, found.list, request)
+        }),
+      ),
     ),
 
     // Thumbnails are drawn: an SVG per item, the size asked for, cached for good.
-    http.get(`${base}/assets/:id/thumb`, ({ params, request }) => {
-      const db = kit.store.get()
-      const user = kit.signedIn(db)
-      if (!user) return kit.problem(401, 'auth.unauthenticated')
-      const item = findItem(kit, db, user, String(params.id))
-      if (!item) return kit.problem(404, 'not_found')
-      const asked = Number(new URL(request.url).searchParams.get('w') ?? 320)
-      const w = thumbWidths.find((width) => width >= asked) ?? thumbWidths.at(-1) ?? 320
-      return new HttpResponse(thumbnailSvg(item.id, item.color, item.width, item.height, w), {
-        headers: {
-          'Content-Type': 'image/svg+xml',
-          'Cache-Control': 'private, max-age=31536000, immutable',
-        },
-      })
-    }),
+    http.get(
+      `${base}/assets/:id/thumb`,
+      measured(({ params, request }) => {
+        const db = kit.store.get()
+        const user = kit.signedIn(db)
+        if (!user) return kit.problem(401, 'auth.unauthenticated')
+        const item = findItem(kit, db, user, String(params.id))
+        if (!item) return kit.problem(404, 'not_found')
+        const asked = Number(new URL(request.url).searchParams.get('w') ?? 320)
+        const w = thumbWidths.find((width) => width >= asked) ?? thumbWidths.at(-1) ?? 320
+        return new HttpResponse(thumbnailSvg(item.id, item.color, item.width, item.height, w), {
+          headers: {
+            'Content-Type': 'image/svg+xml',
+            'Cache-Control': 'private, max-age=31536000, immutable',
+          },
+        })
+      }),
+    ),
   ]
 }
 
@@ -810,5 +896,9 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     }
     // The trash was chosen from the old plan; choose again from the new one.
     seedTrash(db, state)
+  },
+  /** Items without thumbnails (the grid's own cost, without the drawn images). */
+  'library-no-thumbs': (db) => {
+    libraryState(db).noThumbs = true
   },
 }

@@ -1,19 +1,86 @@
 /**
- * A grid of a library list. This is the simple stand-in every page can use
- * now: pages load as the end comes into view, items are grouped under the
- * day of the list's order, and each opens the viewer in this list. The
- * timeline's virtualised grid replaces it behind the same props.
+ * The photo grid every list of the album site uses (the timeline, albums,
+ * search, hidden photos, the trash, what left iCloud).
+ *
+ * - Layout: justified rows on desktops, square cells on phones, laid out
+ *   from each item's size before any image loads. Only the rows near the
+ *   window are in the page, so the page stays light at 150,000 items.
+ * - Height: the whole list's height comes from the bucket counts; a group
+ *   that has not loaded is estimated and corrected when its items arrive,
+ *   keeping the item on screen where it was.
+ * - Loading: blocks of whole days near the window, cancelled when they
+ *   scroll away first; no thumbnails while a fling is fast.
+ * - Selection (with `selection`): checkboxes on hover, click, shift-click,
+ *   drag, long-press on phones, a whole group from its heading; the keyboard
+ *   moves between tiles (arrows, Home, End, Page Up/Down), Enter opens, Space
+ *   selects, Escape leaves selection mode.
+ * - Back and forward return to the same place; coming back from the viewer
+ *   brings the item it showed last into view.
  */
-import { useInfiniteQuery } from '@tanstack/react-query'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
+import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router'
 
-import { libraryApi, libraryKeys, useLibraryEvents } from '@/api/library'
-import type { AssetSummary } from '@/api/types'
-import { formatDate } from '@/lib/format'
+import { errorMessage } from '@/api/errors'
+import { libraryApi, useLibraryEvents } from '@/api/library'
+import type { AssetSummary, Language } from '@/api/types'
+import { Button } from '@/components/ui/button'
+import { ErrorState } from '@/components/ui/states'
+import { useIsDesktop } from '@/lib/hooks'
 
-import { orderDay, sourceOrder, viewerHref, type ListSource } from './list-source'
+import { blockQuery, cachedBlock, useBlockData, useListBuckets } from './grid/data'
+import { GridEngine } from './grid/engine'
+import { duration, takenAt } from './grid/format'
+import {
+  memoryOf,
+  savedScroll,
+  savedSize,
+  saveScroll,
+  saveSize,
+  type Anchor,
+  type GridSize,
+} from './grid/memory'
+import {
+  blocksBetween,
+  gridSizes,
+  sectionOf,
+  type Heading,
+  type Metrics,
+  type MonthMark,
+} from './grid/model'
+import { Scrubber } from './grid/scrubber'
+import { SectionHeader } from './grid/section-header'
+import {
+  dragRange,
+  rangeBounds,
+  selectRange,
+  setMany,
+  toggle,
+  type GridSelection,
+  type SelectionState,
+} from './grid/selection'
+import { Tile } from './grid/tile'
+import {
+  lastViewed,
+  orderDay,
+  sourceKey,
+  sourceOrder,
+  viewerHref,
+  type ListSource,
+} from './list-source'
+
+export type { GridSize } from './grid/memory'
 
 export interface PhotoGridProps {
   source: ListSource
@@ -21,98 +88,968 @@ export interface PhotoGridProps {
   label: string
   /** Groups under the day of the list's order (default), or none (an album in its order). */
   grouping?: 'day' | 'none'
-  /** Replaces a group's heading (the trash: removal day and days left). */
+  /**
+   * Replaces a group's title (the trash: removal day and days left). It is
+   * shown in the group's one-line heading, beside the grid's own controls;
+   * `items` is empty until the group's items have arrived.
+   */
   header?: (day: string, items: readonly AssetSummary[]) => ReactNode
   /** Where an item opens; the viewer in this list by default. */
   itemHref?: (item: AssetSummary) => string
   /** Shown when the list is empty. */
   empty?: ReactNode
+  /** The page's selection (`useGridSelection()`); without it the grid has no selection mode. */
+  selection?: GridSelection
+  /** Tile size (the page's control); pinching on phones asks for another through `onSizeChange`. */
+  size?: GridSize
+  onSizeChange?: (size: GridSize) => void
+  /** Content above the photos, beside the scrubber: the page's title and filters. */
+  top?: ReactNode
+  /** The month scrubber (dated lists only; default on). */
+  scrubber?: boolean
 }
 
-export function PhotoGrid({
+const rowTargets: Record<GridSize, number> = { small: 120, medium: 172, large: 240 }
+const phoneColumns: Record<GridSize, number> = { small: 5, medium: 4, large: 3 }
+
+function metricsFor(desktop: boolean, size: GridSize, width: number, dated: boolean): Metrics {
+  const tiles: Metrics['tiles'] = desktop
+    ? { kind: 'justified', target: rowTargets[size], gap: 4 }
+    : { kind: 'square', columns: phoneColumns[size], gap: 2 }
+  if (!dated) return { width, tiles, header: 0, spacing: tiles.gap }
+  return { width, tiles, header: 44, spacing: desktop ? 24 : 4 }
+}
+
+export function PhotoGrid(props: PhotoGridProps) {
+  const list = sourceKey(props.source)
+  return <GridView key={list} list={list} {...props} />
+}
+
+function tileLabel(
+  t: ReturnType<typeof useTranslation>['t'],
+  item: AssetSummary,
+  language: Language,
+): string {
+  const when = takenAt(item.localTime, language)
+  if (item.kind === 'video') {
+    // The length is on the tile, so it is in the name too.
+    const length = duration(item.durationMs ?? 0)
+    return item.favorite
+      ? t('Video, {duration}, {when}, favorite', { duration: length, when })
+      : t('Video, {duration}, {when}', { duration: length, when })
+  }
+  if (item.flags.includes('live')) {
+    return item.favorite
+      ? t('Live Photo, {when}, favorite', { when })
+      : t('Live Photo, {when}', { when })
+  }
+  if (item.flags.includes('burst')) {
+    return item.favorite ? t('Burst, {when}, favorite', { when }) : t('Burst, {when}', { when })
+  }
+  return item.favorite ? t('Photo, {when}, favorite', { when }) : t('Photo, {when}', { when })
+}
+
+interface Drag {
+  start: number
+  selected: boolean
+  base: SelectionState
+  moved: boolean
+  x: number
+  y: number
+}
+
+const noBlocks: never[] = []
+
+function GridView({
+  list,
   source,
   label,
   grouping = 'day',
   header,
   itemHref,
   empty,
-}: PhotoGridProps) {
+  selection,
+  size,
+  onSizeChange,
+  top,
+  scrubber = true,
+}: PhotoGridProps & { list: string }) {
   const { t, i18n } = useTranslation()
+  const language: Language = i18n.language === 'zh-TW' ? 'zh-TW' : 'en'
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const navigationType = useNavigationType()
+  const desktop = useIsDesktop()
   useLibraryEvents()
-  const pages = useInfiniteQuery({
-    queryKey: libraryKeys.pages(source),
-    queryFn: ({ signal, pageParam }) =>
-      libraryApi.page(source, pageParam ? { after: pageParam } : {}, 120, { signal }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page) => page.next,
-  })
-  const end = useRef<HTMLDivElement>(null)
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = pages
-  useEffect(() => {
-    const node = end.current
-    if (!node || !hasNextPage) return
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage()
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
 
-  const items = pages.data?.pages.flatMap((page) => page.items) ?? []
-  if (pages.isSuccess && items.length === 0) return <>{empty}</>
-  const order = sourceOrder(source)
-  const groups: { day: string; items: AssetSummary[] }[] = []
-  for (const item of items) {
-    const day = grouping === 'none' ? '' : orderDay(item, order)
-    const last = groups.at(-1)
-    if (last?.day === day) last.items.push(item)
-    else groups.push({ day, items: [item] })
-  }
-  const href = itemHref ?? ((item: AssetSummary) => viewerHref(item.id, source))
-  return (
-    <section aria-label={label} aria-busy={pages.isPending || isFetchingNextPage}>
-      {groups.map((group) => (
-        <div key={group.day || 'all'} className="mb-4">
-          {grouping === 'day' ? (
-            header ? (
-              header(group.day, group.items)
-            ) : (
-              <h2 className="py-2 text-sm font-semibold">
-                {formatDate(`${group.day}T12:00:00`, i18n.language)}
-              </h2>
-            )
-          ) : null}
-          <ul className="flex flex-wrap gap-0.5">
-            {group.items.map((item) => (
-              <li
-                key={item.id}
-                className="h-[120px] grow"
-                style={{ flexBasis: `${(120 * item.width) / item.height}px` }}
-              >
-                <Link
-                  to={href(item)}
-                  className="block size-full"
-                  style={{ backgroundColor: item.color }}
-                  aria-label={t('Open the item of {when}', {
-                    when: formatDate(item.localTime, i18n.language),
-                  })}
-                >
-                  {item.thumb ? (
-                    <img
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      className="size-full object-cover"
-                      src={`${item.thumb.url}?w=${item.thumb.widths[1] ?? item.thumb.widths[0] ?? 320}`}
-                    />
-                  ) : null}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-      <div ref={end} />
-    </section>
+  const dated = grouping === 'day'
+  const buckets = useListBuckets(source, dated)
+  const [ownSize, setOwnSize] = useState<GridSize>(savedSize)
+  const gridSize = size ?? ownSize
+  const changeSize = useCallback(
+    (next: GridSize) => {
+      saveSize(next)
+      setOwnSize(next)
+      onSizeChange?.(next)
+    },
+    [onSizeChange],
   )
+
+  const container = useRef<HTMLElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const element = container.current
+    if (!element) return
+    const measure = () => setWidth(Math.floor(element.clientWidth))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const heading: Heading = !dated ? 'none' : gridSize === 'small' ? 'month' : 'day'
+  const metrics = useMemo(
+    () => metricsFor(desktop, gridSize, width, dated),
+    [desktop, gridSize, width, dated],
+  )
+  const [engine] = useState(
+    () => new GridEngine(memoryOf(list), (block) => cachedBlock(client, source, block)),
+  )
+  const ready = !!buckets.data && width > 0
+  if (buckets.data && width > 0) {
+    engine.configure({ buckets: buckets.data.buckets, dated, heading, metrics })
+  }
+
+  // The window over the grid, in steps of a quarter window, so scrolling re-renders only now and then.
+  const [view, setView] = useState(() => ({ top: 0, height: window.innerHeight || 800 }))
+  const [fast, setFast] = useState(false)
+  const anchor = useRef<Anchor | null>(null)
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  const pendingCorrection = useRef(false)
+  const viewNow = useCallback(() => {
+    const rect = container.current?.getBoundingClientRect()
+    return { top: rect ? -rect.top : 0, height: window.innerHeight }
+  }, [])
+
+  const step = Math.max(100, Math.round(view.height / 4))
+  const overscan = fast ? view.height * 0.5 : view.height
+  const renderTop = view.top - overscan
+  const renderBottom = view.top + step + view.height + overscan
+  const [first, last] = ready ? engine.positions.between(renderTop, renderBottom) : [0, 0]
+  const [dataFirst, dataLast] = ready
+    ? engine.positions.between(
+        fast ? view.top : view.top - view.height,
+        view.top + step + view.height * (fast ? 1 : 2),
+      )
+    : [0, 0]
+  const version = engine.version
+  const inView = useMemo(() => {
+    const from = engine.sections[dataFirst]
+    const to = engine.sections[dataLast - 1]
+    if (!ready || !from || !to) return noBlocks
+    return blocksBetween(engine.blocks, from.first, to.first + to.count - 1)
+    // The sections and blocks change only with the engine's version.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, dataFirst, dataLast, version])
+  const { fetching } = useBlockData(source, engine.blocks, fast ? noBlocks : inView)
+  if (ready) {
+    engine.ingest(inView)
+    engine.prune(first, last)
+  }
+
+  // Keep the anchored item where it was when heights change (or after a jump).
+  const corrected = useRef(-1)
+  useLayoutEffect(() => {
+    if (!ready) return
+    if (corrected.current === engine.version && !pendingCorrection.current) return
+    corrected.current = engine.version
+    pendingCorrection.current = false
+    const point = anchor.current
+    const element = container.current
+    if (!point || !element) return
+    if (point.fraction < 0 && point.section === engine.sections[0]?.key && point.offset >= 0) return
+    const y = engine.anchorY(point)
+    if (y === null) return
+    const delta = element.getBoundingClientRect().top + y - point.offset
+    if (Math.abs(delta) >= 1) window.scrollBy(0, delta)
+  })
+
+  /** Scrolls so that `point` is at its offset below the window's top. */
+  const goTo = useCallback((point: Anchor) => {
+    anchor.current = point
+    pendingCorrection.current = true
+    redraw()
+  }, [])
+
+  // Scrolling: where the window is, how fast it moves, and the item to keep in place.
+  const opened = useRef<string | null>(null)
+  const save = useCallback(() => {
+    if (anchor.current) {
+      saveScroll(location.key, { list, anchor: anchor.current, opened: opened.current })
+    }
+  }, [list, location.key])
+  useEffect(() => {
+    let frame = 0
+    let lastY = window.scrollY
+    let lastTime = performance.now()
+    let speed = 0
+    let idle = 0
+    let saving = 0
+    const tick = () => {
+      frame = 0
+      const element = container.current
+      if (!element) return
+      const now = performance.now()
+      const moved = Math.abs(window.scrollY - lastY)
+      speed = speed * 0.5 + (moved / Math.max(1, now - lastTime)) * 0.5
+      lastY = window.scrollY
+      lastTime = now
+      if (speed > 3) setFast(true)
+      else if (speed < 1) setFast(false)
+      window.clearTimeout(idle)
+      idle = window.setTimeout(() => {
+        speed = 0
+        setFast(false)
+      }, 150)
+      const top = -element.getBoundingClientRect().top
+      const height = window.innerHeight
+      anchor.current = engine.anchorAt(top) ?? anchor.current
+      const quantum = Math.max(100, Math.round(height / 4))
+      const snapped = Math.floor(top / quantum) * quantum
+      setView((prev) =>
+        prev.top === snapped && prev.height === height ? prev : { top: snapped, height },
+      )
+      window.clearTimeout(saving)
+      saving = window.setTimeout(save, 200)
+    }
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(tick)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    onScroll()
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(idle)
+      window.clearTimeout(saving)
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      save()
+    }
+  }, [engine, save])
+
+  // Back and forward: the same place again; from the viewer, the item it showed last.
+  const [restore] = useState(() =>
+    navigationType === NavigationType.Pop ? savedScroll(location.key, list) : null,
+  )
+  const [active, setActive] = useState(0)
+  const pendingFocus = useRef<number | null>(null)
+
+  const findLoaded = useCallback(
+    (id: string): number | null => {
+      for (const block of engine.blocks) {
+        const data = engine.block(block)
+        const k = data?.items.findIndex((item) => item.id === id) ?? -1
+        if (k >= 0) return block.first + k
+      }
+      return null
+    },
+    [engine],
+  )
+
+  const loadBlocks = useCallback(
+    async (from: number, to: number) => {
+      const blocks = blocksBetween(engine.blocks, from, to)
+      await Promise.all(
+        blocks.map((block) => client.query(blockQuery(client, source, engine.blocks, block))),
+      )
+      if (engine.ingest(blocks)) redraw()
+    },
+    [client, engine, source],
+  )
+
+  /** Finds an item by id (loading its group), then scrolls it into the middle of the window. */
+  const reveal = useCallback(
+    async (id: string, focus: boolean) => {
+      let index = findLoaded(id)
+      if (index === null && dated) {
+        const page = await libraryApi.page(source, { around: id }, 1).catch(() => null)
+        const item = page?.items.find((it) => it.id === id)
+        if (!item) return
+        const day = orderDay(item, sourceOrder(source))
+        const i = engine.sectionIndex(heading === 'month' ? day.slice(0, 7) : day)
+        const section = i === undefined ? undefined : engine.sections[i]
+        if (!section) return
+        await loadBlocks(section.first, section.first + section.count - 1)
+        index = findLoaded(id)
+      } else if (index === null) {
+        // An album in its own order: walk its runs from the start.
+        for (const block of engine.blocks.slice(0, 40)) {
+          await loadBlocks(block.first, block.first)
+          index = findLoaded(id)
+          if (index !== null) break
+        }
+      }
+      if (index === null) return
+      const i = sectionOf(engine.sections, index)
+      const section = engine.sections[i]
+      const place = engine.itemY(index)
+      if (!section || !place) return
+      const { top, height } = viewNow()
+      if (place.top >= top + 8 && place.top + place.height <= top + height - 8) {
+        // Already in view.
+      } else {
+        goTo({
+          section: section.key,
+          id,
+          within: index - section.first,
+          fraction: 0,
+          offset: Math.max(16, Math.round((height - place.height) / 2)),
+        })
+      }
+      setActive(index)
+      if (focus) pendingFocus.current = index
+    },
+    [dated, engine, findLoaded, goTo, heading, loadBlocks, source, viewNow],
+  )
+
+  const restored = useRef(false)
+  useLayoutEffect(() => {
+    if (!ready || restored.current) return
+    restored.current = true
+    if (restore) goTo(restore.anchor)
+    const viewed = lastViewed(source)
+    // Back from the viewer: the item it showed last (it may have moved on from the one opened).
+    if (viewed && restore?.opened) queueMicrotask(() => void reveal(viewed, true))
+  }, [ready, restore, goTo, reveal, source])
+
+  // Selection and pointer handling for every tile, on the grid itself.
+  const latest = useRef({ selection, navigate, itemHref, source, gridSize, changeSize })
+  useLayoutEffect(() => {
+    latest.current = { selection, navigate, itemHref, source, gridSize, changeSize }
+  })
+  const suppressClick = useRef(false)
+
+  const openItem = useCallback(
+    (item: AssetSummary) => {
+      opened.current = item.id
+      save()
+      const { navigate: go, itemHref: href, source: from } = latest.current
+      void go(href ? href(item) : viewerHref(item.id, from))
+    },
+    [save],
+  )
+
+  const selectTo = useCallback(
+    async (index: number) => {
+      const current = latest.current.selection
+      if (!current) return
+      const [from, to] = rangeBounds(current.anchor, index)
+      if (blocksBetween(engine.blocks, from, to).some((b) => !engine.block(b))) {
+        await loadBlocks(from, to)
+      }
+      latest.current.selection?.update((s) => selectRange(s, (i) => engine.itemAt(i), index))
+    },
+    [engine, loadBlocks],
+  )
+
+  const toggleAt = useCallback(
+    (index: number) => {
+      const item = engine.itemAt(index)
+      if (item) latest.current.selection?.update((s) => toggle(s, item, index))
+    },
+    [engine],
+  )
+
+  /** The tile below or above (nearest the middle of this one), the next or previous one, or a window away. */
+  const neighbour = useCallback(
+    (index: number, key: string): number | null => {
+      const total = engine.total
+      if (key === 'ArrowRight') return Math.min(total - 1, index + 1)
+      if (key === 'ArrowLeft') return Math.max(0, index - 1)
+      if (key === 'Home') return 0
+      if (key === 'End') return total - 1
+      const i = sectionOf(engine.sections, index)
+      const section = engine.sections[i]
+      const layout = engine.layoutOf(i)
+      if (!section || !layout) return null
+      const within = index - section.first
+      const r = layout.rows.findIndex((row, n) => {
+        const next = layout.rows[n + 1]
+        return row.start <= within && (!next || next.start > within)
+      })
+      const row = layout.rows[r]
+      if (!row) return null
+      const k = within - row.start
+      const middle = (row.x[k] ?? 0) + (row.width[k] ?? 0) / 2
+      const pick = (s: number, rowIndex: number): number | null => {
+        const target = engine.sections[s]
+        if (!target) return null
+        const targetLayout = engine.layoutOf(s)
+        if (!targetLayout) return rowIndex < 0 ? target.first + target.count - 1 : target.first
+        const targetRow = targetLayout.rows[rowIndex < 0 ? targetLayout.rows.length - 1 : rowIndex]
+        if (!targetRow) return null
+        let best = 0
+        let distance = Number.POSITIVE_INFINITY
+        targetRow.x.forEach((x, j) => {
+          const d = Math.abs(x + (targetRow.width[j] ?? 0) / 2 - middle)
+          if (d < distance) {
+            distance = d
+            best = j
+          }
+        })
+        return target.first + targetRow.start + best
+      }
+      if (key === 'ArrowDown') {
+        if (r + 1 < layout.rows.length) return pick(i, r + 1)
+        return i + 1 < engine.sections.length ? pick(i + 1, 0) : null
+      }
+      if (key === 'ArrowUp') {
+        if (r > 0) return pick(i, r - 1)
+        return i > 0 ? pick(i - 1, -1) : null
+      }
+      if (key === 'PageDown' || key === 'PageUp') {
+        const { height } = viewNow()
+        const y = Math.max(
+          0,
+          engine.bodyTop(i) + row.top + (key === 'PageDown' ? height - 120 : 120 - height),
+        )
+        const s = engine.positions.at(y)
+        const targetLayout = engine.layoutOf(s)
+        if (!targetLayout) return engine.sections[s]?.first ?? null
+        const found = targetLayout.rows.findIndex(
+          (tr) => engine.bodyTop(s) + tr.top + tr.height > y,
+        )
+        return pick(s, found < 0 ? targetLayout.rows.length - 1 : found)
+      }
+      return null
+    },
+    [engine, viewNow],
+  )
+
+  const moveFocus = useCallback(
+    (index: number) => {
+      setActive(index)
+      pendingFocus.current = index
+      const section = engine.sections[sectionOf(engine.sections, index)]
+      if (!section) return
+      const place = engine.itemY(index)
+      const { top, height } = viewNow()
+      if (!place) {
+        goTo({ section: section.key, id: null, within: 0, fraction: -1, offset: 56 })
+        return
+      }
+      const point = {
+        section: section.key,
+        id: engine.itemAt(index)?.id ?? null,
+        within: index - section.first,
+        fraction: 0,
+      }
+      const bottomRoom = desktop ? 24 : 110
+      if (place.top < top + 8) goTo({ ...point, offset: Math.min(56, height / 4) })
+      else if (place.top + place.height > top + height - bottomRoom) {
+        goTo({ ...point, offset: Math.max(8, height - place.height - bottomRoom) })
+      } else redraw()
+    },
+    [desktop, engine, goTo, viewNow],
+  )
+
+  useEffect(() => {
+    const element = container.current
+    if (!element) return
+    const tileOf = (target: EventTarget | null) =>
+      target instanceof Element ? target.closest<HTMLElement>('[data-index]') : null
+    const indexOf = (tile: HTMLElement) => Number(tile.dataset.index)
+
+    const onClick = (event: MouseEvent) => {
+      const tile = tileOf(event.target)
+      if (!tile) return
+      if (suppressClick.current) {
+        suppressClick.current = false
+        event.preventDefault()
+        return
+      }
+      const index = indexOf(tile)
+      const item = engine.itemAt(index)
+      if (!item) return
+      const current = latest.current.selection
+      if (current?.active) {
+        event.preventDefault()
+        if (event.shiftKey) void selectTo(index)
+        else toggleAt(index)
+        return
+      }
+      if (current && event.target instanceof Element && event.target.closest('[data-check]')) {
+        event.preventDefault()
+        toggleAt(index)
+        return
+      }
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return
+      }
+      event.preventDefault()
+      openItem(item)
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const tile = tileOf(event.target)
+      if (!tile) return
+      const index = indexOf(tile)
+      const current = latest.current.selection
+      if (event.key === ' ') {
+        event.preventDefault()
+        if (!current) return
+        if (event.shiftKey && current.active) void selectTo(index)
+        else toggleAt(index)
+        return
+      }
+      if (event.key === 'Enter' && current?.active) {
+        event.preventDefault()
+        const item = engine.itemAt(index)
+        if (item) openItem(item)
+        return
+      }
+      if (event.key === 'Escape' && current?.active) {
+        event.preventDefault()
+        current.exit()
+        return
+      }
+      if (event.altKey || event.metaKey || event.ctrlKey) return
+      const target = neighbour(index, event.key)
+      if (target === null) return
+      event.preventDefault()
+      if (target !== index) moveFocus(target)
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      // A button would also toggle on the key's release.
+      if (event.key === ' ' && tileOf(event.target)) event.preventDefault()
+    }
+
+    const onFocusIn = (event: FocusEvent) => {
+      const tile = tileOf(event.target)
+      if (tile) setActive(indexOf(tile))
+    }
+
+    let drag: Drag | null = null
+    let press = 0
+    let pressAt: { x: number; y: number } | null = null
+    let pointer = { x: 0, y: 0 }
+    let scrolling = 0
+
+    const dragTo = (x: number, y: number) => {
+      if (!drag) return
+      const hit = tileOf(document.elementFromPoint(x, y))
+      if (!hit) return
+      const index = indexOf(hit)
+      if (index === drag.start && !drag.moved) return
+      drag.moved = true
+      const { start, selected, base } = drag
+      latest.current.selection?.update(() =>
+        dragRange(base, (i) => engine.itemAt(i), start, index, selected),
+      )
+    }
+    const autoScroll = () => {
+      scrolling = 0
+      if (!drag) return
+      const edge = 64
+      const speed =
+        pointer.y < edge
+          ? -Math.ceil((edge - pointer.y) / 4)
+          : pointer.y > window.innerHeight - edge
+            ? Math.ceil((pointer.y - window.innerHeight + edge) / 4)
+            : 0
+      if (speed !== 0) {
+        window.scrollBy(0, speed * 2)
+        dragTo(pointer.x, pointer.y)
+        scrolling = requestAnimationFrame(autoScroll)
+      }
+    }
+
+    const onPointerDown = (event: PointerEvent) => {
+      const tile = tileOf(event.target)
+      const current = latest.current.selection
+      if (!tile || !current) return
+      const index = indexOf(tile)
+      const item = engine.itemAt(index)
+      if (!item) return
+      if (event.pointerType === 'mouse') {
+        if (event.button !== 0 || !current.active || event.shiftKey) return
+        drag = {
+          start: index,
+          selected: !current.has(item.id),
+          base: current,
+          moved: false,
+          x: event.clientX,
+          y: event.clientY,
+        }
+        return
+      }
+      // Touch: a long press selects (and starts selection mode).
+      pressAt = { x: event.clientX, y: event.clientY }
+      window.clearTimeout(press)
+      press = window.setTimeout(() => {
+        press = 0
+        pressAt = null
+        suppressClick.current = true
+        latest.current.selection?.update((s) =>
+          s.active && s.items.has(item.id) ? s : toggle(s, item, index),
+        )
+        if ('vibrate' in navigator) navigator.vibrate(12)
+      }, 480)
+    }
+    const onPointerMove = (event: PointerEvent) => {
+      if (pressAt && Math.hypot(event.clientX - pressAt.x, event.clientY - pressAt.y) > 10) {
+        window.clearTimeout(press)
+        pressAt = null
+      }
+      if (!drag || (event.buttons & 1) === 0) return
+      pointer = { x: event.clientX, y: event.clientY }
+      if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return
+      dragTo(event.clientX, event.clientY)
+      if (!scrolling) scrolling = requestAnimationFrame(autoScroll)
+    }
+    const onPointerUp = () => {
+      window.clearTimeout(press)
+      pressAt = null
+      if (drag?.moved) suppressClick.current = true
+      drag = null
+    }
+    const onPointerCancel = () => {
+      window.clearTimeout(press)
+      pressAt = null
+      drag = null
+    }
+    const onContextMenu = (event: MouseEvent) => {
+      // The long press that selects does not also open the browser's menu.
+      if (suppressClick.current && tileOf(event.target)) event.preventDefault()
+    }
+    const onDragStart = (event: DragEvent) => {
+      if (tileOf(event.target)) event.preventDefault()
+    }
+
+    // Pinch on phones: more or fewer columns.
+    let pinch: { distance: number; done: boolean } | null = null
+    const spread = (touches: TouchList) => {
+      const a = touches[0]
+      const b = touches[1]
+      return a && b ? Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) : 0
+    }
+    const onTouchStart = (event: TouchEvent) => {
+      pinch = event.touches.length === 2 ? { distance: spread(event.touches), done: false } : null
+      if (pinch) {
+        window.clearTimeout(press)
+        pressAt = null
+      }
+    }
+    const onTouchMove = (event: TouchEvent) => {
+      if (!pinch || pinch.done || event.touches.length !== 2) return
+      const ratio = spread(event.touches) / Math.max(1, pinch.distance)
+      const { gridSize: now, changeSize: change } = latest.current
+      const at = gridSizes.indexOf(now)
+      const next = ratio > 1.25 ? gridSizes[at + 1] : ratio < 0.8 ? gridSizes[at - 1] : undefined
+      if (next) {
+        pinch.done = true
+        change(next)
+      }
+    }
+
+    element.addEventListener('click', onClick)
+    element.addEventListener('keydown', onKeyDown)
+    element.addEventListener('keyup', onKeyUp)
+    element.addEventListener('focusin', onFocusIn)
+    element.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerCancel)
+    element.addEventListener('contextmenu', onContextMenu)
+    element.addEventListener('dragstart', onDragStart)
+    element.addEventListener('touchstart', onTouchStart, { passive: true })
+    element.addEventListener('touchmove', onTouchMove, { passive: true })
+    return () => {
+      window.clearTimeout(press)
+      cancelAnimationFrame(scrolling)
+      element.removeEventListener('click', onClick)
+      element.removeEventListener('keydown', onKeyDown)
+      element.removeEventListener('keyup', onKeyUp)
+      element.removeEventListener('focusin', onFocusIn)
+      element.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerCancel)
+      element.removeEventListener('contextmenu', onContextMenu)
+      element.removeEventListener('dragstart', onDragStart)
+      element.removeEventListener('touchstart', onTouchStart)
+      element.removeEventListener('touchmove', onTouchMove)
+    }
+  }, [engine, moveFocus, neighbour, openItem, selectTo, toggleAt])
+
+  // Escape leaves selection mode from anywhere on the page (not from a dialog or menu).
+  const selecting = !!selection?.active
+  useEffect(() => {
+    if (!selecting) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"]')) return
+      latest.current.selection?.exit()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [selecting])
+
+  // Focus follows the keyboard to tiles rendered after a move, and stays on its tile when the mode changes.
+  const hadFocus = useRef(false)
+  useLayoutEffect(() => {
+    const element = container.current
+    if (!element) return
+    const target = pendingFocus.current ?? (hadFocus.current ? active : null)
+    if (target === null) return
+    const tile = element.querySelector<HTMLElement>(`[data-index="${target}"]`)
+    if (!tile) return
+    pendingFocus.current = null
+    if (document.activeElement !== tile) tile.focus({ preventScroll: true })
+  })
+  useEffect(() => {
+    const element = container.current
+    if (!element) return
+    const onIn = () => {
+      hadFocus.current = true
+    }
+    const onOut = (event: FocusEvent) => {
+      // Leaving for something outside the grid (not a tile being replaced).
+      if (event.relatedTarget instanceof Node && !element.contains(event.relatedTarget)) {
+        hadFocus.current = false
+      }
+    }
+    element.addEventListener('focusin', onIn)
+    element.addEventListener('focusout', onOut)
+    return () => {
+      element.removeEventListener('focusin', onIn)
+      element.removeEventListener('focusout', onOut)
+    }
+  }, [])
+
+  const selectGroup = useCallback(
+    async (i: number, select: boolean) => {
+      const section = engine.sections[i]
+      if (!section) return
+      let items = engine.itemsOf(i)
+      if (!items) {
+        await loadBlocks(section.first, section.first + section.count - 1)
+        items = engine.itemsOf(i)
+      }
+      if (items) {
+        const chosen = items
+        latest.current.selection?.update((s) => setMany(s, chosen, select, section.first))
+      }
+    },
+    [engine, loadBlocks],
+  )
+
+  const months = useMemo((): MonthMark[] => {
+    if (!ready || !dated) return []
+    const out: MonthMark[] = []
+    engine.sections.forEach((section, i) => {
+      const key = section.key.slice(0, 7)
+      if (out.at(-1)?.key !== key) out.push({ key, y: engine.positions.top(i) })
+    })
+    return out
+    // The positions change with the engine's version.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, dated, version])
+
+  const jumpTo = useCallback(
+    (_month: MonthMark, y: number) => {
+      const i = engine.positions.at(y)
+      const section = engine.sections[i]
+      if (!section) return
+      const body = engine.body(i)
+      const into = y - engine.bodyTop(i)
+      goTo(
+        into <= 0 || body <= 0
+          ? {
+              section: section.key,
+              id: null,
+              within: 0,
+              fraction: -1,
+              offset: engine.positions.top(i) - y,
+            }
+          : { section: section.key, id: null, within: 0, fraction: into / body, offset: 0 },
+      )
+    },
+    [engine, goTo],
+  )
+
+  if (buckets.isError && !buckets.data) {
+    return (
+      <>
+        {top}
+        <ErrorState
+          as="h2"
+          title={t("The photos couldn't be loaded")}
+          action={
+            <Button size="sm" onClick={() => void buckets.refetch()}>
+              {t('Try again')}
+            </Button>
+          }
+          details={errorMessage(t, buckets.error)}
+        />
+      </>
+    )
+  }
+  if (buckets.data?.total === 0) {
+    return (
+      <>
+        {top}
+        {empty}
+      </>
+    )
+  }
+
+  const compact = metrics.tiles.kind === 'square'
+  const activeSection = ready ? sectionOf(engine.sections, active) : 0
+  const focusIndex =
+    activeSection >= first && activeSection < last ? active : (engine.sections[first]?.first ?? 0)
+
+  const groups = (ready ? engine.sections.slice(first, last) : []).map((section, n) => {
+    const i = first + n
+    const sectionTop = engine.positions.top(i)
+    const bodyTop = engine.bodyTop(i) - sectionTop
+    const body = engine.body(i)
+    const layout = engine.layoutOf(i)
+    const items = engine.itemsOf(i)
+    const rows: ReactNode[] = []
+    if (layout) {
+      const from = renderTop - sectionTop - bodyTop
+      const to = renderBottom - sectionTop - bodyTop
+      for (const row of layout.rows) {
+        if (row.top + row.height < from) continue
+        if (row.top > to) break
+        rows.push(
+          <div
+            key={row.start}
+            className="absolute inset-x-0"
+            style={{ top: row.top, height: row.height }}
+          >
+            {row.x.map((x, k) => {
+              const within = row.start + k
+              const index = section.first + within
+              const item = items?.[within] ?? engine.itemAt(index)
+              const w = row.width[k] ?? 0
+              if (!item) {
+                return (
+                  <span
+                    key={within}
+                    aria-hidden="true"
+                    className="absolute top-0 bg-muted"
+                    style={{ left: x, width: w, height: row.height }}
+                  />
+                )
+              }
+              return (
+                <Tile
+                  key={item.id}
+                  item={item}
+                  index={index}
+                  href={itemHref ? itemHref(item) : viewerHref(item.id, source)}
+                  label={tileLabel(t, item, language)}
+                  x={x}
+                  width={w}
+                  height={row.height}
+                  selecting={selecting}
+                  selected={!!selection?.items.has(item.id)}
+                  focusable={index === focusIndex}
+                  images={engine.showImage(item.id, !fast)}
+                  compact={compact}
+                />
+              )
+            })}
+          </div>,
+        )
+      }
+    }
+    const groupItems = items ?? noItems
+    return (
+      <div
+        key={section.key}
+        className="absolute inset-x-0"
+        style={{ top: sectionTop, height: engine.positions.height(i) }}
+      >
+        {heading === 'none' ? null : (
+          <SectionHeader
+            kind={heading === 'month' ? 'month' : 'day'}
+            group={section.key}
+            count={section.count}
+            place={engine.placeOf(i)}
+            custom={header ? header(section.key, groupItems) : null}
+            selecting={selecting}
+            selectable={!!selection}
+            chosen={
+              selection && selecting
+                ? groupItems.filter((it) => selection.items.has(it.id)).length
+                : 0
+            }
+            compact={compact}
+            language={language}
+            onSelect={(select) => void selectGroup(i, select)}
+          />
+        )}
+        <div
+          className="absolute inset-x-0"
+          style={{ top: bodyTop, height: body, ...(layout ? {} : placeholder(metrics)) }}
+        >
+          {rows}
+        </div>
+      </div>
+    )
+  })
+
+  const rail =
+    scrubber && dated && ready && months.length > 1 && engine.height > view.height * 2 ? (
+      <Scrubber
+        variant={desktop ? 'rail' : 'handle'}
+        months={months}
+        total={engine.height}
+        view={viewNow}
+        onJump={jumpTo}
+        language={language}
+      />
+    ) : null
+
+  return (
+    <div className="flex items-start gap-4">
+      <div className="min-w-0 flex-1">
+        {top}
+        <section
+          ref={container}
+          aria-label={label}
+          aria-busy={!ready || fetching > 0}
+          data-keep-scroll={restore ? '' : undefined}
+          className="relative touch-pan-y [overflow-anchor:none]"
+          style={{ height: ready ? engine.height : view.height }}
+        >
+          {groups}
+        </section>
+      </div>
+      {rail}
+    </div>
+  )
+}
+
+const noItems: AssetSummary[] = []
+
+/** Rows of muted blocks where a group's tiles will be, until its items arrive. */
+function placeholder(metrics: Metrics): CSSProperties {
+  const tiles = metrics.tiles
+  if (tiles.kind === 'square') {
+    const cell = (metrics.width - tiles.gap * (tiles.columns - 1)) / tiles.columns
+    const pitch = cell + tiles.gap
+    return {
+      backgroundImage: `repeating-linear-gradient(to right, transparent 0 ${cell}px, var(--background) ${cell}px ${pitch}px), repeating-linear-gradient(to bottom, var(--muted) 0 ${cell}px, transparent ${cell}px ${pitch}px)`,
+    }
+  }
+  const pitch = tiles.target + tiles.gap
+  return {
+    backgroundImage: `repeating-linear-gradient(to bottom, var(--muted) 0 ${tiles.target}px, transparent ${tiles.target}px ${pitch}px)`,
+  }
 }

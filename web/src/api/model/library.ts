@@ -94,6 +94,11 @@ export interface Bucket {
   count: number
   /** Pass as `after` to list the group from its newest item. */
   start: string
+  /**
+   * Day buckets: where most of the day's items were taken (an address text),
+   * when known. Server addition.
+   */
+  place?: string | null
 }
 
 export interface BucketList {

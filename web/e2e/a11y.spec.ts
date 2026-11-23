@@ -94,8 +94,12 @@ test.describe('accessibility of open menus, dialogs and the remaining pages', ()
 
   test('the account filter', async ({ page }) => {
     await open(page, '/', 'super-admin')
-    await page.getByRole('button', { name: new RegExp(zhT('Filter by iCloud account')) }).click()
-    await expect(page.getByRole('menu')).toBeVisible()
+    // Desktops filter the timeline with chips under its title.
+    const chip = page
+      .getByRole('group', { name: zhT('Filter by iCloud account') })
+      .getByRole('button', { name: "Hua's iCloud", exact: true })
+    await chip.click()
+    await expect(chip).toHaveAttribute('aria-pressed', 'true')
     await scan(page)
   })
 

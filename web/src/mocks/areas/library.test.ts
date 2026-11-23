@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { api, apiRequest } from '@/api/client'
 import { ApiError } from '@/api/errors'
 import type { AssetPage, BucketList, DownloadTicket, RemoveResult } from '@/api/types'
+import { orderDay } from '@/features/library/list-source'
 import { setupMockApi } from '@/test/server'
 
 const mock = setupMockApi()
@@ -131,11 +132,17 @@ describe('the library lists', () => {
     expect(when.every(Boolean)).toBe(true)
     expect([...when].sort().reverse()).toEqual(when)
     const days = await get<BucketList>('/library/buckets?order=left&inIcloud=false&granularity=day')
-    expect(days.buckets[0]?.key).toBe(when[0]?.slice(0, 10))
+    // Moments fall on the server's local day (the mock's is the browser's), as the grid groups them.
+    const newest = left.items[0]
+    if (!newest) throw new Error('an item that left iCloud')
+    expect(days.buckets[0]?.key).toBe(orderDay(newest, 'left'))
     const trash = await get<AssetPage>('/library/assets?area=trash')
     expect(trash.items).toHaveLength(9)
     const removed = trash.items.map((i) => i.trashedAt ?? '')
     expect([...removed].sort().reverse()).toEqual(removed)
+    const trashDays = await get<BucketList>('/library/buckets?area=trash&granularity=day')
+    const byDay = new Map(trashDays.buckets.map((b) => [b.key, b.count]))
+    for (const item of trash.items) expect(byDay.has(orderDay(item, 'removed'))).toBe(true)
   })
 
   it('shows the hidden photos only after the password', async () => {

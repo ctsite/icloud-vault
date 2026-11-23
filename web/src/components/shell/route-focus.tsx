@@ -29,7 +29,8 @@ export function useRouteFocus(mainId = 'main'): void {
       if (!target) return
       if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
       target.focus({ preventScroll: true })
-      window.scrollTo({ top: 0 })
+      // A page that puts its own scroll position back (the photo grid on back and forward) marks itself.
+      if (!main?.querySelector('[data-keep-scroll]')) window.scrollTo({ top: 0 })
     }
     frame = requestAnimationFrame(focus)
     return () => cancelAnimationFrame(frame)

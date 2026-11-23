@@ -151,12 +151,18 @@ export const englishScreens: [string, string, Scenario, (page: Page) => Promise<
     '/',
     'admin',
     async (page) => {
-      const phone = (page.viewportSize()?.width ?? 0) < 768
+      // Desktops filter with chips under the title; phones with a menu.
+      if ((page.viewportSize()?.width ?? 0) >= 768) {
+        const chip = page
+          .getByRole('group', { name: enT('Filter by iCloud account') })
+          .getByRole('button', { name: "Ming's iCloud", exact: true })
+        await chip.click()
+        await expect(chip).toHaveAttribute('aria-pressed', 'true')
+        return
+      }
       await page
         .getByRole('button', {
-          name: enT('Filter by iCloud account: {selection}', {
-            selection: phone ? enT('All accounts') : enT('All iCloud accounts'),
-          }),
+          name: enT('Filter by iCloud account: {selection}', { selection: enT('All accounts') }),
         })
         .click()
       await expect(page.getByRole('menuitemradio', { name: "Ming's iCloud" })).toBeVisible()

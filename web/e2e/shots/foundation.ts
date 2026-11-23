@@ -98,12 +98,17 @@ export function foundationShots(tr: Translate): ShotTuple[] {
       '/',
       'admin',
       async (page) => {
-        const phone = (page.viewportSize()?.width ?? 0) < 768
+        // Desktops filter with chips under the title; phones with a menu.
+        if ((page.viewportSize()?.width ?? 0) >= 768) {
+          await page
+            .getByRole('group', { name: tr('Filter by iCloud account') })
+            .getByRole('button', { name: "Meiling's iCloud", exact: true })
+            .click()
+          return
+        }
         await page
           .getByRole('button', {
-            name: tr('Filter by iCloud account: {selection}', {
-              selection: phone ? tr('All accounts') : tr('All iCloud accounts'),
-            }),
+            name: tr('Filter by iCloud account: {selection}', { selection: tr('All accounts') }),
           })
           .click()
         await expect(page.getByRole('menu')).toBeVisible()

@@ -36,8 +36,9 @@ export function useAccountFilter(): [string | null, (id: string | null) => void]
   ]
 }
 
+/** The accounts whose photos the user sees (a disabled account's photos stay in the vault). */
 function useVisibleAccounts(): AccountSummary[] {
-  return useAccounts().data?.items.filter((a) => a.status !== 'disabled') ?? []
+  return useAccounts().data?.items.filter((a) => a.access !== 'none') ?? []
 }
 
 /** Top bar version: a select-like button with the accounts' avatars. */

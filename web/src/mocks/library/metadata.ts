@@ -75,22 +75,27 @@ const titles = [
 ]
 const words = ['family', 'food', 'beach', 'mountains', 'city', 'cat', 'sunset', 'friends', 'garden']
 
+/** Where an account's day was spent (home or a trip), and its time zone: the same for the day's items. */
+export function dayPlace(accountId: string, dayNumber: number): Place | null {
+  return daySpent(accountId, dayNumber).place
+}
+
+function daySpent(accountId: string, dayNumber: number): { place: Place | null; timeZone: string } {
+  const day = random(hash(`${accountId}:${dayNumber}:place`))
+  const awayToday = day() < 0.22
+  const trip = away[Math.floor(day() * away.length)] ?? away[0]
+  if (awayToday && trip) return { place: trip[0], timeZone: trip[1] }
+  return { place: home[Math.floor(day() * home.length)] ?? null, timeZone: '+08:00' }
+}
+
 export function metadataOf(item: GeneratedItem): ItemMetadata {
   const r = random(hash(`${item.id}:meta`))
-  const day = random(hash(`${item.accountId}:${item.dayNumber}:place`))
   const year = Number(item.day.slice(0, 4))
   const screenshot = item.flags.includes('screenshot')
   // A day is at home or away, the same for the day's items.
-  const awayToday = day() < 0.22
-  const trip = away[Math.floor(day() * away.length)] ?? away[0]
-  let place: Place | null = null
-  let timeZone = '+08:00'
-  if (!screenshot && r() < 0.86) {
-    if (awayToday && trip) {
-      place = trip[0]
-      timeZone = trip[1]
-    } else place = home[Math.floor(day() * home.length)] ?? null
-  } else if (awayToday && trip) timeZone = trip[1]
+  const spent = daySpent(item.accountId, item.dayNumber)
+  const timeZone = spent.timeZone
+  const place = !screenshot && r() < 0.86 ? spent.place : null
   const phone = [...phones].reverse().find(([since]) => year >= since)?.[1] ?? 'iPhone 7'
   const dslr = !screenshot && item.kind === 'photo' && r() < 0.04
   const camera = screenshot

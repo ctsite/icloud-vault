@@ -67,21 +67,51 @@ the viewer gets it as `?in=` and pages around the item it shows
 ```ts
 BucketList = {
   granularity: 'day' | 'month' | 'none',
-  buckets: { key: 'YYYY-MM' | 'YYYY-MM-DD' | '', count: number, start: string }[],  // newest first
+  buckets: {
+    key: 'YYYY-MM' | 'YYYY-MM-DD' | '',
+    count: number,
+    start: string,
+    place?: string | null,   // day buckets of the capture order: where the day was spent (addition)
+  }[],  // newest first
   total: number
 }
 ```
 
 Buckets group by the day of the list's order (capture, removal, leaving
-iCloud). `none` gives one bucket (an album in its own order). A bucket's
-`start` is a cursor: `after=<start>` lists the bucket from its newest item.
-The counts add up to the list's length.
+iCloud). Capture days are the items' own local days; removal and leaving
+iCloud are moments, grouped by the server's local day (its time zone; the
+mock uses the browser's), so an item's `trashedAt` or `leftIcloudAt` falls
+on its bucket's day in the server's zone. `none` gives one bucket (an album
+in its own order). A bucket's `start` is a cursor: `after=<start>` lists
+the bucket from its newest item, and `before=<start>` lists the items just
+newer than it, so the next bucket's `start` also ends a bucket. The counts
+add up to the list's length.
+
+`place` (addition): for day buckets of a list in capture order, the address
+text most of the day's items carry (the catalog's `place`), or null; the
+grid's day headings show it. The mock takes the place of the account with
+the most items that day.
 
 Buckets carry counts, not sizes, so the grid estimates the height of a
 bucket it has not loaded from its count (an average aspect ratio and the
 row height) and corrects it when the bucket's items arrive, keeping the item
 at the top of the viewport where it was. A scrubber jumps to a bucket by its
 `start`.
+
+### How the grid reads a list
+
+- It asks for `granularity=day` buckets (or `none` for an album in its own
+  order) once, and derives months for zoomed-out headings and the scrubber.
+- It fetches items in blocks of whole days near the window: small days
+  together (one `after=<first day's start>&limit=<their count>`), a day over
+  500 items from both ends at once (`after=<its start>` and
+  `before=<the next day's start>`), and the middle after the head's `next`.
+  An ungrouped list is fetched in runs of 300, each after the previous
+  run's `next`.
+- A block that scrolls away before it arrives is cancelled; nothing is
+  fetched while a fling is fast.
+- From the viewer, the grid finds the item it showed last with
+  `around=<id>&limit=1` (for its day), then loads that day.
 
 ### Pages
 
@@ -134,6 +164,12 @@ height follows the aspect ratio). The URL does not change while the image
 stays the same, so it is sent with `Cache-Control: private, max-age=31536000,
 immutable`. The grid picks the width by the tile's size and the device pixel
 ratio (`srcset`). The mock draws each one as an SVG from the item's id.
+
+## Mock tweaks
+
+- `library-150k`: 150,000 items over three accounts (performance work).
+- `library-no-thumbs`: items without thumbnails (`thumb: null`), so the
+  performance harness can measure the grid without the drawn images.
 
 ## Events
 
