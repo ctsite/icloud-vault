@@ -714,8 +714,8 @@ async fn apple_and_channel_secrets_never_appear_in_logs_or_answers() {
     settled(&root, &account, "ok").await;
     let r = root
         .post(
-            "/api/v1/notification-channels",
-            json!({"kind": "ntfy", "name": "n", "server": ntfy.base(), "topic": "t", "token": token}),
+            "/api/v1/settings/notification-channels",
+            json!({"name": "n", "settings": {"kind": "ntfy", "serverUrl": ntfy.base(), "topic": "t", "token": token}}),
         )
         .await;
     let channel = r.body["id"].as_str().unwrap().to_owned();
@@ -750,9 +750,9 @@ async fn apple_and_channel_secrets_never_appear_in_logs_or_answers() {
         "/api/v1/accounts".to_owned(),
         format!("/api/v1/accounts/{account}"),
         format!("/api/v1/accounts/{account}/runs"),
-        "/api/v1/notification-channels".to_owned(),
+        "/api/v1/settings/notification-channels".to_owned(),
         "/api/v1/me/notification-channels".to_owned(),
-        format!("/api/v1/notification-channels/{channel}/deliveries"),
+        format!("/api/v1/settings/notification-channels/{channel}/deliveries"),
         "/api/v1/audit?limit=500".to_owned(),
         "/api/v1/notifications".to_owned(),
     ] {

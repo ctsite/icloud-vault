@@ -1512,7 +1512,11 @@ fn the_super_administrator_role_moves_only_by_a_transfer() {
         .unwrap();
     assert_eq!(log.len(), 1);
     assert_eq!(log[0].actor_user, Some(w.root));
-    assert_eq!(log[0].detail, json!({"from": w.root, "to": w.admin}));
+    assert_eq!(
+        log[0].detail,
+        json!({"from": w.root, "to": w.admin, "targetName": "admin"}),
+        "the target's name is written with the entry"
+    );
     let admins = r
         .users()
         .unwrap()

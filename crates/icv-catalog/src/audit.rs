@@ -134,6 +134,33 @@ pub(crate) fn record(
             .optional()?,
         (None, None) => Some("system".to_owned()),
     };
+    // The target's name as it is now, so the entry stays readable after
+    // the user, account or channel is gone.
+    let target_name: Option<String> = match (entry.target_type, entry.target_id) {
+        (Some("user"), Some(id)) => conn
+            .prepare_cached("SELECT username FROM users WHERE id = ?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?,
+        (Some("account"), Some(id)) => conn
+            .prepare_cached("SELECT display_name FROM accounts WHERE id = ?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?,
+        (Some("channel"), Some(id)) => conn
+            .prepare_cached("SELECT name FROM notification_channels WHERE id = ?1")?
+            .query_row([id], |r| r.get(0))
+            .optional()?,
+        _ => None,
+    };
+    let mut detail = entry.detail.clone();
+    if let Some(n) = target_name {
+        match &mut detail {
+            Value::Object(o) => {
+                o.entry("targetName").or_insert(Value::String(n));
+            }
+            Value::Null => detail = serde_json::json!({ "targetName": n }),
+            _ => {}
+        }
+    }
     conn.prepare_cached(
         "INSERT INTO audit_log (at, actor_user_id, actor_token_id, actor_name, action,
                                 target_type, target_id, account_id, ip, detail)
@@ -149,7 +176,7 @@ pub(crate) fn record(
         entry.target_id,
         entry.account,
         actor.ip,
-        entry.detail.to_string(),
+        detail.to_string(),
     ])?;
     Ok(AuditId::new(conn.last_insert_rowid()))
 }

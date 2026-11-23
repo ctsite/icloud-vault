@@ -116,9 +116,11 @@ fn audit_key(action: &str) -> Key {
         "account.sign_in" => m::AUDIT_ACCOUNT_SIGN_IN,
         "deletions.confirm" => m::AUDIT_DELETIONS_CONFIRM,
         "deletions.dismiss" => m::AUDIT_DELETIONS_DISMISS,
-        "channel.create" => m::AUDIT_CHANNEL_CREATE,
-        "channel.update" => m::AUDIT_CHANNEL_UPDATE,
-        "channel.delete" => m::AUDIT_CHANNEL_DELETE,
+        "channels.add" | "channel.create" => m::AUDIT_CHANNEL_CREATE,
+        "channels.update" | "channel.update" => m::AUDIT_CHANNEL_UPDATE,
+        "channels.remove" | "channel.delete" => m::AUDIT_CHANNEL_DELETE,
+        "roots.add" => m::AUDIT_ROOTS_ADD,
+        "roots.remove" => m::AUDIT_ROOTS_REMOVE,
         _ => m::AUDIT_OTHER,
     }
 }
@@ -126,16 +128,27 @@ fn audit_key(action: &str) -> Key {
 /// The summary of an entry: its key, with the names it needs.
 fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
     let actor = r.actor_name.clone().unwrap_or_else(|| "system".into());
-    let target = match (r.target_type.as_deref(), r.target_id) {
-        (Some("user"), Some(id)) => names.get(&id).cloned().unwrap_or_else(|| format!("#{id}")),
-        (Some(kind), Some(id)) => format!("{kind} #{id}"),
+    // The name written with the entry; older entries look it up now.
+    let written = r.detail.get("targetName").and_then(Value::as_str);
+    let target = match (r.target_type.as_deref(), r.target_id, written) {
+        (_, Some(_), Some(w)) => w.to_owned(),
+        (Some("user"), Some(id), None) => {
+            names.get(&id).cloned().unwrap_or_else(|| format!("#{id}"))
+        }
+        (Some(kind), Some(id), None) => format!("{kind} #{id}"),
         _ => r
             .detail
             .get("username")
             .and_then(Value::as_str)
             .map_or_else(|| "?".to_owned(), str::to_owned),
     };
-    let key = audit_key(&r.action);
+    let owner =
+        r.action == "access.grant" && r.detail.get("role").and_then(Value::as_str) == Some("owner");
+    let key = if owner {
+        m::AUDIT_OWNER_CHANGE
+    } else {
+        audit_key(&r.action)
+    };
     let mut msg = Message::new(key);
     for p in key.placeholders() {
         let v: Value = match p {
@@ -143,6 +156,8 @@ fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
             "target" => target.clone().into(),
             "setting" => r.detail.get("key").cloned().unwrap_or(Value::from("?")),
             "action" => r.action.clone().into(),
+            "name" => target.clone().into(),
+            "path" => r.detail.get("path").cloned().unwrap_or(Value::from("?")),
             _ => Value::from("?"),
         };
         msg = msg.arg(p, v);

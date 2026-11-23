@@ -182,7 +182,8 @@ pub struct SignInView {
 pub struct BackupFolderView {
     pub path: String,
     pub used_bytes: i64,
-    pub free_bytes: Option<u64>,
+    /// Free on its disk (0 when the disk cannot be read).
+    pub free_bytes: u64,
     pub template: String,
 }
 
@@ -597,7 +598,7 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
         backup_folder: BackupFolderView {
             path: a.backup_dir.clone(),
             used_bytes: figures.backup_bytes,
-            free_bytes: crate::backup::free_bytes(Path::new(&a.backup_dir)),
+            free_bytes: crate::backup::free_bytes(Path::new(&a.backup_dir)).unwrap_or(0),
             template: a.layout_template.clone(),
         },
         vault: VaultFigures {
@@ -1062,6 +1063,48 @@ pub async fn add_viewer(
     Ok(Json(detail(&state, &l, s.user.id).await?))
 }
 
+/// The new owner of an account.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct OwnerChange {
+    pub user_id: String,
+}
+
+/// Gives an account another owner (administrators; audited). The owner
+/// before stays a viewer, so nobody loses sight of the photos unasked;
+/// remove them as a viewer if they should not see it any longer.
+#[utoipa::path(put, path = "/api/v1/accounts/{id}/owner", tag = "accounts",
+    params(("id" = String, Path)), request_body = OwnerChange,
+    responses((status = 200, body = AccountDetail), (status = 403, body = Problem),
+              (status = 404, body = Problem), (status = 422, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn change_owner(
+    State(state): State<AppState>,
+    Admin(s): Admin,
+    ApiPath(id): ApiPath<String>,
+    ApiJson(req): ApiJson<OwnerChange>,
+) -> ApiResult<Json<AccountDetail>> {
+    let l = load(&state, &s, &id).await?;
+    let user = parse_id("userId", &req.user_id)
+        .ok()
+        .map(UserId::new)
+        .filter(|u| l.users.get(u).is_some_and(|x| !x.disabled))
+        .ok_or_else(|| ApiError::validation("userId", "owner.required"))?;
+    if l.account.owner != Some(user) {
+        let (actor, account, now) = (s.actor(), l.account.id, now_ms());
+        state
+            .db(move |c| {
+                c.writer()?
+                    .grant_access(&actor, account, user, AccessRole::Owner, now)
+            })
+            .await?;
+        state.access_changed();
+        state.account_updated(account);
+    }
+    let l = load(&state, &s, &id).await?;
+    Ok(Json(detail(&state, &l, s.user.id).await?))
+}
+
 /// Takes a viewer's access away.
 #[utoipa::path(delete, path = "/api/v1/accounts/{id}/viewers/{userId}", tag = "accounts",
     params(("id" = String, Path), ("userId" = String, Path)),
@@ -1428,7 +1471,8 @@ pub struct SyncFailureView {
     pub run_id: Option<String>,
     /// The file's name; null for administrators who manage the account
     /// without seeing its photos.
-    pub file_name: Option<String>,
+    /// Empty for an administrator who may not see the account's photos.
+    pub file_name: String,
     /// `download`, `verify`, `write`, `media`…
     pub stage: String,
     pub reason: MessageView,
@@ -1513,7 +1557,7 @@ pub async fn list_failures(
                 SyncFailureView {
                     id: f.id.to_string(),
                     run_id: f.run.map(|r| r.to_string()),
-                    file_name: d.file_name.filter(|_| sees),
+                    file_name: d.file_name.filter(|_| sees).unwrap_or_default(),
                     reason: failure_reason(&f.error, &f.stage, attempts),
                     stage: failure_stage(&f.stage).to_owned(),
                     retryable: f.retryable,

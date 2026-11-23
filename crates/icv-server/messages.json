@@ -75,6 +75,10 @@
     "message": "At least one administrator must remain."
   },
   {
+    "args": [],
+    "message": "At least one backup root must remain."
+  },
+  {
     "args": [
       "roots"
     ],
@@ -132,11 +136,19 @@
   },
   {
     "args": [],
+    "message": "Enter a full address starting with https:// or http://."
+  },
+  {
+    "args": [],
     "message": "Enter a name for this iCloud account."
   },
   {
     "args": [],
     "message": "Enter a name of 1 to 100 characters."
+  },
+  {
+    "args": [],
+    "message": "Enter a name."
   },
   {
     "args": [],
@@ -171,6 +183,10 @@
     "message": "Files could not be written to the backup folder. Check the folder and its disk, then retry."
   },
   {
+    "args": [],
+    "message": "Fill this in."
+  },
+  {
     "args": [
       "target"
     ],
@@ -179,10 +195,6 @@
   {
     "args": [],
     "message": "Freeing iCloud space is not available yet."
-  },
-  {
-    "args": [],
-    "message": "Give the address of the ntfy server, such as https://ntfy.sh."
   },
   {
     "args": [],
@@ -413,6 +425,10 @@
   },
   {
     "args": [],
+    "message": "The certificate's key spells out its elliptic curve instead of naming it, which browsers refuse. Make the key with a named curve (with OpenSSL: -pkeyopt ec_param_enc:named_curve)."
+  },
+  {
+    "args": [],
     "message": "The changed certificate files cannot be used, so the previous certificate is still in use. Check the files."
   },
   {
@@ -506,6 +522,12 @@
     "message": "The service may not read {path}. Check the file's owner and permissions."
   },
   {
+    "args": [
+      "path"
+    ],
+    "message": "The service may not write to {path}. Check the folder's owner and permissions."
+  },
+  {
     "args": [],
     "message": "The service stopped during this sync; the next one went on from there."
   },
@@ -522,6 +544,10 @@
   {
     "args": [],
     "message": "The sync was cancelled."
+  },
+  {
+    "args": [],
+    "message": "The test message could not be sent. Check the settings and try again."
   },
   {
     "args": [],
@@ -543,6 +569,12 @@
       "lockMinutes"
     ],
     "message": "The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "There is no folder {path} in the container. Mount it first."
   },
   {
     "args": [],
@@ -599,6 +631,12 @@
     "message": "This host is already set up. Sign in instead."
   },
   {
+    "args": [
+      "version"
+    ],
+    "message": "This is an X.509 version {version} certificate, which cannot be used. Issue a version 3 certificate (one with a subjectAltName extension)."
+  },
+  {
     "args": [],
     "message": "This page has expired. Reload it and try again."
   },
@@ -613,6 +651,18 @@
   {
     "args": [],
     "message": "This user is disabled. Ask an administrator to enable it."
+  },
+  {
+    "args": [
+      "count"
+    ],
+    "message": "This user owns {count} iCloud account. Give it another owner or remove it first, or disable the user instead."
+  },
+  {
+    "args": [
+      "count"
+    ],
+    "message": "This user owns {count} iCloud accounts. Give them another owner or remove them first, or disable the user instead."
   },
   {
     "args": [],
@@ -807,13 +857,14 @@
     "args": [
       "actor"
     ],
-    "message": "{actor} added a notification channel."
+    "message": "{actor} added an iCloud account."
   },
   {
     "args": [
-      "actor"
+      "actor",
+      "name"
     ],
-    "message": "{actor} added an iCloud account."
+    "message": "{actor} added the notification channel {name}."
   },
   {
     "args": [
@@ -821,6 +872,13 @@
       "target"
     ],
     "message": "{actor} added the user {target}."
+  },
+  {
+    "args": [
+      "actor",
+      "path"
+    ],
+    "message": "{actor} allowed backups under {path}."
   },
   {
     "args": [
@@ -832,13 +890,14 @@
     "args": [
       "actor"
     ],
-    "message": "{actor} changed a notification channel."
+    "message": "{actor} changed an iCloud account."
   },
   {
     "args": [
-      "actor"
+      "actor",
+      "name"
     ],
-    "message": "{actor} changed an iCloud account."
+    "message": "{actor} changed the notification channel {name}."
   },
   {
     "args": [
@@ -950,13 +1009,14 @@
       "actor",
       "target"
     ],
-    "message": "{actor} made {target} the super administrator."
+    "message": "{actor} made {target} the owner of an iCloud account."
   },
   {
     "args": [
-      "actor"
+      "actor",
+      "target"
     ],
-    "message": "{actor} removed a notification channel."
+    "message": "{actor} made {target} the super administrator."
   },
   {
     "args": [
@@ -970,6 +1030,20 @@
       "target"
     ],
     "message": "{actor} removed the access of {target} to an iCloud account."
+  },
+  {
+    "args": [
+      "actor",
+      "name"
+    ],
+    "message": "{actor} removed the notification channel {name}."
+  },
+  {
+    "args": [
+      "actor",
+      "path"
+    ],
+    "message": "{actor} removed {path} from the backup roots."
   },
   {
     "args": [
@@ -1074,6 +1148,20 @@
   },
   {
     "args": [
+      "count",
+      "path"
+    ],
+    "message": "{count} iCloud account backs up under {path}. Move its backup folder first."
+  },
+  {
+    "args": [
+      "count",
+      "path"
+    ],
+    "message": "{count} iCloud accounts back up under {path}. Move their backup folders first."
+  },
+  {
+    "args": [
       "count"
     ],
     "message": "{count} photos were deleted in iCloud at once, so mirror mode paused until you decide."
@@ -1118,6 +1206,12 @@
     "args": [
       "path"
     ],
+    "message": "{path} is a system folder; backups cannot go there."
+  },
+  {
+    "args": [
+      "path"
+    ],
     "message": "{path} is not a file."
   },
   {
@@ -1125,6 +1219,13 @@
       "path"
     ],
     "message": "{path} is too large to be a certificate or a key."
+  },
+  {
+    "args": [
+      "path",
+      "other"
+    ],
+    "message": "{path} overlaps {other}, which is already allowed."
   },
   {
     "args": [

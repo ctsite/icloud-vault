@@ -19,9 +19,12 @@ use crate::schedule::Schedule;
 pub struct EngineConfig {
     /// Apple's renditions and the derivatives made here (`/cache`).
     pub cache_dir: PathBuf,
-    /// Backup folders must lie inside one of these (the photo mounts).
-    /// Empty: any absolute folder.
+    /// Backup folders must lie inside one of these (the photo mounts) or
+    /// of [`Self::added_roots`]. Empty: any absolute folder.
     pub allowed_roots: Vec<PathBuf>,
+    /// Roots an administrator allowed while the program runs (the
+    /// server's backup roots), shared with whoever changes them.
+    pub added_roots: std::sync::Arc<std::sync::RwLock<Vec<PathBuf>>>,
     /// Requests to iCloud per account at a time, CloudKit calls and
     /// downloads together. An account's own setting may lower it.
     pub account_concurrency: usize,
@@ -88,6 +91,7 @@ impl EngineConfig {
         Self {
             cache_dir: cache_dir.into(),
             allowed_roots: Vec::new(),
+            added_roots: std::sync::Arc::default(),
             account_concurrency: 4,
             global_downloads: 8,
             retry: RetryPolicy::default(),
@@ -136,11 +140,15 @@ impl EngineConfig {
                 "the backup folder must be an absolute path without . or ..".into(),
             ));
         }
+        let inside = |r: &PathBuf| dir.starts_with(r) && dir != r.as_path();
         if self.allowed_roots.is_empty()
+            || self.allowed_roots.iter().any(inside)
             || self
-                .allowed_roots
+                .added_roots
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
-                .any(|r| dir.starts_with(r) && dir != r.as_path())
+                .any(inside)
         {
             Ok(())
         } else {
@@ -366,6 +374,10 @@ mod tests {
         assert!(c.check_backup_dir("/etc/alice".as_ref()).is_err());
         assert!(c.check_backup_dir("/photos/../etc".as_ref()).is_err());
         assert!(c.check_backup_dir("photos/alice".as_ref()).is_err());
+        // Roots allowed later count too.
+        assert!(c.check_backup_dir("/volume2/bob".as_ref()).is_err());
+        c.added_roots.write().unwrap().push("/volume2".into());
+        assert!(c.check_backup_dir("/volume2/bob".as_ref()).is_ok());
     }
 
     #[test]

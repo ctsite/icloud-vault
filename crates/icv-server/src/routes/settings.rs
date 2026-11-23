@@ -204,3 +204,32 @@ pub async fn get_instance(State(state): State<AppState>) -> ApiResult<Json<Insta
         setup_required: state.inner.setup.current().is_some(),
     }))
 }
+
+/// Who would be affected by requiring two-step verification.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SecuritySummary {
+    pub user_count: usize,
+    /// Enabled users without two-step verification.
+    pub without_totp: Vec<crate::routes::views::UserSummary>,
+}
+
+/// How many users there are and which enabled ones have no two-step
+/// verification (administrators).
+#[utoipa::path(get, path = "/api/v1/settings/security", tag = "settings",
+    responses((status = 200, body = SecuritySummary), (status = 403, body = Problem)),
+    security(("session" = [])))]
+pub async fn security_summary(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<Json<SecuritySummary>> {
+    let users = state.db(|c| c.reader()?.users()).await?;
+    Ok(Json(SecuritySummary {
+        user_count: users.len(),
+        without_totp: users
+            .iter()
+            .filter(|u| !u.disabled && !u.totp_enabled)
+            .map(crate::routes::views::UserSummary::from)
+            .collect(),
+    }))
+}

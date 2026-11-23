@@ -332,18 +332,19 @@ impl Writer<'_> {
                 "the super administrator cannot be deleted; transfer the role first".into(),
             ));
         }
-        tx.execute("DELETE FROM users WHERE id = ?1", [user])?;
-        if enabled_admins(&tx)? == 0 {
-            return Err(Error::Conflict(
-                "the last administrator cannot be deleted".into(),
-            ));
-        }
+        // Written first, while the name can still be read.
         audit::record(
             &tx,
             actor,
             &AuditEntry::new("user.delete").target("user", user.get()),
             now,
         )?;
+        tx.execute("DELETE FROM users WHERE id = ?1", [user])?;
+        if enabled_admins(&tx)? == 0 {
+            return Err(Error::Conflict(
+                "the last administrator cannot be deleted".into(),
+            ));
+        }
         tx.commit()?;
         Ok(())
     }

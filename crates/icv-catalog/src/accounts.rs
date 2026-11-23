@@ -483,7 +483,7 @@ impl Writer<'_> {
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
         account_exists(&tx, account)?;
-        tx.execute("DELETE FROM accounts WHERE id = ?1", [account])?;
+        // Written first, while its name can still be read.
         audit::record(
             &tx,
             actor,
@@ -492,6 +492,7 @@ impl Writer<'_> {
                 .account(account),
             now,
         )?;
+        tx.execute("DELETE FROM accounts WHERE id = ?1", [account])?;
         tx.commit()?;
         Ok(())
     }

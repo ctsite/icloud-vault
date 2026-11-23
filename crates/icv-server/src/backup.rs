@@ -182,6 +182,18 @@ pub fn effective(stored: Option<Vec<String>>, ceiling: &[PathBuf]) -> Vec<PathBu
     }
 }
 
+/// Hands the allowed roots to the engine, which checks every backup
+/// folder against them before a sync.
+pub fn share_with_engine(state: &crate::state::AppState, roots: &[String]) {
+    *state
+        .engine()
+        .config()
+        .added_roots
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+        roots.iter().map(PathBuf::from).collect();
+}
+
 /// Free bytes on the disk holding `path` (or its nearest existing parent).
 pub fn free_bytes(path: &Path) -> Option<u64> {
     disk_bytes(path).map(|(_, free)| free)

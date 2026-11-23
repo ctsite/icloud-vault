@@ -224,7 +224,7 @@ impl Writer<'_> {
         audit::record(
             &tx,
             actor,
-            &AuditEntry::new("channel.create").target("channel", id.get()),
+            &AuditEntry::new("channels.add").target("channel", id.get()),
             now,
         )?;
         tx.commit()?;
@@ -235,13 +235,14 @@ impl Writer<'_> {
     pub fn delete_channel(&mut self, actor: &Actor, id: ChannelId, now: i64) -> Result<()> {
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
-        tx.execute("DELETE FROM notification_channels WHERE id = ?1", [id])?;
+        // Written first, while its name can still be read.
         audit::record(
             &tx,
             actor,
-            &AuditEntry::new("channel.delete").target("channel", id.get()),
+            &AuditEntry::new("channels.remove").target("channel", id.get()),
             now,
         )?;
+        tx.execute("DELETE FROM notification_channels WHERE id = ?1", [id])?;
         tx.commit()?;
         Ok(())
     }

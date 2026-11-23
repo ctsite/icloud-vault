@@ -72,7 +72,7 @@ async fn certificates_are_checked_precisely() {
     assert_eq!((r.status, r.code()), (422, "tls.certificate_invalid"));
     assert_eq!(
         field_error(&r),
-        ("certificatePath".into(), "tls.key_mismatch".into())
+        ("privateKeyPath".into(), "tls.key_mismatch".into())
     );
     let missing = format!("{}/missing.pem", dir.display());
     let r = check(missing.clone(), key.clone()).await;
@@ -609,4 +609,161 @@ fn anon_token(r: &Resp) -> String {
         .unwrap()
         .1
         .to_owned()
+}
+
+/// A version 1 certificate, as LibreSSL's `req -x509` writes one without
+/// extensions (its key is not needed: the version is refused first).
+const VERSION_1_CERT: &str = "-----BEGIN CERTIFICATE-----
+MIICqDCCAZACCQDGzIOxqYI4ljANBgkqhkiG9w0BAQsFADAVMRMwEQYDVQQDDAp2
+YXVsdC50ZXN0MCAXDTI2MTEyMzIwMDUzMFoYDzIxMjYxMDMwMjAwNTMwWjAVMRMw
+EQYDVQQDDAp2YXVsdC50ZXN0MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEA0d9cM0NiT5R1+fzJj/Uxw7xeP9ybojTUew4oF41aoZ8+yCbqoNGF8hiXEkti
+7gp7zXA1brzv65HJSPYGCTBH98DDvZcn9uORwYsn+cLShLrff7w55tXMQhTM4VAd
+8ldfDxWr2nT2qtuXdlCyk/Y1zfKpSkpwJL2n9CPeNYFBU/s+uoXSBC5xq94RdOMd
+iHjNykUHu7crtgZoJppBk97pTPwooAc5Fe3j1MUglaOCBQqbi/9G/h/jEnok0xYq
+POpIElzP/ZjrzkZQ0vXWTv2+Jf3nRoTQsoYQvni94H67z0gET4rUJsA4H965okES
+3AlEoC4I2TMcY2cF9JvxC+DToQIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQCKhTz6
+weir7Y9bZfWGI5fpeHQtLUzAqpgLxS/G59MTvACiVNj77121EE7Z0YLNnAd636IN
+OTcaE/nuldq6sdbYS41Bd5utbI53fp4Zx/cWkEdsH00xRmr5HMcgBLTHOl1V37Ic
+EfqCRYRVL7YiudP8mKUzXKMf9i/kt9g0KZWxYybgWc1khQ4KeN1CrxiWeP6S6aN7
+G09LX5Q3dysZ2xqqWzOSV0f9l9QZqLk+D5iINMeu5TduuI8yzXEfSMVPPHL5at7O
+C+CBEd3pexmbUHFTh77B/2VbTNX8r7zq/LFBykRkon4zdHfjlLRT2wKNc/Up/AhK
+FGQAzEO6Hq1NmxoS
+-----END CERTIFICATE-----
+";
+
+/// A version 3 certificate whose P-256 key spells out the curve instead of
+/// naming it, as LibreSSL writes by default.
+const EXPLICIT_CURVE_CERT: &str = "-----BEGIN CERTIFICATE-----
+MIICLzCCAdagAwIBAgIJAMl3FBCUvaIxMAoGCCqGSM49BAMCMBUxEzARBgNVBAMM
+CnZhdWx0LnRlc3QwIBcNMjYxMTIzMjAwNTM2WhgPMjEyNjEwMzAyMDA1MzZaMBUx
+EzARBgNVBAMMCnZhdWx0LnRlc3QwggFLMIIBAwYHKoZIzj0CATCB9wIBATAsBgcq
+hkjOPQEBAiEA/////wAAAAEAAAAAAAAAAAAAAAD///////////////8wWwQg////
+/wAAAAEAAAAAAAAAAAAAAAD///////////////wEIFrGNdiqOpPns+u9VXaYhrxl
+HQawzFOw9jvOPD4n0mBLAxUAxJ02CIbnBJNqZnjhE50mt4GffpAEQQRrF9Hy4SxC
+R/i85uVjpEDydwN9gS3rM6D0oTlF2JjClk/jQuL+Gn+bjufrSnwPnhYrzjNXazFe
+zsu2QGg3v1H1AiEA/////wAAAAD//////////7zm+q2nF56E87nKwvxjJVECAQED
+QgAEpINwXgnsD4yL8XyuGaz5hufnVy8JuNTMretVp4/4+zSurh/IEz74T27HBoEA
+saeEVVeH4UpG2d7mRr2OW35kh6MZMBcwFQYDVR0RBA4wDIIKdmF1bHQudGVzdDAK
+BggqhkjOPQQDAgNHADBEAiB4fgyw3vT0VnX3UT+4HRHdLnFzG3PxPnlTy7QbUqnA
+LwIgC6BfaYmETyybSMZbSKdJ9de0fZcjK2JeW5OCSUiv+Cw=
+-----END CERTIFICATE-----
+";
+
+fn pem(label: &str, der: &[u8]) -> String {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(der);
+    let mut out = format!("-----BEGIN {label}-----\n");
+    for line in b64.as_bytes().chunks(64) {
+        out.push_str(std::str::from_utf8(line).unwrap());
+        out.push('\n');
+    }
+    out.push_str(&format!("-----END {label}-----\n"));
+    out
+}
+
+/// A self-signed certificate for vault.test with a key of `alg`, the key
+/// written as PKCS#8, or as SEC1 when `sec1` names the curve.
+fn pair(
+    dir: &std::path::Path,
+    stem: &str,
+    alg: &'static rcgen::SignatureAlgorithm,
+    sec1: Option<&'static aws_lc_rs::signature::EcdsaSigningAlgorithm>,
+) -> (String, String) {
+    use aws_lc_rs::encoding::AsDer as _;
+    let key = rcgen::KeyPair::generate_for(alg).unwrap();
+    let params =
+        rcgen::CertificateParams::new(vec!["vault.test".to_owned(), "127.0.0.1".to_owned()])
+            .unwrap();
+    let cert = params.self_signed(&key).unwrap();
+    let key_pem = match sec1 {
+        Some(curve) => {
+            let k = aws_lc_rs::signature::EcdsaKeyPair::from_pkcs8(curve, &key.serialize_der())
+                .unwrap();
+            pem("EC PRIVATE KEY", k.private_key().as_der().unwrap().as_ref())
+        }
+        None => key.serialize_pem(),
+    };
+    let c = dir.join(format!("{stem}-cert.pem"));
+    let k = dir.join(format!("{stem}-key.pem"));
+    std::fs::write(&c, cert.pem()).unwrap();
+    std::fs::write(&k, key_pem).unwrap();
+    (c.display().to_string(), k.display().to_string())
+}
+
+#[tokio::test]
+async fn elliptic_curve_and_ed25519_pairs_work_and_odd_certificates_are_named() {
+    use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, ECDSA_P384_SHA384_ASN1_SIGNING};
+    let t = TestServer::start().await;
+    let root = t.setup().await;
+    let dir = t.dir.path();
+    let check = |c: String, k: String| {
+        let root = root.clone();
+        async move {
+            root.post(
+                "/api/v1/settings/network/validate",
+                json!({"certificatePath": c, "privateKeyPath": k}),
+            )
+            .await
+        }
+    };
+    let pairs = [
+        ("p256", &rcgen::PKCS_ECDSA_P256_SHA256, None),
+        (
+            "p256-sec1",
+            &rcgen::PKCS_ECDSA_P256_SHA256,
+            Some(&ECDSA_P256_SHA256_ASN1_SIGNING),
+        ),
+        ("p384", &rcgen::PKCS_ECDSA_P384_SHA384, None),
+        (
+            "p384-sec1",
+            &rcgen::PKCS_ECDSA_P384_SHA384,
+            Some(&ECDSA_P384_SHA384_ASN1_SIGNING),
+        ),
+        ("ed25519", &rcgen::PKCS_ED25519, None),
+    ];
+    for (stem, alg, sec1) in pairs {
+        let (c, k) = pair(dir, stem, alg, sec1);
+        let r = check(c, k).await;
+        assert_eq!(r.status, 200, "{stem}: {}", r.text);
+        assert_eq!(r.body["keyMatches"], true, "{stem}");
+        assert_eq!(
+            r.body["names"],
+            json!(["vault.test", "127.0.0.1"]),
+            "{stem}"
+        );
+    }
+    // Another pair's key: the key is marked.
+    let (c1, _) = pair(dir, "one", &rcgen::PKCS_ECDSA_P256_SHA256, None);
+    let (_, k2) = pair(dir, "two", &rcgen::PKCS_ECDSA_P256_SHA256, None);
+    let r = check(c1, k2.clone()).await;
+    assert_eq!((r.status, r.code()), (422, "tls.certificate_invalid"));
+    assert_eq!(
+        field_error(&r),
+        ("privateKeyPath".into(), "tls.key_mismatch".into())
+    );
+    // A version 1 certificate: the certificate is marked, and why.
+    let v1 = dir.join("v1-cert.pem");
+    std::fs::write(&v1, VERSION_1_CERT).unwrap();
+    let r = check(v1.display().to_string(), k2.clone()).await;
+    assert_eq!(
+        field_error(&r),
+        ("certificatePath".into(), "tls.certificate_version".into()),
+        "{}",
+        r.text
+    );
+    assert_eq!(r.body["fields"]["certificatePath"]["args"]["version"], 1);
+    // Explicit curve parameters: the certificate is marked, and why.
+    let ex = dir.join("explicit-cert.pem");
+    std::fs::write(&ex, EXPLICIT_CURVE_CERT).unwrap();
+    let r = check(ex.display().to_string(), k2).await;
+    assert_eq!(
+        field_error(&r),
+        (
+            "certificatePath".into(),
+            "tls.certificate_explicit_curve".into()
+        ),
+        "{}",
+        r.text
+    );
 }

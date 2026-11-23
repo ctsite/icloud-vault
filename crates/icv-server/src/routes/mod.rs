@@ -154,6 +154,7 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(accounts::held_items))
         .routes(routes!(accounts::get_schedule))
         .routes(routes!(accounts::viewer_candidates))
+        .routes(routes!(accounts::change_owner))
         .routes(routes!(vault::storage))
         .routes(routes!(vault::activity))
         .routes(routes!(link::link_context))
@@ -163,7 +164,12 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(link::another_code))
         .routes(routes!(link::sign_in_again))
         .routes(routes!(vault::vault_summary))
-        .routes(routes!(vault::get_backup_roots, vault::set_backup_roots))
+        .routes(routes!(
+            vault::list_roots,
+            vault::add_root,
+            vault::remove_root
+        ))
+        .routes(routes!(settings::security_summary))
         .routes(routes!(vault::list_folders))
         .routes(routes!(vault::layout_preview))
         .routes(routes!(channels::list_channels, channels::create_channel))

@@ -287,6 +287,13 @@ pub async fn start(
     network.set_app(app(&state));
     network.start(stored).await?;
     adopt_ownerless_accounts(&state).await;
+    // The roots administrators allowed count for the engine too.
+    if let Ok(Some(stored)) = state
+        .db(|c| c.reader()?.setting::<Vec<String>>(backup::SETTING))
+        .await
+    {
+        backup::share_with_engine(&state, &stored);
+    }
     let watcher = tokio::spawn(watch_loop(state.clone(), shutdown_tx.subscribe()));
     let forwarder = tokio::spawn(sync::forward_engine_events(state.clone()));
     let dispatcher = tokio::spawn(notify::dispatch_loop(state.clone()));

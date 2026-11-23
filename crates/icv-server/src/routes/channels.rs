@@ -24,136 +24,228 @@ fn channel_id(id: &str) -> ApiResult<ChannelId> {
         .map_err(|_| ApiError::not_found())
 }
 
-/// A channel, as administrators see it (never its token).
+/// A channel's settings as administrators see them: secrets never, only
+/// whether one is set.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ChannelView {
-    pub id: String,
+pub struct ChannelSettingsView {
     /// `ntfy`.
+    pub kind: String,
+    pub server_url: String,
+    /// The topic for everyone who chose none of their own.
+    pub topic: Option<String>,
+    pub token_set: bool,
+}
+
+/// What the last message through a channel did.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LastDelivery {
+    pub at: String,
+    pub ok: bool,
+    #[schema(value_type = Option<Object>)]
+    pub error: Option<serde_json::Value>,
+}
+
+/// A channel, as administrators see it.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelConfig {
+    pub id: String,
     pub kind: String,
     pub name: String,
     pub enabled: bool,
-    /// The ntfy server.
-    pub server: String,
-    /// The topic for those who chose none of their own.
-    pub topic: Option<String>,
-    /// Whether an access token is kept (it is never shown).
-    pub has_token: bool,
-    /// Users who receive it.
-    pub subscribers: usize,
+    pub settings: ChannelSettingsView,
+    /// Users who receive it (chose it on Me, or take the shared topic).
+    pub recipients: usize,
+    pub last_delivery: Option<LastDelivery>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct ChannelList {
-    pub items: Vec<ChannelView>,
+pub struct ChannelConfigList {
+    pub items: Vec<ChannelConfig>,
 }
 
-async fn view(state: &AppState, c: &Channel) -> ApiResult<ChannelView> {
+fn problem(code: &str, key: crate::messages::Key) -> serde_json::Value {
+    serde_json::json!({ "code": code, "message": key.text(), "args": {} })
+}
+
+async fn view(state: &AppState, c: &Channel) -> ApiResult<ChannelConfig> {
     let cfg = channels::open(state.keys(), c)?;
     let id = c.id;
-    let subs = state
-        .db(move |db| db.reader()?.channel_subscribers(id))
+    let (subs, users, last) = state
+        .db(move |db| {
+            let r = db.reader()?;
+            Ok((
+                r.channel_subscribers(id)?,
+                r.users()?,
+                r.channel_deliveries(id, 1)?.into_iter().next(),
+            ))
+        })
         .await?;
-    let users = state.db(|db| db.reader()?.users()).await?;
-    let receiving = users
+    let recipients = users
         .iter()
         .filter(|u| !u.disabled)
         .filter(|u| crate::notify::topic_for(&cfg, subs.iter().find(|s| s.user == u.id)).is_some())
         .count();
-    Ok(ChannelView {
+    Ok(ChannelConfig {
         id: c.id.to_string(),
         kind: c.kind.clone(),
         name: c.name.clone(),
         enabled: c.enabled,
-        server: cfg.server.clone(),
-        topic: cfg.topic.clone(),
-        has_token: cfg.token.as_deref().is_some_and(|t| !t.is_empty()),
-        subscribers: receiving,
+        settings: ChannelSettingsView {
+            kind: c.kind.clone(),
+            server_url: cfg.server.clone(),
+            topic: cfg.topic.clone(),
+            token_set: cfg.token.as_deref().is_some_and(|t| !t.is_empty()),
+        },
+        recipients,
+        last_delivery: last.map(|d| {
+            let ok = d.status == "sent";
+            LastDelivery {
+                at: rfc3339(d.created_at),
+                ok,
+                error: (!ok)
+                    .then(|| problem("channel.send_failed", crate::messages::CHANNEL_SEND_FAILED)),
+            }
+        }),
     })
 }
 
-/// The external notification channels.
-#[utoipa::path(get, path = "/api/v1/notification-channels", tag = "notifications",
-    responses((status = 200, body = ChannelList), (status = 403, body = Problem)),
+/// The notification channels administrators set up.
+#[utoipa::path(get, path = "/api/v1/settings/notification-channels", tag = "settings",
+    responses((status = 200, body = ChannelConfigList), (status = 403, body = Problem)),
     security(("session" = [])))]
 pub async fn list_channels(
     State(state): State<AppState>,
     _admin: Admin,
-) -> ApiResult<Json<ChannelList>> {
+) -> ApiResult<Json<ChannelConfigList>> {
     let rows = state.db(|c| c.reader()?.channels()).await?;
     let mut items = Vec::new();
     for c in &rows {
         items.push(view(&state, c).await?);
     }
-    Ok(Json(ChannelList { items }))
+    Ok(Json(ChannelConfigList { items }))
 }
 
-/// A new channel.
+/// A channel's settings as sent: the kind and its fields, the secret as a
+/// plain value.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct NewChannel {
-    /// `ntfy`.
+pub struct ChannelSettingsInput {
+    /// `ntfy` (the only kind so far).
     pub kind: String,
-    pub name: String,
-    /// The ntfy server, such as `https://ntfy.sh`.
-    pub server: String,
-    /// A topic for everyone who chooses none of their own.
+    pub server_url: Option<String>,
     pub topic: Option<String>,
-    /// An access token, for servers that need one (never shown again).
-    pub token: Option<String>,
+    /// Left out: kept; null: cleared.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub token: Option<Option<String>>,
 }
 
-impl std::fmt::Debug for NewChannel {
+impl std::fmt::Debug for ChannelSettingsInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NewChannel")
+        f.debug_struct("ChannelSettingsInput")
             .field("kind", &self.kind)
-            .field("name", &self.name)
             .finish_non_exhaustive()
     }
 }
 
-fn check_config(server: &str, topic: Option<&str>, token: Option<&str>) -> ApiResult<()> {
-    if !channels::valid_server(server) {
-        return Err(ApiError::validation("server", "channel.url_invalid"));
-    }
-    if topic.is_some_and(|t| !channels::valid_topic(t)) {
-        return Err(ApiError::validation("topic", "channel.topic_invalid"));
-    }
-    if token.is_some_and(|t| t.len() > 512 || t.chars().any(char::is_control)) {
-        return Err(ApiError::validation("token", "value.invalid"));
-    }
-    Ok(())
+/// A new channel.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct NewChannel {
+    pub name: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    pub settings: ChannelSettingsInput,
 }
 
-/// Adds a channel (administrators). Its settings are sealed.
-#[utoipa::path(post, path = "/api/v1/notification-channels", tag = "notifications",
+fn yes() -> bool {
+    true
+}
+
+fn invalid() -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed")
+}
+
+/// Applies settings to a configuration; the problems go into `err`.
+fn apply(cfg: &mut NtfyConfig, kind: &str, s: ChannelSettingsInput, err: &mut ApiError) {
+    if s.kind != kind {
+        *err = err
+            .clone()
+            .field("settings.kind", "channel.kind_unsupported");
+        return;
+    }
+    if let Some(u) = s.server_url {
+        cfg.server = u.trim().trim_end_matches('/').to_owned();
+    }
+    if let Some(t) = s.topic {
+        cfg.topic = Some(t.trim().to_owned()).filter(|t| !t.is_empty());
+    }
+    if let Some(t) = s.token {
+        cfg.token = t.filter(|t| !t.is_empty());
+    }
+    if cfg.server.is_empty() {
+        *err = err.clone().field("settings.serverUrl", "channel.required");
+    } else if !channels::valid_server(&cfg.server) {
+        *err = err
+            .clone()
+            .field("settings.serverUrl", "channel.url_invalid");
+    }
+    match cfg.topic.as_deref() {
+        None => *err = err.clone().field("settings.topic", "channel.required"),
+        Some(t) if !channels::valid_topic(t) => {
+            *err = err.clone().field("settings.topic", "channel.topic_invalid");
+        }
+        Some(_) => {}
+    }
+    if cfg
+        .token
+        .as_deref()
+        .is_some_and(|t| t.len() > 512 || t.chars().any(char::is_control))
+    {
+        *err = err.clone().field("settings.token", "value.invalid");
+    }
+}
+
+fn channel_name(n: &str, err: &mut ApiError) -> Option<String> {
+    let v = crate::routes::views::display_name(n);
+    if v.is_none() {
+        *err = err.clone().field("name", "channel.name_required");
+    }
+    v
+}
+
+/// Adds a channel (administrators). Its settings are sealed. Audited.
+#[utoipa::path(post, path = "/api/v1/settings/notification-channels", tag = "settings",
     request_body = NewChannel,
-    responses((status = 201, body = ChannelView), (status = 403, body = Problem), (status = 422, body = Problem)),
+    responses((status = 201, body = ChannelConfig), (status = 403, body = Problem), (status = 422, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn create_channel(
     State(state): State<AppState>,
     Admin(s): Admin,
     ApiJson(req): ApiJson<NewChannel>,
 ) -> ApiResult<Response> {
-    if !channels::KINDS.contains(&req.kind.as_str()) {
-        return Err(ApiError::validation("kind", "channel.kind_unsupported"));
+    let mut err = invalid();
+    let name = channel_name(&req.name, &mut err);
+    let kind = req.settings.kind.clone();
+    if !channels::KINDS.contains(&kind.as_str()) {
+        return Err(ApiError::validation(
+            "settings.kind",
+            "channel.kind_unsupported",
+        ));
     }
-    let name = crate::routes::views::display_name(&req.name)
-        .ok_or_else(|| ApiError::validation("name", "name.invalid"))?;
-    let topic = req.topic.filter(|t| !t.is_empty());
-    let token = req.token.filter(|t| !t.is_empty());
-    check_config(&req.server, topic.as_deref(), token.as_deref())?;
-    let cfg = NtfyConfig {
-        server: req.server.trim().trim_end_matches('/').to_owned(),
-        topic,
-        token,
+    let mut cfg = NtfyConfig::default();
+    apply(&mut cfg, &kind, req.settings, &mut err);
+    let Some(name) = name.filter(|_| err.fields.is_empty()) else {
+        return Err(err);
     };
     let actor = s.actor();
     let now = now_ms();
     let keys = state.keys().clone();
+    let enabled = req.enabled;
     // Made with a placeholder, then sealed under its id.
     let placeholder = channels::seal(&keys, "channel/new", &NtfyConfig::default());
-    let kind = req.kind.clone();
     let id = state
         .db(move |c| {
             let mut w = c.writer()?;
@@ -168,12 +260,12 @@ pub async fn create_channel(
             )?;
             let sealed = channels::seal(&keys, &channels::context(id), &cfg);
             w.update_channel(
-                &actor,
+                &icv_catalog::Actor::system(),
                 id,
                 None,
                 Some((&sealed.0, &sealed.1)),
                 None,
-                None,
+                Some(enabled),
                 now,
             )?;
             Ok(id)
@@ -187,32 +279,19 @@ pub async fn create_channel(
 }
 
 /// Changes to a channel; missing fields stay.
-#[derive(Deserialize, ToSchema)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ChannelChange {
     pub name: Option<String>,
     pub enabled: Option<bool>,
-    pub server: Option<String>,
-    /// null: no shared topic.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(value_type = Option<String>)]
-    pub topic: Option<Option<String>>,
-    /// null: forget the token.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(value_type = Option<String>)]
-    pub token: Option<Option<String>>,
+    /// The kind cannot change; a secret left out is kept, null clears it.
+    pub settings: Option<ChannelSettingsInput>,
 }
 
-impl std::fmt::Debug for ChannelChange {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ChannelChange").finish_non_exhaustive()
-    }
-}
-
-/// Changes a channel (administrators).
-#[utoipa::path(patch, path = "/api/v1/notification-channels/{id}", tag = "notifications",
+/// Changes a channel (administrators). Audited.
+#[utoipa::path(patch, path = "/api/v1/settings/notification-channels/{id}", tag = "settings",
     params(("id" = String, Path)), request_body = ChannelChange,
-    responses((status = 200, body = ChannelView), (status = 403, body = Problem),
+    responses((status = 200, body = ChannelConfig), (status = 403, body = Problem),
               (status = 404, body = Problem), (status = 422, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn update_channel(
@@ -220,31 +299,25 @@ pub async fn update_channel(
     Admin(s): Admin,
     ApiPath(id): ApiPath<String>,
     ApiJson(req): ApiJson<ChannelChange>,
-) -> ApiResult<Json<ChannelView>> {
+) -> ApiResult<Json<ChannelConfig>> {
     let id = channel_id(&id)?;
     let c = state
         .db(move |c| c.reader()?.channel(id))
         .await?
         .ok_or_else(ApiError::not_found)?;
     let mut cfg = channels::open(state.keys(), &c)?;
-    let name = match &req.name {
-        Some(n) => Some(
-            crate::routes::views::display_name(n)
-                .ok_or_else(|| ApiError::validation("name", "name.invalid"))?,
-        ),
+    let mut err = invalid();
+    let name = req.name.as_deref().and_then(|n| channel_name(n, &mut err));
+    let sealed = match req.settings {
+        Some(set) => {
+            apply(&mut cfg, &c.kind, set, &mut err);
+            Some(channels::seal(state.keys(), &channels::context(id), &cfg))
+        }
         None => None,
     };
-    if let Some(sv) = &req.server {
-        cfg.server = sv.trim().trim_end_matches('/').to_owned();
+    if !err.fields.is_empty() {
+        return Err(err);
     }
-    if let Some(t) = req.topic {
-        cfg.topic = t.filter(|t| !t.is_empty());
-    }
-    if let Some(t) = req.token {
-        cfg.token = t.filter(|t| !t.is_empty());
-    }
-    check_config(&cfg.server, cfg.topic.as_deref(), cfg.token.as_deref())?;
-    let sealed = channels::seal(state.keys(), &channels::context(id), &cfg);
     let (actor, now, enabled) = (s.actor(), now_ms(), req.enabled);
     state
         .db(move |c| {
@@ -252,7 +325,7 @@ pub async fn update_channel(
                 &actor,
                 id,
                 name.as_deref(),
-                Some((&sealed.0, &sealed.1)),
+                sealed.as_ref().map(|x| (&x.0[..], &x.1[..])),
                 None,
                 enabled,
                 now,
@@ -266,8 +339,8 @@ pub async fn update_channel(
     Ok(Json(view(&state, &c).await?))
 }
 
-/// Removes a channel (administrators).
-#[utoipa::path(delete, path = "/api/v1/notification-channels/{id}", tag = "notifications",
+/// Removes a channel (administrators). Audited.
+#[utoipa::path(delete, path = "/api/v1/settings/notification-channels/{id}", tag = "settings",
     params(("id" = String, Path)),
     responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
@@ -307,8 +380,9 @@ pub struct DeliveryList {
     pub items: Vec<DeliveryView>,
 }
 
-/// What was sent through a channel lately, newest first (administrators).
-#[utoipa::path(get, path = "/api/v1/notification-channels/{id}/deliveries", tag = "notifications",
+/// What was sent through a channel lately, newest first (administrators;
+/// addition).
+#[utoipa::path(get, path = "/api/v1/settings/notification-channels/{id}/deliveries", tag = "settings",
     params(("id" = String, Path)),
     responses((status = 200, body = DeliveryList), (status = 403, body = Problem), (status = 404, body = Problem)),
     security(("session" = [])))]
@@ -512,18 +586,44 @@ pub async fn test_my_channel(
     test_to(&state, id, s.user.id).await
 }
 
-/// Sends the administrator a test message through a channel (also one
-/// that is turned off).
-#[utoipa::path(post, path = "/api/v1/notification-channels/{id}/test", tag = "notifications",
+/// What an administrator's test did.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChannelTest {
+    pub ok: bool,
+    #[schema(value_type = Option<Object>)]
+    pub error: Option<serde_json::Value>,
+}
+
+/// Sends a test message through a channel now (to its shared topic, or
+/// the administrator's own), also one that is turned off, and records it
+/// as the last delivery. A failure is `ok: false`; the reason goes to the
+/// log and the deliveries.
+#[utoipa::path(post, path = "/api/v1/settings/notification-channels/{id}/test", tag = "settings",
     params(("id" = String, Path)),
-    responses((status = 200, body = TestResult), (status = 403, body = Problem),
-              (status = 404, body = Problem), (status = 409, body = Problem), (status = 502, body = Problem)),
+    responses((status = 200, body = ChannelTest), (status = 403, body = Problem),
+              (status = 404, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn test_channel(
     State(state): State<AppState>,
     Admin(s): Admin,
     ApiPath(id): ApiPath<String>,
-) -> ApiResult<Json<TestResult>> {
+) -> ApiResult<Json<ChannelTest>> {
     let id = channel_id(&id)?;
-    test_to(&state, id, s.user.id).await
+    match crate::notify::send_test(&state, id, s.user.id).await {
+        Ok(()) => Ok(Json(ChannelTest {
+            ok: true,
+            error: None,
+        })),
+        Err(e) if e == "no such channel" || e == "not_found" => Err(ApiError::not_found()),
+        Err(e) => {
+            tracing::info!(channel = id.get(), error = %e, "a channel's test message failed");
+            Ok(Json(ChannelTest {
+                ok: false,
+                error: Some(problem(
+                    "channel.test_failed",
+                    crate::messages::CHANNEL_TEST_FAILED,
+                )),
+            }))
+        }
+    }
 }

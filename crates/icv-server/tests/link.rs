@@ -193,6 +193,19 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
         "{}",
         r.text
     );
+    // Viewers who do not exist: nothing is made.
+    let r = new_account(&t, &ann, &id, json!({"viewerIds": ["999"]})).await;
+    assert_eq!(
+        r.body["fields"]["viewerIds"]["code"], "value.invalid",
+        "{}",
+        r.text
+    );
+    let list = ann.get("/api/v1/accounts").await;
+    assert!(
+        list.body["items"].as_array().unwrap().is_empty(),
+        "{}",
+        list.text
+    );
     // Made: the folder too.
     let r = new_account(
         &t,
@@ -260,6 +273,29 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
         "This Apple ID is already linked to Vault for iCloud. Ask an administrator about it."
     );
     assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, before);
+    // Another account's folder may not overlap this one.
+    fake.add_apple_account(AppleAccount::new("two@example.invalid", APPLE_PASSWORD));
+    let two = verified_session(
+        &fake,
+        &root,
+        "two@example.invalid",
+        APPLE_PASSWORD,
+        json!({}),
+    )
+    .await;
+    let inner = t.photos().join("meiling").join("inner");
+    let r = new_account(
+        &t,
+        &root,
+        &two,
+        json!({"backupFolder": inner.display().to_string()}),
+    )
+    .await;
+    assert_eq!(
+        r.body["fields"]["backupFolder"]["code"], "folder.in_use",
+        "{}",
+        r.text
+    );
 }
 
 #[tokio::test]

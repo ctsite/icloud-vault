@@ -565,6 +565,22 @@ pub async fn create_account(
         .iter()
         .map(|v| parse_id("viewerIds", v).map(UserId::new))
         .collect::<Result<Vec<_>, _>>()?;
+    if !viewers.is_empty() {
+        let wanted = viewers.clone();
+        let known = state
+            .db(move |c| {
+                let r = c.reader()?;
+                let mut all = true;
+                for v in &wanted {
+                    all &= r.user(*v)?.is_some_and(|u| !u.disabled);
+                }
+                Ok(all)
+            })
+            .await?;
+        if !known {
+            err = err.field("viewerIds", "value.invalid");
+        }
+    }
     let (Some(name), Some(owner_user), Some(folder), Some(schedule), Some(filters), Some(mode)) =
         (name, owner_user, folder, schedule, filters, mode)
     else {
@@ -574,6 +590,12 @@ pub async fn create_account(
         return Err(err);
     }
     not_linked_yet(&state, &s, &verified.apple_id, verified.realm).await?;
+    // The folder first (inside its root, checked above): an account is
+    // never left without it.
+    let dir = folder.clone();
+    tokio::task::spawn_blocking(move || std::fs::create_dir_all(dir))
+        .await?
+        .map_err(|_| ApiError::validation("backupFolder", "backup.unreadable"))?;
     let mut options = icv_engine::AccountOptions::default();
     if let Some(v) = &req.versions {
         options.versions = icv_engine::Versions {
@@ -616,7 +638,7 @@ pub async fn create_account(
                 &icv_catalog::VaultPolicy {
                     mode,
                     mirror_after_days: policy.mirror_after_days,
-                    trash_days: 30,
+                    trash_days: icv_catalog::VaultPolicy::default().trash_days,
                 },
                 now,
             )?;
@@ -635,10 +657,7 @@ pub async fn create_account(
                 e
             }
         })?;
-    // The folder is made now (inside its root, checked above).
-    let dir = folder.clone();
-    let _ = tokio::task::spawn_blocking(move || std::fs::create_dir_all(dir)).await;
-    link::save_signed_in(
+    if let Err(e) = link::save_signed_in(
         &state,
         created,
         s.user.id,
@@ -647,7 +666,17 @@ pub async fn create_account(
         verified.trusted,
         false,
     )
-    .await?;
+    .await
+    {
+        // No account without its session: taken back, so linking again works.
+        let _ = state
+            .db(move |c| {
+                c.writer()?
+                    .delete_account(&icv_catalog::Actor::system(), created, now_ms())
+            })
+            .await;
+        return Err(e);
+    }
     link::finish_link(&state, &f).await;
     state.access_changed();
     state.account_updated(created);

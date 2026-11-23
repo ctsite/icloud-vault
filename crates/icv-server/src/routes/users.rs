@@ -411,6 +411,26 @@ pub async fn delete_user(
         return Err(protected());
     }
     not_self(&admin, &target)?;
+    // Their accounts would be left without an owner.
+    let uid = target.id;
+    let owned = state
+        .db(move |c| {
+            Ok(c.reader()?
+                .accounts()?
+                .iter()
+                .filter(|a| a.owner == Some(uid))
+                .count())
+        })
+        .await?;
+    if owned > 0 {
+        let key = if owned == 1 {
+            crate::messages::USER_OWNS_ACCOUNT
+        } else {
+            crate::messages::USER_OWNS_ACCOUNTS
+        };
+        return Err(ApiError::new(StatusCode::CONFLICT, "user.owns_accounts")
+            .with_message(crate::messages::Message::new(key).arg("count", owned)));
+    }
     let actor = admin.actor();
     let now = now_ms();
     state

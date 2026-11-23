@@ -183,7 +183,10 @@ messages! {
     RANGE_INVALID = "Use a number from {min} to {max}.";
 
     // Notification channels.
-    CHANNEL_URL_INVALID = "Give the address of the ntfy server, such as https://ntfy.sh.";
+    CHANNEL_URL_INVALID = "Enter a full address starting with https:// or http://.";
+    CHANNEL_NAME_REQUIRED = "Enter a name.";
+    CHANNEL_REQUIRED = "Fill this in.";
+    CHANNEL_TEST_FAILED = "The test message could not be sent. Check the settings and try again.";
     CHANNEL_TOPIC_INVALID = "Use 1 to 64 letters, digits, dashes or underscores.";
     CHANNEL_KIND_UNSUPPORTED = "Only ntfy channels can be added for now.";
     CHANNEL_NO_ADDRESS = "Choose a topic for this channel first.";
@@ -205,6 +208,8 @@ messages! {
     PORTS_EQUAL = "HTTP and HTTPS need different ports.";
     PATH_REQUIRED = "HTTPS needs a certificate file and a private key file.";
     PATH_NOT_ABSOLUTE = "Give the full path inside the container, starting with /.";
+    CERTIFICATE_VERSION = "This is an X.509 version {version} certificate, which cannot be used. Issue a version 3 certificate (one with a subjectAltName extension).";
+    CERTIFICATE_EXPLICIT_CURVE = "The certificate's key spells out its elliptic curve instead of naming it, which browsers refuse. Make the key with a named curve (with OpenSSL: -pkeyopt ec_param_enc:named_curve).";
     REDIRECT_NEEDS_HTTPS = "Turn on HTTPS before redirecting to it.";
     PROXY_INVALID = "{value} is not an address or a network.";
     PORT_IN_USE = "Port {port} is already in use. Choose another port or stop what uses it.";
@@ -245,6 +250,8 @@ messages! {
     NOTE_SYNC_DONE_BODY = "{added} added, {updated} updated.";
     NOTE_SYNC_STARTED_TITLE = "{account} started its first sync";
     NOTE_SYNC_STARTED_BODY = "{owner} just linked this account. Photos will appear as they arrive.";
+    USER_OWNS_ACCOUNTS = "This user owns {count} iCloud accounts. Give them another owner or remove them first, or disable the user instead.";
+    USER_OWNS_ACCOUNT = "This user owns {count} iCloud account. Give it another owner or remove it first, or disable the user instead.";
     // The overview's recent activity (lines, without a full stop).
     ACTIVITY_SYNC_DONE = "{account} finished syncing: {added} added, {updated} updated";
     ACTIVITY_DISK_FULL = "{account} failed to sync: not enough disk space";
@@ -297,9 +304,19 @@ messages! {
     AUDIT_ACCOUNT_SIGN_IN = "{actor} signed in to Apple for an iCloud account.";
     AUDIT_DELETIONS_CONFIRM = "{actor} let the photos held for an iCloud account go to the trash.";
     AUDIT_DELETIONS_DISMISS = "{actor} kept the photos held for an iCloud account.";
-    AUDIT_CHANNEL_CREATE = "{actor} added a notification channel.";
-    AUDIT_CHANNEL_UPDATE = "{actor} changed a notification channel.";
-    AUDIT_CHANNEL_DELETE = "{actor} removed a notification channel.";
+    AUDIT_CHANNEL_CREATE = "{actor} added the notification channel {name}.";
+    AUDIT_CHANNEL_UPDATE = "{actor} changed the notification channel {name}.";
+    AUDIT_CHANNEL_DELETE = "{actor} removed the notification channel {name}.";
+    ROOT_SYSTEM = "{path} is a system folder; backups cannot go there.";
+    ROOT_OVERLAPS = "{path} overlaps {other}, which is already allowed.";
+    ROOT_MISSING = "There is no folder {path} in the container. Mount it first.";
+    ROOT_NOT_WRITABLE = "The service may not write to {path}. Check the folder's owner and permissions.";
+    ROOT_IN_USE = "{count} iCloud accounts back up under {path}. Move their backup folders first.";
+    ROOT_IN_USE_ONE = "{count} iCloud account backs up under {path}. Move its backup folder first.";
+    ROOT_LAST = "At least one backup root must remain.";
+    AUDIT_ROOTS_ADD = "{actor} allowed backups under {path}.";
+    AUDIT_ROOTS_REMOVE = "{actor} removed {path} from the backup roots.";
+    AUDIT_OWNER_CHANGE = "{actor} made {target} the owner of an iCloud account.";
     AUDIT_OTHER = "{actor}: {action}.";
 }
 

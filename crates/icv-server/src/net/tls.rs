@@ -94,6 +94,12 @@ pub enum CertError {
     KeyInvalid { path: String, reason: String },
     #[error("the private key does not belong to the certificate")]
     KeyMismatch,
+    #[error("the certificate is an X.509 version {0} certificate; only version 3 can be used")]
+    CertVersion(u32),
+    #[error(
+        "the certificate's key uses explicit elliptic-curve parameters instead of a named curve"
+    )]
+    ExplicitCurve,
     #[error("the certificate expired on {0}")]
     Expired(String),
     #[error("the certificate is valid only from {0}")]
@@ -112,6 +118,8 @@ impl CertError {
             Self::NoKey(_) => "tls.key_missing",
             Self::KeyInvalid { .. } => "tls.key_invalid",
             Self::KeyMismatch => "tls.key_mismatch",
+            Self::CertVersion(_) => "tls.certificate_version",
+            Self::ExplicitCurve => "tls.certificate_explicit_curve",
             Self::Expired(_) => "tls.certificate_expired",
             Self::NotYetValid(_) => "tls.certificate_not_yet_valid",
         }
@@ -121,9 +129,10 @@ impl CertError {
     /// `privateKeyPath`.
     pub fn field(&self) -> &'static str {
         match self {
-            Self::KeyUnreadable { .. } | Self::NoKey(_) | Self::KeyInvalid { .. } => {
-                "privateKeyPath"
-            }
+            Self::KeyUnreadable { .. }
+            | Self::NoKey(_)
+            | Self::KeyInvalid { .. }
+            | Self::KeyMismatch => "privateKeyPath",
             _ => "certificatePath",
         }
     }
@@ -156,6 +165,8 @@ impl CertError {
                 Message::new(m::KEY_UNUSABLE).arg("path", path.as_str())
             }
             Self::KeyMismatch => Message::new(m::KEY_MISMATCH),
+            Self::CertVersion(v) => Message::new(m::CERTIFICATE_VERSION).arg("version", *v),
+            Self::ExplicitCurve => Message::new(m::CERTIFICATE_EXPLICIT_CURVE),
             Self::Expired(date) => Message::new(m::CERTIFICATE_EXPIRED).arg("date", date.as_str()),
             Self::NotYetValid(date) => {
                 Message::new(m::CERTIFICATE_NOT_YET_VALID).arg("date", date.as_str())
@@ -237,6 +248,14 @@ pub fn load(cert_path: &str, key_path: &str, now_ms: i64) -> Result<LoadedCert, 
         Err(rustls::Error::InconsistentKeys(rustls::InconsistentKeys::KeyMismatch)) => {
             return Err(CertError::KeyMismatch);
         }
+        // The certificate itself was refused (it passed the checks above,
+        // so this is rare): about the certificate, not the key.
+        Err(e @ rustls::Error::InvalidCertificate(_)) => {
+            return Err(CertError::CertInvalid {
+                path: cert_path.to_owned(),
+                reason: e.to_string(),
+            });
+        }
         Err(e) => {
             return Err(CertError::KeyInvalid {
                 path: key_path.to_owned(),
@@ -266,6 +285,24 @@ fn describe(
             path: path.to_owned(),
             reason: e.to_string(),
         })?;
+    // rustls (and browsers) take only version 3 certificates; LibreSSL's
+    // `req -x509` without extensions makes version 1.
+    if cert.version() != x509_parser::x509::X509Version::V3 {
+        return Err(CertError::CertVersion(cert.version().0 + 1));
+    }
+    // An elliptic-curve key must name its curve (RFC 5480); explicit
+    // parameters, as older OpenSSL and LibreSSL write by default, are
+    // refused by browsers.
+    let spki = cert.public_key();
+    if spki.algorithm.algorithm == x509_parser::oid_registry::OID_KEY_TYPE_EC_PUBLIC_KEY
+        && spki
+            .algorithm
+            .parameters
+            .as_ref()
+            .is_some_and(|p| p.tag() != x509_parser::asn1_rs::Tag::Oid)
+    {
+        return Err(CertError::ExplicitCurve);
+    }
     let mut names = Vec::new();
     if let Ok(Some(san)) = cert.subject_alternative_name() {
         for n in &san.value.general_names {

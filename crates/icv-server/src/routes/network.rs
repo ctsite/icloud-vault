@@ -157,7 +157,7 @@ pub struct CertificateCheck {
 #[utoipa::path(post, path = "/api/v1/settings/network/validate", tag = "settings", request_body = CertificateCheck,
     responses(
         (status = 200, body = CertificateInfo),
-        (status = 422, body = Problem, description = "`tls.certificate_invalid`; `fields.certificatePath` or `fields.privateKeyPath` says why: `tls.certificate_unreadable`, `tls.certificate_missing`, `tls.certificate_unparsable`, `tls.key_unreadable`, `tls.key_missing`, `tls.key_invalid`, `tls.key_mismatch`, `tls.certificate_expired`, `tls.certificate_not_yet_valid`, `tls.path_not_absolute`"),
+        (status = 422, body = Problem, description = "`tls.certificate_invalid`; `fields.certificatePath` or `fields.privateKeyPath` says why: `tls.certificate_unreadable`, `tls.certificate_missing`, `tls.certificate_unparsable`, `tls.key_unreadable`, `tls.key_missing`, `tls.key_invalid`, `tls.key_mismatch` (on `privateKeyPath`), `tls.certificate_version`, `tls.certificate_explicit_curve`, `tls.certificate_expired`, `tls.certificate_not_yet_valid`, `tls.path_not_absolute`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn validate_certificate(
     State(_state): State<AppState>,

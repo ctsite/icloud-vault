@@ -54,28 +54,42 @@ async fn account_problems_reach_their_people_in_their_language() {
     // An administrator sets up ntfy with a shared topic and a token.
     let r = root
         .post(
-            "/api/v1/notification-channels",
-            json!({"kind": "ntfy", "name": "Phones", "server": ntfy.base(), "topic": "family", "token": TOKEN}),
+            "/api/v1/settings/notification-channels",
+            json!({"name": "Phones", "enabled": true,
+                   "settings": {"kind": "ntfy", "serverUrl": ntfy.base(), "topic": "family", "token": TOKEN}}),
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.text);
-    assert_eq!(r.body["hasToken"], true);
+    assert_eq!(r.body["settings"]["tokenSet"], true);
+    assert_eq!(r.body["settings"]["serverUrl"], ntfy.base());
+    assert!(r.body["lastDelivery"].is_null());
     assert!(!r.text.contains(TOKEN));
     let channel = r.body["id"].as_str().unwrap().to_owned();
     let r = root
         .post(
-            "/api/v1/notification-channels",
-            json!({"kind": "carrier-pigeon", "name": "x", "server": ntfy.base()}),
+            "/api/v1/settings/notification-channels",
+            json!({"name": "x", "settings": {"kind": "carrier-pigeon", "serverUrl": ntfy.base()}}),
         )
         .await;
-    assert_eq!(r.body["fields"]["kind"]["code"], "channel.kind_unsupported");
+    assert_eq!(
+        r.body["fields"]["settings.kind"]["code"],
+        "channel.kind_unsupported"
+    );
     let r = root
         .post(
-            "/api/v1/notification-channels",
-            json!({"kind": "ntfy", "name": "x", "server": "ftp://nope"}),
+            "/api/v1/settings/notification-channels",
+            json!({"name": " ", "settings": {"kind": "ntfy", "serverUrl": "ftp://nope"}}),
         )
         .await;
-    assert_eq!(r.body["fields"]["server"]["code"], "channel.url_invalid");
+    assert_eq!(
+        r.body["fields"]["settings.serverUrl"]["code"],
+        "channel.url_invalid"
+    );
+    assert_eq!(
+        r.body["fields"]["settings.topic"]["code"],
+        "channel.required"
+    );
+    assert_eq!(r.body["fields"]["name"]["code"], "channel.name_required");
     // The settings are sealed in the catalog.
     let sealed = t.catalog.reader().unwrap().channels().unwrap();
     assert!(
@@ -204,7 +218,7 @@ async fn account_problems_reach_their_people_in_their_language() {
     // What was sent is on record.
     let d = root
         .get(&format!(
-            "/api/v1/notification-channels/{channel}/deliveries"
+            "/api/v1/settings/notification-channels/{channel}/deliveries"
         ))
         .await;
     let items = d.body["items"].as_array().unwrap();
@@ -223,7 +237,7 @@ async fn account_problems_reach_their_people_in_their_language() {
     );
     let d = root
         .get(&format!(
-            "/api/v1/notification-channels/{channel}/deliveries"
+            "/api/v1/settings/notification-channels/{channel}/deliveries"
         ))
         .await;
     assert_eq!(d.body["items"][0]["status"], "failed");
@@ -234,20 +248,59 @@ async fn account_problems_reach_their_people_in_their_language() {
             .contains("503")
     );
     // Only administrators manage channels.
-    assert_eq!(ann.get("/api/v1/notification-channels").await.status, 403);
+    assert_eq!(
+        ann.get("/api/v1/settings/notification-channels")
+            .await
+            .status,
+        403
+    );
+    let list = root.get("/api/v1/settings/notification-channels").await;
+    let item = &list.body["items"][0];
+    assert_eq!(item["lastDelivery"]["ok"], false, "{}", list.text);
+    assert_eq!(item["lastDelivery"]["error"]["code"], "channel.send_failed");
+    assert!(!list.text.contains(TOKEN));
+    // An administrator's test: ok or not, with the message to show.
+    let r = root
+        .post_empty(&format!(
+            "/api/v1/settings/notification-channels/{channel}/test"
+        ))
+        .await;
+    assert_eq!(
+        (r.status, r.body["ok"].clone()),
+        (200, json!(false)),
+        "{}",
+        r.text
+    );
+    assert_eq!(r.body["error"]["code"], "channel.test_failed");
+    ntfy.answer(200);
+    let r = root
+        .post_empty(&format!(
+            "/api/v1/settings/notification-channels/{channel}/test"
+        ))
+        .await;
+    assert_eq!(r.body["ok"], true, "{}", r.text);
     let r = root
         .patch(
-            &format!("/api/v1/notification-channels/{channel}"),
-            json!({"token": null}),
+            &format!("/api/v1/settings/notification-channels/{channel}"),
+            json!({"name": "Family phones", "settings": {"kind": "ntfy", "token": null}}),
         )
         .await;
-    assert_eq!(r.body["hasToken"], false, "{}", r.text);
+    assert_eq!(r.body["settings"]["tokenSet"], false, "{}", r.text);
+    assert_eq!(r.body["settings"]["topic"], "family", "the topic stays");
+    // Audited with the channel's name, also after it is gone.
     assert_eq!(
-        root.delete(&format!("/api/v1/notification-channels/{channel}"))
+        root.delete(&format!("/api/v1/settings/notification-channels/{channel}"))
             .await
             .status,
         204
     );
+    let audit = root.get("/api/v1/audit?action=channels.remove").await;
+    assert_eq!(
+        audit.body["items"][0]["message"], "{actor} removed the notification channel {name}.",
+        "{}",
+        audit.text
+    );
+    assert_eq!(audit.body["items"][0]["args"]["name"], "Family phones");
 }
 
 #[tokio::test]
@@ -261,8 +314,8 @@ async fn finished_syncs_are_told_only_to_those_who_want_them() {
     let (ann, _) = t.user(&root, "ann", "user").await;
     let r = root
         .post(
-            "/api/v1/notification-channels",
-            json!({"kind": "ntfy", "name": "Phones", "server": ntfy.base(), "topic": "family"}),
+            "/api/v1/settings/notification-channels",
+            json!({"name": "Phones", "settings": {"kind": "ntfy", "serverUrl": ntfy.base(), "topic": "family"}}),
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.text);

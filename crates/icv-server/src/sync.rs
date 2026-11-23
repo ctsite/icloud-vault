@@ -75,6 +75,9 @@ struct Live {
 #[derive(Default)]
 pub struct SyncHub {
     live: Mutex<HashMap<AccountId, Live>>,
+    /// The last run that finished, per account: a start heard after its
+    /// end (a very short run) does not bring it back.
+    finished: Mutex<HashMap<AccountId, SyncRunId>>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
@@ -98,6 +101,12 @@ fn stage_of(p: Phase) -> &'static str {
 impl SyncHub {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AccountId, Live>> {
         self.live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn finished(&self) -> std::sync::MutexGuard<'_, HashMap<AccountId, SyncRunId>> {
+        self.finished
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -265,6 +274,10 @@ impl AppState {
             .map_or((RunKind::Incremental, RunCause::Schedule, now_ms()), |r| {
                 (r.kind, r.cause, r.started_at)
             });
+        let finished = self.hub().finished();
+        if finished.get(&account).is_some_and(|f| f.get() >= run.get()) {
+            return;
+        }
         self.hub().lock().insert(
             account,
             Live {
@@ -280,6 +293,7 @@ impl AppState {
                 queued_at: None,
             },
         );
+        drop(finished);
         self.account_updated(account);
         self.publish_progress(account);
     }
@@ -331,7 +345,14 @@ impl AppState {
     }
 
     fn on_finished(&self, account: AccountId, run: SyncRunId) {
-        self.hub().lock().remove(&account);
+        {
+            let mut finished = self.hub().finished();
+            finished.insert(account, run);
+            let mut live = self.hub().lock();
+            if live.get(&account).is_some_and(|l| l.run.get() <= run.get()) {
+                live.remove(&account);
+            }
+        }
         self.publish(ServerEvent {
             audience: Audience::Account(account),
             event: "sync.progress".into(),

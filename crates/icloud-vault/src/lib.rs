@@ -508,6 +508,18 @@ impl Ctx {
     /// (the tools are looked for).
     fn engine_with(&self, stop_on_throttle: bool, media: bool) -> Result<Engine> {
         let config = engine_config(&self.settings, stop_on_throttle);
+        // The backup roots administrators allowed on the website.
+        if let Ok(Some(roots)) = self
+            .catalog
+            .reader()
+            .and_then(|r| r.setting::<Vec<String>>(icv_server::backup::SETTING))
+        {
+            *config
+                .added_roots
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                roots.into_iter().map(PathBuf::from).collect();
+        }
         let media = (media && self.settings.media).then(media_processor);
         Ok(Engine::new(
             self.catalog.clone(),

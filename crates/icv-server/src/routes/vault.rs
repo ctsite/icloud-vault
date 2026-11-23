@@ -5,14 +5,17 @@ use std::path::PathBuf;
 
 use axum::Json;
 use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use http::StatusCode;
 use icv_catalog::AccountId;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::auth::{Admin, SignedIn};
-use crate::backup::{self, RootView};
+use crate::backup;
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiJson, ApiQuery};
+use crate::messages::{self as m, Message};
 use crate::state::AppState;
 use crate::util::now_ms;
 
@@ -113,80 +116,262 @@ pub async fn vault_summary(
     Ok(Json(sum))
 }
 
-/// The allowed backup folders.
+/// An account backing up under a root.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct BackupRoots {
-    pub roots: Vec<RootView>,
-    /// The photo folders mounted into the container: roots must lie inside
-    /// one (empty: any folder).
-    pub mounts: Vec<String>,
-    /// The roots were never set: the mounts are used.
-    pub from_mounts: bool,
+pub struct RootAccount {
+    pub id: String,
+    pub name: String,
+    pub backup_folder: String,
 }
 
-/// The allowed backup folders (administrators).
-#[utoipa::path(get, path = "/api/v1/settings/backup-roots", tag = "settings",
-    responses((status = 200, body = BackupRoots), (status = 403, body = Problem)),
+/// An allowed backup root and its disk.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRoot {
+    pub path: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    /// Accounts whose backup folder is under it.
+    pub accounts: Vec<RootAccount>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackupRootList {
+    pub items: Vec<BackupRoot>,
+}
+
+/// Whether `folder` is under `root` (`<root>/...`).
+fn under(folder: &str, root: &std::path::Path) -> bool {
+    let f = std::path::Path::new(folder);
+    f.starts_with(root) && f != root
+}
+
+async fn root_views(state: &AppState, list: Vec<PathBuf>) -> ApiResult<Vec<BackupRoot>> {
+    let accounts = state.db(|c| c.reader()?.accounts()).await?;
+    Ok(tokio::task::spawn_blocking(move || {
+        list.into_iter()
+            .map(|r| {
+                let (total, free) = backup::disk_bytes(&r).unwrap_or((0, 0));
+                BackupRoot {
+                    path: r.display().to_string(),
+                    total_bytes: total,
+                    free_bytes: free,
+                    accounts: accounts
+                        .iter()
+                        .filter(|a| under(&a.backup_dir, &r))
+                        .map(|a| RootAccount {
+                            id: a.id.to_string(),
+                            name: a.display_name.clone(),
+                            backup_folder: a.backup_dir.clone(),
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
+    })
+    .await?)
+}
+
+/// The folders under which accounts' backup folders may go, with their
+/// disks and the accounts under each (administrators).
+#[utoipa::path(get, path = "/api/v1/settings/roots", tag = "settings",
+    responses((status = 200, body = BackupRootList), (status = 403, body = Problem)),
     security(("session" = [])))]
-pub async fn get_backup_roots(
+pub async fn list_roots(
     State(state): State<AppState>,
     _admin: Admin,
-) -> ApiResult<Json<BackupRoots>> {
-    let stored = state
-        .db(|c| c.reader()?.setting::<Vec<String>>(backup::SETTING))
-        .await?;
-    let from_mounts = stored.is_none();
-    let list = backup::effective(stored, &state.options().photo_roots);
-    Ok(Json(BackupRoots {
-        roots: list.iter().map(|p| backup::root_view(p)).collect(),
-        mounts: state
-            .options()
-            .photo_roots
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect(),
-        from_mounts,
+) -> ApiResult<Json<BackupRootList>> {
+    let list = roots(&state).await?;
+    Ok(Json(BackupRootList {
+        items: root_views(&state, list).await?,
     }))
 }
 
-/// New allowed backup folders.
+/// A folder to allow.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct BackupRootsChange {
-    pub roots: Vec<String>,
+pub struct NewRoot {
+    pub path: String,
 }
 
-/// Sets the allowed backup folders: existing folders, inside the mounts,
-/// not through symbolic links. Accounts already elsewhere keep syncing
-/// where they are.
-#[utoipa::path(put, path = "/api/v1/settings/backup-roots", tag = "settings",
-    request_body = BackupRootsChange,
-    responses((status = 200, body = BackupRoots), (status = 403, body = Problem), (status = 422, body = Problem)),
+/// Folders of the system and of the service itself: never a root, nor
+/// inside one of these trees.
+const SYSTEM_TREES: &[&str] = &[
+    "/etc", "/usr", "/proc", "/sys", "/dev", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/boot",
+    "/run", "/root",
+];
+/// Folders that may hold roots, but are not one themselves (`/data` and
+/// `/cache` are the container's usual data and cache folders).
+const SYSTEM_EXACT: &[&str] = &[
+    "/", "/var", "/tmp", "/home", "/opt", "/srv", "/mnt", "/media", "/data", "/cache",
+];
+
+fn root_refusal(code: &'static str, key: m::Key, path: &str) -> ApiError {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").field_message(
+        "path",
+        code,
+        Message::new(key).arg("path", path),
+    )
+}
+
+/// Checks a root to allow; `current` are the roots allowed now.
+fn check_new_root(path: &str, current: &[PathBuf], own: &[PathBuf]) -> ApiResult<PathBuf> {
+    let t = path.trim();
+    let t = if t.len() > 1 {
+        t.trim_end_matches('/')
+    } else {
+        t
+    };
+    if !t.starts_with('/') {
+        return Err(root_refusal("root.not_absolute", m::PATH_NOT_ABSOLUTE, t));
+    }
+    let p = backup::lexical(t)
+        .map_err(|_| root_refusal("root.not_absolute", m::BACKUP_PATH_INVALID, t))?;
+    let shown = p.display().to_string();
+    // The service's own data and cache folders, and folders around them.
+    let system = SYSTEM_EXACT.iter().any(|s| p == std::path::Path::new(s))
+        || SYSTEM_TREES.iter().any(|s| p.starts_with(s))
+        || own.iter().any(|o| o.starts_with(&p));
+    if system {
+        return Err(root_refusal("root.system", m::ROOT_SYSTEM, &shown));
+    }
+    if let Some(other) = current
+        .iter()
+        .find(|c| p.starts_with(c) || c.starts_with(&p))
+    {
+        return Err(
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").field_message(
+                "path",
+                "root.overlaps",
+                Message::new(m::ROOT_OVERLAPS)
+                    .arg("path", shown.as_str())
+                    .arg("other", other.display().to_string()),
+            ),
+        );
+    }
+    let checked = backup::check_root(&shown, &[])
+        .map_err(|_| root_refusal("root.missing", m::ROOT_MISSING, &shown))?;
+    if rustix::fs::access(&checked, rustix::fs::Access::WRITE_OK).is_err() {
+        return Err(root_refusal(
+            "root.not_writable",
+            m::ROOT_NOT_WRITABLE,
+            &shown,
+        ));
+    }
+    Ok(checked)
+}
+
+/// Allows backups under a folder mounted into the container. Audited.
+#[utoipa::path(post, path = "/api/v1/settings/roots", tag = "settings", request_body = NewRoot,
+    responses((status = 201, body = BackupRoot), (status = 403, body = Problem), (status = 422, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
-pub async fn set_backup_roots(
+pub async fn add_root(
     State(state): State<AppState>,
     Admin(s): Admin,
-    ApiJson(req): ApiJson<BackupRootsChange>,
-) -> ApiResult<Json<BackupRoots>> {
-    if req.roots.len() > 32 {
-        return Err(ApiError::validation("roots", "value.invalid"));
-    }
-    let mounts = state.options().photo_roots.clone();
-    let mut list: Vec<String> = Vec::new();
-    for (i, r) in req.roots.iter().enumerate() {
-        let p = backup::check_root(r, &mounts).map_err(|e| e.on(&format!("roots[{i}]")))?;
-        let t = p.display().to_string();
-        if !list.contains(&t) {
-            list.push(t);
-        }
-    }
+    ApiJson(req): ApiJson<NewRoot>,
+) -> ApiResult<Response> {
+    let mut current = roots(&state).await?;
+    let own = vec![
+        state.options().data_dir.clone(),
+        state.engine().config().cache_dir.clone(),
+    ];
+    let path = req.path;
+    let (checked, current2) = tokio::task::spawn_blocking(move || {
+        check_new_root(&path, &current, &own).map(|p| (p, current))
+    })
+    .await??;
+    current = current2;
+    current.push(checked.clone());
+    save_roots(&state, &s, current, "roots.add", &checked).await?;
+    let view = root_views(&state, vec![checked]).await?.pop();
+    Ok((StatusCode::CREATED, Json(view)).into_response())
+}
+
+async fn save_roots(
+    state: &AppState,
+    s: &crate::auth::SessionAuth,
+    list: Vec<PathBuf>,
+    action: &'static str,
+    path: &std::path::Path,
+) -> ApiResult<()> {
+    let texts: Vec<String> = list.iter().map(|p| p.display().to_string()).collect();
     let actor = s.actor();
     let now = now_ms();
+    let saved = texts.clone();
     state
-        .db(move |c| c.writer()?.set_setting(&actor, backup::SETTING, &list, now))
+        .db(move |c| {
+            c.writer()?
+                .set_setting(&actor, backup::SETTING, &saved, now)
+        })
         .await?;
-    get_backup_roots(State(state), Admin(s)).await
+    backup::share_with_engine(state, &texts);
+    crate::routes::session::audit(
+        state,
+        s.actor(),
+        icv_catalog::AuditEntry::new(action)
+            .detail(serde_json::json!({ "path": path.display().to_string() })),
+    )
+    .await;
+    Ok(())
+}
+
+/// Which root to remove.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct RootQuery {
+    pub path: String,
+}
+
+/// Stops allowing backups under a folder (its files stay). Not while
+/// accounts back up under it, and not the last one. Audited.
+#[utoipa::path(delete, path = "/api/v1/settings/roots", tag = "settings", params(RootQuery),
+    responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem),
+              (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn remove_root(
+    State(state): State<AppState>,
+    Admin(s): Admin,
+    ApiQuery(q): ApiQuery<RootQuery>,
+) -> ApiResult<StatusCode> {
+    let mut current = roots(&state).await?;
+    let t = q.path.trim();
+    let t = if t.len() > 1 {
+        t.trim_end_matches('/')
+    } else {
+        t
+    };
+    let Some(pos) = current.iter().position(|r| r == std::path::Path::new(t)) else {
+        return Err(ApiError::not_found());
+    };
+    let root = current[pos].clone();
+    let shown = root.display().to_string();
+    let r2 = root.clone();
+    let count = state
+        .db(move |c| {
+            Ok(c.reader()?
+                .accounts()?
+                .iter()
+                .filter(|a| under(&a.backup_dir, &r2))
+                .count())
+        })
+        .await?;
+    if count > 0 {
+        let key = if count == 1 {
+            m::ROOT_IN_USE_ONE
+        } else {
+            m::ROOT_IN_USE
+        };
+        return Err(ApiError::new(StatusCode::CONFLICT, "root.in_use")
+            .with_message(Message::new(key).arg("count", count).arg("path", shown)));
+    }
+    if current.len() == 1 {
+        return Err(ApiError::new(StatusCode::CONFLICT, "root.last"));
+    }
+    current.remove(pos);
+    save_roots(&state, &s, current, "roots.remove", &root).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Which folder to list.
@@ -240,7 +425,7 @@ pub async fn list_folders(
         })
         .await?;
     if !admin && !allowed {
-        return Err(ApiError::new(http::StatusCode::FORBIDDEN, "link.disabled"));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "link.not_allowed"));
     }
     let roots = roots(&state).await?;
     let used = |p: &std::path::Path| -> (bool, Option<String>) {
@@ -560,7 +745,7 @@ pub async fn activity(
             let users: std::collections::HashMap<_, _> = r
                 .users()?
                 .into_iter()
-                .map(|u| (u.id, u.display_name))
+                .map(|u| (u.id, u.username))
                 .collect();
             let accounts = r.accounts()?;
             let names: std::collections::HashMap<_, _> = accounts
@@ -649,14 +834,21 @@ pub async fn activity(
                 if g.detail.get("role").and_then(serde_json::Value::as_str) != Some("viewer") {
                     continue;
                 }
+                // The names written with the entry (people may be gone).
                 let target = g
-                    .target_id
-                    .and_then(|t| users.get(&icv_catalog::UserId::new(t)).cloned())
+                    .detail
+                    .get("targetName")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        g.target_id
+                            .and_then(|t| users.get(&icv_catalog::UserId::new(t)).cloned())
+                    })
                     .unwrap_or_default();
                 let actor = g
-                    .actor_user
-                    .and_then(|u| users.get(&u).cloned())
-                    .or(g.actor_name.clone())
+                    .actor_name
+                    .clone()
+                    .or_else(|| g.actor_user.and_then(|u| users.get(&u).cloned()))
                     .unwrap_or_default();
                 let account = g.account.and_then(|a| names.get(&a).cloned()).unwrap_or_default();
                 item(

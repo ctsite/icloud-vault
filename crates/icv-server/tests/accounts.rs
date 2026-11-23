@@ -470,74 +470,105 @@ async fn settings_are_checked_and_mirror_mode_needs_confirming() {
 }
 
 #[tokio::test]
-async fn backup_roots_and_folders_stay_inside_the_mounts() {
+async fn backup_roots_are_real_folders_and_backups_stay_inside_them() {
     let fake = fake(&[], 0);
     let t = TestServer::with_fake(&fake, |_| {}).await;
     let root = t.setup().await;
     let (ann, _) = t.user(&root, "ann", "user").await;
     let photos = t.photos();
-    std::fs::create_dir_all(photos.join("family/2024")).unwrap();
-    std::fs::create_dir_all(photos.join("ann")).unwrap();
+    std::fs::create_dir_all(&photos).unwrap();
+    let vol = t.dir.path().join("vol");
+    std::fs::create_dir_all(vol.join("family/2024")).unwrap();
+    std::fs::create_dir_all(vol.join("ann")).unwrap();
     let outside = t.dir.path().join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, photos.join("sneaky")).unwrap();
-    // The roots default to the mounts.
-    let r = root.get("/api/v1/settings/backup-roots").await;
-    assert_eq!(r.body["fromMounts"], true, "{}", r.text);
-    assert_eq!(r.body["roots"][0]["path"], photos.display().to_string());
-    let p = |s: &str| photos.join(s).display().to_string();
+    std::os::unix::fs::symlink(&outside, t.dir.path().join("sneaky")).unwrap();
+    let d = |s: &str| t.dir.path().join(s).display().to_string();
+    let v = |s: &str| vol.join(s).display().to_string();
+    // The roots start as the mounts.
+    let r = root.get("/api/v1/settings/roots").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["items"][0]["path"], photos.display().to_string());
+    assert_eq!(r.body["items"][0]["accounts"], json!([]));
     let bad = [
+        ("relative/path".to_owned(), "root.not_absolute"),
         (
             format!("{}/../outside", photos.display()),
-            "backup.path_invalid",
+            "root.not_absolute",
         ),
-        ("relative/path".to_owned(), "backup.path_invalid"),
-        (outside.display().to_string(), "backup.outside_mounts"),
-        (p("missing"), "backup.root_missing"),
+        ("/".to_owned(), "root.system"),
+        ("/etc/ssl".to_owned(), "root.system"),
+        ("/var".to_owned(), "root.system"),
+        // Around the service's own data folder.
+        (t.dir.path().display().to_string(), "root.system"),
+        (photos.join("family").display().to_string(), "root.overlaps"),
+        (d("missing"), "root.missing"),
         #[cfg(unix)]
-        (p("sneaky"), "backup.symlink"),
+        (d("sneaky"), "root.missing"),
     ];
     for (path, code) in bad {
         let r = root
-            .put("/api/v1/settings/backup-roots", json!({"roots": [path]}))
+            .post("/api/v1/settings/roots", json!({ "path": path }))
             .await;
         assert_eq!(r.status, 422, "{path}: {}", r.text);
-        assert_eq!(
-            r.body["fields"]["roots[0]"]["code"], code,
-            "{path}: {}",
-            r.text
-        );
+        assert_eq!(r.body["fields"]["path"]["code"], code, "{path}: {}", r.text);
+        if code == "root.overlaps" {
+            assert_eq!(
+                r.body["fields"]["path"]["args"]["other"],
+                photos.display().to_string()
+            );
+        }
     }
-    assert_eq!(
-        ann.put(
-            "/api/v1/settings/backup-roots",
-            json!({"roots": [p("family")]})
-        )
-        .await
-        .status,
-        403
-    );
-    let r = root
-        .put(
-            "/api/v1/settings/backup-roots",
-            json!({"roots": [p("family"), p("ann")]}),
+    let r = ann
+        .post(
+            "/api/v1/settings/roots",
+            json!({"path": vol.display().to_string()}),
         )
         .await;
-    assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["fromMounts"], false);
+    assert_eq!(r.status, 403);
+    let r = root
+        .post(
+            "/api/v1/settings/roots",
+            json!({"path": format!("{}/", vol.display())}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    assert_eq!(r.body["path"], vol.display().to_string());
+    assert!(r.body["totalBytes"].as_u64().unwrap() > 0);
+    let audit = root.get("/api/v1/audit?action=roots.add").await;
+    assert_eq!(
+        audit.body["items"][0]["message"],
+        "{actor} allowed backups under {path}."
+    );
+    assert_eq!(
+        audit.body["items"][0]["args"]["path"],
+        vol.display().to_string()
+    );
+    // The mount goes; the last root stays; an unknown one is not found.
+    let del = |p: String| {
+        let root = root.clone();
+        async move {
+            root.delete(&format!("/api/v1/settings/roots?path={}", urlencode(&p)))
+                .await
+        }
+    };
+    assert_eq!(del(photos.display().to_string()).await.status, 204);
+    let r = del(vol.display().to_string()).await;
+    assert_eq!((r.status, r.code()), (409, "root.last"));
+    assert_eq!(del(d("nope")).await.status, 404);
     // Folders: the roots, and real folders inside them.
     let r = ann.get("/api/v1/backup-folders").await;
-    assert_eq!(r.body["items"].as_array().unwrap().len(), 2, "{}", r.text);
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 1, "{}", r.text);
     let r = ann
-        .get(&format!("/api/v1/backup-folders?path={}", p("family")))
+        .get(&format!("/api/v1/backup-folders?path={}", v("family")))
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["items"][0]["path"], p("family/2024"));
+    assert_eq!(r.body["items"][0]["path"], v("family/2024"));
     for (path, code) in [
         (outside.display().to_string(), "backup.outside_roots"),
-        (format!("{}/../..", p("family")), "backup.path_invalid"),
-        (p("sneaky"), "backup.outside_roots"),
+        (format!("{}/../..", v("family")), "backup.path_invalid"),
+        (d("sneaky"), "backup.outside_roots"),
     ] {
         let r = ann
             .get(&format!("/api/v1/backup-folders?path={}", urlencode(&path)))
@@ -545,13 +576,116 @@ async fn backup_roots_and_folders_stay_inside_the_mounts() {
         assert_eq!(r.status, 422, "{path}: {}", r.text);
         assert_eq!(r.body["fields"]["path"]["code"], code, "{path}: {}", r.text);
     }
-    // Users kept from linking cannot browse either.
+    // A root accounts back up under stays; the engine takes the new root.
+    let account = t
+        .catalog
+        .writer()
+        .unwrap()
+        .create_unowned_account(
+            &icv_catalog::Actor::system(),
+            &icv_catalog::NewAccount {
+                display_name: "Ann's",
+                apple_id: "ann@example.invalid",
+                realm: icv_catalog::Realm::Global,
+                backup_dir: &v("ann"),
+                layout_template: icv_engine::DEFAULT_TEMPLATE,
+                schedule: json!({}),
+                filters: json!({}),
+                options: json!({}),
+                save_password: false,
+            },
+            1,
+        )
+        .unwrap();
+    assert!(
+        t.server()
+            .state()
+            .engine()
+            .config()
+            .check_backup_dir(std::path::Path::new(&v("ann")))
+            .is_ok()
+    );
+    root.post(
+        "/api/v1/settings/roots",
+        json!({"path": photos.display().to_string()}),
+    )
+    .await;
+    let r = del(vol.display().to_string()).await;
+    assert_eq!((r.status, r.code()), (409, "root.in_use"), "{}", r.text);
+    assert_eq!(
+        r.body["message"],
+        "{count} iCloud account backs up under {path}. Move its backup folder first."
+    );
+    let r = root.get("/api/v1/settings/roots").await;
+    let listed = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["path"] == vol.display().to_string())
+        .cloned()
+        .unwrap();
+    assert_eq!(listed["accounts"][0]["id"], account.to_string());
+    assert_eq!(listed["accounts"][0]["backupFolder"], v("ann"));
+    // Users kept from linking cannot browse.
     root.patch("/api/v1/settings", json!({"usersMayLinkAccounts": false}))
         .await;
     assert_eq!(
         ann.get("/api/v1/backup-folders").await.code(),
-        "link.disabled"
+        "link.not_allowed"
     );
+}
+
+#[tokio::test]
+async fn owners_change_and_requiring_two_step_shows_who_is_affected() {
+    let w = world(1).await;
+    let path = format!("/api/v1/accounts/{}/owner", w.account);
+    let bob = w.bob_id.to_string();
+    let r = w.ann.put(&path, json!({ "userId": bob })).await;
+    assert_eq!(r.status, 403, "only administrators");
+    let r = w.ada.put(&path, json!({"userId": "999"})).await;
+    assert_eq!(r.body["fields"]["userId"]["code"], "owner.required");
+    let r = w.ada.put(&path, json!({ "userId": bob })).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["owner"]["username"], "bob");
+    // The owner before still sees it, as a viewer.
+    let names: Vec<&str> = r.body["viewers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["username"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["ann"], "{}", r.text);
+    let audit = w.root.get("/api/v1/audit?action=access.grant").await;
+    assert_eq!(
+        audit.body["items"][0]["message"], "{actor} made {target} the owner of an iCloud account.",
+        "{}",
+        audit.text
+    );
+    // Now Ann can be deleted; the history keeps her name.
+    let ann_id = my_id(&w.ann).await;
+    let r = w.root.delete(&format!("/api/v1/users/{ann_id}")).await;
+    assert_eq!(r.status, 204, "{}", r.text);
+    let audit = w.root.get("/api/v1/audit?action=user.delete").await;
+    assert_eq!(
+        audit.body["items"][0]["args"]["target"], "ann",
+        "{}",
+        audit.text
+    );
+    let audit = w.root.get("/api/v1/audit?action=user.create").await;
+    let texts = audit.text.clone();
+    assert!(!texts.contains("#"), "{texts}");
+    // Two-step verification: who has none.
+    let r = w.root.get("/api/v1/settings/security").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["userCount"], 4);
+    assert_eq!(
+        r.body["withoutTotp"].as_array().unwrap().len(),
+        4,
+        "{}",
+        r.text
+    );
+    assert_eq!(w.bob.get("/api/v1/settings/security").await.status, 403);
+    let _ = (&w.fake, &w.cat, w.ada_id, w.cat_id);
 }
 
 fn urlencode(s: &str) -> String {
@@ -594,7 +728,7 @@ async fn failures_are_listed_and_retried() {
     let r = ada
         .get(&format!("/api/v1/accounts/{account}/failures"))
         .await;
-    assert!(r.body["items"][0]["fileName"].is_null(), "{}", r.text);
+    assert_eq!(r.body["items"][0]["fileName"], "", "{}", r.text);
     assert!(r.body["items"][0]["detail"].is_null());
     // The history shows it.
     let r = ann.get(&format!("/api/v1/accounts/{account}/runs")).await;
@@ -808,4 +942,66 @@ async fn the_overview_shows_storage_and_recent_activity_to_administrators() {
     let _ = (
         &w.fake, &w.root, &w.bob, &w.cat, w.ada_id, w.bob_id, w.cat_id,
     );
+}
+
+#[tokio::test]
+async fn a_turned_off_account_is_not_scheduled_until_turned_on() {
+    let fake = fake(&["ann@example.invalid"], 1);
+    let t = TestServer::with_fake(&fake, |_| {}).await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    let off = json!({"enabled": false, "everyMinutes": 15, "cron": null, "windows": []});
+    let account = link_account(
+        &t,
+        &fake,
+        &ann,
+        "ann@example.invalid",
+        PW,
+        json!({"firstRun": "none", "schedule": off}),
+    )
+    .await;
+    let path = format!("/api/v1/accounts/{account}");
+    let r = root.patch(&path, json!({"enabled": false})).await;
+    assert_eq!(r.body["status"], "disabled", "{}", r.text);
+    // Due at once (it never ran), but turned off: nothing runs.
+    let on = json!({"enabled": true, "everyMinutes": 15, "cron": null, "windows": []});
+    let r = ann.patch(&path, json!({ "schedule": on })).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert!(r.body["nextRunAt"].is_null());
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let runs = ann.get(&format!("{path}/runs")).await;
+    assert!(
+        runs.body["items"].as_array().unwrap().is_empty(),
+        "{}",
+        runs.text
+    );
+    // On again: back as it was, and the schedule runs it.
+    let r = root.patch(&path, json!({"enabled": true})).await;
+    assert_eq!(r.body["status"], "new", "{}", r.text);
+    settled(&ann, &account, "ok").await;
+    let runs = ann.get(&format!("{path}/runs")).await;
+    assert_eq!(runs.body["items"][0]["cause"], "schedule", "{}", runs.text);
+}
+
+#[tokio::test]
+async fn a_user_who_owns_accounts_cannot_be_deleted() {
+    let w = world(1).await;
+    let ann_id = my_id(&w.ann).await;
+    let r = w.root.delete(&format!("/api/v1/users/{ann_id}")).await;
+    assert_eq!(
+        (r.status, r.code()),
+        (409, "user.owns_accounts"),
+        "{}",
+        r.text
+    );
+    assert_eq!(
+        r.body["message"],
+        "This user owns {count} iCloud account. Give it another owner or remove it first, or disable the user instead."
+    );
+    assert_eq!(r.body["args"]["count"], 1);
+    // A viewer can be; the account just loses that viewer.
+    let r = w.root.delete(&format!("/api/v1/users/{}", w.bob_id)).await;
+    assert_eq!(r.status, 204, "{}", r.text);
+    let r = w.ann.get(&format!("/api/v1/accounts/{}", w.account)).await;
+    assert_eq!(r.body["viewers"], json!([]), "{}", r.text);
 }
