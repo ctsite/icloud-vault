@@ -93,19 +93,19 @@ impl Scheduler {
         loop {
             let due = self.due().await?;
             let now = icv_catalog::time::now_ms();
-            // Accounts that do not sync still empty their trash on time
-            // (a sync does it for the others).
+            // Trash past its time is purged by a successful sync; accounts
+            // that do not sync now (signed out, disabled, unscheduled, or
+            // failing) are seen to here, before any sync starts.
             if now - trash_checked >= 3_600_000 {
                 trash_checked = now;
                 let accounts = self.engine.inner.db(|c| c.reader()?.accounts()).await?;
                 for a in accounts {
-                    if !due.contains_key(&a.id) && !self.engine.is_running(a.id) {
-                        let engine = self.engine.clone();
-                        running.spawn(async move {
-                            if let Err(e) = engine.expire_trash(a.id).await {
-                                tracing::warn!(account = a.id.get(), error = %e, "emptying the trash failed");
-                            }
-                        });
+                    let due_now = due.get(&a.id).is_some_and(|&t| t <= now);
+                    if !due_now
+                        && !self.engine.is_running(a.id)
+                        && let Err(e) = self.engine.expire_trash(a.id).await
+                    {
+                        tracing::warn!(account = a.id.get(), error = %e, "emptying the trash failed");
                     }
                 }
             }

@@ -693,3 +693,50 @@ fn photos_only_here_count_a_shared_original_once() {
         .unwrap();
     assert_eq!((only.items, only.bytes), (2, 5000));
 }
+
+#[test]
+fn the_scheduler_empties_the_trash_of_accounts_that_do_not_sync() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 3);
+    ok(&h, SyncMode::Auto);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    rt.block_on(engine.trash(&Actor::system(), h.account, vec![id(&h, &a[0])]))
+        .unwrap();
+    set_policy(&h, VaultMode::Vault, 0, 0);
+    h.catalog()
+        .writer()
+        .unwrap()
+        .set_account_status(
+            h.account,
+            icv_catalog::AccountStatus::NeedsReauth,
+            Some("sign in"),
+            0,
+        )
+        .unwrap();
+    let scheduler = std::sync::Arc::new(icv_engine::Scheduler::new(engine));
+    let shutdown = icv_engine::Cancel::new();
+    let task = {
+        let (s, c) = (scheduler.clone(), shutdown.clone());
+        rt.spawn(async move { s.run(c).await })
+    };
+    let empty = || {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .trash(h.account, 10)
+            .unwrap()
+            .is_empty()
+    };
+    for _ in 0..500 {
+        if empty() {
+            break;
+        }
+        pause(10);
+    }
+    shutdown.cancel();
+    rt.block_on(task).unwrap().unwrap();
+    assert!(empty(), "purged without a sync");
+    assert_eq!(h.files_in_backup(), 2);
+    h.check_invariants();
+}
