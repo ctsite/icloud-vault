@@ -1,8 +1,8 @@
 import { useRef, useState, type AnimationEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { NavLink } from 'react-router'
+import { Link, useLocation } from 'react-router'
 
-import { mainNav, type NavKey } from './nav-config'
+import { isNavCurrent, mainNav, type NavKey } from './nav-config'
 
 import { useNeedsActionCount } from '@/api/queries'
 import { Count } from '@/components/ui/badge'
@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
  */
 export function TabBar({ className }: { className?: string }) {
   const { t } = useTranslation()
+  const { pathname } = useLocation()
   const count = useNeedsActionCount()
   const reduced = usePrefersReducedMotion()
   const [tapped, setTapped] = useState<NavKey | null>(null)
@@ -56,10 +57,10 @@ export function TabBar({ className }: { className?: string }) {
         const Icon = entry.icon
         const withCount = entry.key === 'me' && count > 0
         return (
-          <NavLink
+          <Link
             key={entry.key}
             to={entry.to}
-            end={entry.end}
+            aria-current={isNavCurrent(entry, pathname, true) ? 'page' : undefined}
             onClick={() => tap(entry.key)}
             onAnimationEnd={finished}
             aria-label={
@@ -87,7 +88,7 @@ export function TabBar({ className }: { className?: string }) {
                 className="absolute top-1 left-[calc(50%+6px)] h-[18px] min-w-[18px] text-[11px] before:content-[attr(data-count)]"
               />
             ) : null}
-          </NavLink>
+          </Link>
         )
       })}
     </nav>

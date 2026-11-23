@@ -259,8 +259,11 @@ test.describe('light and dark', () => {
         ).toBeVisible()
         await scan(page)
         await open(page, '/hidden', 'super-admin')
+        // The gate, not the start-up screen before it, is what is checked.
+        const password = page.getByLabel(zhT('Vault for iCloud password'))
+        await expect(password).toBeVisible()
         await scan(page)
-        await page.getByLabel(zhT('Vault for iCloud password')).fill(mock.password)
+        await password.fill(mock.password)
         await page.keyboard.press('Enter')
         await expect(tiles(page.getByRole('region', { name: zhT('Hidden') })).first()).toBeVisible()
         await scan(page)

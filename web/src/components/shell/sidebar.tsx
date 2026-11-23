@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
-import { Link, NavLink, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 
-import { adminNav, mainNav, type NavEntry } from './nav-config'
+import { adminNav, isNavCurrent, mainNav, type NavEntry } from './nav-config'
 
 import { useAttention, useCurrentUser, useSignOut } from '@/api/queries'
 import type { ThemePreference } from '@/api/types'
@@ -47,14 +47,19 @@ function SidebarLink({
   srExtra?: string
 }) {
   const { t } = useTranslation()
+  const { pathname } = useLocation()
   const Icon = entry.icon
   return (
-    <NavLink to={entry.to} end={entry.end} className={navItemClass}>
+    <Link
+      to={entry.to}
+      aria-current={isNavCurrent(entry, pathname, false) ? 'page' : undefined}
+      className={navItemClass}
+    >
       <Icon />
       {navLabel(t, entry.key)}
       {srExtra ? <span className="sr-only">{`, ${srExtra}`}</span> : null}
       {trailing}
-    </NavLink>
+    </Link>
   )
 }
 
