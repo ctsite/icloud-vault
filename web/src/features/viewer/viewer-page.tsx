@@ -19,7 +19,7 @@ import { Stage } from './stage'
 import { fit, pickWidth, type Size } from './zoom'
 
 import { isApiError } from '@/api/errors'
-import { useBuckets } from '@/api/library'
+import { useBuckets, useLibraryEvents } from '@/api/library'
 import { useAccounts, useCurrentUser } from '@/api/queries'
 import { canRemove } from '@/api/trash'
 import type { AssetDetail, AssetSummary } from '@/api/types'
@@ -97,6 +97,8 @@ export function Component() {
   const client = useQueryClient()
   useBlackThemeColor()
 
+  // A removal, a restore or a sync elsewhere reloads the item and its list.
+  useLibraryEvents()
   const detail = useAssetDetail(id)
   const [anchor, setAnchor] = useState(id)
   const neighbours = useNeighbours(source, anchor)
@@ -193,15 +195,25 @@ export function Component() {
   const [panelOpen, setPanelOpen] = useState(readInfoOpen)
   const [sheetOpen, setSheetOpen] = useState(false)
   const infoOpen = desktop ? panelOpen : sheetOpen
+  // Opened by the person: where the panel wraps under the photo (narrow windows), bring it into view.
+  const [revealed, setRevealed] = useState(0)
   const setInfoOpen = useCallback(
     (open: boolean) => {
       if (desktop) {
         setPanelOpen(open)
         saveInfoOpen(open)
+        if (open) setRevealed((n) => n + 1)
       } else setSheetOpen(open)
     },
     [desktop],
   )
+  useEffect(() => {
+    if (!revealed) return
+    const panel = document.querySelector<HTMLElement>('[data-testid="viewer-info"]')
+    if (panel && panel.getBoundingClientRect().top > window.innerHeight - 120) {
+      panel.scrollIntoView({ block: 'start' })
+    }
+  }, [revealed])
 
   // A Live Photo playing, and the boxes drawn, belong to the item they were turned on for.
   const [liveFor, setLiveFor] = useState<string | null>(null)

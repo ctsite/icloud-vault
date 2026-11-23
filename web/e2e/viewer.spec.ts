@@ -1,6 +1,15 @@
 import { readFileSync } from 'node:fs'
 
-import { enT, expect, open, scan, test, zhT, type Translate } from './fixtures'
+import {
+  enT,
+  expect,
+  expectNoHorizontalScroll,
+  open,
+  scan,
+  test,
+  zhT,
+  type Translate,
+} from './fixtures'
 import {
   api,
   at,
@@ -134,6 +143,37 @@ test('Back returns to the list, and the grid learns the last item shown', async 
   await page.goBack()
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByTestId('viewer')).toHaveCount(0)
+})
+
+test('opens from the timeline grid, and closing brings the last item into view', async ({
+  page,
+}) => {
+  await open(page, '/', 'super-admin')
+  await page.waitForLoadState('networkidle')
+  const items = await listItems(page, '', 4)
+  const [first, , third] = items
+  if (!first || !third) throw new Error('items expected')
+  const tile = (id: string) => page.locator(`main a[href="${viewerUrl(id)}"]`)
+  await tile(first.id).click()
+  await expect(page).toHaveURL(at(first.id))
+  await expect(page.getByRole('button', { name: zhT('Next item') })).toBeEnabled()
+  // The router counts the entry, so closing goes back rather than to a new page.
+  expect(
+    await page.evaluate(() => (window.history.state as { idx?: unknown } | null)?.idx),
+  ).toBeGreaterThan(0)
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await expect(page).toHaveURL(at(third.id))
+  await page.getByRole('button', { name: zhT('Close the viewer') }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(tile(third.id)).toBeInViewport()
+  // The browser's Back from the viewer lands on the grid too.
+  await tile(third.id).click()
+  await expect(page).toHaveURL(at(third.id))
+  await page.keyboard.press('ArrowRight')
+  await page.goBack()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(tile(items[3]?.id ?? '')).toBeInViewport()
 })
 
 test('colours the browser bar black while it is open', async ({ page }) => {
@@ -392,3 +432,22 @@ test('passes the accessibility checks in light mode, video included', async ({ p
   await openFromList(page, 'super-admin', 'kind=video')
   await scan(page)
 })
+
+for (const width of [1440, 1024, 768]) {
+  test.describe(`at ${String(width)} px in English`, () => {
+    test.use({ locale: 'en-US', viewport: { width, height: 900 } })
+    test('fits the width, and brings the info into view when it is opened', async ({ page }) => {
+      await open(page, '/', 'super-admin', 'viewer-showcase')
+      await page.waitForLoadState('networkidle')
+      await toShowcase(page, 'desktop')
+      await expectNoHorizontalScroll(page)
+      const info = page.getByRole('complementary', { name: enT('Info') })
+      await page.keyboard.press('i')
+      await expect(info).toBeHidden()
+      await page.keyboard.press('i')
+      // Under the photo on narrow windows: it scrolls into view.
+      await expect(info.getByRole('heading', { name: enT('Info') })).toBeInViewport()
+      await expectNoHorizontalScroll(page)
+    })
+  })
+}

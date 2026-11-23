@@ -1,6 +1,15 @@
 import type { CDPSession, Page } from '@playwright/test'
 
-import { enT, expect, open, scan, test, zhT, type Translate } from './fixtures'
+import {
+  enT,
+  expect,
+  expectNoHorizontalScroll,
+  open,
+  scan,
+  test,
+  zhT,
+  type Translate,
+} from './fixtures'
 import { at, detailOf, livePlaying, openFromList, toShowcase } from './viewer-flows'
 
 interface Point {
@@ -127,6 +136,7 @@ function phoneFlows(tr: Translate) {
     await page.getByRole('button', { name: tr('Info') }).click()
     const sheet = page.getByRole('region', { name: tr('Info') })
     await expect(sheet.getByTestId('viewer-stored')).toHaveText(tr('Only in the vault'))
+    await expectNoHorizontalScroll(page)
     const original = detail.downloads.find((d) => d.variant === 'original')
     const one = page.waitForEvent('download')
     await sheet.getByRole('button', { name: tr('Original {type}', { type: 'HEIC' }) }).click()
