@@ -98,7 +98,14 @@ function shots(tr: Translate): ShotTuple[] {
 
 export const trashShots: ShotList = {
   shots,
-  overlays: ['trash-empty-confirm', 'remove-confirm'],
+  // The review lists weeks of photos: far taller than a picture can be, so its screens are the window.
+  overlays: [
+    'trash-empty-confirm',
+    'remove-confirm',
+    'left-icloud',
+    'left-icloud-account',
+    'left-icloud-selecting',
+  ],
   english: [
     'trash',
     'trash-empty',

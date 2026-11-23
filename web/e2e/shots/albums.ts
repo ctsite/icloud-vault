@@ -123,7 +123,8 @@ function shots(tr: Translate): ShotTuple[] {
 
 export const albumsShots: ShotList = {
   shots,
-  overlays: ['search-suggestions', 'search-filters', 'album-select'],
+  // Search results can be thousands of photos: their screen is the window.
+  overlays: ['search-suggestions', 'search-filters', 'album-select', 'search-results'],
   english: [
     'albums-all',
     'album',
