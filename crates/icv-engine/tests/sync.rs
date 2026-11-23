@@ -511,3 +511,14 @@ fn a_new_item_on_purged_content_is_backed_up_again() {
     assert_eq!(h.files_in_backup(), 1);
     h.check_invariants();
 }
+
+#[test]
+fn photos_hidden_when_first_seen_are_backed_up_too() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 3);
+    h.fake.hide(&a[0], true);
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(h.files_in_backup(), 3);
+    h.check_invariants();
+}

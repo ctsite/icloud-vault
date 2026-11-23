@@ -232,21 +232,22 @@ fn no_tools() -> MediaProcessor {
     MediaProcessor::new(config, Capabilities::detect(&none))
 }
 
-/// Fails the planning of media work, or pauses the first media job.
+/// Fails the planning of media work, or holds the first media job until
+/// the test opens the gate.
 struct Faults {
     fail_planning: bool,
-    pause_first_job: std::time::Duration,
+    gate: Option<std::sync::Arc<tokio::sync::Notify>>,
     paused: std::sync::atomic::AtomicBool,
 }
 
 impl icv_engine::hooks::Hooks for Faults {
     fn at(&self, point: icv_engine::hooks::HookPoint) -> Option<icv_engine::hooks::HookFuture> {
         if matches!(point, icv_engine::hooks::HookPoint::MediaJobStarted { .. })
-            && !self.pause_first_job.is_zero()
+            && let Some(gate) = &self.gate
             && !self.paused.swap(true, std::sync::atomic::Ordering::SeqCst)
         {
-            let d = self.pause_first_job;
-            return Some(Box::pin(tokio::time::sleep(d)));
+            let gate = gate.clone();
+            return Some(Box::pin(async move { gate.notified().await }));
         }
         None
     }
@@ -281,7 +282,7 @@ fn a_failure_to_plan_media_work_does_not_fail_the_sync() {
     let mut config = h.config();
     config.hooks = Some(std::sync::Arc::new(Faults {
         fail_planning: true,
-        pause_first_job: std::time::Duration::ZERO,
+        gate: None,
         paused: Default::default(),
     }));
     let engine = engine_with(&h, config, &rt);
@@ -317,11 +318,12 @@ fn a_long_media_job_keeps_its_lease() {
     let h = Harness::new();
     h.fake.add_photos(0, 1);
     let rt = runtime();
+    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
     let mut config = h.config();
-    config.media_lease = std::time::Duration::from_millis(400);
+    config.media_lease = std::time::Duration::from_millis(1200);
     config.hooks = Some(std::sync::Arc::new(Faults {
         fail_planning: false,
-        pause_first_job: std::time::Duration::from_millis(1500),
+        gate: Some(gate.clone()),
         paused: Default::default(),
     }));
     let engine = engine_with(&h, config, &rt);
@@ -333,7 +335,6 @@ fn a_long_media_job_keeps_its_lease() {
         let engine = engine.clone();
         rt.spawn(async move { engine.run_media_jobs(Some(1), Cancel::new()).await })
     };
-    // Well past the first lease, the job is still reserved.
     let running = |h: &Harness| {
         h.catalog()
             .reader()
@@ -341,30 +342,51 @@ fn a_long_media_job_keeps_its_lease() {
             .jobs(icv_catalog::JobState::Running, 10)
             .unwrap()
     };
-    pause(200);
-    let first = running(&h)[0].lease_until.unwrap();
-    pause(1000);
+    let wait = |what: &str, cond: &mut dyn FnMut() -> bool| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !cond() {
+            assert!(
+                std::time::Instant::now() < until,
+                "timed out waiting for {what}"
+            );
+            pause(20);
+        }
+    };
+    // The job is held at its start; its lease is renewed meanwhile, past
+    // the first one.
+    wait("the job to start", &mut || !running(&h).is_empty());
+    let job = running(&h)[0].clone();
+    let first = job.lease_until.unwrap();
+    wait("a renewal", &mut || {
+        running(&h)
+            .first()
+            .and_then(|j| j.lease_until)
+            .is_some_and(|l| l > first)
+    });
+    wait("the first lease to run out", &mut || {
+        icv_catalog::time::now_ms() > first + 100
+    });
     let jobs = running(&h);
     assert_eq!(jobs.len(), 1, "still running");
-    let later = jobs[0].lease_until.unwrap();
-    assert!(later > first, "renewed: {first} -> {later}");
-    assert!(later > icv_catalog::time::now_ms(), "not expired");
-    // Another worker finds nothing to take over.
+    assert_eq!(jobs[0].id, job.id);
+    assert!(jobs[0].lease_until.unwrap() > icv_catalog::time::now_ms());
+    // Another worker finds it reserved.
     let now = icv_catalog::time::now_ms();
     let taken = h
         .catalog()
         .writer()
         .unwrap()
-        .claim_job(&[jobs[0].kind.as_str()], 1000, now)
+        .claim_job(&[job.kind.as_str()], 1000, now)
         .unwrap();
     if let Some(other) = taken {
-        assert_ne!(other.id, jobs[0].id);
+        assert_ne!(other.id, job.id);
         h.catalog()
             .writer()
             .unwrap()
             .complete_job(other.id, now)
             .unwrap();
     }
+    gate.notify_one();
     let report = rt.block_on(runner).unwrap().unwrap();
     assert_eq!(
         report.jobs_done + report.jobs_failed + report.jobs_waiting_for_tools,
