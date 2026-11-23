@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::cookies::CookieJar;
+use crate::photos::{PhotosClient, PhotosError, RequestParams};
 use crate::session::SessionState;
 use crate::srp::{self, Protocol, SrpError};
 
@@ -186,6 +187,9 @@ pub struct Exchange<'a> {
     pub step: &'static str,
     pub method: &'a Method,
     pub url: &'a Url,
+    /// The request body, when the caller chose to expose it. Sign-in
+    /// requests leave it out because they carry password proofs.
+    pub request_body: Option<&'a str>,
     pub status: StatusCode,
     pub headers: &'a HeaderMap,
     pub body: &'a str,
@@ -506,6 +510,25 @@ impl AuthClient {
         }
     }
 
+    /// A client for iCloud Photos on this session. It sends this session's
+    /// cookies, so take [`Self::state`] afterwards to keep any cookie that
+    /// CloudKit renewed. Gives the session a CloudKit `clientId` if it has
+    /// none yet.
+    pub fn photos_client(&mut self, login: &AccountLogin) -> Result<PhotosClient, PhotosError> {
+        let endpoint = login.ckdatabasews.as_ref().ok_or(PhotosError::NoService)?;
+        let client_id = self
+            .state
+            .client_id
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+            .clone();
+        PhotosClient::new(
+            self.http.clone(),
+            &endpoint.url,
+            &self.realm.home,
+            RequestParams::web_client(&client_id, login.dsid.as_deref()),
+        )
+    }
+
     fn start_flow(&mut self) {
         self.state.frame_id = Some(uuid::Uuid::new_v4().to_string());
         self.state.scnt = None;
@@ -567,6 +590,7 @@ impl AuthClient {
                 step,
                 method: &method,
                 url: &url,
+                request_body: None,
                 status,
                 headers: &headers,
                 body: &body,

@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod cookies;
+pub mod photos;
 pub mod session;
 pub mod srp;
 

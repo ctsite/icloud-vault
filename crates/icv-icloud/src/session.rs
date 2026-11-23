@@ -28,6 +28,10 @@ pub struct SessionState {
     pub trust_token: Option<String>,
     /// `X-Apple-ID-Account-Country`, sent as `accountCountryCode`.
     pub account_country: Option<String>,
+    /// The `clientId` the web client sends to CloudKit: a random id that
+    /// stays the same for as long as the session is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
     #[serde(default)]
     pub cookies: Vec<StoredCookie>,
 }
@@ -68,6 +72,7 @@ impl std::fmt::Debug for SessionState {
             .field("session_token", &present(&self.session_token))
             .field("trust_token", &present(&self.trust_token))
             .field("account_country", &self.account_country)
+            .field("client_id", &present(&self.client_id))
             .field("cookies", &self.cookies)
             .finish()
     }
