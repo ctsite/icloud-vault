@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
 import { accountKeys, accountsApi, invalidateAccounts } from './accounts'
+import { auditKeys } from './audit'
 import { apiRequest, setCsrfToken, type RequestOptions } from './client'
 import { queryKeys } from './queries'
 import type {
@@ -75,9 +76,10 @@ export function useSiteRules() {
   })
 }
 
-/** After a change to users: the list, the details and the overview badges reload. */
+/** After a change to users: the list, the details and the audit log reload. */
 export function invalidateUsers(client: QueryClient) {
   void client.invalidateQueries({ queryKey: userKeys.all })
+  void client.invalidateQueries({ queryKey: auditKeys.all })
 }
 
 export function useCreateUser() {

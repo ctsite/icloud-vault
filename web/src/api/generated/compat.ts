@@ -53,6 +53,7 @@ export const responses: {
   count: Fits<Server.Count, Web.Count>
   superAdmin: Fits<Server.SuperAdminView, Web.SuperAdminView>
   siteRules: Fits<Server.InstanceSettings, Web.SiteRules>
+  auditPage: Fits<Server.AuditPage, Web.AuditPage>
 } = {
   session: true,
   currentUser: true,
@@ -71,6 +72,7 @@ export const responses: {
   count: true,
   superAdmin: true,
   siteRules: true,
+  auditPage: true,
 }
 
 // What the website sends, as the server reads it.
