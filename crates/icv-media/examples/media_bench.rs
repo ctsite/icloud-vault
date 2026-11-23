@@ -99,7 +99,7 @@ fn photo_heic(dir: &Path, jpeg: &Path) -> PathBuf {
     p
 }
 
-fn hdr_clip(dir: &Path, name: &str, w: u32, h: u32) -> PathBuf {
+fn hevc_clip(dir: &Path, name: &str, w: u32, h: u32, hdr: bool) -> PathBuf {
     let p = dir.join(name);
     if !p.exists() {
         let size = format!("testsrc2=size={w}x{h}:rate=30:duration=10");
@@ -120,7 +120,11 @@ fn hdr_clip(dir: &Path, name: &str, w: u32, h: u32) -> PathBuf {
                 "-i",
                 "sine=frequency=440:duration=10",
                 "-vf",
-                "noise=alls=6:allf=t,setparams=color_trc=arib-std-b67:color_primaries=bt2020:colorspace=bt2020nc",
+                if hdr {
+                    "noise=alls=6:allf=t,setparams=color_trc=arib-std-b67:color_primaries=bt2020:colorspace=bt2020nc"
+                } else {
+                    "noise=alls=6:allf=t"
+                },
                 "-c:v",
                 "libx265",
                 "-preset",
@@ -130,7 +134,7 @@ fn hdr_clip(dir: &Path, name: &str, w: u32, h: u32) -> PathBuf {
                 "-x265-params",
                 "log-level=error",
                 "-pix_fmt",
-                "yuv420p10le",
+                if hdr { "yuv420p10le" } else { "yuv420p" },
                 "-tag:v",
                 "hvc1",
                 "-c:a",
@@ -202,8 +206,9 @@ fn main() {
     let gen_start = Instant::now();
     let jpeg = photo_jpeg(&a.samples);
     let heic = photo_heic(&a.samples, &jpeg);
-    let clip1080 = hdr_clip(&a.samples, "clip-1080p-hevc-hlg.mov", 1920, 1080);
-    let clip4k = (!a.skip_4k).then(|| hdr_clip(&a.samples, "clip-4k-hevc-hlg.mov", 3840, 2160));
+    let clip1080 = hevc_clip(&a.samples, "clip-1080p-hevc-hlg.mov", 1920, 1080, true);
+    let clip4k =
+        (!a.skip_4k).then(|| hevc_clip(&a.samples, "clip-4k-hevc-hlg.mov", 3840, 2160, true));
     // For comparing RAW support of other builds; not measured here.
     let dng = a.samples.join("raw-synthetic.dng");
     if !dng.exists() {
@@ -241,6 +246,26 @@ fn main() {
             start.elapsed() / a.runs as u32
         );
     }
+    // What tone mapping and the output size cost: an SDR clip, and the
+    // HDR clip made into 720p.
+    let sdr = hevc_clip(&a.samples, "clip-1080p-hevc-sdr.mov", 1920, 1080, false);
+    rows.push(measure(
+        "1080p HEVC SDR 10 s → web video",
+        a.runs.min(2),
+        || p.web_video(&sdr, &o, None, &mut |_| {}).unwrap().unwrap(),
+    ));
+    let mut small = p.config().clone();
+    small.video.max_short_side = 720;
+    let p720 = icv_media::MediaProcessor::new(small, p.capabilities().clone());
+    rows.push(measure(
+        "1080p HEVC HLG 10 s → web video at 720p",
+        a.runs.min(2),
+        || {
+            p720.web_video(&clip1080, &o, None, &mut |_| {})
+                .unwrap()
+                .unwrap()
+        },
+    ));
     let mut clips = vec![("1080p HEVC HLG 10 s", clip1080.clone())];
     if let Some(c) = &clip4k {
         clips.push(("4K HEVC HLG 10 s", c.clone()));

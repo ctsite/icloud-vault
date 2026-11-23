@@ -78,11 +78,12 @@ pub fn even_fit(size: &BoxSize, w: u32, h: u32) -> (u32, u32) {
     (even(fw), even(fh))
 }
 
-/// The filters that tone-map HLG or PQ video to SDR BT.709 (zscale with
-/// the Hable curve), taking the input's own transfer, matrix and
-/// primaries when known.
-pub fn tonemap_chain(info: &VideoInfo) -> String {
-    let mut first = String::from("zscale=t=linear:npl=100");
+/// The filters that tone-map HLG or PQ video to SDR BT.709 at `w`×`h`
+/// (zscale with the Hable curve), taking the input's own transfer, matrix
+/// and primaries when known. The first zscale also resizes, so the
+/// expensive linear-light float stages run at the output size, not at 4K.
+pub fn tonemap_chain(info: &VideoInfo, w: u32, h: u32) -> String {
+    let mut first = format!("zscale=w={w}:h={h}:t=linear:npl=100");
     if let Some(t) = &info.color_transfer {
         first.push_str(&format!(":tin={t}"));
     }
@@ -106,16 +107,14 @@ fn base(ff: &FfmpegCaps, threads: u32) -> Invocation {
         .args(["-filter_threads", &threads.to_string()])
 }
 
-/// Video filters: tone mapping when asked, then scaling to `w`×`h` (the
-/// input is already rotated upright by ffmpeg), then 8-bit 4:2:0.
+/// Video filters: scaling to `w`×`h` (the input is already rotated
+/// upright by ffmpeg), tone mapping when asked, then 8-bit 4:2:0.
 fn video_filters(info: &VideoInfo, tonemap: bool, w: u32, h: u32) -> String {
-    let mut chain = Vec::new();
     if tonemap {
-        chain.push(tonemap_chain(info));
+        tonemap_chain(info, w, h)
+    } else {
+        format!("scale={w}:{h}:flags=lanczos,format=yuv420p")
     }
-    chain.push(format!("scale={w}:{h}:flags=lanczos"));
-    chain.push("format=yuv420p".into());
-    chain.join(",")
 }
 
 /// How to take a poster frame.
@@ -372,10 +371,12 @@ mod tests {
         );
         let joined = strings(&inv).join(" ");
         assert!(
-            joined.contains("zscale=t=linear:npl=100:tin=arib-std-b67:min=bt2020nc:pin=bt2020,"),
+            joined.contains(
+                "-vf zscale=w=1280:h=720:t=linear:npl=100:tin=arib-std-b67:min=bt2020nc:pin=bt2020,"
+            ),
             "{joined}"
         );
-        assert!(joined.contains("scale=1280:720:flags=lanczos"), "{joined}");
+        assert!(!joined.contains("flags=lanczos"), "{joined}");
         assert!(joined.contains("-c:a aac -b:a 128k -ac 2"), "{joined}");
         assert!(joined.contains("-color_trc bt709"), "{joined}");
     }
