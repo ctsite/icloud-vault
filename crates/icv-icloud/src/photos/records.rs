@@ -569,11 +569,25 @@ pub enum Change {
     Other {
         record_type: String,
     },
+    /// Not a record but a per-record error, for example `NOT_FOUND` from a
+    /// lookup. Says nothing about whether the record was deleted.
+    Unavailable {
+        record_name: String,
+        code: String,
+        reason: Option<String>,
+    },
 }
 
 /// Classifies one record. Records still in the trash ("Recently Deleted")
 /// come back as their own type with `trashed` set.
 pub fn classify(record: &Record) -> Change {
+    if let Some(code) = &record.server_error_code {
+        return Change::Unavailable {
+            record_name: record.record_name.clone(),
+            code: code.clone(),
+            reason: record.reason.clone(),
+        };
+    }
     let Some(kind) = record.record_type.as_deref() else {
         return Change::Purged {
             record_name: record.record_name.clone(),
@@ -778,6 +792,17 @@ mod tests {
         assert_eq!(asset, "12345678-aaaa-4bbb-8ccc-1234567890ab");
         assert_eq!(album, "abcdefab-1111-4222-8333-444444444444");
         assert_eq!(membership_from_name("plain-name"), None);
+
+        // A lookup of a missing name is an error, not a deletion.
+        let missing = record(json!({
+            "recordName": "no-such-record",
+            "serverErrorCode": "NOT_FOUND",
+            "reason": "Record not found",
+        }));
+        assert!(matches!(
+            classify(&missing),
+            Change::Unavailable { ref code, .. } if code == "NOT_FOUND"
+        ));
 
         let rel = record(json!({
             "recordName": "a1-IN-b2",

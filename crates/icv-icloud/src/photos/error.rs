@@ -3,8 +3,10 @@
 /// What went wrong talking to CloudKit or the download hosts.
 #[derive(Debug, thiserror::Error)]
 pub enum PhotosError {
+    /// A transport error. The URL is removed from it: CloudKit URLs carry
+    /// account ids and download URLs are bearer links.
     #[error("request failed: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(reqwest::Error),
     /// The account login did not include the CloudKit service.
     #[error("the account has no CloudKit service (ckdatabasews)")]
     NoService,
@@ -49,6 +51,12 @@ pub enum PhotosError {
     Protocol { step: &'static str, detail: String },
 }
 
+impl From<reqwest::Error> for PhotosError {
+    fn from(e: reqwest::Error) -> Self {
+        Self::Http(e.without_url())
+    }
+}
+
 impl PhotosError {
     /// Whether the session should be checked (and possibly renewed) before
     /// anything else is attempted.
@@ -59,5 +67,24 @@ impl PhotosError {
     /// Whether the caller should pause before the next request.
     pub fn is_throttling(&self) -> bool {
         matches!(self, Self::Throttled { .. })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn http_errors_do_not_carry_the_url() {
+        // Nothing listens on port 1; the connection is refused.
+        let raw = reqwest::Client::new()
+            .get("http://127.0.0.1:1/database?dsid=1234567&clientId=abcdef")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(format!("{raw}").contains("dsid"), "reqwest keeps the URL");
+        let e = PhotosError::from(raw);
+        assert!(!format!("{e}").contains("dsid"));
+        assert!(!format!("{e:?}").contains("dsid"));
     }
 }

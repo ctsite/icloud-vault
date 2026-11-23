@@ -1164,6 +1164,9 @@ fn offline_summary(runs: &[PathBuf]) -> Result<()> {
                     .or_default() += 1;
             }
             Change::Other { record_type } => *kinds.entry(record_type).or_default() += 1,
+            Change::Unavailable { code, .. } => {
+                *kinds.entry(format!("record error {code}")).or_default() += 1;
+            }
         }
     }
     println!("records: {}; by kind: {kinds:?}", records.len());

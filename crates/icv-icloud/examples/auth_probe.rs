@@ -249,7 +249,7 @@ fn report(login: &AccountLogin, log: &Log) {
     log.line(&format!(
         "ckdatabasews: host {:?}, status {:?}, pcsRequired {:?}",
         ck.and_then(|c| url::Url::parse(&c.url).ok())
-            .and_then(|u| u.host_str().map(str::to_owned)),
+            .and_then(|u| u.host_str().map(mask_partition)),
         ck.and_then(|c| c.status.clone()),
         ck.and_then(|c| c.pcs_required),
     ));
@@ -362,6 +362,19 @@ fn describe(x: &Exchange<'_>) -> String {
     out
 }
 
+/// Replaces the partition number at the start of a CloudKit host name
+/// with `<NN>`: it identifies where the account lives.
+fn mask_partition(host: &str) -> String {
+    match host.split_once('-') {
+        Some((p, rest))
+            if p.len() > 1 && p.starts_with('p') && p[1..].bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            format!("p<NN>-{rest}")
+        }
+        _ => host.to_owned(),
+    }
+}
+
 fn describe_cookie(set_cookie: &str) -> String {
     match cookie::Cookie::parse(set_cookie) {
         Ok(c) => format!(
@@ -389,7 +402,9 @@ fn mask(value: &Value, key: Option<&str>) -> Value {
                 Value::String(format!("<str {}>", s.len()))
             }
         }
-        Value::Number(_) if key == Some("dsid") => Value::String("<number>".into()),
+        Value::Number(_) if matches!(key, Some("dsid" | "ckPartition" | "userPartition")) => {
+            Value::String("<number>".into())
+        }
         Value::Array(items) => {
             let mut shown: Vec<Value> = items.iter().take(3).map(|v| mask(v, key)).collect();
             if items.len() > 3 {
