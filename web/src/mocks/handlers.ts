@@ -262,6 +262,11 @@ async function readJson<T>(request: Request): Promise<Partial<T>> {
 
 const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
+/** MSW's per-connection event emitter for an event stream (not part of its typed API). */
+interface ClientEmitter {
+  on: (event: 'close', listener: () => void) => void
+}
+
 export function createHandlers(store: MockStore) {
   const latency = store.latency ?? 0
 
@@ -306,6 +311,13 @@ export function createHandlers(store: MockStore) {
         clearInterval(live.timer)
         live.unsubscribe?.()
       }
+      // When the page closes its EventSource (moving between the shell and a full page),
+      // MSW closes the connection without making sends fail, and then logs an error for
+      // each write. Its per-connection emitter says when that happens.
+      const connection = (client as unknown as Record<symbol, ClientEmitter | undefined>)[
+        Symbol.for('kClientEmitter')
+      ]
+      connection?.on('close', stop)
       // Event names are open-ended (each area adds its own); MSW types them as a closed set.
       // Sending fails once the browser has closed the stream: then this stream stops.
       const send = (event: string, data: unknown, id?: string) => {
