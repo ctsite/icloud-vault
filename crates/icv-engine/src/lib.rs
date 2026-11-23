@@ -55,6 +55,7 @@ use tokio::sync::{Semaphore, broadcast};
 pub use api::RequestCounts;
 pub use config::{
     AccountOptions, AccountSettings, EngineConfig, Filters, MassDeletionGuard, Versions,
+    stand_in_realm,
 };
 pub use deletions::{DeletionReport, PurgeSelection};
 pub use download::DownloadReport;
@@ -82,7 +83,13 @@ pub(crate) struct Inner {
     pub media: Option<Arc<MediaProcessor>>,
     pub events: broadcast::Sender<EngineEvent>,
     pub global_downloads: Arc<Semaphore>,
-    pub active: Mutex<HashMap<AccountId, Cancel>>,
+    pub active: Mutex<HashMap<AccountId, Running>>,
+}
+
+/// Work running on an account: how to stop it, and its pause switch.
+pub(crate) struct Running {
+    pub cancel: Cancel,
+    pub pause: tokio::sync::watch::Sender<bool>,
 }
 
 impl Inner {
@@ -100,6 +107,8 @@ impl Inner {
 pub(crate) struct Active {
     inner: Arc<Inner>,
     account: AccountId,
+    /// The pause switch of this work.
+    pub paused: tokio::sync::watch::Receiver<bool>,
 }
 
 impl Drop for Active {
@@ -156,14 +165,41 @@ impl Engine {
     pub fn cancel(&self, account: AccountId) -> bool {
         match self.inner.active.lock() {
             Ok(a) => match a.get(&account) {
-                Some(c) => {
-                    c.cancel();
+                Some(r) => {
+                    r.cancel.cancel();
+                    // A paused run has to move to notice.
+                    let _ = r.pause.send(false);
                     true
                 }
                 None => false,
             },
             Err(_) => false,
         }
+    }
+
+    /// Pauses (or resumes) a running sync of an account: requests under
+    /// way finish, no new one starts until it is resumed. Returns whether
+    /// something was running.
+    pub fn set_paused(&self, account: AccountId, paused: bool) -> bool {
+        match self.inner.active.lock() {
+            Ok(a) => match a.get(&account) {
+                Some(r) => {
+                    let _ = r.pause.send(paused);
+                    true
+                }
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+
+    /// Whether a running sync of the account is paused.
+    pub fn is_paused(&self, account: AccountId) -> bool {
+        self.inner
+            .active
+            .lock()
+            .map(|a| a.get(&account).is_some_and(|r| *r.pause.borrow()))
+            .unwrap_or(false)
     }
 
     /// Whether work on the account runs in this process.
@@ -184,10 +220,12 @@ impl Engine {
         if a.contains_key(&account) {
             return Err(EngineError::Busy);
         }
-        a.insert(account, cancel);
+        let (pause, paused) = tokio::sync::watch::channel(false);
+        a.insert(account, Running { cancel, pause });
         Ok(Active {
             inner: self.inner.clone(),
             account,
+            paused,
         })
     }
 

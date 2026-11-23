@@ -27,6 +27,10 @@ use crate::mapping::{EXTRACT_VERSION, Mapped, map_record};
 use crate::progress::{Cancel, Counters, EngineEvent, Phase};
 use crate::{Engine, Inner};
 
+/// The code of a run that stopped because the session ended (the account
+/// needs someone to sign in to Apple again).
+pub const SESSION_EXPIRED: &str = "account.session_expired";
+
 /// What kind of run is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +52,8 @@ pub struct SyncRequest {
     /// Download files (otherwise only the catalog is brought up to date).
     pub download: bool,
     pub cancel: Option<Cancel>,
+    /// Who asked for it (a manual run from the website).
+    pub started_by: Option<icv_catalog::UserId>,
 }
 
 impl SyncRequest {
@@ -57,6 +63,7 @@ impl SyncRequest {
             mode,
             download: true,
             cancel: None,
+            started_by: None,
         }
     }
 }
@@ -228,7 +235,8 @@ impl Engine {
                 inner.cancel();
             }))
         });
-        let _active = self.activate(account, cancel.clone())?;
+        let active = self.activate(account, cancel.clone())?;
+        let paused = active.paused.clone();
         let started = Instant::now();
         let inner = self.inner.clone();
         let acct = inner
@@ -258,9 +266,13 @@ impl Engine {
             SyncMode::Auto => RunKind::Incremental,
         };
         let cause = req.cause;
+        let started_by = req.started_by;
         let now = icv_catalog::time::now_ms();
         let run = match inner
-            .db(move |c| c.writer()?.start_sync_run(account, kind, cause, now))
+            .db(move |c| {
+                c.writer()?
+                    .start_sync_run_by(account, kind, cause, started_by, now)
+            })
             .await
         {
             Ok(r) => r,
@@ -288,8 +300,16 @@ impl Engine {
         };
         let (body, state) = match loaded {
             Ok(Some(state)) => {
-                self.run_account(&acct, &settings, run, &req, cancel, state, counter.clone())
-                    .await
+                self.run_account(
+                    &acct,
+                    &settings,
+                    run,
+                    &req,
+                    (cancel, paused),
+                    state,
+                    counter.clone(),
+                )
+                .await
             }
             Ok(None) => (Err(EngineError::NoSession), None),
             Err(e) => (Err(e), None),
@@ -307,15 +327,19 @@ impl Engine {
         }
         let requests = counter.snapshot();
         let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let needs_reauth = matches!(body, Err(EngineError::NeedsReauth));
-        let (status, error, body) = match body {
-            Ok(b) => (RunStatus::Succeeded, None, Some(b)),
-            Err(EngineError::Cancelled) => {
-                (RunStatus::Cancelled, Some("cancelled".to_owned()), None)
-            }
+        let needs_reauth = matches!(body, Err(EngineError::NeedsReauth | EngineError::NoSession));
+        let (status, error, code, body) = match body {
+            Ok(b) => (RunStatus::Succeeded, None, None, Some(b)),
+            Err(EngineError::Cancelled) => (
+                RunStatus::Cancelled,
+                Some("cancelled".to_owned()),
+                None,
+                None,
+            ),
             Err(e) => {
                 tracing::warn!(error = %e, "sync failed");
-                (RunStatus::Failed, Some(e.to_string()), None)
+                let code = e.code();
+                (RunStatus::Failed, Some(e.to_string()), Some(code), None)
             }
         };
         let mut report = SyncReport {
@@ -342,13 +366,15 @@ impl Engine {
         }
         if needs_reauth {
             let now = icv_catalog::time::now_ms();
-            let detail = "the iCloud session ended; sign in again".to_owned();
+            let detail = error.clone();
             inner
                 .db(move |c| {
-                    c.writer()?.set_account_status(
+                    c.writer()?.set_account_state(
                         account,
                         icv_catalog::AccountStatus::NeedsReauth,
-                        Some(&detail),
+                        Some(SESSION_EXPIRED),
+                        &serde_json::json!({ "expiredAt": now }),
+                        detail.as_deref(),
                         now,
                     )
                 })
@@ -367,8 +393,24 @@ impl Engine {
         let e2 = error.clone();
         inner
             .db(move |c| {
-                c.writer()?
-                    .finish_sync_run(run, status, &counts, e2.as_deref(), now)
+                let failure = match (&e2, &code) {
+                    (Some(detail), Some((code, args))) => Some(icv_catalog::RunError {
+                        code,
+                        args: args.clone(),
+                        detail,
+                    }),
+                    _ => None,
+                };
+                let plain = if failure.is_none() {
+                    e2.as_deref()
+                } else {
+                    None
+                };
+                let mut w = c.writer()?;
+                match &failure {
+                    Some(f) => w.finish_sync_run_coded(run, status, &counts, Some(f), now),
+                    None => w.finish_sync_run(run, status, &counts, plain, now),
+                }
             })
             .await?;
         self.emit(EngineEvent::SyncFinished {
@@ -409,7 +451,7 @@ impl Engine {
         settings: &AccountSettings,
         run: SyncRunId,
         req: &SyncRequest,
-        cancel: Cancel,
+        (cancel, paused): (Cancel, watch::Receiver<bool>),
         state: SessionState,
         counter: Arc<RequestCounter>,
     ) -> (Result<Body>, Option<SessionState>) {
@@ -451,6 +493,7 @@ impl Engine {
             },
             counter,
             cancel,
+            paused,
         ));
         let body = self.run_with_api(acct, settings, run, req, &api).await;
         let state = api.session_state().await;
@@ -1130,7 +1173,7 @@ impl Engine {
     ) -> tokio::task::JoinHandle<()> {
         let me = self.clone();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(2));
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
             tick.tick().await;
             loop {
                 tick.tick().await;

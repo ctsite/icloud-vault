@@ -152,6 +152,47 @@ impl EngineConfig {
     }
 }
 
+/// The hosts of a stand-in for Apple's services at `base` (for example
+/// `http://127.0.0.1:41234`), for tests and development: sign-in, setup
+/// and CloudKit all at that address.
+///
+/// Only debug builds accept one (a release never sends a session or a
+/// password anywhere but Apple), and only on a loopback address given as
+/// an IP literal.
+pub fn stand_in_realm(base: &str) -> Result<Realm> {
+    if !cfg!(debug_assertions) {
+        return Err(EngineError::Config(
+            "a stand-in for Apple's services is accepted only by debug builds".into(),
+        ));
+    }
+    let base = base.trim().trim_end_matches('/');
+    let rest = base.strip_prefix("http://").ok_or_else(|| {
+        EngineError::Config("the stand-in's address must start with http://".into())
+    })?;
+    let host = rest.split('/').next().unwrap_or("");
+    if host.len() != rest.len() {
+        return Err(EngineError::Config(
+            "the stand-in's address is a scheme, host and port only".into(),
+        ));
+    }
+    let ip: std::net::IpAddr = if let Some(v6) = host.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("").parse()
+    } else {
+        host.rsplit_once(':').map_or(host, |(h, _)| h).parse()
+    }
+    .map_err(|_| EngineError::Config("the stand-in's host must be an IP address".into()))?;
+    if !ip.is_loopback() {
+        return Err(EngineError::Config(
+            "the stand-in must be on a loopback address".into(),
+        ));
+    }
+    Ok(Realm {
+        auth: format!("{base}/appleauth/auth"),
+        home: base.to_owned(),
+        setup: format!("{base}/setup/ws/1"),
+    })
+}
+
 /// Which files of each item an account keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -325,6 +366,23 @@ mod tests {
         assert!(c.check_backup_dir("/etc/alice".as_ref()).is_err());
         assert!(c.check_backup_dir("/photos/../etc".as_ref()).is_err());
         assert!(c.check_backup_dir("photos/alice".as_ref()).is_err());
+    }
+
+    #[test]
+    fn stand_ins_must_be_on_loopback() {
+        let r = stand_in_realm("http://127.0.0.1:4100/").unwrap();
+        assert_eq!(r.setup, "http://127.0.0.1:4100/setup/ws/1");
+        assert!(stand_in_realm("http://[::1]:4100").is_ok());
+        for bad in [
+            "http://10.1.2.3:4100",
+            "http://localhost:4100",
+            "https://127.0.0.1:4100",
+            "http://idmsa.apple.com",
+            "http://127.0.0.1:4100/path",
+            "http://127.0.0.1.example.com:80",
+        ] {
+            assert!(stand_in_realm(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

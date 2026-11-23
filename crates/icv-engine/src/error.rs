@@ -66,6 +66,30 @@ pub enum EngineError {
 pub type Result<T, E = EngineError> = std::result::Result<T, E>;
 
 impl EngineError {
+    /// A stable code for why a run stopped, and its arguments, for the
+    /// website to word (the `Display` text is technical English).
+    pub fn code(&self) -> (&'static str, serde_json::Value) {
+        use serde_json::json;
+        match self {
+            Self::NeedsReauth | Self::NoSession => (crate::sync::SESSION_EXPIRED, json!({})),
+            Self::Throttled { retry_after } => (
+                "sync.throttled",
+                json!({ "retryAfterSeconds": retry_after }),
+            ),
+            Self::SessionRejected => ("sync.session_rejected", json!({})),
+            Self::Paused(n) => ("sync.paused_failures", json!({ "failures": n })),
+            Self::Busy => ("sync.already_running", json!({})),
+            Self::Cancelled => ("sync.cancelled", json!({})),
+            Self::Io { source, .. } if source.kind() == std::io::ErrorKind::StorageFull => {
+                ("sync.disk_full", json!({}))
+            }
+            Self::Io { .. } => ("sync.write_failed", json!({})),
+            Self::Config(_) | Self::Invalid(_) => ("sync.config_invalid", json!({})),
+            Self::Photos(_) | Self::Auth(_) => ("sync.icloud_error", json!({})),
+            Self::Catalog(_) | Self::Task(_) => ("sync.failed", json!({})),
+        }
+    }
+
     pub(crate) fn io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
         Self::Io {
             path: path.as_ref().to_path_buf(),

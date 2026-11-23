@@ -127,6 +127,7 @@ fn perf_ten_thousand() {
                 mode: SyncMode::Auto,
                 download: false,
                 cancel: None,
+                started_by: None,
             },
         ))
         .unwrap();

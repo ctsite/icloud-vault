@@ -93,6 +93,8 @@ pub(crate) struct Api {
     revalidated: AtomicBool,
     pub counter: Arc<RequestCounter>,
     pub cancel: Cancel,
+    /// Set while a person paused the run: no request starts.
+    paused: tokio::sync::watch::Receiver<bool>,
 }
 
 impl Api {
@@ -102,6 +104,7 @@ impl Api {
         limits: ApiLimits,
         counter: Arc<RequestCounter>,
         cancel: Cancel,
+        paused: tokio::sync::watch::Receiver<bool>,
     ) -> Self {
         Self {
             client,
@@ -113,6 +116,24 @@ impl Api {
             revalidated: AtomicBool::new(false),
             counter,
             cancel,
+            paused,
+        }
+    }
+
+    /// Waits while the run is paused (or until it is cancelled).
+    async fn unpaused(&self) -> Result<()> {
+        let mut rx = self.paused.clone();
+        loop {
+            if self.cancel.is_cancelled() {
+                return Err(EngineError::Cancelled);
+            }
+            if !*rx.borrow_and_update() {
+                return Ok(());
+            }
+            tokio::select! {
+                r = rx.changed() => if r.is_err() { return Ok(()); },
+                () = self.cancel.cancelled() => return Err(EngineError::Cancelled),
+            }
         }
     }
 
@@ -121,9 +142,10 @@ impl Api {
         self.auth.lock().await.state()
     }
 
-    /// Waits out a throttling pause (or a cancellation) and takes a
-    /// request slot.
+    /// Waits out a pause (by a person, or for throttling) or a
+    /// cancellation, and takes a request slot.
     pub async fn permit(&self) -> Result<OwnedSemaphorePermit> {
+        self.unpaused().await?;
         loop {
             if self.cancel.is_cancelled() {
                 return Err(EngineError::Cancelled);

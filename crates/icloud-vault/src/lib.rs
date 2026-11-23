@@ -449,11 +449,10 @@ fn engine_config(settings: &Settings, stop_on_throttle: bool) -> EngineConfig {
     // debug builds listen, so a release never sends a session elsewhere.
     #[cfg(debug_assertions)]
     if let Ok(base) = std::env::var("ICV_TEST_ICLOUD_BASE") {
-        config.realm_override = Some(icv_icloud::Realm {
-            auth: format!("{base}/appleauth/auth"),
-            home: base.clone(),
-            setup: format!("{base}/setup/ws/1"),
-        });
+        match icv_engine::stand_in_realm(&base) {
+            Ok(r) => config.realm_override = Some(r),
+            Err(e) => tracing::error!(error = %e, "ICV_TEST_ICLOUD_BASE is ignored"),
+        }
     }
     config
 }
@@ -1066,6 +1065,7 @@ async fn sync(ctx: &Ctx, args: SyncArgs) -> Result<u8> {
             mode,
             download: !args.no_download,
             cancel: Some(cancel.clone()),
+            started_by: None,
         };
         let report = match engine.sync_account(a.id, req).await {
             Ok(r) => r,

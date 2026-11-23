@@ -70,11 +70,19 @@ impl Scheduler {
                 .db(move |c| c.reader()?.sync_runs(id, None, 10))
                 .await?
                 .into_iter()
-                .find(|r| r.kind != icv_catalog::RunKind::DryRun)
-                .map(|r| r.started_at);
+                .find(|r| r.kind != icv_catalog::RunKind::DryRun);
+            // A run the service stopped in the middle of goes on at once
+            // (as far as the schedule's windows allow).
+            if let Some(r) = &last
+                && r.status == icv_catalog::RunStatus::Interrupted
+                && settings.schedule.enabled
+            {
+                out.insert(id, settings.schedule.next_allowed(now + offset) - offset);
+                continue;
+            }
             if let Some(due) = settings
                 .schedule
-                .next_run(last.map(|t| t + offset), now + offset)
+                .next_run(last.map(|r| r.started_at + offset), now + offset)
             {
                 out.insert(id, due - offset);
             }
@@ -172,6 +180,7 @@ impl Scheduler {
                 mode: SyncMode::Auto,
                 download: true,
                 cancel: Some(cancel),
+                started_by: None,
             };
             if let Err(e) = engine.sync_account(account, req).await {
                 tracing::warn!(account = account.get(), error = %e, "scheduled sync did not run");
