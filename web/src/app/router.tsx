@@ -1,9 +1,10 @@
-import { createBrowserRouter, type RouteObject } from 'react-router'
+import { createBrowserRouter, Navigate, type RouteObject } from 'react-router'
 
 import {
   BootSplash,
   RequireAdmin,
   RequireAuth,
+  RequireAuthFullPage,
   SessionGate,
   SetupOnly,
   SetupSignedIn,
@@ -51,6 +52,20 @@ const routes: RouteObject[] = [
       },
       ...devExtras.routes,
       {
+        // Full pages: no navigation, a way back or a cancel at the top.
+        element: <RequireAuthFullPage />,
+        children: [
+          { path: 'link', lazy: () => import('@/features/link/link-page') },
+          { path: 'accounts/:id/verify', lazy: () => import('@/features/link/verify-page') },
+          { path: 'free-space', lazy: () => import('@/features/free-space/free-space-page') },
+          {
+            path: 'upgrade',
+            element: <RequireAdmin />,
+            children: [{ index: true, lazy: () => import('@/features/admin/about/upgrade-page') }],
+          },
+        ],
+      },
+      {
         element: <RequireAuth />,
         children: [
           { index: true, lazy: () => import('@/features/photos/photos-page') },
@@ -59,14 +74,32 @@ const routes: RouteObject[] = [
           { path: 'albums/from-icloud', lazy: () => import('@/features/photos/from-icloud-page') },
           { path: 'search', lazy: () => import('@/features/photos/search-page') },
           { path: 'me', lazy: () => import('@/features/me/me-page') },
-          { path: 'me/link-account', lazy: () => import('@/features/me/link-account-page') },
-          { path: 'free-space', lazy: () => import('@/features/me/free-space-page') },
+          // The owner's own account (and a viewer's), outside administration.
+          { path: 'me/accounts/:id', lazy: () => import('@/features/admin/accounts/account-page') },
+          { path: 'me/link-account', element: <Navigate to="/link" replace /> },
           {
             path: 'admin',
             element: <RequireAdmin />,
             children: [
               { index: true, lazy: () => import('@/features/admin/overview-page') },
-              { path: ':section', lazy: () => import('@/features/admin/section-page') },
+              { path: 'accounts', lazy: () => import('@/features/admin/accounts/accounts-page') },
+              {
+                path: 'accounts/:id',
+                lazy: () => import('@/features/admin/accounts/account-page'),
+              },
+              { path: 'users', lazy: () => import('@/features/admin/users/users-page') },
+              { path: 'users/:id', lazy: () => import('@/features/admin/users/users-page') },
+              {
+                path: 'integrations',
+                lazy: () => import('@/features/admin/integrations/integrations-page'),
+              },
+              { path: 'system', lazy: () => import('@/features/admin/system/system-page') },
+              {
+                path: 'system/:section',
+                lazy: () => import('@/features/admin/system/system-page'),
+              },
+              { path: 'audit', lazy: () => import('@/features/admin/audit/audit-page') },
+              { path: 'about', lazy: () => import('@/features/admin/about/about-page') },
             ],
           },
           { path: '*', lazy: () => import('@/features/system/not-found-page') },

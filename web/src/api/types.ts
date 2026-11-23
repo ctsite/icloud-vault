@@ -7,6 +7,18 @@
  * ids are opaque strings; sizes are bytes as numbers.
  */
 
+import type { SyncMode, SyncProgress } from './model/accounts'
+
+export * from './model/accounts'
+export * from './model/link'
+export * from './model/users'
+export * from './model/integrations'
+export * from './model/audit'
+export * from './model/system'
+export * from './model/updates'
+export * from './model/free-space'
+export * from './model/overview'
+
 /** A user's role on the website (the catalog's `role` column). */
 export type Role = 'super_admin' | 'admin' | 'user'
 
@@ -192,8 +204,12 @@ export interface NotificationList {
 
 export type NotificationFilter = 'all' | 'needs_action'
 
-/** How the signed-in user relates to an account. */
-export type AccountAccess = 'owner' | 'viewer' | 'all'
+/**
+ * How the signed-in user relates to an account: `owner`, `viewer`, `all` (the
+ * super administrator, who sees every account's photos without a grant), or
+ * `none` (an administrator who manages it without seeing its photos).
+ */
+export type AccountAccess = 'owner' | 'viewer' | 'all' | 'none'
 
 export interface AccountSummary {
   id: string
@@ -210,6 +226,13 @@ export interface AccountSummary {
   itemCount: number
   lastSuccessAt: string | null
   nextRunAt: string | null
+  mode: SyncMode
+  /** When Apple's trust for the account runs out, if known (null when expired or unknown). */
+  trustExpiresAt: string | null
+  /** The run in progress, if any. */
+  sync: SyncProgress | null
+  /** Mirror mode: deletions waiting for a decision. */
+  heldCount: number | null
 }
 
 export interface AccountList {

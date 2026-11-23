@@ -20,7 +20,24 @@ const srcDir = join(process.cwd(), 'src')
 // The development-only pages (src/dev) are English and never translated, so
 // their text neither ships nor needs translating; they are checked below.
 const devDir = join(srcDir, 'dev')
-const { keys, dynamic } = extractKeys(srcDir, [devDir])
+const extracted = extractKeys(srcDir, [devDir])
+const { dynamic } = extracted
+// Every message the server can send (crates/icv-server/messages.json) needs a
+// translation too, whether or not the website names it in its own code.
+const serverMessagesFile = join(process.cwd(), '..', 'crates', 'icv-server', 'messages.json')
+const serverMessages = (
+  JSON.parse(readFileSync(serverMessagesFile, 'utf8')) as { message: string }[]
+).map((entry) => entry.message)
+const keys = [
+  ...extracted.keys,
+  ...serverMessages.map((english) => ({
+    key: english,
+    english,
+    context: null,
+    plural: false,
+    where: 'crates/icv-server/messages.json',
+  })),
+]
 const byKey = new Map(keys.map((entry) => [entry.key, entry]))
 const pluralForms = /_(zero|one|two|few|many|other)$/
 
@@ -29,6 +46,10 @@ function entryFor(key: string): string | undefined {
 }
 
 describe('translations', () => {
+  it('knows every message the server can send', () => {
+    expect(serverMessages.length).toBeGreaterThan(100)
+  })
+
   it('finds the keys in the source', () => {
     expect(keys.length).toBeGreaterThan(300)
     expect(byKey.has('Sign in')).toBe(true)

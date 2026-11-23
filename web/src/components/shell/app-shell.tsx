@@ -1,5 +1,7 @@
 import { Outlet } from 'react-router'
 
+import { useServerEvents } from '@/api/events'
+
 import { useRouteFocus } from './route-focus'
 import { Sidebar } from './sidebar'
 import { SkipLink } from './skip-link'
@@ -13,6 +15,7 @@ import { useIsDesktop } from '@/lib/hooks'
  */
 export function AppShell() {
   useRouteFocus()
+  useServerEvents()
   const desktop = useIsDesktop()
   return (
     <div className="min-h-dvh md:flex">

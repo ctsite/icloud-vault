@@ -18,6 +18,8 @@ export interface SseOptions {
 
 export interface SseSubscription {
   close: () => void
+  /** Adds a handler for another event name, now and after reconnecting. */
+  on: (name: string, handler: (data: unknown, event: MessageEvent<string>) => void) => void
 }
 
 function parse(data: string): unknown {
@@ -47,6 +49,7 @@ export function subscribe(path: string, options: SseOptions): SseSubscription {
   const clearTimer =
     options.clearTimer ?? ((timer: unknown) => window.clearTimeout(timer as number))
 
+  const handlers = new Map(Object.entries(options.handlers))
   let source: EventSource | null = null
   let timer: unknown = null
   let delay = initialDelay
@@ -85,12 +88,18 @@ export function subscribe(path: string, options: SseOptions): SseSubscription {
         setState('connecting')
       }
     }
-    for (const [name, handler] of Object.entries(options.handlers)) {
-      current.addEventListener(name, (event: MessageEvent<string>) => {
-        if (event.lastEventId) lastEventId = event.lastEventId
-        handler(parse(event.data), event)
-      })
-    }
+    for (const [name, handler] of handlers) attach(current, name, handler)
+  }
+
+  function attach(
+    target: EventSource,
+    name: string,
+    handler: (data: unknown, event: MessageEvent<string>) => void,
+  ) {
+    target.addEventListener(name, (event: MessageEvent<string>) => {
+      if (event.lastEventId) lastEventId = event.lastEventId
+      handler(parse(event.data), event)
+    })
   }
 
   function scheduleReconnect() {
@@ -122,6 +131,11 @@ export function subscribe(path: string, options: SseOptions): SseSubscription {
   connect()
 
   return {
+    on(name, handler) {
+      if (handlers.has(name)) return
+      handlers.set(name, handler)
+      if (source) attach(source, name, handler)
+    },
     close() {
       closed = true
       if (timer !== null) clearTimer(timer)

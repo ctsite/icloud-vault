@@ -1,12 +1,14 @@
 import { network } from 'virtual:msw'
 
+import { applyTweaks } from './areas'
 import { createDb, isScenario, loadDb, saveDb, type MockDb } from './db'
 import { createHandlers } from './handlers'
 
 /**
  * Starts the mock API in the browser (development and the e2e build).
  * `?mock=<scenario>` in the address resets the state to that scenario:
- * signed-out (default), first-run, user, admin, super-admin.
+ * signed-out (default), first-run, user, admin, super-admin; `&tweak=<name>`
+ * (repeatable) then changes it (see areas/index.ts).
  */
 export async function startBrowserMock(): Promise<void> {
   const url = new URL(window.location.href)
@@ -14,8 +16,10 @@ export async function startBrowserMock(): Promise<void> {
   let db: MockDb
   if (isScenario(requested)) {
     db = createDb(requested)
+    applyTweaks(db, url.searchParams.getAll('tweak'))
     saveDb(db)
     url.searchParams.delete('mock')
+    url.searchParams.delete('tweak')
     window.history.replaceState(window.history.state, '', url.toString())
   } else {
     db = loadDb('signed-out')

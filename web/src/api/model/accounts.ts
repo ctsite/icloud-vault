@@ -1,0 +1,248 @@
+/**
+ * iCloud accounts: the detail page, the current sync and its history, the
+ * schedule, the sync mode, the backup folder and who can see an account.
+ * The contract is docs/api/accounts.md. Shapes follow what the catalog
+ * (`accounts`, `sync_runs`, `sync_failures`) and the engine (`AccountOptions`,
+ * `Schedule`, `Counters`, `Phase`) hold; fields the engine cannot supply yet
+ * are marked "server addition" there.
+ */
+import type { AccountAccess, MessageArgs, UserSummary } from '../types'
+
+import { msg } from '@/i18n/server-messages'
+
+/** `vault`: iCloud deletions stay here (default). `mirror`: they follow iCloud. */
+export type SyncMode = 'vault' | 'mirror'
+
+/** Apple's sign-in region (the catalog's `Realm`). */
+export type Realm = 'global' | 'china'
+
+/** A message for people: an English key with its arguments, and a code for programs. */
+export interface Message {
+  code: string
+  message: string
+  args: MessageArgs
+}
+
+/** What the sync mode does with iCloud deletions (the catalog's `VaultPolicy`). */
+export interface VaultPolicy {
+  mode: SyncMode
+  /** Mirror mode: days after a photo left iCloud before it goes to the trash (0: at once). */
+  mirrorAfterDays: number
+  /** Days a photo stays in the vault's trash before it is purged. */
+  trashDays: number
+}
+
+/** When an account syncs (the engine's `Schedule`). */
+export interface Schedule {
+  enabled: boolean
+  /** Every so many minutes (1440: once a day); null with `cron`. */
+  everyMinutes: number | null
+  cron: string | null
+  /** Local times the runs must start within, `HH:MM`. Empty: any time. */
+  windows: { start: string; end: string }[]
+}
+
+/** Which files of each item the account keeps (the engine's `Versions`). */
+export interface Versions {
+  originals: boolean
+  edited: boolean
+  liveVideos: boolean
+  rawPairs: boolean
+  /** Apple's smaller renditions, into the cache, for the website. */
+  renditions: boolean
+  /** Items already in Recently Deleted when first seen. */
+  recentlyDeleted: boolean
+}
+
+/** What to sync (the engine's `Filters`); empty means everything. */
+export interface Filters {
+  albums: string[]
+  /** `YYYY-MM-DD`, inclusive. */
+  from: string | null
+  to: string | null
+  /** `photo`, `video`, `live`… empty: all. */
+  media: string[]
+}
+
+/**
+ * The run in progress. Stages as people see them: `listing` (the engine's
+ * `connecting` and `listing`), `downloading`, `organizing` (`deletions`),
+ * `previews` (`media`).
+ */
+export type SyncStage = 'listing' | 'downloading' | 'organizing' | 'previews'
+
+export interface SyncProgress {
+  runId: string
+  stage: SyncStage
+  /** `running`, or `paused` by a person (server addition). */
+  state: 'running' | 'paused'
+  cause: RunCause
+  startedAt: string
+  /** Who started a manual run. */
+  startedBy: UserSummary | null
+  /** Files downloaded so far in this run. */
+  done: number
+  /** Files this run will download, once listing has counted them; null before. Server addition. */
+  total: number | null
+  bytesDownloaded: number
+  /** Over the last seconds; null when not downloading. Server addition (the website can derive it). */
+  bytesPerSecond: number | null
+  /** Seconds left, when known. Server addition. */
+  secondsLeft: number | null
+  /** The file being written, relative to the backup folder. Server addition. */
+  currentFile: string | null
+}
+
+/** The catalog's `RunKind` and `RunCause`. */
+export type RunKind = 'full' | 'incremental' | 'dry_run'
+export type RunCause = 'schedule' | 'manual' | 'startup' | 'retry'
+
+/**
+ * How a run ended. `succeeded` with `failed > 0` is shown as partly failed.
+ * `interrupted`: the service stopped while it ran.
+ */
+export type RunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
+
+export interface SyncRun {
+  id: string
+  kind: RunKind
+  cause: RunCause
+  status: RunStatus
+  startedAt: string
+  finishedAt: string | null
+  startedBy: UserSummary | null
+  counts: {
+    added: number
+    updated: number
+    /** Photos found gone from iCloud; they stay in the vault ("now only in the vault"). */
+    leftIcloud: number
+    failed: number
+  }
+  /** Why it failed, when it did. */
+  error: Message | null
+}
+
+/** One item a run could not back up (the catalog's `sync_failures`). */
+export interface SyncFailure {
+  id: string
+  runId: string | null
+  /** The file name, as people know it. */
+  fileName: string
+  /** `download`, `verify`, `write`… */
+  stage: string
+  reason: Message
+  retryable: boolean
+  createdAt: string
+}
+
+/** Apple's sign-in for the account. */
+export interface AppleSignIn {
+  /** `valid`, or `expired` (the account then needs sign-in again). */
+  state: 'valid' | 'expired'
+  /** When the trust (the "trust this browser" token) runs out, if known. */
+  trustExpiresAt: string | null
+  /** Whether the Apple ID password is stored (encrypted). */
+  passwordStored: boolean
+  realm: Realm
+}
+
+export interface BackupFolder {
+  path: string
+  usedBytes: number
+  /** Free space on the disk that holds it. */
+  freeBytes: number
+  /** The file layout template, e.g. `{yyyy}/{mm}/{dd}/{filename}`. */
+  template: string
+}
+
+/**
+ * Whether this user may free iCloud space for the account, and why not.
+ * Only the owner may; never in mirror mode.
+ */
+export interface FreeSpaceAllowance {
+  allowed: boolean
+  /** `free_space.not_owner`, `free_space.mirror_mode`, `free_space.account_disabled`, `free_space.needs_reauth`. */
+  reason: Message | null
+}
+
+/** Mirror mode held a large deletion back until someone decides. */
+export interface HeldDeletions {
+  count: number
+  /** When the sync found them. */
+  heldAt: string
+  /** A typical day's deletions, for the explanation. */
+  usualPerDay: number
+  /** Who was told. */
+  notified: UserSummary[]
+}
+
+/** An account in full, for its detail page. */
+export interface AccountDetail {
+  id: string
+  name: string
+  appleId: string
+  owner: UserSummary
+  viewers: UserSummary[]
+  access: AccountAccess
+  status: 'new' | 'ok' | 'syncing' | 'needs_reauth' | 'error' | 'disabled'
+  statusSince: string | null
+  /** What went wrong, for `error` and `needs_reauth`. */
+  statusDetail: Message | null
+  itemCount: number
+  lastSuccessAt: string | null
+  nextRunAt: string | null
+  createdAt: string
+  policy: VaultPolicy
+  schedule: Schedule
+  versions: Versions
+  filters: Filters
+  signIn: AppleSignIn
+  backupFolder: BackupFolder
+  /** What this account has given back to iCloud and keeps only here. */
+  vault: { freedBytes: number; onlyInVaultCount: number }
+  freeSpace: FreeSpaceAllowance
+  sync: SyncProgress | null
+  held: HeldDeletions | null
+  /** What the signed-in user may change: administrators everything; the owner the schedule, mode and viewers. */
+  canManage: boolean
+}
+
+export interface SyncRunList {
+  items: SyncRun[]
+  /** For `?before=`; null at the end. */
+  next: string | null
+}
+
+export interface SyncFailureList {
+  items: SyncFailure[]
+}
+
+/** A folder the backup may go in: under one of the allowed roots. */
+export interface FolderEntry {
+  path: string
+  freeBytes: number
+  /** Already the backup folder of another account. */
+  inUseBy: string | null
+}
+
+/** Messages the server sends about accounts and syncing (codes in docs/api/accounts.md). */
+export const accountMessages = {
+  sessionExpired: msg(
+    "Apple's sign-in expired on {expiredAt} and syncing is paused. The code will go to {owner}'s trusted devices.",
+  ),
+  diskFull: msg(
+    "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed. Free up space or choose another backup folder, then retry.",
+  ),
+  downloadTimeout: msg('Download: the connection timed out, retried {attempts} times.'),
+  sizeMismatch: msg("Verify: the size differs from iCloud's, so the file was not written."),
+  alreadyRunning: msg('A sync is already running for this account.'),
+  notRunning: msg('No sync is running for this account.'),
+  needsReauth: msg('Sign in to Apple again before this account can sync.'),
+  disabled: msg('This account is turned off. Turn it on first.'),
+  notOwner: msg('Only the owner, {owner}, can free iCloud space; the photos stay in the vault.'),
+  mirrorMode: msg(
+    'Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.',
+  ),
+  viewerExists: msg('{name} can already see this account.'),
+  ownerIsNotViewer: msg('The owner sees the account already.'),
+} as const

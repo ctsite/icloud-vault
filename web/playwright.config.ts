@@ -6,6 +6,9 @@ import { defineConfig, devices } from '@playwright/test'
  * Content-Security-Policy as the server. They use the installed Google Chrome;
  * no browser is downloaded.
  */
+/** `ICV_E2E_PORT` lets several checkouts run their tests at once. */
+const port = Number(process.env.ICV_E2E_PORT ?? 4173)
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
@@ -15,7 +18,7 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 7_000 },
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL: `http://127.0.0.1:${port}`,
     channel: 'chrome',
     headless: true,
     locale: 'zh-TW',
@@ -45,9 +48,10 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npx vite preview --mode e2e --host 127.0.0.1 --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173',
-    reuseExistingServer: !process.env.CI,
+    command: `npx vite preview --mode e2e --host 127.0.0.1 --port ${port} --strictPort`,
+    url: `http://127.0.0.1:${port}`,
+    // Never test against a server someone else started (possibly another build).
+    reuseExistingServer: false,
     timeout: 60_000,
   },
 })

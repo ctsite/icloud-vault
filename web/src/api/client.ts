@@ -132,6 +132,20 @@ async function send<T>(
   return (await response.json()) as T
 }
 
+/**
+ * A request to `/api/v1` with the CSRF token, the error body as `ApiError`,
+ * and the session handling above. Each area's module (src/api/<area>.ts)
+ * builds its calls on it.
+ */
+export function apiRequest<T>(
+  method: Method,
+  path: string,
+  body?: unknown,
+  options?: RequestOptions,
+): Promise<T> {
+  return send<T>(method, path, body, options)
+}
+
 function remember(session: Session): Session {
   setCsrfToken(session.csrfToken)
   return session

@@ -67,7 +67,7 @@ export function Component() {
               </div>
               {/* On phones the button wraps under the text and lines up with it. */}
               <Button variant="primary" asChild className="h-11 max-md:ml-8 md:h-10">
-                <Link to={`/me/link-account?account=${encodeURIComponent(account.id)}`}>
+                <Link to={`/accounts/${encodeURIComponent(account.id)}/verify`}>
                   {t('Sign in again')}
                 </Link>
               </Button>

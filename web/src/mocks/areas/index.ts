@@ -1,0 +1,40 @@
+/**
+ * The areas' mock handlers and tweaks. Each area keeps its own file; the
+ * core (../handlers.ts) runs these after its own and before the 404.
+ */
+import type { HttpHandler } from 'msw'
+
+import type { MockDb } from '../db'
+import type { MockKit } from '../kit'
+
+import * as accounts from './accounts'
+import * as link from './link'
+import * as users from './users'
+import * as integrations from './integrations'
+import * as audit from './audit'
+import * as system from './system'
+import * as updates from './updates'
+import * as freeSpace from './free-space'
+import * as overview from './overview'
+
+const areas = [accounts, link, users, integrations, audit, system, updates, freeSpace, overview]
+
+export function areaHandlers(kit: MockKit): HttpHandler[] {
+  return areas.flatMap((area) => area.handlers(kit))
+}
+
+/**
+ * Named changes to a fresh state, for screenshots and tests:
+ * `?mock=admin&tweak=held-deletions` in the browser, `mock.reset('admin', 'held-deletions')` in unit tests.
+ */
+export const tweaks: Record<string, (db: MockDb) => void> = Object.fromEntries(
+  areas.flatMap((area) => Object.entries(area.tweaks)),
+)
+
+export function applyTweaks(db: MockDb, names: readonly string[]): void {
+  for (const name of names) {
+    const tweak = tweaks[name]
+    if (!tweak) throw new Error(`mock: no tweak named ${name}`)
+    tweak(db)
+  }
+}

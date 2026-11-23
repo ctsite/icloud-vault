@@ -285,17 +285,26 @@ in English):
 
 `GET /accounts` → `200 { items: AccountSummary[] }`, the iCloud accounts the
 user may see (owned, shared with them, or every account for the super
-administrator):
+administrator). Administrators pass `?scope=manage` for every account, also
+those whose photos they cannot see (`access: 'none'`); for anyone else that is
+`403 auth.forbidden`.
 
 ```ts
 {
   id, name, appleId,
   owner: UserSummary, viewers: UserSummary[],
-  access: 'owner' | 'viewer' | 'all',
+  access: 'owner' | 'viewer' | 'all' | 'none',
   status, statusSince: string | null,
-  itemCount: number, lastSuccessAt: string | null, nextRunAt: string | null
+  itemCount: number, lastSuccessAt: string | null, nextRunAt: string | null,
+  mode: 'vault' | 'mirror',
+  trustExpiresAt: string | null,     // Apple's trust for the account; null when expired or unknown
+  sync: SyncProgress | null,         // the run in progress (docs/api/accounts.md)
+  heldCount: number | null           // mirror mode: deletions waiting for a decision
 }
 ```
+
+One account in full, its sync, history, settings and viewers:
+[docs/api/accounts.md](api/accounts.md).
 
 `GET /vault/summary` → `200 { freedBytes, onlyInVaultCount, trashCount }` for
 the accounts the user owns.
@@ -314,11 +323,43 @@ Used for the badges in the navigation.
 
 ### Events (server-sent events)
 
-`GET /events` (`text/event-stream`), for progress and notifications. Each event
-has an `id`; after a dropped connection the browser sends `Last-Event-ID`, and
+`GET /events` (`text/event-stream`) keeps the website current. Each event has
+an `id`; after a dropped connection the browser sends `Last-Event-ID`, and
 after the website reconnects on its own it passes `?lastEventId=<id>`. Events
-are named (`event: notification`, `event: sync.progress`, …) and carry JSON in
-`data`. The helper is `src/api/sse.ts`; the website does not subscribe yet.
+are named and carry JSON in `data`. The website opens one stream while signed
+in (`src/api/events.ts`), reconnecting with backoff (`src/api/sse.ts`).
+
+| Event             | `data`                                          | Who gets it                                                                      | The website                         |
+| ----------------- | ----------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------- |
+| `ready`           | `{}`                                            | the user, first                                                                  | —                                   |
+| `notification`    | a `Notification`                                | its user                                                                         | reloads notifications and attention |
+| `lagged`          | the number of events dropped                    | the user                                                                         | reloads everything shown            |
+| `sync.progress`   | `{ accountId, progress: SyncProgress \| null }` | those who can see or manage the account, about once a second while a run goes on | shows it in place                   |
+| `sync.finished`   | `{ accountId, runId }`                          | the same                                                                         | reloads the account                 |
+| `account.updated` | `{ accountId }`                                 | the same                                                                         | reloads the account                 |
+
+Each area adds its events to its own document below.
+
+### By area
+
+The rest of the API is described per area; the backend is written from these
+documents too.
+
+| Area                                                      | Document                                   |
+| --------------------------------------------------------- | ------------------------------------------ |
+| iCloud accounts: detail, sync, history, settings, viewers | [api/accounts.md](api/accounts.md)         |
+| Linking an iCloud account, signing in to Apple again      | [api/link.md](api/link.md)                 |
+| Users and access                                          | [api/users.md](api/users.md)               |
+| API tokens and webhooks                                   | [api/integrations.md](api/integrations.md) |
+| Audit log                                                 | [api/audit.md](api/audit.md)               |
+| System settings, network and HTTPS                        | [api/system.md](api/system.md)             |
+| About, update checks, upgrading                           | [api/updates.md](api/updates.md)           |
+| Freeing iCloud space                                      | [api/free-space.md](api/free-space.md)     |
+| Administration overview                                   | [api/overview.md](api/overview.md)         |
+
+Where the server already has an endpoint (see its OpenAPI description,
+`GET /api/v1/openapi.json`), these documents follow it and mark what they
+add.
 
 ## Security headers
 

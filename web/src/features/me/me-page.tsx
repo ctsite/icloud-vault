@@ -151,7 +151,7 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
           asChild
           className="self-start"
         >
-          <Link to={`/me/link-account?account=${encodeURIComponent(account.id)}`}>
+          <Link to={`/accounts/${encodeURIComponent(account.id)}/verify`}>
             {t('Sign in again')}
           </Link>
         </Button>
@@ -177,7 +177,7 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
         ) : null}
       </div>
       <Button asChild block={!desktop} className={cn('self-start', !desktop && 'h-11')}>
-        <Link to={`/me/link-account?viewers=${encodeURIComponent(account.id)}`}>
+        <Link to={`/me/accounts/${encodeURIComponent(account.id)}#viewers`}>
           {t('Manage viewers')}
         </Link>
       </Button>
@@ -202,7 +202,7 @@ function MyAccounts() {
         mine.map((account) => <MyAccountCard key={account.id} account={account} />)
       )}
       <Button variant="ghost" block asChild className="h-12 text-primary">
-        <Link to="/me/link-account">
+        <Link to="/link">
           <PlusIcon />
           {mine.length === 0 ? t('Link an iCloud account') : t('Link another iCloud account')}
         </Link>

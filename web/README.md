@@ -188,6 +188,59 @@ through `<Trans>` with named tags; lists of names use `joinNames`
   see). Words chosen by a value (statuses, roles) are switch statements of
   literal calls in `src/i18n/labels.ts`.
 
+### Words
+
+The same thing has the same name everywhere (interface, API, documents).
+
+| English                                                  | Meaning                                                              | Not                          |
+| -------------------------------------------------------- | -------------------------------------------------------------------- | ---------------------------- |
+| user                                                     | a person who signs in to this website                                | member, account              |
+| iCloud account                                           | one Apple ID's sync settings and backup                              | user, Apple account          |
+| owner, viewer                                            | how a user relates to an iCloud account                              |                              |
+| administrator, super administrator                       | the website's roles                                                  | admin (in text)              |
+| vault                                                    | the photos and data on the NAS                                       | local backup, copy           |
+| only in the vault / in the vault and iCloud              | where a photo is stored now                                          | deleted                      |
+| remove from the vault, trash                             | a user takes photos out of the vault; they wait 30 days in the trash | delete                       |
+| free up iCloud storage                                   | move backed-up photos to iCloud's Recently Deleted                   | delete from iCloud, clean up |
+| sync mode: vault / mirror                                | what happens here when a photo is deleted in iCloud                  | retention                    |
+| sign in again                                            | renew Apple's sign-in for an iCloud account (status "Needs sign-in") | re-authenticate              |
+| backup folder                                            | where an account's files go, under an allowed root                   | directory                    |
+| two-step verification, verification code, recovery codes | the website's TOTP                                                   | 2FA, OTP                     |
+
+Statuses: OK, Syncing, Needs sign-in, Error, Disabled, Waiting for first sync.
+
+## Working on an area
+
+Each area of the website has its own files, so areas can grow side by side:
+
+| What              | Where                                                                          |
+| ----------------- | ------------------------------------------------------------------------------ |
+| Pages             | `src/features/admin/<area>/`, `src/features/link/`, `src/features/free-space/` |
+| Types             | `src/api/model/<area>.ts` (re-exported by `src/api/types.ts`)                  |
+| Calls and queries | `src/api/<area>.ts`, built on `apiRequest`                                     |
+| Server messages   | `msg('…')` in the area's model file; the translation check finds them          |
+| Mock API          | `src/mocks/areas/<area>.ts`: `handlers(kit)` and `tweaks`                      |
+| Contract          | `docs/api/<area>.md`                                                           |
+| Screenshots       | `e2e/shots/<area>.ts`, listed in `e2e/shots/index.ts`                          |
+
+The mock keeps an area's state under `db.areas[<area>]` (`areaState` in
+`src/mocks/kit.ts`); the kit gives handlers the signed-in user, error bodies,
+the audit log and the event bus. A **tweak** changes a fresh state for a
+screenshot or a test: `?mock=admin&tweak=held-deletions` in the browser,
+`open(page, path, 'admin', 'held-deletions')` in Playwright,
+`mock.reset('admin', 'held-deletions')` in unit tests.
+
+Long-running work (a sync, an upgrade, freeing space) is described in the mock
+by when it started and how fast it goes, so it follows the clock: Playwright's
+`page.clock` fast-forwards it, and it survives a reload. The event stream
+(`GET /api/v1/events`) is mocked with MSW's `sse`; `useServerEvent(name, fn)`
+listens to an event on a page. `db.serverDownUntil` makes every request fail at
+network level until then (an upgrade restarting the server); tests that do this
+set `test.use({ serverMayGoAway: true })`.
+
+`ICV_E2E_PORT=4181 npm run test:e2e` runs the end-to-end tests on another
+port, so several checkouts can test at once.
+
 ## Bundle
 
 `npm run build` prints the chunk sizes. The React, router, query and i18n

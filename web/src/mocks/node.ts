@@ -1,5 +1,6 @@
 import { setupServer } from 'msw/node'
 
+import { applyTweaks } from './areas'
 import { createDb, type MockDb, type Scenario } from './db'
 import { createHandlers } from './handlers'
 
@@ -17,8 +18,9 @@ export function createTestServer() {
     get db() {
       return state.db
     },
-    reset(scenario: Scenario = 'signed-out') {
+    reset(scenario: Scenario = 'signed-out', ...tweakNames: string[]) {
       state.db = createDb(scenario)
+      applyTweaks(state.db, tweakNames)
     },
   }
 }

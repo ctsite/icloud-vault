@@ -15,6 +15,8 @@ import type {
   ThemePreference,
 } from '@/api/types'
 
+import { seedAccountDetail, type MockAccountDetail } from './accounts-seed'
+
 export const mockPassword = 'correct horse battery staple'
 export const mockSetupCode = 'K7QP-4XWM-9TDA'
 /** The one code the mock authenticator accepts. */
@@ -68,6 +70,14 @@ export interface MockAccount {
   itemCount: number
   lastSuccessAt: number | null
   nextRunAt: number | null
+  detail: MockAccountDetail
+}
+
+/** A folder backups may go under (the engine's allowed roots), with its disk. */
+export interface MockRoot {
+  path: string
+  totalBytes: number
+  freeBytes: number
 }
 
 export interface MockNotification {
@@ -81,6 +91,20 @@ export interface MockNotification {
   accountId: string | null
   params: Record<string, string | number>
   link: NotificationLink | null
+}
+
+export interface MockAuditEntry {
+  id: string
+  at: number
+  actorUserId: string | null
+  actorName: string | null
+  action: string
+  message: string
+  args: Record<string, string | number>
+  accountId: string | null
+  targetType: string | null
+  targetId: string | null
+  detail: Record<string, unknown>
 }
 
 export interface MockSession {
@@ -98,10 +122,19 @@ export interface MockDb {
   accounts: MockAccount[]
   notifications: MockNotification[]
   vault: Record<string, { freedBytes: number; onlyInVaultCount: number; trashCount: number }>
+  roots: MockRoot[]
+  /** The cache folder (thumbnails and previews) and its size. */
+  cache: { path: string; usedBytes: number }
   update: { version: string } | null
   systemWarnings: number
   /** Instance settings the mock needs across areas. */
   settings: { requireTotp: boolean; usersMayLinkAccounts: boolean }
+  /** Until when the server is unreachable (an upgrade restarting it); 0 when up. */
+  serverDownUntil: number
+  /** The audit log, newest last. */
+  audit: MockAuditEntry[]
+  /** Each area's own state (see kit.ts `areaState`). */
+  areas: Record<string, unknown>
   session: MockSession
   nextId: number
 }
@@ -185,7 +218,7 @@ function household(now: Date): Pick<MockDb, 'users' | 'accounts' | 'notification
       mustChangePassword: true,
     }),
   ]
-  const accounts: MockAccount[] = [
+  const accountRows: Omit<MockAccount, 'detail'>[] = [
     {
       id: 'a_ming',
       name: "Ming's iCloud",
@@ -247,6 +280,10 @@ function household(now: Date): Pick<MockDb, 'users' | 'accounts' | 'notification
       nextRunAt: null,
     },
   ]
+  const accounts: MockAccount[] = accountRows.map((row) => ({
+    ...row,
+    detail: seedAccountDetail(row.id, now),
+  }))
   let n = 0
   const notifications: MockNotification[] = []
   const add = (userId: string, item: Omit<MockNotification, 'id' | 'userId'>) => {
@@ -353,6 +390,13 @@ export function createDb(scenario: Scenario, now = new Date()): MockDb {
     scenario === 'first-run'
       ? { users: [], accounts: [], notifications: [], vault: {} }
       : household(now)
+  const roots: MockRoot[] =
+    scenario === 'first-run'
+      ? [{ path: '/photos', totalBytes: 3_600_000_000_000, freeBytes: 3_600_000_000_000 }]
+      : [
+          { path: '/photos', totalBytes: 3_600_000_000_000, freeBytes: 2_540_000_000_000 },
+          { path: '/photos-2', totalBytes: 122_100_000_000, freeBytes: 2_100_000_000 },
+        ]
   const userId = signedInAs[scenario] ?? null
   return {
     scenario,
@@ -360,6 +404,11 @@ export function createDb(scenario: Scenario, now = new Date()): MockDb {
     update: scenario === 'first-run' ? null : { version: '1.4.0' },
     systemWarnings: scenario === 'first-run' ? 0 : 1,
     settings: { requireTotp: false, usersMayLinkAccounts: true },
+    roots,
+    cache: { path: '/cache', usedBytes: scenario === 'first-run' ? 0 : 42_000_000_000 },
+    serverDownUntil: 0,
+    audit: [],
+    areas: {},
     session: {
       state: userId ? 'authenticated' : 'anonymous',
       userId,

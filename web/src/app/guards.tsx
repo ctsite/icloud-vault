@@ -2,6 +2,10 @@ import { useEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router'
 
+import { useServerEvents } from '@/api/events'
+import { useRouteFocus } from '@/components/shell/route-focus'
+import { SkipLink } from '@/components/shell/skip-link'
+
 import { useForgetPreviousUser } from './forget-previous-user'
 import { safeNext } from './next'
 import { usePreferenceSync } from './preferences'
@@ -99,6 +103,30 @@ export function RequireAuth() {
     )
   }
   return <AppShell />
+}
+
+/**
+ * Signed-in pages without the navigation (the link flow, freeing iCloud
+ * space, an upgrade in progress): the same checks as RequireAuth, the event
+ * stream, focus handling, and the page itself.
+ */
+export function RequireAuthFullPage() {
+  const { data } = useSession()
+  const location = useLocation()
+  useServerEvents()
+  useRouteFocus()
+  if (!data) return null
+  const path = `${location.pathname}${location.search}`
+  const redirect = where(data, path)
+  if (redirect) return <Navigate to={redirect} replace />
+  if (data.restriction)
+    return <Navigate to={`/required?next=${encodeURIComponent(path)}`} replace />
+  return (
+    <>
+      <SkipLink />
+      <Outlet />
+    </>
+  )
 }
 
 /** The page for what is due first; signed-in only. It leaves by itself once done. */

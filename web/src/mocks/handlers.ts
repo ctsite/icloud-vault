@@ -3,7 +3,9 @@
  * status codes, error codes, session states and CSRF check the server is
  * expected to implement.
  */
-import { http, HttpResponse, type HttpResponseResolver } from 'msw'
+import { http, HttpResponse, sse, type HttpResponseResolver } from 'msw'
+
+import { areaHandlers } from './areas'
 
 import {
   lockMinutes,
@@ -16,6 +18,9 @@ import {
   type MockDb,
   type MockUser,
 } from './db'
+import { publish, subscribe } from './events'
+import { progressBody, tick } from './sync-sim'
+import type { AuditInput, MockKit, MockStore } from './kit'
 
 import type {
   AccountList,
@@ -35,24 +40,24 @@ import type {
 } from '@/api/types'
 import { errorMessages, notificationMessages } from '@/i18n/server-messages'
 
-export interface MockStore {
-  get: () => MockDb
-  save: () => void
-  /** Simulated latency in milliseconds. */
-  latency?: number
-}
+export type { MockStore } from './kit'
 
 const base = '/api/v1'
 
 type ErrorCode = keyof typeof errorMessages
 
+function isErrorCode(code: string): code is ErrorCode {
+  return code in errorMessages
+}
+
 /** An error body: the code for program logic, the English message and its arguments. */
 function problem(
   status: number,
-  code: ErrorCode,
+  code: string,
   extra: { args?: MessageArgs; fields?: Problem['fields']; message?: string } = {},
 ): HttpResponse<Problem> {
-  const message = extra.message ?? errorMessages[code]
+  const message = extra.message ?? (isErrorCode(code) ? errorMessages[code] : undefined)
+  if (message === undefined) throw new Error(`mock: no message for error code ${code}`)
   return HttpResponse.json<Problem>(
     {
       type: 'about:blank',
@@ -191,12 +196,18 @@ function accountSummary(db: MockDb, user: MockUser, account: MockAccount): Accou
         ? 'owner'
         : account.viewerIds.includes(user.id)
           ? 'viewer'
-          : 'all',
+          : user.role === 'super_admin'
+            ? 'all'
+            : 'none',
     status: account.status,
     statusSince: iso(account.statusSince),
     itemCount: account.itemCount,
     lastSuccessAt: iso(account.lastSuccessAt),
     nextRunAt: iso(account.nextRunAt),
+    mode: account.detail.policy.mode,
+    trustExpiresAt: account.status === 'needs_reauth' ? null : iso(account.detail.trustExpiresAt),
+    sync: progressBody(db, account, Date.now()),
+    heldCount: account.detail.held?.count ?? null,
   }
 }
 
@@ -223,6 +234,23 @@ function notificationBody(db: MockDb, item: MockDb['notifications'][number]): No
   }
 }
 
+function audit(db: MockDb, entry: AuditInput): void {
+  db.nextId += 1
+  db.audit.push({
+    id: `au_${db.nextId}`,
+    at: Date.now(),
+    actorUserId: entry.actor?.id ?? null,
+    actorName: entry.actor?.displayName ?? null,
+    action: entry.action,
+    message: entry.message,
+    args: entry.args,
+    accountId: entry.accountId ?? null,
+    targetType: entry.targetType ?? null,
+    targetId: entry.targetId ?? null,
+    detail: entry.detail ?? {},
+  })
+}
+
 async function readJson<T>(request: Request): Promise<Partial<T>> {
   try {
     return (await request.json()) as Partial<T>
@@ -241,6 +269,7 @@ export function createHandlers(store: MockStore) {
     return async (info) => {
       if (latency > 0) await new Promise((resolve) => setTimeout(resolve, latency))
       const db = store.get()
+      tick(db, Date.now())
       if (
         unsafeMethods.has(info.request.method) &&
         info.request.headers.get('X-CSRF-Token') !== db.session.csrfToken
@@ -262,7 +291,87 @@ export function createHandlers(store: MockStore) {
     db.session.csrfToken = newToken()
   }
 
+  function eventStream() {
+    return sse(`${base}/events`, ({ client }) => {
+      const db = store.get()
+      const user = signedIn(db)
+      if (!user || Date.now() < db.serverDownUntil) {
+        client.error()
+        return
+      }
+      const admin = user.role === 'admin' || user.role === 'super_admin'
+      const live: { timer?: ReturnType<typeof setInterval>; unsubscribe?: () => unknown } = {}
+      const stop = () => {
+        clearInterval(live.timer)
+        live.unsubscribe?.()
+      }
+      // Event names are open-ended (each area adds its own); MSW types them as a closed set.
+      // Sending fails once the browser has closed the stream: then this stream stops.
+      const send = (event: string, data: unknown, id?: string) => {
+        try {
+          client.send({ id, event: event as 'message', data: JSON.stringify(data) })
+        } catch {
+          stop()
+        }
+      }
+      send('ready', {})
+      live.unsubscribe = subscribe((item) => {
+        const audience = item.audience
+        const mine =
+          audience === 'everyone' ||
+          (audience === 'administrators' && admin) ||
+          (typeof audience === 'object' && audience.userId === user.id)
+        if (mine) send(item.event, item.data, String(item.id))
+      })
+      // Progress of the runs in progress, once a second, while the stream is open.
+      live.timer = setInterval(() => {
+        const current = store.get()
+        if (Date.now() < current.serverDownUntil || current.session.userId !== user.id) {
+          stop()
+          client.error()
+          return
+        }
+        tick(current, Date.now())
+        for (const account of current.accounts) {
+          if (!account.detail.run || (!canSee(user, account) && !admin)) continue
+          const progress = progressBody(current, account, Date.now())
+          send('sync.progress', { accountId: account.id, progress })
+        }
+        store.save()
+      }, 1000)
+    })
+  }
+
+  const kit: MockKit = {
+    base,
+    store,
+    route,
+    signedIn,
+    isAdmin: (user) => user.role === 'admin' || user.role === 'super_admin',
+    rotate,
+    problem,
+    validation: (fields) =>
+      problem(422, 'validation.failed', {
+        fields: Object.fromEntries(
+          Object.entries(fields).map(([name, field]) => [name, { args: {}, ...field }]),
+        ),
+      }),
+    iso,
+    summary,
+    canSee,
+    accountSummary,
+    readJson,
+    publish,
+    audit,
+  }
+
   return [
+    // While the server restarts (an upgrade), nothing answers: the requests fail at network level.
+    http.all(`${base}/*`, () => {
+      if (Date.now() < store.get().serverDownUntil) return HttpResponse.error()
+      return undefined
+    }),
+
     // Before first-run setup only the session and the setup endpoints answer.
     http.all(`${base}/*`, ({ request }) => {
       const path = new URL(request.url).pathname
@@ -640,12 +749,19 @@ export function createHandlers(store: MockStore) {
 
     http.get(
       `${base}/accounts`,
-      route(() => {
+      route(({ request }) => {
         const db = store.get()
         const user = signedIn(db)
         if (!user) return problem(401, 'auth.unauthenticated')
+        // `scope=manage`: administrators get every account (to manage), not only those they can see.
+        const manage = new URL(request.url).searchParams.get('scope') === 'manage'
+        if (manage && user.role !== 'admin' && user.role !== 'super_admin') {
+          return problem(403, 'auth.forbidden')
+        }
         return HttpResponse.json<AccountList>({
-          items: db.accounts.filter((a) => canSee(user, a)).map((a) => accountSummary(db, user, a)),
+          items: db.accounts
+            .filter((a) => manage || canSee(user, a))
+            .map((a) => accountSummary(db, user, a)),
         })
       }),
     ),
@@ -683,6 +799,12 @@ export function createHandlers(store: MockStore) {
         })
       }),
     ),
+
+    // The event stream: `ready` first, then what the user may see (notifications, sync progress…).
+    // Unit tests run in Node without EventSource; they test the stream's helper with a fake.
+    ...(typeof EventSource === 'undefined' ? [] : [eventStream()]),
+
+    ...areaHandlers(kit),
 
     http.all(
       `${base}/*`,

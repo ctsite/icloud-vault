@@ -8,9 +8,14 @@ import { fillPlaceholders, valueEnd, valueStart } from '../src/i18n/spacing'
  * Every test fails on a console error or warning, an uncaught exception, or
  * a Content-Security-Policy violation.
  */
-export const test = base.extend<{ problems: string[] }>({
+export const test = base.extend<{ problems: string[]; serverMayGoAway: boolean }>({
+  /**
+   * Set for tests where the mock server is unreachable on purpose (an upgrade
+   * restarting it): failed API requests and the stream's reconnects are then expected.
+   */
+  serverMayGoAway: [false, { option: true }],
   problems: [
-    async ({ page }, use) => {
+    async ({ page, serverMayGoAway }, use) => {
       const problems: string[] = []
       page.on('console', (message) => {
         if (message.type() !== 'error' && message.type() !== 'warning') return
@@ -22,6 +27,12 @@ export const test = base.extend<{ problems: string[] }>({
             message.text(),
           ) &&
           message.location().url.includes('/api/v1/')
+        ) {
+          return
+        }
+        if (
+          serverMayGoAway &&
+          /^Failed to load resource: net::ERR_FAILED|EventSource/.test(message.text())
         ) {
           return
         }
@@ -52,9 +63,19 @@ export { expect }
 export type Scenario = 'signed-out' | 'first-run' | 'user' | 'admin' | 'super-admin'
 
 /** Opens a path with the mock API reset to a scenario. */
-export async function open(page: Page, path: string, scenario: Scenario = 'signed-out') {
+/**
+ * Opens a page with a fresh mock state: a scenario, then named tweaks
+ * (src/mocks/areas/index.ts), e.g. `open(page, '/admin/accounts/a_ming', 'admin', 'held-deletions')`.
+ */
+export async function open(
+  page: Page,
+  path: string,
+  scenario: Scenario = 'signed-out',
+  ...tweaks: string[]
+) {
   const separator = path.includes('?') ? '&' : '?'
-  await page.goto(`${path}${separator}mock=${scenario}`)
+  const extra = tweaks.map((name) => `&tweak=${encodeURIComponent(name)}`).join('')
+  await page.goto(`${path}${separator}mock=${scenario}${extra}`)
 }
 
 /** Waits until the web fonts the page uses have loaded. */

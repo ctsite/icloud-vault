@@ -1,30 +1,23 @@
 import { useTranslation } from 'react-i18next'
-import { useParams } from 'react-router'
-
-import { adminSections } from './admin-pages'
 
 import { adminNav } from '@/components/shell/nav-config'
 import { PageBody, PageHeader } from '@/components/shell/page'
 import { NotBuilt } from '@/features/system/not-built'
 import { adminDescription, navLabel } from '@/i18n/labels'
-import { NotFoundPage } from '@/features/system/status-pages'
 import { useIsDesktop } from '@/lib/hooks'
 
-/** One administration page (accounts, users, integrations, system, audit, about): not built yet. */
+/** Placeholder: admin/accounts list: statuses, owner, viewers, last success and next run, trust expiry. */
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
-  const { section = '' } = useParams()
-  const key = adminSections[section]
-  if (!key) return <NotFoundPage />
-  const entry = adminNav.find((item) => item.key === key)
+  const entry = adminNav.find((item) => item.key === 'accounts')
   const Icon = entry?.icon
-  const title = navLabel(t, key)
+  const title = navLabel(t, 'accounts')
   return (
     <PageBody>
       <PageHeader
         title={title}
-        description={adminDescription(t, key)}
+        description={adminDescription(t, 'accounts')}
         back={{ to: '/admin', label: t('Administration') }}
         bell={desktop}
       />
