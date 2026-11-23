@@ -25,6 +25,10 @@ thiserror = "2"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 
+[features]
+# The server's side of SRP, for stand-ins of Apple's sign-in service in tests.
+srp-server = []
+
 [dev-dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

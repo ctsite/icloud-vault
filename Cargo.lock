@@ -1154,6 +1154,7 @@ dependencies = [
  "icv-icloud",
  "icv-media",
  "icv-server",
+ "icv-testkit",
  "serde",
  "serde_json",
  "sha1",
@@ -1274,6 +1275,7 @@ dependencies = [
  "icv-catalog",
  "icv-icloud",
  "icv-media",
+ "icv-testkit",
  "serde",
  "serde_json",
  "sha1",
@@ -1346,10 +1348,12 @@ dependencies = [
  "icv-catalog",
  "icv-engine",
  "icv-icloud",
+ "icv-testkit",
  "ipnet",
  "percent-encoding",
  "rcgen",
  "reqwest",
+ "rustix",
  "rustls",
  "rustls-pki-types",
  "serde",
@@ -1370,6 +1374,21 @@ dependencies = [
  "x509-parser",
  "zeroize",
  "zxcvbn",
+]
+
+[[package]]
+name = "icv-testkit"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "icv-icloud",
+ "serde_json",
+ "sha1",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,23 @@
+[package]
+name = "icv-testkit"
+description = "Test support for icloud-vault: local stand-ins for iCloud's photo service and Apple's sign-in service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+getrandom = { version = "0.3", features = ["std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+icv-icloud = { path = "../icv-icloud", features = ["srp-server"] }
+serde_json = "1"
+sha1 = "0.10"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net"] }
+
+[lints]
+workspace = true

@@ -1,4 +1,5 @@
 //! A fake of the iCloud web services the engine uses: `/validate`,
+//! Apple's sign-in service and the account login ([`crate::apple`]),
 //! CloudKit's `zones/list`, `changes/database`, `changes/zone` and
 //! `records/lookup` for the photo container, and a download host.
 //!
@@ -26,8 +27,6 @@
 //! and album memberships; a restore as the deletion fields gone again;
 //! throttling answers (other clients report 429/503 and `THROTTLED` in a
 //! 200 body).
-
-#![allow(dead_code)]
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::convert::Infallible;
@@ -211,6 +210,8 @@ pub struct State {
     pub checksum_type: u8,
     /// Each download waits this long before it answers (a slow line).
     pub download_delay_ms: u64,
+    /// The sign-in service and the account login.
+    pub identity: crate::apple::Identity,
 }
 
 #[derive(Clone)]
@@ -482,6 +483,7 @@ impl Fake {
             url_ttl: 900,
             checksum_type: 1,
             download_delay_ms: 0,
+            identity: crate::apple::Identity::default(),
         }));
         {
             let mut s = state.lock().unwrap();
@@ -787,6 +789,28 @@ impl Fake {
     pub fn count(&self, e: Endpoint) -> u64 {
         self.counters.get(e)
     }
+
+    /// Adds an Apple ID to the sign-in stand-in and makes `/validate` need
+    /// a web session it gave out.
+    pub fn add_apple_account(&self, account: crate::apple::AppleAccount) {
+        let mut s = self.state.lock().unwrap();
+        s.identity.strict = true;
+        s.identity.add_account(account);
+    }
+
+    /// Runs `f` on the sign-in stand-in.
+    pub fn apple<T>(&self, f: impl FnOnce(&mut crate::apple::Identity) -> T) -> T {
+        f(&mut self.state.lock().unwrap().identity)
+    }
+
+    /// The code the Apple ID's trusted devices show now.
+    pub fn device_code(&self, apple_id: &str) -> Option<String> {
+        self.apple(|i| i.current_code(apple_id))
+    }
+
+    pub fn apple_stats(&self, apple_id: &str) -> crate::apple::AppleStats {
+        self.apple(|i| i.stats(apple_id))
+    }
 }
 
 fn take_fault(s: &mut State, e: Endpoint) -> Option<Fault> {
@@ -798,10 +822,6 @@ fn json_response(status: u16, v: Value) -> Response<Body> {
     Response::builder()
         .status(status)
         .header("content-type", "application/json")
-        .header(
-            "set-cookie",
-            "X-APPLE-WEBAUTH-TOKEN=\"v=2:t=fake\"; Path=/; HttpOnly",
-        )
         .body(Body::full(v.to_string().into_bytes()))
         .unwrap()
 }
@@ -842,6 +862,8 @@ async fn handle(
 ) -> Response<Body> {
     use http_body_util::BodyExt;
     let path = req.uri().path().to_owned();
+    let method = req.method().as_str().to_owned();
+    let headers = req.headers().clone();
     let base = format!("http://{addr}");
     let range = req
         .headers()
@@ -855,6 +877,56 @@ async fn handle(
         .map(|b| b.to_bytes())
         .unwrap_or_default();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    {
+        let mut s = state.lock().unwrap();
+        let asked = crate::apple::Asked {
+            method: &method,
+            path: &path,
+            headers: &headers,
+            body: &body,
+            now: now_s(),
+            base: &base,
+        };
+        if let Some(a) = s.identity.handle(&asked) {
+            return answer(a);
+        }
+    }
+    let strict = state.lock().unwrap().identity.strict;
+    let mut res = handle_icloud(state, counters, path, base, range, body).await;
+    if !strict && res.status().is_success() {
+        // Without the sign-in stand-in, every session counts as signed in.
+        res.headers_mut().append(
+            "set-cookie",
+            hyper::header::HeaderValue::from_static(
+                "X-APPLE-WEBAUTH-TOKEN=\"v=2:t=fake\"; Path=/; HttpOnly",
+            ),
+        );
+    }
+    res
+}
+
+fn answer(a: crate::apple::Answer) -> Response<Body> {
+    let mut b = Response::builder().status(a.status);
+    for (k, v) in &a.headers {
+        b = b.header(k.as_str(), v.as_str());
+    }
+    match a.body {
+        Some(v) => b
+            .header("content-type", "application/json")
+            .body(Body::full(v.to_string().into_bytes()))
+            .unwrap(),
+        None => b.body(Body::full(Vec::new())).unwrap(),
+    }
+}
+
+async fn handle_icloud(
+    state: Arc<Mutex<State>>,
+    counters: Arc<Counters>,
+    path: String,
+    base: String,
+    range: Option<String>,
+    body: Value,
+) -> Response<Body> {
     let endpoint = if path.ends_with("/validate") {
         Endpoint::Validate
     } else if path.ends_with("/zones/list") {

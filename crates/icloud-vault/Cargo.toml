@@ -39,6 +39,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["e
 zeroize = "1"
 
 [dev-dependencies]
+icv-testkit = { path = "../icv-testkit" }
 base64 = "0.22"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }

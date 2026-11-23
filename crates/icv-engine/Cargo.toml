@@ -23,6 +23,7 @@ tracing = "0.1"
 unicode-normalization = "0.1"
 
 [dev-dependencies]
+icv-testkit = { path = "../icv-testkit" }
 base64 = "0.22"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }

@@ -1,10 +1,9 @@
-//! What the engine's integration tests share: a fake iCloud, a catalog, a
-//! backup folder and a cache in a temporary directory, and the checks that
-//! must hold after any run (also one that was killed).
+//! What the engine's integration tests share: a fake iCloud (from
+//! `icv-testkit`), a catalog, a backup folder and a cache in a temporary
+//! directory, and the checks that must hold after any run (also one that
+//! was killed).
 
 #![allow(dead_code)]
-
-pub mod fake;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -17,7 +16,7 @@ use icv_icloud::SessionState;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-pub use fake::*;
+pub use icv_testkit::icloud::*;
 
 pub struct Harness {
     pub dir: TempDir,

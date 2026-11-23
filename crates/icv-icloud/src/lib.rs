@@ -8,5 +8,7 @@ pub mod photos;
 pub mod session;
 pub mod srp;
 
-pub use auth::{AccountLogin, AuthClient, AuthError, CodeOutcome, Realm, SignInOutcome};
+pub use auth::{
+    AccountLogin, AuthClient, AuthError, CodeOutcome, CodeRequest, Realm, SignInOutcome,
+};
 pub use session::SessionState;

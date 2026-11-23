@@ -197,6 +197,116 @@ impl Client {
     }
 }
 
+/// The server's side of the exchange, for stand-ins of Apple's sign-in
+/// service in tests. It is the same arithmetic as the client's, from the
+/// verifier `v = g^x` that a server keeps instead of the password.
+#[cfg(feature = "srp-server")]
+pub mod server {
+    use super::{
+        BASE64, BigUint, Engine, Group, Protocol, SrpError, derive_password, group, hash, pad,
+    };
+
+    /// What a server keeps about an account's password.
+    #[derive(Clone)]
+    pub struct Verifier {
+        pub salt: Vec<u8>,
+        pub iterations: u32,
+        pub protocol: Protocol,
+        v: BigUint,
+    }
+
+    impl Verifier {
+        pub fn new(
+            password: &str,
+            protocol: Protocol,
+            salt: &[u8],
+            iterations: u32,
+        ) -> Result<Self, SrpError> {
+            let key = derive_password(password, protocol, salt, iterations)?;
+            let Group { n, g } = group();
+            let x = BigUint::from_bytes_be(&hash(&[salt, &hash(&[b":", &key])]));
+            Ok(Self {
+                salt: salt.to_vec(),
+                iterations,
+                protocol,
+                v: g.modpow(&x, n),
+            })
+        }
+    }
+
+    /// One exchange: the server's private and public values.
+    pub struct Exchange {
+        verifier: Verifier,
+        b: BigUint,
+        public: BigUint,
+    }
+
+    /// What the server derives when the client's proof is right.
+    pub struct Accepted {
+        /// `M2`, base64.
+        pub m2: String,
+        /// The session key `K`, base64 (the escrow step sends it back).
+        pub session_key: String,
+    }
+
+    impl Exchange {
+        /// Starts an exchange with a random private value.
+        pub fn new(verifier: &Verifier) -> Result<Self, SrpError> {
+            let mut bytes = [0u8; 64];
+            getrandom::fill(&mut bytes)?;
+            let b = BigUint::from_bytes_be(&bytes);
+            let Group { n, g } = group();
+            let k = BigUint::from_bytes_be(&hash(&[&n.to_bytes_be(), &pad(g)]));
+            let public = (k * &verifier.v + g.modpow(&b, n)) % n;
+            Ok(Self {
+                verifier: verifier.clone(),
+                b,
+                public,
+            })
+        }
+
+        /// `B` as sent in `b` (minimal big-endian bytes, base64).
+        pub fn public_ephemeral(&self) -> String {
+            BASE64.encode(self.public.to_bytes_be())
+        }
+
+        /// Checks the client's `M1` for `A` (both base64, as sent);
+        /// `account_name` as the client typed it.
+        pub fn verify(&self, account_name: &str, a_wire: &str, m1_wire: &str) -> Option<Accepted> {
+            let Group { n, g } = group();
+            let a_bytes = BASE64.decode(a_wire).ok()?;
+            let m1_sent = BASE64.decode(m1_wire).ok()?;
+            let a = BigUint::from_bytes_be(&a_bytes);
+            if (&a % n) == BigUint::ZERO {
+                return None;
+            }
+            let u = BigUint::from_bytes_be(&hash(&[&pad(&a), &pad(&self.public)]));
+            let s = (&a * self.verifier.v.modpow(&u, n)).modpow(&self.b, n);
+            let key = hash(&[&pad(&s)]);
+            let h_n = hash(&[&n.to_bytes_be()]);
+            let h_g = hash(&[&pad(g)]);
+            let xor: Vec<u8> = h_n.iter().zip(h_g.iter()).map(|(l, r)| l ^ r).collect();
+            let h_i = hash(&[account_name.to_lowercase().as_bytes()]);
+            let m1 = hash(&[
+                &xor,
+                &h_i,
+                &self.verifier.salt,
+                &pad(&a),
+                &self.public.to_bytes_be(),
+                &key,
+            ]);
+            if m1.as_slice() != m1_sent.as_slice() {
+                return None;
+            }
+            let m2 = hash(&[&pad(&a), &m1, &key]);
+            Some(Accepted {
+                m2: BASE64.encode(m2),
+                session_key: BASE64.encode(key),
+            })
+        }
+    }
+}
+
 struct Group {
     n: BigUint,
     g: BigUint,
@@ -336,6 +446,29 @@ mod tests {
             assert_eq!(proofs.session_key, session_key);
             assert_eq!(proofs.m1, m1);
             assert_eq!(proofs.m2, m2);
+        }
+    }
+
+    #[cfg(feature = "srp-server")]
+    #[test]
+    fn the_server_side_accepts_the_right_password_only() {
+        let v = server::Verifier::new("secret pass", Protocol::S2kFo, b"salt-bytes", 1000).unwrap();
+        for (password, ok) in [("secret pass", true), ("secret pas", false)] {
+            let ex = server::Exchange::new(&v).unwrap();
+            let client = Client::new("Someone@Example.com").unwrap();
+            let key = derive_password(password, Protocol::S2kFo, b"salt-bytes", 1000).unwrap();
+            let b = BASE64.decode(ex.public_ephemeral()).unwrap();
+            let proofs = client.proofs(&key, b"salt-bytes", &b).unwrap();
+            let got = ex.verify(
+                "someone@example.com",
+                &client.public_ephemeral(),
+                &proofs.m1_base64(),
+            );
+            assert_eq!(got.is_some(), ok, "{password}");
+            if let Some(a) = got {
+                assert_eq!(a.m2, proofs.m2_base64());
+                assert_eq!(a.session_key, proofs.session_key_base64());
+            }
         }
     }
 

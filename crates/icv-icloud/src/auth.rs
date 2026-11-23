@@ -124,6 +124,38 @@ pub enum CodeOutcome {
     Rejected,
 }
 
+/// What Apple said when asked to show a code on the trusted devices. The
+/// body is often empty; every field is then unknown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodeRequest {
+    /// How many trusted devices were asked; 0 means none (an account that
+    /// gets codes only by text message).
+    pub trusted_devices: Option<i64>,
+    pub code_length: Option<u64>,
+    /// Apple's own limits on codes: too many sent or tried, or locked for
+    /// a while.
+    pub too_many_sent: bool,
+    pub too_many_tried: bool,
+    pub locked: bool,
+}
+
+impl CodeRequest {
+    fn from_value(body: &Value) -> Self {
+        let flag = |k: &str| {
+            body.pointer(&format!("/securityCode/{k}"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        };
+        Self {
+            trusted_devices: body.get("trustedDeviceCount").and_then(Value::as_i64),
+            code_length: body.pointer("/securityCode/length").and_then(Value::as_u64),
+            too_many_sent: flag("tooManyCodesSent"),
+            too_many_tried: flag("tooManyCodesValidated"),
+            locked: flag("securityCodeLocked"),
+        }
+    }
+}
+
 /// What `GET /appleauth/auth` says about the second factor.
 #[derive(Debug, Clone)]
 pub struct TwoFactorOptions {
@@ -403,7 +435,7 @@ impl AuthClient {
     /// Makes the trusted devices show a verification code. Since iOS 26.4
     /// Apple no longer pushes one by itself after the sign-in. Do not call
     /// this again while the user is typing a code: it invalidates that code.
-    pub async fn request_device_code(&mut self) -> Result<(), AuthError> {
+    pub async fn request_device_code(&mut self) -> Result<CodeRequest, AuthError> {
         let url = format!("{}/verify/trusteddevice/securitycode", self.realm.auth);
         let req = self
             .http
@@ -411,7 +443,7 @@ impl AuthClient {
             .headers(self.idmsa_headers("application/json"));
         let resp = self.send("verify/request", Method::PUT, req).await?;
         if resp.is_success() {
-            Ok(())
+            Ok(CodeRequest::from_value(&resp.json().unwrap_or(Value::Null)))
         } else {
             Err(classify("verify/request", &resp))
         }
