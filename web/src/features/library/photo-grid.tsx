@@ -278,6 +278,8 @@ function GridView({
   const corrected = useRef(-1)
   const pinned = useRef(false)
   const unpin = useRef(0)
+  /** Where the grid itself last scrolled the window to: any other position is the person's doing. */
+  const ownScroll = useRef<number | null>(null)
   useLayoutEffect(() => {
     if (!ready) return
     if (corrected.current === engine.version && !pendingCorrection.current) return
@@ -291,6 +293,7 @@ function GridView({
     if (y === null) return
     const delta = element.getBoundingClientRect().top + y - point.offset
     if (Math.abs(delta) >= 1) window.scrollBy(0, delta)
+    ownScroll.current = window.scrollY
     // A jump's target stays the anchor while the groups around it arrive, until the person scrolls.
     if (pinned.current) {
       window.clearTimeout(unpin.current)
@@ -367,6 +370,16 @@ function GridView({
       }, 150)
       const top = -element.getBoundingClientRect().top
       const height = window.innerHeight
+      // A jump's target is kept until the person scrolls, by any means (the
+      // scroll bar and scripts send no wheel, touch or key): then the item
+      // they scrolled to is the one to keep in place.
+      if (
+        pinned.current &&
+        ownScroll.current !== null &&
+        Math.abs(window.scrollY - ownScroll.current) > 2
+      ) {
+        pinned.current = false
+      }
       if (!pinned.current) anchor.current = engine.anchorAt(top) ?? anchor.current
       const quantum = Math.max(100, Math.round(height / 4))
       const snapped = Math.floor(top / quantum) * quantum
