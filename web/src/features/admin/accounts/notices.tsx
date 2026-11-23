@@ -6,7 +6,8 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
-import { formatPast } from './format'
+import { daysUntil } from './format'
+import { useReturnFocus } from './hooks'
 
 import { useHeldDecision, useSyncControl, useUpdateAccount } from '@/api/accounts'
 import { errorMessage, serverText } from '@/api/errors'
@@ -18,34 +19,40 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { toast } from '@/components/ui/toast'
 import { joinNames } from '@/i18n/labels'
-import { formatNumber } from '@/lib/format'
+import { formatDateTime, formatNumber, formatTime } from '@/lib/format'
 
 /** Mirror mode paused before a large deletion: what happened, and keep (primary) or confirm. */
 export function HeldNotice({ account, held }: { account: AccountDetail; held: HeldDeletions }) {
   const { t, i18n } = useTranslation()
   const decide = useHeldDecision(account.id)
   const [confirming, setConfirming] = useState(false)
+  const focus = useReturnFocus()
   const n = formatNumber(held.count)
-  const when = formatPast(held.heldAt)
+  const today = daysUntil(held.heldAt) === 0
+  const time = formatTime(held.heldAt)
+  const date = formatDateTime(held.heldAt)
+  const name = account.owner.displayName
+  const names = joinNames(
+    i18n.language,
+    held.notified.map((u) => u.displayName),
+  )
   const ownerOnly = held.notified.length === 1 && held.notified[0]?.id === account.owner.id
   const told =
     held.notified.length === 0
-      ? t('Found by the sync {when}', { when })
+      ? today
+        ? t('Found by the sync today at {time}', { time })
+        : t('Found by the sync on {date}', { date })
       : ownerOnly
-        ? t('Found by the sync {when}; the owner, {name}, was told', {
-            when,
-            name: account.owner.displayName,
-          })
-        : t('Found by the sync {when}; {names} were told', {
-            when,
-            names: joinNames(
-              i18n.language,
-              held.notified.map((u) => u.displayName),
-            ),
-          })
+        ? today
+          ? t('Found by the sync today at {time}; the owner, {name}, was told', { time, name })
+          : t('Found by the sync on {date}; the owner, {name}, was told', { date, name })
+        : today
+          ? t('Found by the sync today at {time}; {names} were told', { time, names })
+          : t('Found by the sync on {date}; {names} were told', { date, names })
   const decideAndSay = (decision: 'confirm' | 'keep') =>
     decide.mutate(decision, {
       onSuccess: () => {
+        if (confirming) focus.restore()
         setConfirming(false)
         toast({
           title:
@@ -89,7 +96,10 @@ export function HeldNotice({ account, held }: { account: AccountDetail; held: He
               variant="danger-ghost"
               className="border-st-err-dot"
               disabled={decide.isPending}
-              onClick={() => setConfirming(true)}
+              onClick={() => {
+                focus.remember()
+                setConfirming(true)
+              }}
             >
               {t('Confirm, delete them too')}
             </Button>
@@ -111,8 +121,10 @@ export function HeldNotice({ account, held }: { account: AccountDetail; held: He
       <ConfirmDialog
         open={confirming}
         onOpenChange={(open) => {
-          if (!open) decide.reset()
           setConfirming(open)
+          if (open) return
+          decide.reset()
+          focus.restore()
         }}
         title={t('Delete these {n} photos here too?', { n })}
         description={t(

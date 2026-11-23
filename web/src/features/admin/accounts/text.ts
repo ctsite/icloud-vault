@@ -163,7 +163,7 @@ export function nextLine(
       return t('Not scheduled')
     default:
       return account.nextRunAt
-        ? t('Next {when}', { when: coming(account.nextRunAt) })
+        ? t('Next: {when}', { when: coming(account.nextRunAt) })
         : t('Not scheduled')
   }
 }

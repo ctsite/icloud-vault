@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 
 import { BackupCard, ScheduleCard, SyncModeCard } from './cards'
 import { CardSection } from './parts'
+import { useDialogs } from './hooks'
 import { RemoveAccountDialog, TurnOffDialog } from './shared'
 
 import { useUpdateAccount } from '@/api/accounts'
@@ -303,7 +304,7 @@ function TurnOffAndRemove({
   const id = useId()
   const user = useCurrentUser()
   const update = useUpdateAccount(account.id)
-  const [dialog, setDialog] = useState<'off' | 'remove' | null>(null)
+  const dialogs = useDialogs<'off' | 'remove'>()
   if (!account.canManage) return null
   if (!isAdministrator(user.role)) {
     return (
@@ -341,7 +342,7 @@ function TurnOffAndRemove({
           title={t('Turn off syncing')}
           body={t('Stops syncing until it is turned on again. Nothing is deleted.')}
           action={
-            <Button size="sm" onClick={() => setDialog('off')}>
+            <Button size="sm" onClick={() => dialogs.open('off')}>
               {t('Turn off…')}
             </Button>
           }
@@ -357,7 +358,7 @@ function TurnOffAndRemove({
             size="sm"
             variant="danger-ghost"
             className="border-st-err-dot"
-            onClick={() => setDialog('remove')}
+            onClick={() => dialogs.open('remove')}
           >
             {t('Remove…')}
           </Button>
@@ -368,16 +369,11 @@ function TurnOffAndRemove({
           <span>{errorMessage(t, update.error)}</span>
         </Alert>
       ) : null}
-      <TurnOffDialog
-        account={account}
-        open={dialog === 'off'}
-        onOpenChange={(open) => setDialog(open ? 'off' : null)}
-      />
+      <TurnOffDialog account={account} {...dialogs.props('off')} />
       <RemoveAccountDialog
         account={account}
         backupPath={account.backupFolder.path}
-        open={dialog === 'remove'}
-        onOpenChange={(open) => setDialog(open ? 'remove' : null)}
+        {...dialogs.props('remove')}
         onRemoved={onRemoved}
       />
     </CardSection>

@@ -90,7 +90,7 @@ function Idle({ account }: { account: AccountDetail }) {
         : account.status === 'error'
           ? t('Syncing stopped after repeated failures.')
           : account.schedule.enabled && account.nextRunAt
-            ? t('No sync is running. The next one starts {when}.', { when: next })
+            ? t('No sync is running. Next run: {when}.', { when: next })
             : t('No sync is running, and none is scheduled.')
   return (
     <>

@@ -223,7 +223,7 @@ export function SyncHistory({
           {t('Each run is listed here with what it added, updated and could not back up.')}
         </EmptyState>
       ) : desktop ? (
-        <TableScroll label={t('Sync history')} className="rounded-xl border border-border bg-card">
+        <TableScroll label={t('Runs')} className="relative rounded-xl border border-border bg-card">
           <Table className="min-w-[720px]">
             <thead>
               <tr>

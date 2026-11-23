@@ -1,0 +1,179 @@
+import type { Locator, Page } from '@playwright/test'
+
+import { expect, open, scan } from './fixtures'
+
+/** The text lookup of a language, with the `context` of a key (zhT; enT ignores it). */
+export type Tr = (
+  english: string,
+  vars?: Record<string, string | number>,
+  context?: string,
+) => string
+
+/** "in 38 days" as the page's language says it. */
+export function inDays(days: number, locale: string): string {
+  return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(days, 'day')
+}
+
+/** The row (or phone card) of an account in the list, found by its Apple ID. */
+export function accountRow(page: Page, appleId: string): Locator {
+  return page.locator('tr, li').filter({ hasText: appleId })
+}
+
+/**
+ * The accounts list as the super administrator: every status, the live
+ * download count, the filter and search, and what each row offers.
+ */
+export async function listFlow(page: Page, tr: Tr, locale: string) {
+  await page.clock.install()
+  await open(page, '/admin/accounts', 'super-admin')
+  await expect(page.getByRole('heading', { level: 1, name: tr('iCloud accounts') })).toBeVisible()
+  await expect(page.getByRole('link', { name: tr('Add iCloud account') })).toHaveAttribute(
+    'href',
+    '/link?admin=1',
+  )
+
+  const ming = accountRow(page, 'ming.wang@example.com')
+  await expect(ming.getByText(tr('OK', {}, 'status'), { exact: true })).toBeVisible()
+  await expect(ming.getByText(inDays(38, locale))).toBeVisible()
+  await expect(ming.getByText('Meiling Chen')).toBeVisible()
+
+  const hua = accountRow(page, 'hua.wang@example.com')
+  await expect(hua.getByText(tr('First sync'))).toBeVisible()
+  await expect(
+    hua.getByText(tr('Downloading {done} / {total}', { done: '1,284', total: '3,208' })),
+  ).toBeVisible()
+  await expect(
+    hua.getByRole('progressbar', { name: tr('Sync progress of {name}', { name: "Hua's iCloud" }) }),
+  ).toHaveAttribute('aria-valuenow', '40')
+
+  const meiling = accountRow(page, 'meiling.chen@example.com')
+  await expect(meiling.getByText(tr('Expired', {}, 'trust'))).toBeVisible()
+  await expect(meiling.getByText(tr('Resumes after signing in again'))).toBeVisible()
+  await expect(
+    meiling.getByRole('link', { name: tr('Sign in again'), exact: true }),
+  ).toHaveAttribute('href', '/accounts/a_meiling/verify')
+
+  const dad = accountRow(page, 'qiang.wang@example.com')
+  await expect(dad.getByText(tr('Paused after repeated failures'))).toBeVisible()
+  await expect(dad.getByText(inDays(6, locale))).toHaveClass(/text-st-warn/)
+
+  const old = accountRow(page, 'ming.old@example.com')
+  await expect(old.getByText(tr('Not scheduled'))).toBeVisible()
+  await expect(old.getByText(tr('None'))).toBeVisible()
+  await scan(page)
+
+  // Live: the stream moves Hua's download on.
+  await page.clock.runFor(30_000)
+  await expect(
+    hua.getByText(tr('Downloading {done} / {total}', { done: '1,284', total: '3,208' })),
+  ).toHaveCount(0)
+
+  // The filter, with counts, kept in the address.
+  await page.getByRole('radio', { name: new RegExp(tr('Needs attention', {}, 'filter')) }).click()
+  await expect(page).toHaveURL(/filter=attention/)
+  await expect(accountRow(page, '@example.com')).toHaveCount(2)
+  await page.getByRole('radio', { name: new RegExp(tr('Disabled', {}, 'status')) }).click()
+  await expect(accountRow(page, '@example.com')).toHaveCount(1)
+  await page.getByRole('radio', { name: new RegExp(tr('All')) }).click()
+
+  // Search by owner, then nothing.
+  const search = page.getByRole('searchbox', { name: tr('Search iCloud accounts') })
+  await search.fill('qiang')
+  await expect(accountRow(page, '@example.com')).toHaveCount(1)
+  await search.fill('nobody at all')
+  await expect(page.getByRole('heading', { name: tr('No iCloud account matches') })).toBeVisible()
+  await page.getByRole('button', { name: tr('Show all') }).click()
+  await expect(accountRow(page, '@example.com')).toHaveCount(5)
+
+  // Retry the account that stopped after failures; turn the old one on.
+  await dad.getByRole('button', { name: tr('Retry') }).click()
+  await expect(
+    page.getByText(tr('{name} is syncing.', { name: "Dad's iCloud" }), { exact: true }),
+  ).toBeVisible()
+  await expect(dad.getByText(tr('Syncing', {}, 'status'), { exact: true })).toBeVisible()
+  await old.getByRole('button', { name: tr('Turn on') }).click()
+  await expect(old.getByText(tr('OK', {}, 'status'), { exact: true })).toBeVisible()
+}
+
+/** The account page as the designs draw it: Ming's iCloud syncing, as the super administrator. */
+export async function detailFlow(page: Page, tr: Tr, locale: string) {
+  await page.clock.install()
+  await open(page, '/admin/accounts/a_ming', 'super-admin', 'ming-syncing')
+  await expect(page.getByRole('heading', { level: 1, name: "Ming's iCloud" })).toBeVisible()
+  await expect(page).toHaveTitle(new RegExp("Ming's iCloud"))
+  await expect(
+    page.getByText(
+      tr('{appleId}, {n} items, owner {owner}', {
+        appleId: 'ming.wang@example.com',
+        n: '18,432',
+        owner: 'Ming Wang',
+      }),
+    ),
+  ).toBeVisible()
+  await expect(page.getByRole('link', { name: tr('Sign in again'), exact: true })).toHaveAttribute(
+    'href',
+    '/accounts/a_ming/verify',
+  )
+  const now = page.getByRole('region', { name: tr('Current sync') })
+  await expect(
+    now.getByRole('listitem').filter({ hasText: tr('Downloading', {}, 'stage') }),
+  ).toHaveAttribute('aria-current', 'step')
+  await expect(now.getByText('31 / 50')).toBeVisible()
+  await expect(now.getByText(tr('{size}/s', { size: '6.79 MB' }))).toBeVisible()
+  await expect(now.getByText(/IMG_4031\.HEIC/)).toBeVisible()
+  await expect(now.getByText(/Ming Wang/)).toBeVisible()
+
+  const history = page.getByRole('region', { name: tr('Sync history') }).first()
+  await expect(history.getByText(tr('Partly failed'))).toBeVisible()
+  await expect(history.getByText(tr('{count} items failed', { count: 2 }))).toBeVisible()
+  await expect(history.getByText('IMG_4790.MOV')).toBeVisible()
+  await expect(
+    history.getByText(
+      tr('Download: the connection timed out, retried {attempts} times.', { attempts: 3 }),
+    ),
+  ).toBeVisible()
+
+  const schedule = page.getByRole('region', { name: tr('Schedule') })
+  await expect(
+    schedule.getByText(
+      tr('{frequency}, between {start} and {end}', {
+        frequency: tr('Once a day'),
+        start: '02:00',
+        end: '06:00',
+      }),
+    ),
+  ).toBeVisible()
+  await expect(
+    page
+      .getByRole('region', { name: tr('Sync mode') })
+      .getByText(tr('Vault', {}, 'mode'), { exact: true }),
+  ).toBeVisible()
+  const space = page.getByRole('region', { name: tr('iCloud space') })
+  await expect(space.getByText('41 GB')).toBeVisible()
+  await expect(space.getByRole('link', { name: tr('Free up iCloud storage') })).toHaveAttribute(
+    'href',
+    '/free-space?account=a_ming',
+  )
+  const signIn = page.getByRole('region', { name: tr('Apple sign-in') })
+  await expect(signIn.getByText(tr('Valid'))).toBeVisible()
+  await expect(signIn.getByText(new RegExp(inDays(38, locale)))).toBeVisible()
+  await expect(signIn.getByText(tr('Stored, encrypted'))).toBeVisible()
+  const viewers = page.getByRole('region', { name: tr('Who can see it') })
+  await expect(viewers.getByText('Meiling Chen')).toBeVisible()
+  await expect(
+    page.getByRole('region', { name: tr('Backup folder') }).getByText('/photos/ming'),
+  ).toBeVisible()
+  await scan(page)
+
+  // Pause, resume and cancel, live.
+  await now.getByRole('button', { name: tr('Pause') }).click()
+  await expect(now.getByText(tr('Paused', {}, 'sync')).first()).toBeVisible()
+  await now.getByRole('button', { name: tr('Resume') }).click()
+  await expect(now.getByRole('button', { name: tr('Pause') })).toBeVisible()
+  await page.clock.runFor(20_000)
+  await expect(now.getByText('31 / 50')).toHaveCount(0)
+  await now.getByRole('button', { name: tr('Cancel', {}, 'sync') }).click()
+  await expect(page.getByText(tr('The sync was cancelled.'), { exact: true })).toBeVisible()
+  await expect(now.getByRole('button', { name: tr('Sync now') })).toBeVisible()
+  await expect(history.getByText(tr('Cancelled')).first()).toBeVisible()
+}

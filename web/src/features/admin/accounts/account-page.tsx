@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 
@@ -12,6 +12,7 @@ import {
   SyncModeDialog,
 } from './dialogs'
 import { SyncHistory } from './history'
+import { useDialogs, useReturnFocus } from './hooks'
 import { HeldNotice, StatusNotice } from './notices'
 import { RemoveAccountDialog, TurnOffDialog } from './shared'
 import { CurrentSyncCard } from './sync-card'
@@ -62,14 +63,11 @@ function useBack(): { to: string; label: string } {
     : { to: '/me', label: t('Me') }
 }
 
-function HeaderActions({
-  account,
-  onDialog,
-}: {
-  account: AccountDetail
-  onDialog: (name: DialogName) => void
-}) {
+type OpenDialog = (name: DialogName, from?: HTMLElement | null) => void
+
+function HeaderActions({ account, onDialog }: { account: AccountDetail; onDialog: OpenDialog }) {
   const { t } = useTranslation()
+  const more = useRef<HTMLButtonElement>(null)
   const desktop = useIsDesktop()
   const user = useCurrentUser()
   const control = useSyncControl(account.id)
@@ -99,6 +97,7 @@ function HeaderActions({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              ref={more}
               variant="ghost"
               size={desktop ? 'icon' : 'touch'}
               aria-label={t('More actions')}
@@ -139,11 +138,14 @@ function HeaderActions({
                     {t('Turn on')}
                   </DropdownMenuItem>
                 ) : (
-                  <DropdownMenuItem onSelect={() => onDialog('off')}>
+                  <DropdownMenuItem onSelect={() => onDialog('off', more.current)}>
                     {t('Turn off…')}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem className="text-st-err" onSelect={() => onDialog('remove')}>
+                <DropdownMenuItem
+                  className="text-st-err"
+                  onSelect={() => onDialog('remove', more.current)}
+                >
                   {t('Remove…')}
                 </DropdownMenuItem>
               </>
@@ -161,13 +163,7 @@ function HeaderActions({
   )
 }
 
-function Header({
-  account,
-  onDialog,
-}: {
-  account: AccountDetail
-  onDialog: (name: DialogName) => void
-}) {
+function Header({ account, onDialog }: { account: AccountDetail; onDialog: OpenDialog }) {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
   const back = useBack()
@@ -223,7 +219,7 @@ function Overview({
   onShowHistory,
 }: {
   account: AccountDetail
-  onDialog: (name: DialogName) => void
+  onDialog: OpenDialog
   onShowHistory: () => void
 }) {
   const desktop = useIsDesktop()
@@ -258,8 +254,10 @@ function Loaded({ account }: { account: AccountDetail }) {
   const location = useLocation()
   const navigate = useNavigate()
   const back = useBack()
-  const [dialog, setDialog] = useState<DialogName | null>(null)
+  const dialogs = useDialogs<DialogName>()
+  const { opening } = dialogs
   const [removing, setRemoving] = useState<UserSummary | null>(null)
+  const removeFocus = useReturnFocus()
   const hash = location.hash.slice(1)
   const tab: Tab = tabs.includes(hash as Tab) ? (hash as Tab) : 'overview'
   const setTab = (next: string) =>
@@ -271,12 +269,8 @@ function Loaded({ account }: { account: AccountDetail }) {
       },
       { replace: true },
     )
-  const openDialog = (name: DialogName) => setDialog(name)
-  const dialogProps = (name: DialogName) => ({
-    account,
-    open: dialog === name,
-    onOpenChange: (open: boolean) => setDialog(open ? name : null),
-  })
+  const openDialog = dialogs.open
+  const dialogProps = (name: DialogName) => ({ account, ...dialogs.props(name) })
   const manage = account.canManage
   return (
     <>
@@ -302,7 +296,10 @@ function Loaded({ account }: { account: AccountDetail }) {
           <ViewersTab
             account={account}
             onAdd={() => openDialog('viewer')}
-            onRemove={setRemoving}
+            onRemove={(viewer) => {
+              removeFocus.remember()
+              setRemoving(viewer)
+            }}
             onSelfGrant={() => openDialog('self')}
           />
         </TabsContent>
@@ -316,12 +313,11 @@ function Loaded({ account }: { account: AccountDetail }) {
           />
         </TabsContent>
       </Tabs>
-      {/* Mounted while open, so each opening starts from the account as it is now. */}
-      {dialog === 'schedule' ? <ScheduleDialog {...dialogProps('schedule')} /> : null}
-      {dialog === 'mode' ? <SyncModeDialog {...dialogProps('mode')} /> : null}
-      {dialog === 'filters' ? <FiltersDialog {...dialogProps('filters')} /> : null}
-      {dialog === 'viewer' ? <AddViewerDialog {...dialogProps('viewer')} /> : null}
-      {dialog === 'self' ? <SelfGrantDialog {...dialogProps('self')} /> : null}
+      <ScheduleDialog key={`schedule-${opening}`} {...dialogProps('schedule')} />
+      <SyncModeDialog key={`mode-${opening}`} {...dialogProps('mode')} />
+      <FiltersDialog key={`filters-${opening}`} {...dialogProps('filters')} />
+      <AddViewerDialog key={`viewer-${opening}`} {...dialogProps('viewer')} />
+      <SelfGrantDialog {...dialogProps('self')} />
       <TurnOffDialog {...dialogProps('off')} />
       <RemoveAccountDialog
         {...dialogProps('remove')}
@@ -332,7 +328,9 @@ function Loaded({ account }: { account: AccountDetail }) {
         account={account}
         viewer={removing}
         onOpenChange={(open) => {
-          if (!open) setRemoving(null)
+          if (open) return
+          setRemoving(null)
+          removeFocus.restore()
         }}
       />
     </>

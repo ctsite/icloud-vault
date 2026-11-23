@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 
@@ -12,6 +12,7 @@ import {
   matchesQuery,
   type AccountFilter,
 } from './format'
+import { useDialogs } from './hooks'
 import { RemoveAccountDialog, TrustText, TurnOffDialog } from './shared'
 import { filterLabel, nextLine } from './text'
 
@@ -137,7 +138,8 @@ function useRowActions(
   const { t } = useTranslation()
   const sync = useSyncControl(account.id)
   const update = useUpdateAccount(account.id)
-  const [dialog, setDialog] = useState<'off' | 'remove' | null>(null)
+  const dialogs = useDialogs<'off' | 'remove'>()
+  const more = useRef<HTMLButtonElement>(null)
   const busy = sync.isPending || update.isPending
 
   const start = () => {
@@ -180,6 +182,7 @@ function useRowActions(
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={more}
           variant="ghost"
           size="icon-sm"
           aria-label={t('More actions for {name}', { name: account.name })}
@@ -203,29 +206,26 @@ function useRowActions(
         ) : null}
         <DropdownMenuSeparator />
         {account.status === 'disabled' ? null : (
-          <DropdownMenuItem onSelect={() => setDialog('off')}>{t('Turn off…')}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => dialogs.open('off', more.current)}>
+            {t('Turn off…')}
+          </DropdownMenuItem>
         )}
-        <DropdownMenuItem className="text-st-err" onSelect={() => setDialog('remove')}>
+        <DropdownMenuItem
+          className="text-st-err"
+          onSelect={() => dialogs.open('remove', more.current)}
+        >
           {t('Remove…')}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
-  const dialogs = (
+  const modals = (
     <>
-      <TurnOffDialog
-        account={account}
-        open={dialog === 'off'}
-        onOpenChange={(open) => setDialog(open ? 'off' : null)}
-      />
-      <RemoveAccountDialog
-        account={account}
-        open={dialog === 'remove'}
-        onOpenChange={(open) => setDialog(open ? 'remove' : null)}
-      />
+      <TurnOffDialog account={account} {...dialogs.props('off')} />
+      <RemoveAccountDialog account={account} {...dialogs.props('remove')} />
     </>
   )
-  return { main, menu, dialogs }
+  return { main, menu, dialogs: modals }
 }
 
 function TableRow({
@@ -317,7 +317,10 @@ function AccountsTable({
 }) {
   const { t } = useTranslation()
   return (
-    <TableScroll label={t('iCloud accounts')} className="rounded-xl border border-border bg-card">
+    <TableScroll
+      label={t('iCloud accounts')}
+      className="relative rounded-xl border border-border bg-card"
+    >
       <Table className="min-w-[980px]">
         <thead>
           <tr>
