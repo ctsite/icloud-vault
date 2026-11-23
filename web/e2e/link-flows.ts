@@ -107,6 +107,7 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
       ),
     ),
   ).toBeVisible()
+  await check()
   await page.locator('input[name="link-root"][value="/photos"]').check()
   await page.getByLabel(tr('Folder name')).fill('hua-family')
   await nextButton(page, tr).click()
@@ -138,6 +139,12 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
   await template.fill('{yyyy}/{album}/{filename}')
   await expect(page.getByText('/photos/hua-family/2026/Family/IMG_5012.HEIC')).toBeVisible()
   await check()
+  await page.getByRole('button', { name: startsWith(tr('Filters')) }).click()
+  const filters = page.getByRole('dialog', { name: tr('Filters') })
+  await expect(filters.getByRole('checkbox', { name: tr('Videos') })).toBeChecked()
+  await check()
+  await filters.getByRole('button', { name: tr('Cancel') }).click()
+  await expect(filters).toBeHidden()
   await page.getByRole('button', { name: new RegExp(tr('Versions to download')) }).click()
   const versions = page.getByRole('dialog', { name: tr('Versions to download') })
   await versions.getByRole('checkbox', { name: tr('RAW + JPEG') }).uncheck()
@@ -298,6 +305,86 @@ export async function linkWithKeyboard(page: Page, tr: Translate) {
     schedule: { everyMinutes: 360 },
     versions: { liveVideos: false },
   })
+}
+
+/** Presses an arrow key until the target has focus (Radix moves focus a moment later). */
+async function arrowTo(page: Page, target: Locator, key = 'ArrowDown', max = 10) {
+  for (let i = 0; i < max; i += 1) {
+    try {
+      await expect(target).toBeFocused({ timeout: 500 })
+      return
+    } catch {
+      await page.keyboard.press(key)
+    }
+  }
+  await expect(target).toBeFocused()
+}
+
+/** An administrator links an account for someone else with the keyboard alone. */
+export async function linkForSomeoneElseWithKeyboard(page: Page, tr: Translate) {
+  await open(page, '/link?admin=1', 'admin')
+  await expect(heading(page, tr, 'Before you start')).toBeVisible()
+  await press(page, nextButton(page, tr))
+  await expect(heading(page, tr, 'Sign in to Apple')).toBeFocused()
+  await typeInto(page, page.getByLabel(tr('Apple ID'), { exact: true }), 'qiang.work@example.com')
+  await typeInto(page, page.getByLabel(tr('Password'), { exact: true }), apple.password)
+  await press(page, page.getByRole('button', { name: tr('Sign in'), exact: true }))
+  await expect(page.getByLabel(tr('Digit {n}', { n: 1 }))).toBeFocused()
+  await page.keyboard.type(apple.code)
+
+  // The owner from the list, and a viewer.
+  await expect(heading(page, tr, 'Owner and viewers')).toBeFocused()
+  const owner = page.getByRole('combobox', { name: tr('Owner') })
+  await press(page, owner)
+  await expect(page.getByRole('listbox')).toBeVisible()
+  await arrowTo(page, page.getByRole('option', { name: 'Qiang Wang' }))
+  await page.keyboard.press('Enter')
+  await expect(owner).toHaveText('Qiang Wang')
+  const viewer = page.getByRole('checkbox', { name: 'Hua Wang' })
+  await press(page, viewer, 'Space')
+  await expect(viewer).toBeChecked()
+  await press(page, nextButton(page, tr))
+
+  await expect(heading(page, tr, 'Choose a backup folder')).toBeFocused()
+  await expect(page.getByLabel(tr('Folder name'))).toHaveValue('qiang')
+  await press(page, nextButton(page, tr))
+  await expect(heading(page, tr, 'Sync settings')).toBeFocused()
+  await press(page, nextButton(page, tr))
+  await expect(heading(page, tr, 'Check and start')).toBeFocused()
+  await expect(page.getByText(tr('Viewers: {names}', { names: 'Hua Wang' }))).toBeVisible()
+  // Back to the owner from the summary, and on again.
+  await press(page, page.getByRole('button', { name: tr('Change the owner and viewers') }))
+  await expect(heading(page, tr, 'Owner and viewers')).toBeFocused()
+  await press(page, nextButton(page, tr))
+  await press(page, nextButton(page, tr))
+  await press(page, nextButton(page, tr))
+  await press(page, page.getByRole('button', { name: tr('Start the first sync') }))
+  await expect(page).toHaveURL(/\/admin\/accounts\/a_\d+$/)
+  const id = page.url().split('/').pop() ?? ''
+  const detail = await page.evaluate(async (accountId) => {
+    const response = await fetch(`/api/v1/accounts/${accountId}`)
+    return (await response.json()) as { owner: { id: string }; viewers: { id: string }[] }
+  }, id)
+  expect(detail.owner.id).toBe('u_qiang')
+  expect(detail.viewers.map((v) => v.id)).toEqual(['u_hua'])
+}
+
+/** Signing in again without a stored password, with the keyboard alone. */
+export async function signInAgainWithPasswordByKeyboard(page: Page, tr: Translate) {
+  await open(page, '/accounts/a_meiling/verify?tweak=password-not-stored', 'admin')
+  await expect(heading(page, tr, 'Sign in to Apple again')).toBeVisible()
+  await typeInto(page, page.getByLabel(tr('Apple ID password')), apple.password)
+  const keep = page.getByRole('switch', { name: tr('Keep the password') })
+  await press(page, keep, 'Space')
+  await expect(keep).toBeChecked()
+  await press(page, page.getByRole('button', { name: tr('Sign in'), exact: true }))
+  await expect(page.getByLabel(tr('Digit {n}', { n: 1 }))).toBeFocused()
+  await page.keyboard.type(apple.code)
+  await expect(
+    heading(page, tr, '{account} is signed in again', { account: "Meiling's iCloud" }),
+  ).toBeFocused()
+  await press(page, page.getByRole('link', { name: tr('Go to the account') }))
+  await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
 }
 
 /** Signing in again with the keyboard only: the code, then Sync now. */

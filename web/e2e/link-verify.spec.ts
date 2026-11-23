@@ -1,5 +1,5 @@
 import { enT, expect, open, scan, test, zhT, type Translate } from './fixtures'
-import { signInAgainWithKeyboard } from './link-flows'
+import { signInAgainWithKeyboard, signInAgainWithPasswordByKeyboard } from './link-flows'
 import { apple, heading, typeCode } from './link-steps'
 
 const languages: [string, Translate, string][] = [
@@ -62,6 +62,10 @@ for (const [language, tr, locale] of languages) {
       await signInAgainWithKeyboard(page, tr)
     })
 
+    test('the keyboard alone does it with a password', async ({ page }) => {
+      await signInAgainWithPasswordByKeyboard(page, tr)
+    })
+
     test('without a stored password: the password, then the code', async ({ page }) => {
       await open(page, '/accounts/a_meiling/verify?tweak=password-not-stored', 'admin')
       await expect(page.getByText(tr('Step {n} of {total}', { n: 1, total: 2 }))).toBeVisible()
@@ -80,79 +84,85 @@ for (const [language, tr, locale] of languages) {
   })
 }
 
-test.describe('signing in again: other cases', () => {
-  test('a changed password: Apple refuses the stored one, so it is asked for', async ({ page }) => {
-    await open(page, '/accounts/a_meiling/verify?tweak=stored-password-changed', 'admin')
-    await page.getByRole('button', { name: zhT('Send the code') }).click()
-    await expect(
-      page.getByText(
-        zhT(
-          "Apple didn't accept the stored password; it may have been changed. Enter the current password.",
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`signing in again: other cases, ${scheme}`, () => {
+    test.use({ colorScheme: scheme })
+
+    test('a changed password: Apple refuses the stored one, so it is asked for', async ({
+      page,
+    }) => {
+      await open(page, '/accounts/a_meiling/verify?tweak=stored-password-changed', 'admin')
+      await page.getByRole('button', { name: zhT('Send the code') }).click()
+      await expect(
+        page.getByText(
+          zhT(
+            "Apple didn't accept the stored password; it may have been changed. Enter the current password.",
+          ),
         ),
-      ),
-    ).toBeVisible()
-    await expect(page.getByLabel(zhT('Apple ID password'))).toBeFocused()
-    await scan(page)
-    await page.getByLabel(zhT('Apple ID password')).fill(apple.password)
-    await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
-    await typeCode(page, zhT)
-    await expect(page.getByRole('button', { name: zhT('Sync now') })).toBeVisible()
-  })
-
-  test('the owner signs in early to renew the trust; the status stays', async ({ page }) => {
-    await open(page, '/accounts/a_ming/verify', 'super-admin')
-    await expect(heading(page, zhT, 'Renew the sign-in to Apple')).toBeVisible()
-    await page.getByRole('button', { name: zhT('Send the code') }).click()
-    await typeCode(page, zhT)
-    await expect(page.getByRole('button', { name: zhT('Sync now') })).toBeVisible()
-    expect((await accountState(page, 'a_ming')).status).toBe('ok')
-  })
-
-  test('while Apple still trusts the host, no code is needed', async ({ page }) => {
-    await open(page, '/accounts/a_ming/verify?tweak=apple-trusted', 'super-admin')
-    await page.getByRole('button', { name: zhT('Send the code') }).click()
-    await expect(
-      heading(page, zhT, '{account} is signed in again', { account: "Ming's iCloud" }),
-    ).toBeVisible()
-  })
-
-  test('a viewer is told who can do it, and the API refuses', async ({ page }) => {
-    await open(page, '/accounts/a_ming/verify?tweak=hua-sees-ming', 'user')
-    await expect(
-      page.getByRole('heading', {
-        level: 1,
-        name: zhT('Only the owner or an administrator can sign this account in again'),
-      }),
-    ).toBeVisible()
-    await scan(page)
-    const status = await page.evaluate(async () => {
-      const session = (await (await fetch('/api/v1/session')).json()) as { csrfToken: string }
-      const response = await fetch('/api/v1/accounts/a_ming/sign-in', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
-        body: '{}',
-      })
-      return response.status
+      ).toBeVisible()
+      await expect(page.getByLabel(zhT('Apple ID password'))).toBeFocused()
+      await scan(page)
+      await page.getByLabel(zhT('Apple ID password')).fill(apple.password)
+      await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
+      await typeCode(page, zhT)
+      await expect(page.getByRole('button', { name: zhT('Sync now') })).toBeVisible()
     })
-    expect(status).toBe(403)
-  })
 
-  test("someone else's account is not found", async ({ page }) => {
-    await open(page, '/accounts/a_dad/verify', 'user')
-    await expect(
-      page.getByRole('heading', { level: 1, name: zhT("This iCloud account wasn't found") }),
-    ).toBeVisible()
-    await scan(page)
-  })
+    test('the owner signs in early to renew the trust; the status stays', async ({ page }) => {
+      await open(page, '/accounts/a_ming/verify', 'super-admin')
+      await expect(heading(page, zhT, 'Renew the sign-in to Apple')).toBeVisible()
+      await page.getByRole('button', { name: zhT('Send the code') }).click()
+      await typeCode(page, zhT)
+      await expect(page.getByRole('button', { name: zhT('Sync now') })).toBeVisible()
+      expect((await accountState(page, 'a_ming')).status).toBe('ok')
+    })
 
-  test('the owner signs in again from Me; cancelling goes back there', async ({ page }) => {
-    await open(page, '/me', 'admin')
-    await page.getByRole('link', { name: zhT('Sign in again'), exact: true }).click()
-    await expect(heading(page, zhT, 'Sign in to Apple again')).toBeVisible()
-    await page.getByRole('button', { name: zhT('Cancel') }).click()
-    await expect(page).toHaveURL(/\/me$/)
+    test('while Apple still trusts the host, no code is needed', async ({ page }) => {
+      await open(page, '/accounts/a_ming/verify?tweak=apple-trusted', 'super-admin')
+      await page.getByRole('button', { name: zhT('Send the code') }).click()
+      await expect(
+        heading(page, zhT, '{account} is signed in again', { account: "Ming's iCloud" }),
+      ).toBeVisible()
+    })
+
+    test('a viewer is told who can do it, and the API refuses', async ({ page }) => {
+      await open(page, '/accounts/a_ming/verify?tweak=hua-sees-ming', 'user')
+      await expect(
+        page.getByRole('heading', {
+          level: 1,
+          name: zhT('Only the owner or an administrator can sign this account in again'),
+        }),
+      ).toBeVisible()
+      await scan(page)
+      const status = await page.evaluate(async () => {
+        const session = (await (await fetch('/api/v1/session')).json()) as { csrfToken: string }
+        const response = await fetch('/api/v1/accounts/a_ming/sign-in', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
+          body: '{}',
+        })
+        return response.status
+      })
+      expect(status).toBe(403)
+    })
+
+    test("someone else's account is not found", async ({ page }) => {
+      await open(page, '/accounts/a_dad/verify', 'user')
+      await expect(
+        page.getByRole('heading', { level: 1, name: zhT("This iCloud account wasn't found") }),
+      ).toBeVisible()
+      await scan(page)
+    })
+
+    test('the owner signs in again from Me; cancelling goes back there', async ({ page }) => {
+      await open(page, '/me', 'admin')
+      await page.getByRole('link', { name: zhT('Sign in again'), exact: true }).click()
+      await expect(heading(page, zhT, 'Sign in to Apple again')).toBeVisible()
+      await page.getByRole('button', { name: zhT('Cancel') }).click()
+      await expect(page).toHaveURL(/\/me$/)
+    })
   })
-})
+}
 
 test.describe('signing in again, in dark mode', () => {
   test.use({ colorScheme: 'dark' })

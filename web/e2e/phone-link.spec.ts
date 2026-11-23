@@ -8,7 +8,13 @@ import {
   zhT,
   type Translate,
 } from './fixtures'
-import { linkWithKeyboard, linkWithMouse, signInAgainWithKeyboard } from './link-flows'
+import {
+  linkForSomeoneElseWithKeyboard,
+  linkWithKeyboard,
+  linkWithMouse,
+  signInAgainWithKeyboard,
+  signInAgainWithPasswordByKeyboard,
+} from './link-flows'
 import { heading, nextButton, toCode, toOptions } from './link-steps'
 
 const languages: [string, Translate, string][] = [
@@ -26,6 +32,14 @@ for (const [language, tr, locale] of languages) {
 
     test('signing in again with the keyboard alone', async ({ page }) => {
       await signInAgainWithKeyboard(page, tr)
+    })
+
+    test('signing in again with a password, keyboard alone', async ({ page }) => {
+      await signInAgainWithPasswordByKeyboard(page, tr)
+    })
+
+    test('an administrator links for someone else with the keyboard alone', async ({ page }) => {
+      await linkForSomeoneElseWithKeyboard(page, tr)
     })
   })
 }
@@ -61,5 +75,13 @@ test.describe('linking on a phone', () => {
     await page.keyboard.type('481290')
     await expect(page.getByRole('alert')).toBeVisible()
     await scan(page)
+  })
+})
+
+test.describe('linking on a phone, dark', () => {
+  test.use({ colorScheme: 'dark' })
+
+  test('every step passes axe without sideways scrolling', async ({ page }) => {
+    await linkWithMouse(page, zhT)
   })
 })

@@ -69,6 +69,11 @@ export function SignInStep({
   const { t } = useTranslation()
   const start = useStartLink()
   const [missing, setMissing] = useState<{ appleId?: string; password?: string }>({})
+  // What was wrong goes away once the person changes what they typed.
+  const edited = () => {
+    if (missing.appleId || missing.password) setMissing({})
+    if (start.error) start.reset()
+  }
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -163,7 +168,10 @@ export function SignInStep({
             autoCapitalize="none"
             spellCheck={false}
             value={draft.appleId}
-            onChange={(e) => update({ appleId: e.target.value })}
+            onChange={(e) => {
+              edited()
+              update({ appleId: e.target.value })
+            }}
           />
         </Field>
         <Field id="link-password" label={t('Password')} error={passwordError}>
@@ -171,7 +179,10 @@ export function SignInStep({
             size="lg"
             autoComplete="off"
             value={draft.password}
-            onChange={(e) => update({ password: e.target.value })}
+            onChange={(e) => {
+              edited()
+              update({ password: e.target.value })
+            }}
           />
         </Field>
         <div className="flex flex-col gap-1.5">
