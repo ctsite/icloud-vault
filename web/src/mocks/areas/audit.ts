@@ -407,6 +407,12 @@ function auditState(db: MockDb): Seeded {
   return areaState(db, 'audit', () => ({ history: history(Date.now()) }))
 }
 
+/** The whole log: the seeded history and what happened since, oldest first. */
+export function auditEntries(db: MockDb): MockAuditEntry[] {
+  if (db.users.length === 0) return [...db.audit]
+  return [...auditState(db).history, ...db.audit]
+}
+
 /** Older mock areas wrote the viewer changes under other names; the server's are these. */
 const serverAction: Record<string, string> = {
   'account.viewer_grant': 'access.grant',

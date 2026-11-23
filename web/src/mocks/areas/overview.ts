@@ -4,6 +4,8 @@ import { http, HttpResponse, type HttpHandler } from 'msw'
 import type { MockDb } from '../db'
 import type { MockKit } from '../kit'
 
+import { auditEntries } from './audit'
+
 import { activityMessages } from '@/api/model/overview'
 import type { ActivityItem, StorageSummary } from '@/api/types'
 
@@ -58,7 +60,12 @@ function activity(db: MockDb): ActivityItem[] {
       })
     }
   }
-  for (const entry of db.audit) {
+  // People's names, as the website shows them (the log records user names).
+  const shown = (name: unknown): string => {
+    const text = typeof name === 'string' ? name : ''
+    return db.users.find((u) => u.username === text)?.displayName ?? text
+  }
+  for (const entry of auditEntries(db)) {
     if (entry.action !== 'access.grant' && entry.action !== 'access.self_grant') {
       continue
     }
@@ -69,8 +76,8 @@ function activity(db: MockDb): ActivityItem[] {
       tone: 'neutral',
       message: activityMessages.viewerAdded,
       args: {
-        actor: entry.actorName ?? '',
-        target: typeof entry.args.target === 'string' ? entry.args.target : (entry.actorName ?? ''),
+        actor: shown(entry.args.actor ?? entry.actorName),
+        target: shown(entry.args.target),
         account: account?.name ?? '',
       },
       accountId: entry.accountId,
