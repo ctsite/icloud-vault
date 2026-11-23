@@ -108,6 +108,10 @@ enum Command {
         /// Add the `startRank` / `direction` filters the asset indexes use.
         #[arg(long)]
         ranked: bool,
+        /// Extra `FIELD=VALUE` string filters, for example
+        /// `smartAlbum=SCREENSHOT`.
+        #[arg(long = "eq")]
+        equals: Vec<String>,
         #[arg(long, default_value_t = 200)]
         limit: u32,
         #[arg(long, default_value_t = 1000)]
@@ -178,6 +182,9 @@ enum Command {
         /// Upper bound for the planned bytes in total.
         #[arg(long, default_value_t = 400_000_000)]
         budget: u64,
+        /// Also plan every original, not only the smallest of each type.
+        #[arg(long)]
+        all_originals: bool,
     },
 }
 
@@ -193,6 +200,9 @@ struct PlanItem {
     /// Also try ranged requests on this file.
     #[serde(default)]
     range_test: bool,
+    /// Also interrupt a download of this file part way and resume it.
+    #[serde(default)]
+    resume_test: bool,
 }
 
 fn default_zone() -> String {
@@ -215,7 +225,12 @@ async fn main() -> Result<()> {
     }
     match &args.command {
         Command::Summary { runs } => return offline_summary(runs),
-        Command::Plan { runs, out, budget } => return offline_plan(runs, out, *budget),
+        Command::Plan {
+            runs,
+            out,
+            budget,
+            all_originals,
+        } => return offline_plan(runs, out, *budget, *all_originals),
         _ => {}
     }
     let session_path = args.state_dir.join("session.json");
@@ -283,6 +298,7 @@ async fn run_command(args: &Args, auth: &mut AuthClient, capture: &Capture) -> R
             zone,
             parent_file,
             ranked,
+            equals,
             limit,
             max_pages,
             label,
@@ -296,6 +312,12 @@ async fn run_command(args: &Args, auth: &mut AuthClient, capture: &Capture) -> R
                         "direction",
                         "ASCENDING",
                     ));
+            }
+            for eq in equals {
+                let (field, value) = eq.split_once('=').context("--eq takes FIELD=VALUE")?;
+                request = request.filter(icv_icloud::photos::wire::Filter::equals_string(
+                    field, value,
+                ));
             }
             if let Some(file) = parent_file {
                 let parent = fs::read_to_string(file)?;
@@ -709,12 +731,80 @@ async fn download(client: &PhotosClient, plan: &Path, dir: &Path) -> Result<()> 
             }
             entry["ranges"] = json!(results);
         }
+        if item.resume_test && bytes > 1024 {
+            pause().await;
+            entry["resume"] = resume_test(
+                client,
+                url,
+                &dir.join(format!("{}.resume", item.label)),
+                bytes,
+                &sha256,
+                checksum.as_ref(),
+            )
+            .await?;
+        }
         report.push(entry);
         pause().await;
     }
     write_json(&dir.join("report.json"), &report)?;
     println!("report written ({} items)", report.len());
     Ok(())
+}
+
+/// Downloads about 40 % of a file, drops the connection, then asks for the
+/// rest with a Range request and checks the joined file.
+async fn resume_test(
+    client: &PhotosClient,
+    url: &str,
+    path: &Path,
+    size: u64,
+    full_sha256: &str,
+    checksum: Option<&FileChecksum>,
+) -> Result<Value> {
+    let cut = size * 2 / 5;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    let mut first = stop_on_session(client.download(url, None).await)??;
+    let mut got = 0u64;
+    while got < cut {
+        let Some(chunk) = first.chunk().await? else {
+            break;
+        };
+        file.write_all(&chunk)?;
+        got += chunk.len() as u64;
+    }
+    drop(first);
+    pause().await;
+    let mut rest = stop_on_session(client.download(url, Some(ByteRange::from(got))).await)??;
+    let status = rest.status;
+    let offset = rest.offset;
+    let mut more = 0u64;
+    while let Some(chunk) = rest.chunk().await? {
+        file.write_all(&chunk)?;
+        more += chunk.len() as u64;
+    }
+    file.sync_all()?;
+    drop(file);
+    let joined = fs::read(path)?;
+    let sha = hex(&Sha256::digest(&joined));
+    let verified = checksum.and_then(|c| c.matches(&joined));
+    println!(
+        "  resume: stopped after {got} of {size} bytes, resumed with HTTP {status} at offset {offset}, \
+         received {more}, joined size matches {}, same SHA-256 as the full download {}, \
+         fileChecksum verified {verified:?}",
+        joined.len() as u64 == size,
+        sha == full_sha256,
+    );
+    let _ = fs::remove_file(path);
+    Ok(
+        json!({"stopped_at": got, "status": status, "offset": offset, "received": more,
+        "size_matches": joined.len() as u64 == size, "same_sha256": sha == full_sha256,
+        "checksum_verified": verified}),
+    )
 }
 
 async fn fetch_to(
@@ -1181,8 +1271,10 @@ fn offline_summary(runs: &[PathBuf]) -> Result<()> {
 }
 
 /// Picks files to download: the smallest of every (record type, resource
-/// kind, file type), the largest video under 300 MB, within `budget`.
-fn offline_plan(runs: &[PathBuf], out: &Path, budget: u64) -> Result<()> {
+/// kind, file type), the largest video under 300 MB and, if asked, every
+/// original, within `budget`. The largest planned original also gets the
+/// resume test.
+fn offline_plan(runs: &[PathBuf], out: &Path, budget: u64, all_originals: bool) -> Result<()> {
     let records = captured_records(runs)?;
     struct Pick {
         zone: String,
@@ -1229,36 +1321,66 @@ fn offline_plan(runs: &[PathBuf], out: &Path, budget: u64) -> Result<()> {
         })
         .filter(|p| p.size <= 300_000_000)
         .max_by_key(|p| p.size);
+    let mut wanted: Vec<(String, &Pick)> = chosen
+        .iter()
+        .map(|((owner, kind, file_type), p)| {
+            (
+                format!("{owner}-{kind:?}-{}", file_type.replace(['.', '/'], "_")),
+                *p,
+            )
+        })
+        .collect();
+    if let Some(p) = large_video {
+        wanted.push((
+            format!("large-video-{}", p.file_type.replace(['.', '/'], "_")),
+            p,
+        ));
+    }
+    if all_originals {
+        for (i, p) in picks
+            .iter()
+            .filter(|p| p.kind == ResourceKind::Original)
+            .enumerate()
+        {
+            wanted.push((
+                format!(
+                    "original-{:02}-{}",
+                    i + 1,
+                    p.file_type.replace(['.', '/'], "_")
+                ),
+                p,
+            ));
+        }
+    }
+    let mut seen: BTreeSet<(String, ResourceKind)> = BTreeSet::new();
+    wanted.retain(|(_, p)| seen.insert((p.record.clone(), p.kind)));
+    let resume = wanted
+        .iter()
+        .filter(|(_, p)| p.kind == ResourceKind::Original)
+        .max_by_key(|(_, p)| p.size)
+        .map(|(label, _)| label.clone());
     let mut plan = Vec::new();
     let mut total = 0u64;
     let mut ranged: BTreeSet<String> = BTreeSet::new();
-    let mut add = |label: String, p: &Pick, total: &mut u64| {
-        if *total + p.size > budget {
+    for (label, p) in &wanted {
+        if total + p.size > budget {
             println!("  skipped {label}: over the budget");
-            return;
+            continue;
         }
-        *total += p.size;
+        total += p.size;
         let range_test = p.kind == ResourceKind::Original && ranged.insert(p.file_type.clone());
+        let resume_test = resume.as_deref() == Some(label.as_str());
         println!(
-            "  {label}: {} bytes{}",
+            "  {label}: {} bytes{}{}",
             p.size,
-            if range_test { ", with range tests" } else { "" }
+            if range_test { ", range tests" } else { "" },
+            if resume_test { ", resume test" } else { "" }
         );
         plan.push(json!({
             "label": label, "zone": p.zone, "record": p.record,
-            "field": format!("{}Res", p.kind.prefix()), "range_test": range_test,
+            "field": format!("{}Res", p.kind.prefix()),
+            "range_test": range_test, "resume_test": resume_test,
         }));
-    };
-    for ((owner, kind, file_type), p) in &chosen {
-        let label = format!("{owner}-{kind:?}-{}", file_type.replace(['.', '/'], "_"));
-        add(label, p, &mut total);
-    }
-    if let Some(p) = large_video {
-        add(
-            format!("large-video-{}", p.file_type.replace(['.', '/'], "_")),
-            p,
-            &mut total,
-        );
     }
     write_json(out, &plan)?;
     println!("plan: {} files, {total} bytes", plan.len());
