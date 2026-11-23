@@ -6,6 +6,7 @@ import { Link } from 'react-router'
 import { useAlbums, useLibraryCounts } from '@/api/albums'
 import { errorMessage } from '@/api/errors'
 import { libraryApi, libraryKeys } from '@/api/library'
+import { useTrashDays } from '@/api/trash'
 import type { SharedLibrarySummary } from '@/api/types'
 import { AlbumIcon, HeartIcon, HistoryIcon, LockIcon, TrashIcon } from '@/components/icons/icons'
 import { AccountFilterButton, AccountFilterMenu } from '@/components/shell/account-filter'
@@ -24,9 +25,6 @@ import { AccountMark, CoverImage } from './album-parts'
 import { albumTree, childrenOf, topCounts, type AlbumTree } from './album-tree'
 import { mediaTypeAlbums, smartCount, smartIcon, smartName } from './smart-albums'
 import { useAccountMap, useChosenAccount } from './use-account-map'
-
-/** How many days the vault's trash keeps what is removed (the default). */
-const trashDays = 30
 
 /**
  * Albums: iCloud's albums and folders in iCloud's order, the shared
@@ -263,6 +261,7 @@ function Other({ accounts, account }: { accounts?: string[]; account: string | n
   }).data?.items[0]
   const favouriteCount = counts.data?.smart.favorites
   const trashCount = counts.data?.trash
+  const trashDays = useTrashDays()
   return (
     <Section id="albums-other" title={t('Other')}>
       <ul className="grid gap-3 md:grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))]">
