@@ -147,11 +147,11 @@ export function LibraryActions({ selection }: { selection: GridSelection }) {
   const items = [...selection.items.values()]
   const count = items.length
 
-  const superAdmin = user.role === 'super_admin'
   const readOnly = new Set<string>()
   for (const item of items) {
     const account = accounts.find((a) => a.id === item.accountId)
-    if (!superAdmin && !canRemove(account?.access)) readOnly.add(account?.name ?? item.accountId)
+    // The super administrator may remove even where they are only a viewer.
+    if (!canRemove(account?.access, user.role)) readOnly.add(account?.name ?? item.accountId)
   }
   const removeReason =
     count === 0
