@@ -73,6 +73,16 @@ pub struct Account {
     pub policy: VaultPolicy,
     /// Mirror mode: set while deletions wait for confirmation.
     pub deletions_held_at: Option<i64>,
+    /// When the account entered its status.
+    pub status_since: Option<i64>,
+    /// Why it is in its status, as a code and its arguments (for the
+    /// website to word); `status_detail` is technical English.
+    pub status_code: Option<String>,
+    pub status_args: Value,
+    /// The last sign-in to Apple (password and code) for the account.
+    pub signed_in_at: Option<i64>,
+    /// When the trust of that sign-in is expected to run out.
+    pub trust_expires_at: Option<i64>,
 }
 
 /// An account as a viewer sees it in the album: no settings.
@@ -209,7 +219,8 @@ const ACCOUNT_COLUMNS: &str = "a.id, a.display_name, a.apple_id, a.realm, a.back
      a.layout_template, a.schedule, a.filters, a.options, a.save_password, a.enabled, a.status,
      a.status_detail, a.last_sync_at, a.last_success_at,
      (SELECT g.user_id FROM account_access g WHERE g.account_id = a.id AND g.role = 'owner'),
-     a.created_at, a.vault_mode, a.mirror_after_days, a.trash_days, a.deletions_held_at";
+     a.created_at, a.vault_mode, a.mirror_after_days, a.trash_days, a.deletions_held_at,
+     a.status_since, a.status_code, a.status_args, a.signed_in_at, a.trust_expires_at";
 
 fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let realm: String = r.get(3)?;
@@ -242,6 +253,11 @@ fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
             trash_days: r.get(19)?,
         },
         deletions_held_at: r.get(20)?,
+        status_since: r.get(21)?,
+        status_code: r.get(22)?,
+        status_args: json(23)?,
+        signed_in_at: r.get(24)?,
+        trust_expires_at: r.get(25)?,
     })
 }
 
@@ -486,15 +502,35 @@ impl Writer<'_> {
         detail: Option<&str>,
         now: i64,
     ) -> Result<()> {
+        self.set_account_state(account, status, None, &Value::Null, detail, now)
+    }
+
+    /// Records an account's state with the reason as a code and its
+    /// arguments (for the website to word) and technical English `detail`.
+    /// Entering [`AccountStatus::NeedsReauth`] writes the
+    /// `account.needs_reauth` event and notifies the owner and the
+    /// administrators; the notification holds the code and arguments, not
+    /// a sentence.
+    pub fn set_account_state(
+        &mut self,
+        account: AccountId,
+        status: AccountStatus,
+        code: Option<&str>,
+        args: &Value,
+        detail: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
         let tx = self.tx()?;
         let old: Option<String> = tx
             .prepare_cached("SELECT status FROM accounts WHERE id = ?1")?
             .query_row([account], |r| r.get(0))
             .optional()?;
         let old = old.ok_or(Error::NotFound("account"))?;
+        let args_text = (!args.is_null()).then(|| args.to_string());
         tx.execute(
-            "UPDATE accounts SET status = ?2, status_detail = ?3, updated_at = ?4 WHERE id = ?1",
-            params![account, status, detail, now],
+            "UPDATE accounts SET status = ?2, status_detail = ?3, status_code = ?4,
+                 status_args = ?5, updated_at = ?6 WHERE id = ?1",
+            params![account, status, detail, code, args_text, now],
         )?;
         if status == AccountStatus::NeedsReauth && old != status.as_str() {
             events::emit(
@@ -505,7 +541,7 @@ impl Writer<'_> {
                     asset: None,
                     run: None,
                     hidden: false,
-                    payload: json!({ "account": account, "detail": detail }),
+                    payload: json!({ "account": account, "code": code }),
                 },
                 now,
             )?;
@@ -514,10 +550,99 @@ impl Writer<'_> {
                 account,
                 "account.needs_reauth",
                 "warning",
-                &json!({ "detail": detail }),
+                &json!({ "code": code, "args": args }),
                 now,
             )?;
         }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Turns an account off (its syncs stop; the status says `disabled`)
+    /// or on again (back to `ok`, or `new` before its first success).
+    /// Administrators or the owner; audited.
+    pub fn set_account_enabled(
+        &mut self,
+        actor: &Actor,
+        account: AccountId,
+        enabled: bool,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        account_exists(&tx, account)?;
+        require_admin_or_owner(&tx, actor, account)?;
+        if enabled {
+            tx.execute(
+                "UPDATE accounts SET enabled = 1,
+                     status = CASE WHEN status = 'disabled'
+                                   THEN CASE WHEN last_success_at IS NULL THEN 'new' ELSE 'ok' END
+                                   ELSE status END,
+                     status_code = CASE WHEN status = 'disabled' THEN NULL ELSE status_code END,
+                     status_args = CASE WHEN status = 'disabled' THEN NULL ELSE status_args END,
+                     updated_at = ?2
+                 WHERE id = ?1",
+                params![account, now],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE accounts SET enabled = 0, status = 'disabled', status_code = NULL,
+                     status_args = NULL, updated_at = ?2 WHERE id = ?1",
+                params![account, now],
+            )?;
+        }
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new(if enabled {
+                "account.enable"
+            } else {
+                "account.disable"
+            })
+            .target("account", account.get())
+            .account(account),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Someone signed in to Apple for the account again (password and,
+    /// unless trust allowed skipping it, the code): it may sync again. A
+    /// disabled account stays disabled.
+    pub fn record_account_sign_in(
+        &mut self,
+        actor: &Actor,
+        account: AccountId,
+        trust_expires_at: Option<i64>,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        account_exists(&tx, account)?;
+        tx.execute(
+            "UPDATE accounts SET
+                 status = CASE WHEN status IN ('needs_reauth', 'error')
+                               THEN CASE WHEN last_success_at IS NULL THEN 'new' ELSE 'ok' END
+                               ELSE status END,
+                 status_code = CASE WHEN status IN ('needs_reauth', 'error') THEN NULL
+                                    ELSE status_code END,
+                 status_args = CASE WHEN status IN ('needs_reauth', 'error') THEN NULL
+                                    ELSE status_args END,
+                 status_detail = CASE WHEN status IN ('needs_reauth', 'error') THEN NULL
+                                      ELSE status_detail END,
+                 signed_in_at = ?2,
+                 trust_expires_at = coalesce(?3, trust_expires_at),
+                 updated_at = ?2
+             WHERE id = ?1",
+            params![account, now, trust_expires_at],
+        )?;
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("account.sign_in")
+                .target("account", account.get())
+                .account(account),
+            now,
+        )?;
         tx.commit()?;
         Ok(())
     }

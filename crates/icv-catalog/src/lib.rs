@@ -51,6 +51,7 @@ mod model;
 mod notifications;
 mod query;
 mod scope;
+mod server;
 mod settings;
 mod sql;
 pub mod time;
@@ -93,6 +94,7 @@ pub use query::{
     MasterInfo, Page, Person, RawAsset, SearchQuery, ThumbRef,
 };
 pub use scope::{Narrowing, Principal, Session, Viewer};
+pub use server::{AccountFigures, AppleSignIn, ChannelDelivery, FailureDetail, Subscription};
 pub use tokens::{Annotation, ApiToken, MAX_ANNOTATION_BYTES, NewApiToken};
 pub use users::{NewUser, SuperAdministrator, TotpSecret, User, UserCredentials};
 pub use vault::{
@@ -100,5 +102,5 @@ pub use vault::{
     PurgePlan, TrashItem, VaultOnly,
 };
 pub use work::{
-    Job, JobState, NewJob, Recovery, RunCause, RunKind, RunStatus, SyncFailure, SyncRun,
+    Job, JobState, NewJob, Recovery, RunCause, RunError, RunKind, RunStatus, SyncFailure, SyncRun,
 };

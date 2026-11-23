@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::db::{Reader, Writer};
 use crate::error::{Error, Result};
 use crate::events::{self, EventDraft};
-use crate::ids::{AccountId, AssetId, FileId, JobId, SyncRunId};
+use crate::ids::{AccountId, AssetId, FileId, JobId, SyncRunId, UserId};
 use crate::model::{AccountStatus, RetryPolicy, word_enum};
 use crate::sql::parse_json;
 
@@ -69,6 +69,20 @@ pub struct SyncRun {
     pub started_at: i64,
     pub heartbeat_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// Who asked for a manual run.
+    pub started_by: Option<UserId>,
+    /// Why it failed, as a code and its arguments (for the website to
+    /// word); `error` is the technical English.
+    pub error_code: Option<String>,
+    pub error_args: Value,
+}
+
+/// Why a run failed: a stable code, its arguments, and technical English.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunError<'a> {
+    pub code: &'a str,
+    pub args: Value,
+    pub detail: &'a str,
 }
 
 /// A failed item, for the failure list of a run.
@@ -134,7 +148,8 @@ pub struct Recovery {
     pub enumerations_open: usize,
 }
 
-const RUN_COLUMNS: &str = "id, account_id, kind, cause, status, phase, counts, error, started_at, heartbeat_at, finished_at";
+const RUN_COLUMNS: &str = "id, account_id, kind, cause, status, phase, counts, error, started_at,
+     heartbeat_at, finished_at, started_by, error_code, error_args";
 
 fn run_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SyncRun> {
     let kind: String = r.get(2)?;
@@ -153,6 +168,9 @@ fn run_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SyncRun> {
         started_at: r.get(8)?,
         heartbeat_at: r.get(9)?,
         finished_at: r.get(10)?,
+        started_by: r.get(11)?,
+        error_code: r.get(12)?,
+        error_args: parse_json(r.get::<_, Option<String>>(13)?.as_deref()),
     })
 }
 
@@ -226,6 +244,18 @@ impl Writer<'_> {
         cause: RunCause,
         now: i64,
     ) -> Result<SyncRunId> {
+        self.start_sync_run_by(account, kind, cause, None, now)
+    }
+
+    /// Starts a sync run that `started_by` asked for (a manual run).
+    pub fn start_sync_run_by(
+        &mut self,
+        account: AccountId,
+        kind: RunKind,
+        cause: RunCause,
+        started_by: Option<UserId>,
+        now: i64,
+    ) -> Result<SyncRunId> {
         let tx = self.tx()?;
         let running: Option<i64> = tx
             .query_row(
@@ -238,9 +268,10 @@ impl Writer<'_> {
             return Err(Error::Conflict("a sync of this account is running".into()));
         }
         tx.execute(
-            "INSERT INTO sync_runs (account_id, kind, cause, status, started_at, heartbeat_at)
-             VALUES (?1, ?2, ?3, 'running', ?4, ?4)",
-            params![account, kind, cause, now],
+            "INSERT INTO sync_runs (account_id, kind, cause, status, started_at, heartbeat_at,
+                                    started_by)
+             VALUES (?1, ?2, ?3, 'running', ?4, ?4, ?5)",
+            params![account, kind, cause, now, started_by],
         )?;
         let id = SyncRunId::new(tx.last_insert_rowid());
         tx.execute(
@@ -283,6 +314,34 @@ impl Writer<'_> {
         error: Option<&str>,
         now: i64,
     ) -> Result<()> {
+        let coded = error.map(|detail| RunError {
+            code: if status == RunStatus::Cancelled {
+                "sync.cancelled"
+            } else {
+                "sync.failed"
+            },
+            args: Value::Null,
+            detail,
+        });
+        self.finish_sync_run_coded(run, status, counts, coded.as_ref(), now)
+    }
+
+    /// [`Writer::finish_sync_run`] with the reason as a code: a failed
+    /// run's code also becomes the account's (unless it needs signing in
+    /// again or is disabled).
+    pub fn finish_sync_run_coded(
+        &mut self,
+        run: SyncRunId,
+        status: RunStatus,
+        counts: &Value,
+        failure: Option<&RunError<'_>>,
+        now: i64,
+    ) -> Result<()> {
+        let error = failure.map(|f| f.detail);
+        let code = failure.map(|f| f.code);
+        let args = failure
+            .filter(|f| !f.args.is_null())
+            .map(|f| f.args.to_string());
         if status == RunStatus::Running {
             return Err(Error::Invalid("a finished run needs a final status".into()));
         }
@@ -300,25 +359,25 @@ impl Writer<'_> {
             // last success stay as they were.
             tx.execute(
                 "UPDATE sync_runs SET status = ?2, counts = ?3, error = ?4, finished_at = ?5,
-                     heartbeat_at = ?5 WHERE id = ?1",
-                params![run, status, counts.to_string(), error, now],
+                     heartbeat_at = ?5, error_code = ?6, error_args = ?7 WHERE id = ?1",
+                params![run, status, counts.to_string(), error, now, code, args],
             )?;
             tx.execute(
-                "UPDATE accounts SET status = CASE WHEN status = 'syncing' THEN
+                "UPDATE accounts SET updated_at = ?2, status = CASE WHEN status = 'syncing' THEN
                      coalesce((SELECT CASE r.status WHEN 'succeeded' THEN 'ok' ELSE 'error' END
                                FROM sync_runs r WHERE r.account_id = ?1 AND r.kind <> 'dry_run'
                                  AND r.status <> 'running' ORDER BY r.id DESC LIMIT 1), 'new')
                      ELSE status END
                  WHERE id = ?1",
-                [account],
+                params![account, now],
             )?;
             tx.commit()?;
             return Ok(());
         }
         tx.execute(
             "UPDATE sync_runs SET status = ?2, counts = ?3, error = ?4, finished_at = ?5,
-                 heartbeat_at = ?5 WHERE id = ?1",
-            params![run, status, counts.to_string(), error, now],
+                 heartbeat_at = ?5, error_code = ?6, error_args = ?7 WHERE id = ?1",
+            params![run, status, counts.to_string(), error, now, code, args],
         )?;
         let added: Vec<AssetId> = tx
             .prepare_cached(
@@ -352,20 +411,47 @@ impl Writer<'_> {
             },
             now,
         )?;
+        // A cancelled run says nothing about the account: it is as after
+        // its last finished run.
         let new_status = if succeeded {
             AccountStatus::Ok
+        } else if status == RunStatus::Cancelled {
+            let last: Option<i64> = tx.query_row(
+                "SELECT last_success_at FROM accounts WHERE id = ?1",
+                [account],
+                |r| r.get(0),
+            )?;
+            if last.is_some() {
+                AccountStatus::Ok
+            } else {
+                AccountStatus::New
+            }
         } else {
             AccountStatus::Error
+        };
+        let (code, args) = if status == RunStatus::Cancelled {
+            (None, None)
+        } else {
+            (code, args)
+        };
+        let error = if status == RunStatus::Cancelled {
+            None
+        } else {
+            error
         };
         tx.execute(
             "UPDATE accounts SET
                  status = CASE WHEN status IN ('needs_reauth', 'disabled') THEN status ELSE ?2 END,
                  status_detail = CASE WHEN status IN ('needs_reauth', 'disabled')
                                       THEN status_detail ELSE ?3 END,
+                 status_code = CASE WHEN status IN ('needs_reauth', 'disabled')
+                                    THEN status_code ELSE ?6 END,
+                 status_args = CASE WHEN status IN ('needs_reauth', 'disabled')
+                                    THEN status_args ELSE ?7 END,
                  last_success_at = CASE WHEN ?4 THEN ?5 ELSE last_success_at END,
                  updated_at = ?5
              WHERE id = ?1",
-            params![account, new_status, error, succeeded, now],
+            params![account, new_status, error, succeeded, now, code, args],
         )?;
         tx.commit()?;
         Ok(())

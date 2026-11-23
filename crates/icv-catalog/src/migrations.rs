@@ -40,6 +40,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "engine",
         sql: include_str!("../migrations/0002_engine.sql"),
     },
+    Migration {
+        version: 3,
+        name: "server",
+        sql: include_str!("../migrations/0003_server.sql"),
+    },
 ];
 
 /// The schema version this build writes.
@@ -318,6 +323,10 @@ mod tests {
             "notifications",
             "notification_channels",
             "audit_log",
+            "apple_sign_ins",
+            "channel_subscriptions",
+            "notification_deliveries",
+            "server_state",
             "schema_migrations",
         ] {
             assert!(names.contains(&t.to_string()), "missing table {t}");

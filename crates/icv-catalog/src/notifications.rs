@@ -101,6 +101,22 @@ impl Writer<'_> {
         Ok(id)
     }
 
+    /// Adds a notification for one user, about an account.
+    pub fn notify_user_about(
+        &mut self,
+        user: UserId,
+        kind: &str,
+        severity: &str,
+        account: AccountId,
+        payload: &Value,
+        now: i64,
+    ) -> Result<NotificationId> {
+        let tx = self.tx()?;
+        let id = notify(&tx, user, kind, severity, Some(account), payload, now)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
     /// Adds a notification about an account for its owner and the
     /// administrators. Returns how many users were notified.
     pub fn notify_account(
