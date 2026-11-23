@@ -49,7 +49,7 @@ export const test = base.extend<{ problems: string[] }>({
 
 export { expect }
 
-type Scenario = 'signed-out' | 'first-run' | 'user' | 'admin' | 'super-admin'
+export type Scenario = 'signed-out' | 'first-run' | 'user' | 'admin' | 'super-admin'
 
 /** Opens a path with the mock API reset to a scenario. */
 export async function open(page: Page, path: string, scenario: Scenario = 'signed-out') {
