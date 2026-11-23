@@ -50,13 +50,13 @@ pub mod migrations;
 mod model;
 mod notifications;
 mod query;
-mod retention;
 mod scope;
 mod settings;
 mod sql;
 pub mod time;
 mod tokens;
 mod users;
+mod vault;
 mod work;
 
 pub use accounts::{
@@ -84,7 +84,7 @@ pub use ingest::{
 pub use model::{
     AccessRole, AccountStatus, Area, CkDatabase, DerivativeSource, DerivativeState, Destination,
     FileKind, FileState, IcloudState, LibraryKind, MediaFlags, MediaKind, Purpose, Realm,
-    Retention, RetentionMode, RetryPolicy, Role, SmartAlbum, TokenScope,
+    RetryPolicy, Role, SmartAlbum, TokenScope, TrashReason, VaultMode, VaultPolicy,
 };
 pub use notifications::{Channel, Notification};
 pub use query::{
@@ -92,13 +92,13 @@ pub use query::{
     Cursor, DerivativeLocation, DerivativeSummary, FileLocation, FileSummary, Granularity,
     MasterInfo, Page, Person, RawAsset, SearchQuery, ThumbRef,
 };
-pub use retention::{
-    ACCOUNT_DELETIONS_HELD, ASSET_PURGED, HeldDeletion, HoldSummary, PurgeFile, PurgePlan,
-    ReleaseStats,
-};
 pub use scope::{Narrowing, Principal, Session, Viewer};
 pub use tokens::{Annotation, ApiToken, MAX_ANNOTATION_BYTES, NewApiToken};
 pub use users::{NewUser, SuperAdministrator, TotpSecret, User, UserCredentials};
+pub use vault::{
+    ACCOUNT_DELETIONS_HELD, ASSET_PURGED, ASSET_RESTORED, ASSET_TRASHED, MirrorSummary, PurgeFile,
+    PurgePlan, TrashItem, VaultOnly,
+};
 pub use work::{
     Job, JobState, NewJob, Recovery, RunCause, RunKind, RunStatus, SyncFailure, SyncRun,
 };

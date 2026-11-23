@@ -88,6 +88,11 @@ pub struct LibraryReport {
     /// Records of types the copy does not keep.
     pub ignored: u64,
     pub apply: ApplyStats,
+    /// Album relations iCloud dropped that were removed at the end of the
+    /// run (their photo is still in iCloud), and albums deleted in iCloud
+    /// that no longer hold any photo living only here.
+    pub relations_removed: usize,
+    pub albums_removed: usize,
 }
 
 /// What a dry run would do.
@@ -97,10 +102,11 @@ pub struct DryRunPlan {
     pub assets_new: u64,
     pub assets_changed: u64,
     pub assets_unchanged: u64,
-    /// New items that arrive already in Recently Deleted or deleted.
+    /// New items that arrive already in Recently Deleted or deleted (those
+    /// deleted for good are not taken in).
     pub new_in_deleted_states: u64,
-    /// Items in the library that would leave it.
-    pub deletions: u64,
+    /// Items here that would leave iCloud (they stay here).
+    pub leaving_icloud: u64,
     pub files_to_download: u64,
     pub bytes_to_download: u64,
     /// Files already waiting in the queue.
@@ -124,6 +130,9 @@ pub struct SyncReport {
     /// The media work planned after the sync (when the engine has media
     /// processing); the jobs run separately.
     pub media: Option<crate::media::MediaReport>,
+    /// Planning the media work failed (recorded with the run's failures;
+    /// the sync itself succeeded and the next run plans again).
+    pub media_error: Option<String>,
     pub elapsed_ms: u64,
 }
 
@@ -144,7 +153,7 @@ impl SyncReport {
             t.people += a.people;
             t.face_crops += a.face_crops;
             t.gone_unknown += a.gone_unknown;
-            t.deletions_held += a.deletions_held;
+            t.assets_skipped_gone += a.assets_skipped_gone;
             t.purged_skipped += a.purged_skipped;
             t.events += a.events;
         }
@@ -165,7 +174,7 @@ fn add_stats(t: &mut ApplyStats, a: &ApplyStats) {
     t.people += a.people;
     t.face_crops += a.face_crops;
     t.gone_unknown += a.gone_unknown;
-    t.deletions_held += a.deletions_held;
+    t.assets_skipped_gone += a.assets_skipped_gone;
     t.purged_skipped += a.purged_skipped;
     t.events += a.events;
 }
@@ -190,6 +199,7 @@ struct Body {
     deletions: DeletionReport,
     dry_run: Option<DryRunPlan>,
     media: Option<crate::media::MediaReport>,
+    media_error: Option<String>,
 }
 
 enum Walk {
@@ -306,6 +316,7 @@ impl Engine {
             requests,
             dry_run: None,
             media: None,
+            media_error: None,
             elapsed_ms,
         };
         if let Some(b) = body {
@@ -314,6 +325,7 @@ impl Engine {
             report.deletions = b.deletions;
             report.dry_run = b.dry_run;
             report.media = b.media;
+            report.media_error = b.media_error;
         }
         if needs_reauth {
             let now = icv_catalog::time::now_ms();
@@ -574,14 +586,52 @@ impl Engine {
                     })
                     .await?;
             }
+            // Every library was listed to the end: album relations iCloud
+            // dropped can be judged now (kept while their photo is no longer
+            // in iCloud; the NAS is the vault).
+            for r in &mut reports {
+                let library = r.library;
+                let now = icv_catalog::time::now_ms();
+                let (relations, albums) = inner
+                    .db(move |c| c.writer()?.settle_relations(library, now))
+                    .await?;
+                r.relations_removed = relations;
+                r.albums_removed = albums;
+            }
             self.progress(account, run, Phase::Deletions, Counters::default());
             deletions = deletions::after_sync(self, acct, settings, Some(run)).await?;
         }
         let downloads = downloader.map(|d| d.report()).unwrap_or_default();
-        // Plan the media work of what landed; the jobs run on their own.
+        // Plan the media work of what landed; the jobs run on their own. A
+        // failure here is recorded and does not fail the sync: the next run
+        // plans again.
+        let mut media_error = None;
         let media = if !dry && inner.media.is_some() {
             self.progress(account, run, Phase::Media, Counters::default());
-            Some(self.plan_media(account).await?)
+            match self.plan_media(account).await {
+                Ok(m) => Some(m),
+                Err(e) if matches!(e, EngineError::Cancelled) => return Err(e),
+                Err(e) => {
+                    tracing::warn!(account = account.get(), error = %e, "planning media work failed");
+                    let msg = e.to_string();
+                    let now = icv_catalog::time::now_ms();
+                    let m = msg.clone();
+                    inner
+                        .db(move |c| {
+                            c.writer()?.record_sync_failure(
+                                Some(run),
+                                account,
+                                "media",
+                                &m,
+                                true,
+                                now,
+                            )
+                        })
+                        .await?;
+                    media_error = Some(msg);
+                    None
+                }
+            }
         } else {
             None
         };
@@ -591,6 +641,7 @@ impl Engine {
             deletions,
             dry_run: plan,
             media,
+            media_error,
         })
     }
 
@@ -727,6 +778,8 @@ impl Engine {
             records: 0,
             ignored: 0,
             apply: ApplyStats::default(),
+            relations_removed: 0,
+            albums_removed: 0,
         };
         let now = icv_catalog::time::now_ms();
         let (mut token, mut generation, kind) = match walk {
@@ -808,7 +861,6 @@ impl Engine {
                                     &EnumerationCoverage::all(),
                                     final_token.as_deref(),
                                     run,
-                                    true,
                                     icv_catalog::time::now_ms(),
                                 )
                             })
@@ -880,7 +932,6 @@ impl Engine {
                             run: Some(run),
                             extract_version: EXTRACT_VERSION,
                             enumeration: generation,
-                            hold_deletions: true,
                         },
                         now,
                     )
@@ -901,7 +952,7 @@ impl Engine {
                         records: report.records,
                         assets_new: report.apply.assets_new,
                         assets_changed: report.apply.assets_changed,
-                        deletions_held: report.apply.deletions_held,
+                        left_icloud: report.apply.assets_trashed + report.apply.assets_gone,
                         ..Counters::default()
                     },
                 );
@@ -1002,14 +1053,9 @@ impl Engine {
                             } else {
                                 plan.assets_changed += 1;
                                 if (a.trashed || a.expunged)
-                                    && matches!(
-                                        s.area,
-                                        Some(
-                                            icv_catalog::Area::Library | icv_catalog::Area::Hidden
-                                        )
-                                    )
+                                    && s.icloud_state == icv_catalog::IcloudState::Present
                                 {
-                                    plan.deletions += 1;
+                                    plan.leaving_icloud += 1;
                                 }
                             }
                         }
@@ -1045,13 +1091,10 @@ impl Engine {
                     }
                     RecordChange::Gone { record_name }
                         if by_name.get(record_name.as_str()).is_some_and(|s| {
-                            matches!(
-                                s.area,
-                                Some(icv_catalog::Area::Library | icv_catalog::Area::Hidden)
-                            )
+                            s.area.is_some() && s.icloud_state == icv_catalog::IcloudState::Present
                         }) =>
                     {
-                        plan.deletions += 1;
+                        plan.leaving_icloud += 1;
                     }
                     _ => {}
                 }

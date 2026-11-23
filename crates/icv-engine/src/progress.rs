@@ -81,7 +81,8 @@ pub struct Counters {
     pub records: u64,
     pub assets_new: u64,
     pub assets_changed: u64,
-    pub deletions_held: u64,
+    /// Photos the run found gone from iCloud (they stay here).
+    pub left_icloud: u64,
     pub files_downloaded: u64,
     pub bytes_downloaded: u64,
     pub files_failed: u64,

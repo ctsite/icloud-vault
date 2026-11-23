@@ -8,9 +8,19 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "icloud-vault"
 path = "src/main.rs"
+doc = false
+
+# The same program under a short name.
+[[bin]]
+name = "icv"
+path = "src/bin/icv.rs"
+doc = false
 
 [dependencies]
 anyhow = "1"

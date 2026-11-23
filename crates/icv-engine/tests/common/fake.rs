@@ -728,6 +728,16 @@ impl Fake {
         s.touch(&format!("{asset}-IN-{album}"), RecKind::Gone);
     }
 
+    /// Deletes an album in iCloud (its relations go with it, as Apple's
+    /// change feed reports them).
+    pub fn delete_album(&self, album: &str, members: &[&str]) {
+        let mut s = self.state.lock().unwrap();
+        for asset in members {
+            s.touch(&format!("{asset}-IN-{album}"), RecKind::Gone);
+        }
+        s.touch(album, RecKind::Gone);
+    }
+
     /// Makes every token handed out so far invalid.
     pub fn reject_tokens(&self) {
         self.state.lock().unwrap().token_generation += 1;

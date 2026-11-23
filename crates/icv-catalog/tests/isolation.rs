@@ -359,8 +359,9 @@ fn disabled_users_and_ended_sessions_lose_access() {
     assert!(r.viewer_for_session(b"made-up").unwrap().is_none());
 }
 
-/// Alice's photos: one normal, one hidden, one hidden and trashed, one
-/// trashed, one gone from iCloud.
+/// Alice's photos: one normal, one hidden, one hidden and in the vault's
+/// trash, one in the vault's trash, one gone from iCloud (still in the
+/// library: the NAS is the vault).
 fn areas() -> World {
     let w = world();
     let mut changes = Vec::new();
@@ -369,7 +370,6 @@ fn areas() -> World {
         if let RecordChange::Asset(a) = &mut pair[0] {
             a.title = Some(format!("lighthouse {name}"));
             a.hidden = name.starts_with('h');
-            a.trashed = name.contains('t');
         }
         changes.extend(pair);
     }
@@ -398,6 +398,22 @@ fn areas() -> World {
         }],
     );
     download_all(&w.cat, w.acc_a, None);
+    let elevated = session_viewer(&w.cat, w.alice, b"fixture-cookie", true);
+    let trash: Vec<AssetId> = [(Area::Hidden, "ht"), (Area::Library, "t")]
+        .into_iter()
+        .map(|(a, n)| asset_id(&w.cat, &elevated, a, n).unwrap())
+        .collect();
+    w.cat
+        .writer()
+        .unwrap()
+        .trash_assets(
+            &Actor::user(w.alice),
+            w.acc_a,
+            &trash,
+            TrashReason::Removed,
+            T0,
+        )
+        .unwrap();
     w
 }
 
@@ -427,18 +443,18 @@ fn hidden_photos_need_a_confirmed_password() {
     let r = w.cat.reader().unwrap();
 
     for v in [&plain, &session] {
-        assert_eq!(names(&w.cat, v, &AssetFilter::default()), ["n"]);
+        assert_eq!(names(&w.cat, v, &AssetFilter::default()), ["g", "n"]);
         assert!(matches!(
             r.timeline(v, &area(Area::Hidden), None, 10),
             Err(Error::HiddenLocked)
         ));
         // Hidden and trashed is still hidden.
-        assert_eq!(names(&w.cat, v, &area(Area::RecentlyDeleted)), ["t"]);
+        assert_eq!(names(&w.cat, v, &area(Area::Trash)), ["t"]);
         // Not by id, not in search, not in albums, not in counts.
         let all = r.counts(v, &Narrowing::default()).unwrap();
         assert_eq!(
-            (all.library, all.hidden, all.recently_deleted),
-            (1, None, 1)
+            (all.library, all.hidden, all.trash, all.vault_only),
+            (2, None, 1, 1)
         );
         let hits = r
             .search(
@@ -446,7 +462,7 @@ fn hidden_photos_need_a_confirmed_password() {
                 &SearchQuery {
                     text: Some("lighthouse"),
                     filter: AssetFilter {
-                        area: Some(Area::RecentlyDeleted),
+                        area: Some(Area::Trash),
                         ..AssetFilter::default()
                     },
                     ..SearchQuery::default()
@@ -468,11 +484,11 @@ fn hidden_photos_need_a_confirmed_password() {
     // With the password confirmed: the hidden area opens; the timeline
     // and albums still leave hidden photos out, as Photos does.
     assert_eq!(names(&w.cat, &elevated, &area(Area::Hidden)), ["h"]);
-    assert_eq!(names(&w.cat, &elevated, &AssetFilter::default()), ["n"]);
     assert_eq!(
-        names(&w.cat, &elevated, &area(Area::RecentlyDeleted)),
-        ["ht", "t"]
+        names(&w.cat, &elevated, &AssetFilter::default()),
+        ["g", "n"]
     );
+    assert_eq!(names(&w.cat, &elevated, &area(Area::Trash)), ["ht", "t"]);
     let album = &r.albums(&elevated, &Narrowing::default()).unwrap()[0];
     assert_eq!(album.count, 1);
     // The cover iCloud chose is hidden, so the first visible member is used.
@@ -493,27 +509,49 @@ fn hidden_photos_need_a_confirmed_password() {
 }
 
 #[test]
-fn deleted_photos_have_their_own_areas() {
+fn photos_that_left_icloud_stay_in_the_library() {
     let w = areas();
     let v = viewer(&w.cat, w.alice);
-    assert_eq!(names(&w.cat, &v, &area(Area::RecentlyDeleted)), ["t"]);
-    assert_eq!(names(&w.cat, &v, &area(Area::DeletedInIcloud)), ["g"]);
-    // A deleted photo's original stays downloadable.
-    let g = asset_id(&w.cat, &v, Area::DeletedInIcloud, "g").unwrap();
+    assert_eq!(names(&w.cat, &v, &AssetFilter::default()), ["g", "n"]);
+    let only_vault = AssetFilter {
+        in_icloud: Some(false),
+        ..AssetFilter::default()
+    };
+    assert_eq!(names(&w.cat, &v, &only_vault), ["g"]);
+    let g = asset_id(&w.cat, &v, Area::Library, "g").unwrap();
+    let r = w.cat.reader().unwrap();
+    let d = r.asset(&v, g).unwrap().unwrap();
+    assert_eq!(d.summary.icloud_state, IcloudState::Gone);
+    assert_eq!(d.summary.area, Area::Library);
     assert!(
-        w.cat
-            .reader()
-            .unwrap()
-            .asset_file_of_kind(&v, g, FileKind::Original)
+        r.asset_file_of_kind(&v, g, FileKind::Original)
             .unwrap()
             .is_some()
     );
-    // Restored from Recently Deleted: back in the timeline.
-    let mut restored = asset("t", T0 + 4 * HOUR);
-    restored.change_tag = Some("t2".into());
-    restored.title = Some("lighthouse t".into());
-    apply(&w.cat, w.lib_a, &[RecordChange::Asset(Box::new(restored))]);
-    assert_eq!(names(&w.cat, &v, &AssetFilter::default()), ["n", "t"]);
+    // Counted for "freed for iCloud", only in the accounts the viewer sees.
+    let only = r.vault_only(&v).unwrap();
+    assert_eq!(only.len(), 1);
+    assert_eq!((only[0].account, only[0].items), (w.acc_a, 1));
+    assert!(only[0].bytes > 0);
+    let bob = viewer(&w.cat, w.bob);
+    assert!(r.vault_only(&bob).unwrap().iter().all(|o| o.items == 0));
+    // In the review of recent departures, for Alice only.
+    let page = r.left_icloud(&v, 30, None, 10, T0 + DAY).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].0.id, g);
+    assert!(
+        r.left_icloud(&bob, 30, None, 10, T0 + DAY)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    drop(r);
+    // Back in iCloud: still where it was, no longer "only in the vault".
+    let mut back = asset("g", T0 + 5 * HOUR);
+    back.change_tag = Some("t2".into());
+    back.title = Some("lighthouse g".into());
+    apply(&w.cat, w.lib_a, &[RecordChange::Asset(Box::new(back))]);
+    assert!(names(&w.cat, &v, &only_vault).is_empty());
 }
 
 #[test]
@@ -1330,12 +1368,9 @@ fn the_super_administrator_needs_a_confirmed_password_for_hidden_photos() {
         r.timeline(&plain, &area(Area::Hidden), None, 10),
         Err(Error::HiddenLocked)
     ));
-    assert_eq!(names(&w.cat, &plain, &area(Area::RecentlyDeleted)), ["t"]);
+    assert_eq!(names(&w.cat, &plain, &area(Area::Trash)), ["t"]);
     assert_eq!(names(&w.cat, &elevated, &area(Area::Hidden)), ["bh", "h"]);
-    assert_eq!(
-        names(&w.cat, &elevated, &area(Area::RecentlyDeleted)),
-        ["ht", "t"]
-    );
+    assert_eq!(names(&w.cat, &elevated, &area(Area::Trash)), ["ht", "t"]);
     let h = asset_id(&w.cat, &elevated, Area::Hidden, "h").unwrap();
     assert!(!sees_asset(&w.cat, &plain, h));
     assert!(sees_asset(&w.cat, &elevated, h));

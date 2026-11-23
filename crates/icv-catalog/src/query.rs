@@ -36,8 +36,8 @@ use crate::tokens::{ANNOTATION_COLUMNS, Annotation, annotation_from_row};
 /// through URLs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Cursor {
-    key: i64,
-    id: i64,
+    pub(crate) key: i64,
+    pub(crate) id: i64,
 }
 
 impl Cursor {
@@ -93,6 +93,9 @@ pub struct AssetFilter<'a> {
     /// Local capture time, exclusive.
     pub until: Option<i64>,
     pub has_location: Option<bool>,
+    /// `Some(false)`: only photos that live only in the vault (no longer in
+    /// iCloud's library); `Some(true)`: only those still in it.
+    pub in_icloud: Option<bool>,
 }
 
 /// A search: text plus filters.
@@ -131,6 +134,8 @@ pub struct AssetSummary {
     pub favorite: bool,
     pub hidden: bool,
     pub area: Area,
+    /// Where it is in iCloud; "only in the vault" when not present.
+    pub icloud_state: IcloudState,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub duration_ms: Option<i64>,
@@ -253,8 +258,10 @@ pub struct AssetDetail {
     pub adjustment: Value,
     pub contributors: Vec<String>,
     pub icloud_state: IcloudState,
+    /// When it left iCloud's library (`None` while it is there).
+    pub left_icloud_at: Option<i64>,
+    /// When it went to the vault's trash (`None` when it is not there).
     pub trashed_at: Option<i64>,
-    pub removed_at: Option<i64>,
     pub first_seen_at: i64,
     pub updated_at: i64,
     pub master: Option<MasterInfo>,
@@ -322,8 +329,11 @@ pub struct Counts {
     pub library: i64,
     /// `None` when the viewer may not see hidden photos.
     pub hidden: Option<i64>,
-    pub recently_deleted: i64,
-    pub deleted_in_icloud: i64,
+    /// The vault's trash.
+    pub trash: i64,
+    /// Photos (library and hidden, as far as the viewer sees them) that
+    /// live only in the vault.
+    pub vault_only: i64,
     pub smart: Vec<(SmartAlbum, i64)>,
 }
 
@@ -416,6 +426,11 @@ fn conditions(scope: &Scope, filter: &AssetFilter<'_>) -> Conditions {
         Some(false) => c.push("a.latitude IS NULL", []),
         None => {}
     }
+    match filter.in_icloud {
+        Some(true) => c.push("a.icloud_state = 0", []),
+        Some(false) => c.push("a.icloud_state <> 0", []),
+        None => {}
+    }
     c
 }
 
@@ -440,7 +455,7 @@ fn search_conditions(
         let row: Option<(LibraryId, AccountId, String)> = conn
             .prepare_cached(
                 "SELECT library_id, account_id, record_name FROM albums
-                 WHERE id = ?1 AND internal = 0 AND icloud_state = 0",
+                 WHERE id = ?1 AND internal = 0",
             )?
             .query_row([album], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
@@ -528,14 +543,18 @@ fn page_ids(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-const SUMMARY_COLUMNS: &str = "a.id, a.account_id, a.library_id, a.sort_key, a.taken_at,
+pub(crate) const SUMMARY_COLUMNS: &str = "a.id, a.account_id, a.library_id, a.sort_key, a.taken_at,
      a.media_kind, a.flags, a.favorite, a.hidden, a.area, a.width, a.height, a.duration_ms,
      (SELECT d.id FROM derivatives d WHERE d.asset_id = a.id AND d.purpose = 'thumb'
         AND d.state = 'ready' ORDER BY d.source = 'apple' DESC LIMIT 1),
      (SELECT d.content_hash FROM derivatives d WHERE d.asset_id = a.id AND d.purpose = 'thumb'
-        AND d.state = 'ready' ORDER BY d.source = 'apple' DESC LIMIT 1)";
+        AND d.state = 'ready' ORDER BY d.source = 'apple' DESC LIMIT 1),
+     a.icloud_state";
 
-fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AssetSummary> {
+/// How many columns [`SUMMARY_COLUMNS`] has.
+pub(crate) const SUMMARY_LEN: usize = 16;
+
+pub(crate) fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AssetSummary> {
     let local_ms: i64 = r.get(3)?;
     let thumb: Option<DerivativeId> = r.get(13)?;
     Ok(AssetSummary {
@@ -550,6 +569,7 @@ fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AssetSummary> {
         favorite: r.get(7)?,
         hidden: r.get(8)?,
         area: Area::from_code(r.get(9)?),
+        icloud_state: IcloudState::from_code(r.get(15)?),
         width: r.get(10)?,
         height: r.get(11)?,
         duration_ms: r.get(12)?,
@@ -838,10 +858,15 @@ impl Reader<'_> {
                 match Area::from_code(area) {
                     Area::Library => out.library = n,
                     Area::Hidden => out.hidden = Some(n),
-                    Area::RecentlyDeleted => out.recently_deleted = n,
-                    Area::DeletedInIcloud => out.deleted_in_icloud = n,
+                    Area::Trash => out.trash = n,
                 }
             }
+            out.vault_only = c
+                .prepare_cached(&format!(
+                    "SELECT count(*) FROM assets a WHERE a.library_id IN ({ph}){hidden}
+                     AND a.area <> 2 AND a.icloud_state <> 0"
+                ))?
+                .query_row(params_from_iter(ids.iter()), |r| r.get(0))?;
             if scope.hidden {
                 out.hidden.get_or_insert(0);
             } else {
@@ -893,7 +918,7 @@ impl Reader<'_> {
                     "SELECT record_name, added_at, tz_offset, tz_name, title, description, keywords,
                             latitude, longitude, altitude, place, orientation, burst_id, subtype,
                             subtype_v2, hdr_type, edited, adjustment, contributors, icloud_state,
-                            trashed_at, removed_at, first_seen_at, updated_at
+                            left_icloud_at, trashed_at, first_seen_at, updated_at
                      FROM assets WHERE id = ?1",
                 )?
                 .query_row([asset], |r| {
@@ -929,8 +954,8 @@ impl Reader<'_> {
                         adjustment: parse_json(adjustment.as_deref()),
                         contributors: parse_strings(contributors.as_deref()),
                         icloud_state: IcloudState::from_code(r.get(19)?),
-                        trashed_at: r.get(20)?,
-                        removed_at: r.get(21)?,
+                        left_icloud_at: r.get(20)?,
+                        trashed_at: r.get(21)?,
                         first_seen_at: r.get(22)?,
                         updated_at: r.get(23)?,
                         master: None,
@@ -1033,7 +1058,7 @@ impl Reader<'_> {
                                          AND m.asset_record = a.record_name
                      JOIN albums al ON al.library_id = m.library_id
                                    AND al.record_name = m.album_record
-                     WHERE a.id = ?1 AND a.area = 0 AND al.internal = 0 AND al.icloud_state = 0
+                     WHERE a.id = ?1 AND a.area = 0 AND al.internal = 0
                      ORDER BY al.name",
                 )?
                 .query_map([asset], |r| {
@@ -1333,8 +1358,8 @@ fn albums_in(
                 al.record_name
          FROM albums al
          LEFT JOIN albums p ON p.library_id = al.library_id AND p.record_name = al.parent_record
-                           AND p.internal = 0 AND p.icloud_state = 0
-         WHERE al.library_id IN ({ph}) AND al.internal = 0 AND al.icloud_state = 0{only_sql}
+                           AND p.internal = 0
+         WHERE al.library_id IN ({ph}) AND al.internal = 0{only_sql}
          ORDER BY al.library_id, coalesce(al.position, 0), al.id"
     ))?;
     let mut albums: Vec<(AlbumSummary, String)> = stmt
@@ -1434,7 +1459,7 @@ mod tests {
                 ..AssetFilter::default()
             },
             AssetFilter {
-                area: Some(Area::RecentlyDeleted),
+                area: Some(Area::Trash),
                 favorite: Some(true),
                 media_kind: Some(MediaKind::Video),
                 from: Some(0),

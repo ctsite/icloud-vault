@@ -109,7 +109,7 @@ pub(crate) fn reindex_asset(conn: &Connection, asset: i64) -> Result<()> {
             "SELECT group_concat(al.name, ' ') FROM album_members am
              JOIN albums al ON al.library_id = am.library_id AND al.record_name = am.album_record
              WHERE am.library_id = ?1 AND am.asset_record = ?2
-               AND al.icloud_state = 0 AND al.internal = 0 AND al.name IS NOT NULL",
+               AND al.internal = 0 AND al.name IS NOT NULL",
         )?
         .query_row(params![library, record], |r| r.get(0))?;
     let annotations: Option<String> = conn

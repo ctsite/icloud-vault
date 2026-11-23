@@ -100,7 +100,6 @@ fn a_failed_batch_keeps_the_old_token() {
                 run: None,
                 extract_version: 1,
                 enumeration: Some(42),
-                hold_deletions: false,
             },
             T0,
         )
@@ -198,10 +197,11 @@ fn events_follow_downloads_and_changes() {
             record_name: "x".into(),
         }],
     );
+    // One event when it leaves iCloud; it stays in the library.
     let deleted = events_of(&w.cat, &v, ASSET_DELETED_IN_ICLOUD);
-    assert_eq!(deleted.len(), 2);
-    assert_eq!(deleted[0].payload["area"], "recently_deleted");
-    assert_eq!(deleted[1].payload["area"], "deleted_in_icloud");
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].payload["area"], "library");
+    assert_eq!(deleted[0].payload["icloud_state"], "recently_deleted");
 
     // The run's completion lists what it added.
     w.cat
@@ -281,6 +281,14 @@ fn gone_records_of_every_kind() {
         ],
     );
     assert_eq!(stats.gone_unknown, 1);
+    // A relation iCloud dropped goes at the end of the sync, since its
+    // photo is still in iCloud (a real removal from the album).
+    assert_eq!(wedding(&w.cat), 2);
+    w.cat
+        .writer()
+        .unwrap()
+        .settle_relations(w.lib_a, T0)
+        .unwrap();
     assert_eq!(wedding(&w.cat), 1);
     let r = w.cat.reader().unwrap();
     assert_eq!(r.albums(&v, &Narrowing::default()).unwrap()[0].count, 1);
@@ -293,6 +301,15 @@ fn gone_records_of_every_kind() {
         &[RecordChange::Gone {
             record_name: "alb".into(),
         }],
+    );
+    // Its photos are all still in iCloud: the album goes.
+    assert_eq!(
+        w.cat
+            .writer()
+            .unwrap()
+            .settle_relations(w.lib_a, T0)
+            .unwrap(),
+        (1, 1)
     );
     assert_eq!(wedding(&w.cat), 0);
     assert!(
@@ -362,7 +379,6 @@ fn a_full_enumeration_finds_what_disappeared() {
                 run: None,
                 extract_version: 1,
                 enumeration: Some(generation),
-                hold_deletions: false,
             },
             T0,
         )
@@ -376,26 +392,19 @@ fn a_full_enumeration_finds_what_disappeared() {
         .cat
         .writer()
         .unwrap()
-        .finish_enumeration(
-            w.lib_a,
-            generation,
-            &coverage,
-            Some("fresh"),
-            None,
-            false,
-            T0,
-        )
+        .finish_enumeration(w.lib_a, generation, &coverage, Some("fresh"), None, T0)
         .unwrap();
     assert_eq!(stats.assets_gone, 1);
     let v = viewer(&w.cat, w.alice);
     let r = w.cat.reader().unwrap();
+    // Not listed: no longer in iCloud, still in the library.
     let in_library = timeline_ids(&w.cat, &v, &AssetFilter::default());
-    assert_eq!(in_library.len(), 1);
+    assert_eq!(in_library.len(), 2);
     let gone = timeline_ids(
         &w.cat,
         &v,
         &AssetFilter {
-            area: Some(Area::DeletedInIcloud),
+            in_icloud: Some(false),
             ..AssetFilter::default()
         },
     );
@@ -412,7 +421,7 @@ fn a_full_enumeration_finds_what_disappeared() {
         w.cat
             .writer()
             .unwrap()
-            .finish_enumeration(w.lib_a, generation, &coverage, None, None, false, T0)
+            .finish_enumeration(w.lib_a, generation, &coverage, None, None, T0)
             .is_err()
     );
 }
@@ -431,7 +440,6 @@ fn a_newer_parser_rewrites_unchanged_records() {
         run: None,
         extract_version: version,
         enumeration: None,
-        hold_deletions: false,
     };
     let stats = w
         .cat

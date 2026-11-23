@@ -87,26 +87,21 @@ fn every_kind_of_change_arrives() {
     h.fake.add_to_album(&a[7], &album);
     let r = h.sync(SyncMode::Auto);
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
-    // Four items left the library: below the guard, applied at once.
-    assert_eq!(r.deletions.held, 4, "{:?}", r.deletions);
-    assert_eq!(r.deletions.released, 4);
+    // Four items left iCloud; they stay in the library (the NAS is the
+    // vault), with their iCloud state recorded.
+    assert_eq!(r.totals().assets_trashed + r.totals().assets_gone, 4);
+    assert_eq!(r.deletions, icv_engine::DeletionReport::default());
     assert_eq!(
         area_of(&h, &a[2]),
         Some((IcloudState::Present, Area::Hidden))
     );
     assert_eq!(
         area_of(&h, &a[3]),
-        Some((IcloudState::Trashed, Area::RecentlyDeleted))
+        Some((IcloudState::RecentlyDeleted, Area::Library))
     );
-    assert_eq!(
-        area_of(&h, &a[5]),
-        Some((IcloudState::Expunged, Area::DeletedInIcloud))
-    );
-    assert_eq!(
-        area_of(&h, &a[6]),
-        Some((IcloudState::Gone, Area::DeletedInIcloud))
-    );
-    // Their files stay (the default policy keeps them).
+    assert_eq!(area_of(&h, &a[5]), Some((IcloudState::Gone, Area::Library)));
+    assert_eq!(area_of(&h, &a[6]), Some((IcloudState::Gone, Area::Library)));
+    // Their files stay.
     assert_eq!(h.files_in_backup(), 12);
     h.check_invariants();
 
@@ -208,13 +203,9 @@ fn reconciliation_finds_what_the_feed_missed() {
         .block_on(engine.sync_account(h.account, icv_engine::SyncRequest::new(SyncMode::Auto)))
         .unwrap();
     assert_eq!(r.libraries[0].walk, WalkKind::Full);
-    // Staged as a deletion, then applied (one item is below the guard).
-    assert_eq!(r.totals().deletions_held, 1, "{:?}", r.totals());
-    assert_eq!(r.deletions.released, 1, "{:?}", r.deletions);
-    assert_eq!(
-        area_of(&h, &a[4]),
-        Some((IcloudState::Gone, Area::DeletedInIcloud))
-    );
+    // No longer in iCloud; still in the library.
+    assert_eq!(r.totals().assets_gone, 1, "{:?}", r.totals());
+    assert_eq!(area_of(&h, &a[4]), Some((IcloudState::Gone, Area::Library)));
     h.check_invariants();
 }
 

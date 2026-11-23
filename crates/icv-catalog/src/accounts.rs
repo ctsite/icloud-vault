@@ -13,7 +13,7 @@ use crate::error::{Error, Result, conflict_on_unique};
 use crate::events::{self, EventDraft};
 use crate::ids::{AccountId, LibraryId, UserId};
 use crate::model::{
-    AccessRole, AccountStatus, CkDatabase, LibraryKind, Realm, Retention, RetentionMode, parse_word,
+    AccessRole, AccountStatus, CkDatabase, LibraryKind, Realm, VaultMode, VaultPolicy, parse_word,
 };
 use crate::notifications;
 use crate::scope::Viewer;
@@ -69,9 +69,9 @@ pub struct Account {
     pub last_success_at: Option<i64>,
     pub owner: Option<UserId>,
     pub created_at: i64,
-    /// What happens to local copies of items iCloud deleted for good.
-    pub retention: Retention,
-    /// Set while deletions found by a sync wait for confirmation.
+    /// What iCloud deletions do to the account's photos here.
+    pub policy: VaultPolicy,
+    /// Mirror mode: set while deletions wait for confirmation.
     pub deletions_held_at: Option<i64>,
 }
 
@@ -209,7 +209,7 @@ const ACCOUNT_COLUMNS: &str = "a.id, a.display_name, a.apple_id, a.realm, a.back
      a.layout_template, a.schedule, a.filters, a.options, a.save_password, a.enabled, a.status,
      a.status_detail, a.last_sync_at, a.last_success_at,
      (SELECT g.user_id FROM account_access g WHERE g.account_id = a.id AND g.role = 'owner'),
-     a.created_at, a.retention_mode, a.retention_days, a.deletions_held_at";
+     a.created_at, a.vault_mode, a.mirror_after_days, a.trash_days, a.deletions_held_at";
 
 fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let realm: String = r.get(3)?;
@@ -236,11 +236,12 @@ fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         last_success_at: r.get(14)?,
         owner: r.get(15)?,
         created_at: r.get(16)?,
-        retention: Retention {
-            mode: parse_word(&r.get::<_, String>(17)?, RetentionMode::parse)?,
-            days: r.get(18)?,
+        policy: VaultPolicy {
+            mode: parse_word(&r.get::<_, String>(17)?, VaultMode::parse)?,
+            mirror_after_days: r.get(18)?,
+            trash_days: r.get(19)?,
         },
-        deletions_held_at: r.get(19)?,
+        deletions_held_at: r.get(20)?,
     })
 }
 

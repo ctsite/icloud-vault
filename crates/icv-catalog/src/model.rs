@@ -223,50 +223,65 @@ word_enum! {
 }
 
 word_enum! {
-    /// What happens to the local copy of an item once iCloud deleted it
-    /// for good. Items in Recently Deleted are never purged.
-    RetentionMode {
-        /// Keep it in the "deleted from iCloud" area until someone purges it.
-        Keep = "keep",
-        /// Purge it a number of days after iCloud removed it.
-        PurgeAfter = "purge_after",
-        /// Purge it as soon as iCloud removed it: a mirror, not a backup.
+    /// What iCloud deletions do to an account's photos here.
+    VaultMode {
+        /// Nothing: the NAS keeps every photo it backed up (the default).
+        Vault = "vault",
+        /// A photo that left iCloud goes to the vault's trash, at once or
+        /// some days later.
         Mirror = "mirror",
     }
 }
 
-/// An account's retention of items deleted from iCloud.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Retention {
-    pub mode: RetentionMode,
-    /// For [`RetentionMode::PurgeAfter`].
-    pub days: Option<i64>,
+word_enum! {
+    /// Why an asset is in the vault's trash.
+    TrashReason {
+        /// A person removed it from the vault.
+        Removed = "removed",
+        /// The account mirrors iCloud and the photo left iCloud.
+        Mirror = "mirror",
+    }
 }
 
-impl Default for Retention {
+/// An account's vault policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultPolicy {
+    pub mode: VaultMode,
+    /// Mirror mode: days after a photo left iCloud before it goes to the
+    /// trash (0: at once).
+    pub mirror_after_days: i64,
+    /// Days a photo stays in the trash before it is purged.
+    pub trash_days: i64,
+}
+
+impl Default for VaultPolicy {
     fn default() -> Self {
         Self {
-            mode: RetentionMode::Keep,
-            days: None,
+            mode: VaultMode::Vault,
+            mirror_after_days: 0,
+            trash_days: 30,
         }
     }
 }
 
-impl Retention {
-    /// The removal time before which an item is due for purging at `now`;
-    /// `None` when the policy keeps everything.
-    pub fn purge_before(&self, now: i64) -> Option<i64> {
-        match self.mode {
-            RetentionMode::Keep => None,
-            RetentionMode::Mirror => Some(now),
-            RetentionMode::PurgeAfter => {
-                Some(now.saturating_sub(self.days.unwrap_or(0).max(0).saturating_mul(86_400_000)))
-            }
-        }
+const DAY_MS: i64 = 86_400_000;
+
+impl VaultPolicy {
+    /// Mirror mode: photos that left iCloud before this time go to the
+    /// trash. `None` in vault mode.
+    pub fn mirror_before(&self, now: i64) -> Option<i64> {
+        (self.mode == VaultMode::Mirror)
+            .then(|| now.saturating_sub(self.mirror_after_days.max(0).saturating_mul(DAY_MS)))
+    }
+
+    /// Photos put in the trash before this time are purged.
+    pub fn purge_before(&self, now: i64) -> i64 {
+        now.saturating_sub(self.trash_days.max(0).saturating_mul(DAY_MS))
     }
 }
 
-/// Where an asset is shown. Derived from iCloud's flags on every write.
+/// Where an asset is shown. It does not follow the asset's state in
+/// iCloud: the NAS is the vault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Area {
@@ -274,10 +289,8 @@ pub enum Area {
     Library,
     /// Hidden in iCloud; shown only after the password is confirmed again.
     Hidden,
-    /// In iCloud's Recently Deleted.
-    RecentlyDeleted,
-    /// Deleted from iCloud for good; the local copy is kept.
-    DeletedInIcloud,
+    /// The vault's trash: removed from the vault, purged after a while.
+    Trash,
 }
 
 impl Area {
@@ -285,31 +298,33 @@ impl Area {
         match self {
             Self::Library => 0,
             Self::Hidden => 1,
-            Self::RecentlyDeleted => 2,
-            Self::DeletedInIcloud => 3,
+            Self::Trash => 2,
         }
     }
 
     pub fn from_code(code: i64) -> Self {
         match code {
             1 => Self::Hidden,
-            2 => Self::RecentlyDeleted,
-            3 => Self::DeletedInIcloud,
+            2 => Self::Trash,
             _ => Self::Library,
         }
     }
+
+    pub(crate) fn of(hidden: bool) -> Self {
+        if hidden { Self::Hidden } else { Self::Library }
+    }
 }
 
-/// An asset's or master's presence in iCloud.
+/// Where a record is in iCloud.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IcloudState {
+    /// In the library.
     Present,
-    /// In Recently Deleted.
-    Trashed,
-    /// Marked expunged.
-    Expunged,
-    /// Only the record name came back.
+    /// In iCloud's Recently Deleted (still recoverable there).
+    RecentlyDeleted,
+    /// No longer in iCloud: expunged, deleted for good, or missing from a
+    /// full listing.
     Gone,
 }
 
@@ -317,27 +332,16 @@ impl IcloudState {
     pub fn code(self) -> i64 {
         match self {
             Self::Present => 0,
-            Self::Trashed => 1,
-            Self::Expunged => 2,
-            Self::Gone => 3,
+            Self::RecentlyDeleted => 1,
+            Self::Gone => 2,
         }
     }
 
     pub fn from_code(code: i64) -> Self {
         match code {
-            1 => Self::Trashed,
-            2 => Self::Expunged,
-            3 => Self::Gone,
+            1 => Self::RecentlyDeleted,
+            c if c >= 2 => Self::Gone,
             _ => Self::Present,
-        }
-    }
-
-    pub(crate) fn area(self, hidden: bool) -> Area {
-        match self {
-            Self::Present if hidden => Area::Hidden,
-            Self::Present => Area::Library,
-            Self::Trashed => Area::RecentlyDeleted,
-            Self::Expunged | Self::Gone => Area::DeletedInIcloud,
         }
     }
 }
@@ -528,18 +532,26 @@ mod tests {
     }
 
     #[test]
-    fn areas_follow_the_flags() {
-        assert_eq!(IcloudState::Present.area(false), Area::Library);
-        assert_eq!(IcloudState::Present.area(true), Area::Hidden);
-        assert_eq!(IcloudState::Trashed.area(true), Area::RecentlyDeleted);
-        assert_eq!(IcloudState::Gone.area(false), Area::DeletedInIcloud);
-        for a in [
-            Area::Library,
-            Area::Hidden,
-            Area::RecentlyDeleted,
-            Area::DeletedInIcloud,
-        ] {
+    fn areas_and_states_round_trip() {
+        for a in [Area::Library, Area::Hidden, Area::Trash] {
             assert_eq!(Area::from_code(a.code()), a);
         }
+        for st in [
+            IcloudState::Present,
+            IcloudState::RecentlyDeleted,
+            IcloudState::Gone,
+        ] {
+            assert_eq!(IcloudState::from_code(st.code()), st);
+        }
+        assert_eq!(Area::of(true), Area::Hidden);
+        let p = VaultPolicy::default();
+        assert_eq!(p.mirror_before(10 * DAY_MS), None);
+        assert_eq!(p.purge_before(40 * DAY_MS), 10 * DAY_MS);
+        let m = VaultPolicy {
+            mode: VaultMode::Mirror,
+            mirror_after_days: 2,
+            trash_days: 7,
+        };
+        assert_eq!(m.mirror_before(10 * DAY_MS), Some(8 * DAY_MS));
     }
 }

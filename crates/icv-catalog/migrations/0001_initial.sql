@@ -209,8 +209,10 @@ CREATE TABLE raw_records (
 -- Photos and videos
 ------------------------------------------------------------------------
 
--- icloud_state, used by masters and assets: 0 in the library, 1 in
--- Recently Deleted, 2 expunged, 3 gone (only the record name came back).
+-- icloud_state, used by masters and assets: where the record is in iCloud.
+-- 0 in the library, 1 in iCloud's Recently Deleted, 2 no longer in iCloud
+-- (expunged, deleted for good, or missing from a full listing). It does
+-- not decide where an asset is shown: the NAS keeps it (see assets).
 
 -- CPLMaster: the original file and Apple's renditions of it. Several
 -- assets may share one master, and either may arrive first.
@@ -240,9 +242,11 @@ CREATE UNIQUE INDEX masters_record ON masters(library_id, record_name);
 -- capture date is missing). The timeline is ordered by it and its day and
 -- month groups are cut from it, so groups are always contiguous.
 --
--- area, derived from the flags: 0 library, 1 hidden, 2 recently deleted,
--- 3 deleted in iCloud (kept here). hidden stays set in areas 2 and 3 so
--- hidden photos never leak through the trash.
+-- area: 0 library, 1 hidden, 2 the vault's trash. An asset's area does not
+-- follow its state in iCloud: once backed up it stays in the library (or
+-- hidden) when iCloud deletes it. Only a person (or an account in mirror
+-- mode) moves it to the trash, from where it is purged after a while.
+-- hidden stays set in the trash so hidden photos never leak through it.
 --
 -- media_kind: 0 unknown, 1 photo, 2 video. flags: MediaFlags bits
 -- (Live Photo, screenshot, panorama, ...), decided by the sync engine.
@@ -264,9 +268,18 @@ CREATE TABLE assets (
     favorite         INTEGER NOT NULL DEFAULT 0,
     hidden           INTEGER NOT NULL DEFAULT 0,
     icloud_state     INTEGER NOT NULL DEFAULT 0,
+    -- When it last left iCloud's library; NULL while it is there.
+    left_icloud_at   INTEGER,
+    -- When iCloud empties it from Recently Deleted (dateExpunged).
+    icloud_expires_at INTEGER,
+    -- In the vault's trash: since when, put there by whom, and why
+    -- ('removed' by a person, 'mirror' by an account in mirror mode).
     trashed_at       INTEGER,
-    date_expunged    INTEGER,
-    removed_at       INTEGER,
+    trashed_by       INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    trash_reason     TEXT,
+    -- Mirror mode: kept although it left iCloud (the held deletions were
+    -- dismissed). Cleared when it is back in iCloud.
+    mirror_keep      INTEGER NOT NULL DEFAULT 0,
     width            INTEGER,
     height           INTEGER,
     orientation      INTEGER,
@@ -415,7 +428,9 @@ CREATE INDEX asset_exif_camera ON asset_exif(camera_model COLLATE NOCASE);
 
 -- CPLAlbum. kind is albumType as received (0 album, 3 folder). internal
 -- marks the hidden root folders. Parents are record names, resolved when
--- read, because a child may arrive before its parent.
+-- read, because a child may arrive before its parent. An album deleted in
+-- iCloud (icloud_state 2) is kept while it holds photos that live only in
+-- the vault.
 CREATE TABLE albums (
     id               INTEGER PRIMARY KEY,
     library_id       INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
@@ -439,7 +454,10 @@ CREATE UNIQUE INDEX albums_record ON albums(library_id, record_name);
 CREATE INDEX albums_parent ON albums(library_id, parent_record);
 
 -- CPLContainerRelation: an asset in an album. Keyed by record names on both
--- sides, so it can arrive before the album or the asset.
+-- sides, so it can arrive before the album or the asset. iCloud drops the
+-- relations of photos it deletes; the vault keeps them: icloud_removed_at
+-- marks a relation iCloud no longer has, and the end of each sync removes
+-- only those whose photo is still in iCloud (a real removal).
 CREATE TABLE album_members (
     id               INTEGER PRIMARY KEY,
     library_id       INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
@@ -448,6 +466,7 @@ CREATE TABLE album_members (
     asset_record     TEXT NOT NULL,
     position         INTEGER,
     is_key           INTEGER NOT NULL DEFAULT 0,
+    icloud_removed_at INTEGER,
     seen_enumeration INTEGER NOT NULL DEFAULT 0,
     updated_at       INTEGER NOT NULL
 );

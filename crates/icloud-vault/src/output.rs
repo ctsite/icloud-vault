@@ -4,7 +4,7 @@
 //! `--show-paths`.
 
 use anyhow::Result;
-use icv_catalog::Account;
+use icv_catalog::{Account, AssetId, IcloudState, TrashItem, VaultPolicy};
 use icv_engine::SyncReport;
 use serde::Serialize;
 
@@ -62,7 +62,7 @@ struct AccountView<'a> {
     status_detail: Option<&'a str>,
     last_sync_at: Option<i64>,
     last_success_at: Option<i64>,
-    retention: icv_catalog::Retention,
+    policy: VaultPolicy,
     deletions_held_at: Option<i64>,
     options: &'a serde_json::Value,
     filters: &'a serde_json::Value,
@@ -85,7 +85,7 @@ fn view(a: &Account, reveal: bool) -> AccountView<'_> {
         status_detail: a.status_detail.as_deref(),
         last_sync_at: a.last_sync_at,
         last_success_at: a.last_success_at,
-        retention: a.retention,
+        policy: a.policy,
         deletions_held_at: a.deletions_held_at,
         options: &a.options,
         filters: &a.filters,
@@ -138,7 +138,10 @@ pub fn status(ctx: &Ctx, account: Option<&str>) -> Result<u8> {
     for a in &accounts {
         let r = ctx.catalog.reader()?;
         let counts = r.download_counts(a.id)?;
-        let holds = r.deletion_hold_summary(a.id)?;
+        let only = r.vault_only_of_account(a.id)?;
+        let trash = r.trash(a.id, 100_000)?.len();
+        let now = icv_catalog::time::now_ms();
+        let mirror = r.mirror_summary(a.id, a.policy.mirror_before(now).unwrap_or(now))?;
         let runs = r.sync_runs(a.id, None, 1)?;
         let libraries = r.libraries(a.id)?;
         out.push(serde_json::json!({
@@ -153,7 +156,10 @@ pub fn status(ctx: &Ctx, account: Option<&str>) -> Result<u8> {
                 "full_listing_at": l.full_sync_at, "removed": l.removed_at.is_some(),
             })).collect::<Vec<_>>(),
             "files": counts,
-            "deletions": holds,
+            "policy": a.policy,
+            "only_in_vault": { "items": only.items, "bytes": only.bytes },
+            "trash": trash,
+            "mirror": (a.policy.mode == icv_catalog::VaultMode::Mirror).then_some(&mirror),
             "last_run": runs.first().map(|run| serde_json::json!({
                 "id": run.id, "kind": run.kind.as_str(), "status": run.status.as_str(),
                 "started_at": run.started_at, "finished_at": run.finished_at, "error": run.error,
@@ -166,14 +172,22 @@ pub fn status(ctx: &Ctx, account: Option<&str>) -> Result<u8> {
             .map(|(v, a)| {
                 let f = &v["files"];
                 format!(
-                    "account {} ({}): {}, last success {}\n  files: {} verified, {} written, {} pending, {} failed, {} skipped, {} removed\n  deletions held: {}{}\n  last run: {}",
+                    "account {} ({}): {}, last success {}\n  files: {} verified, {} written, {} pending, {} failed, {} skipped, {} removed\n  vault: {} mode; {} photos only here ({} bytes); {} in the trash (purged after {} days){}\n  last run: {}",
                     a.id.get(),
                     a.display_name,
                     a.status.as_str(),
                     when(a.last_success_at),
                     f["verified"], f["downloaded"], f["pending"], f["failed"], f["skipped"], f["removed"],
-                    v["deletions"]["held"],
-                    if a.deletions_held_at.is_some() { " (waiting for confirmation)" } else { "" },
+                    a.policy.mode.as_str(),
+                    v["only_in_vault"]["items"],
+                    v["only_in_vault"]["bytes"],
+                    v["trash"],
+                    a.policy.trash_days,
+                    if a.deletions_held_at.is_some() {
+                        format!("; {} deletions wait for confirmation", v["mirror"]["due"])
+                    } else {
+                        String::new()
+                    },
                     v["last_run"].as_object().map(|r| format!("{} {}", r["kind"].as_str().unwrap_or(""), r["status"].as_str().unwrap_or(""))).unwrap_or_else(|| "none".into()),
                 )
             })
@@ -222,18 +236,24 @@ pub fn sync_report(ctx: &Ctx, a: &Account, r: &SyncReport, show_paths: bool) {
         );
     }
     println!(
-        "  items: {} new, {} changed, {} unchanged; moved to Recently Deleted {}, restored {}, deleted for good {}; {} deletions staged; {} masters, {} albums, {} memberships",
+        "  items: {} new, {} changed, {} unchanged; left iCloud {} to Recently Deleted and {} for good (kept here), {} back in iCloud, {} already gone when first seen; {} masters, {} albums, {} memberships",
         t.assets_new,
         t.assets_changed,
         t.assets_unchanged,
         t.assets_trashed,
-        t.assets_restored,
         t.assets_gone,
-        t.deletions_held,
+        t.assets_restored,
+        t.assets_skipped_gone,
         t.masters,
         t.albums,
         t.memberships
     );
+    let (relations, albums) = r.libraries.iter().fold((0, 0), |(a, b), l| {
+        (a + l.relations_removed, b + l.albums_removed)
+    });
+    if relations + albums > 0 {
+        println!("  albums: {relations} photos left an album, {albums} albums removed");
+    }
     let d = &r.downloads;
     println!(
         "  files: {} downloaded ({} bytes), {} resumed, {} adopted, {} failed, {} skipped by the filter; checksum verified {}, not verifiable {}",
@@ -247,18 +267,24 @@ pub fn sync_report(ctx: &Ctx, a: &Account, r: &SyncReport, show_paths: bool) {
         d.checksum_unknown
     );
     let x = &r.deletions;
-    println!(
-        "  deletions: {} found, {} applied{}; {} purged, {} dropped without files",
-        x.held,
-        x.released,
-        if x.awaiting_confirmation {
-            ", waiting for confirmation"
-        } else {
-            ""
-        },
-        x.purged,
-        x.dropped_without_files
-    );
+    if x.due_for_mirror > 0 || x.mirrored > 0 || x.awaiting_confirmation {
+        println!(
+            "  mirror: {} due, {} moved to the trash{}",
+            x.due_for_mirror,
+            x.mirrored,
+            if x.awaiting_confirmation {
+                ", waiting for confirmation"
+            } else {
+                ""
+            }
+        );
+    }
+    if x.purged > 0 {
+        println!(
+            "  trash: {} purged after their time, {} files erased",
+            x.purged, x.files_removed
+        );
+    }
     let q = &r.requests;
     println!(
         "  requests: {} ({}), statuses {}",
@@ -280,15 +306,18 @@ pub fn sync_report(ctx: &Ctx, a: &Account, r: &SyncReport, show_paths: bool) {
             m.assets_planned, m.apple_derivatives, m.jobs_queued
         );
     }
+    if let Some(e) = &r.media_error {
+        println!("  media: planning failed ({e}); the next run tries again");
+    }
     if let Some(p) = &r.dry_run {
         println!(
-            "  dry run: {} records; items {} new ({} already deleted), {} changed, {} unchanged; {} would leave the library; {} files to download ({} bytes), {} already queued",
+            "  dry run: {} records; items {} new ({} already deleted), {} changed, {} unchanged; {} would leave iCloud (kept here); {} files to download ({} bytes), {} already queued",
             p.records,
             p.assets_new,
             p.new_in_deleted_states,
             p.assets_changed,
             p.assets_unchanged,
-            p.deletions,
+            p.leaving_icloud,
             p.files_to_download,
             p.bytes_to_download,
             p.already_pending
@@ -299,4 +328,49 @@ pub fn sync_report(ctx: &Ctx, a: &Account, r: &SyncReport, show_paths: bool) {
             }
         }
     }
+}
+
+fn state(s: IcloudState) -> &'static str {
+    match s {
+        IcloudState::Present => "in iCloud",
+        IcloudState::RecentlyDeleted => "in iCloud's Recently Deleted",
+        IcloudState::Gone => "gone from iCloud",
+    }
+}
+
+/// The trash, by asset id (record names only with `--json`).
+pub fn trash(a: &Account, items: &[TrashItem]) -> String {
+    let mut out = vec![format!(
+        "{} photos in the trash of account {} (purged {} days after they were put there)",
+        items.len(),
+        a.id.get(),
+        a.policy.trash_days
+    )];
+    for t in items {
+        out.push(format!(
+            "  {:>8}  {} {}, {}",
+            t.asset.get(),
+            t.reason.as_str(),
+            when(Some(t.trashed_at)),
+            state(t.icloud_state)
+        ));
+    }
+    out.join("\n")
+}
+
+/// Photos that left iCloud recently.
+pub fn left_icloud(items: &[(AssetId, String, i64, IcloudState)], days: u32) -> String {
+    let mut out = vec![format!(
+        "{} photos left iCloud in the last {days} days (kept here)",
+        items.len()
+    )];
+    for (id, _, at, s) in items {
+        out.push(format!(
+            "  {:>8}  {}, {}",
+            id.get(),
+            when(Some(*at)),
+            state(*s)
+        ));
+    }
+    out.join("\n")
 }

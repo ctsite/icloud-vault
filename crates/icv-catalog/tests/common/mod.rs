@@ -203,7 +203,6 @@ pub fn apply_with(
                 run,
                 extract_version: 1,
                 enumeration: None,
-                hold_deletions: false,
             },
             T0,
         )

@@ -27,8 +27,8 @@ fn killed_while_listing_resumes_the_listing() {
     let r = h.sync(SyncMode::Auto);
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
     assert_eq!(r.libraries[0].walk, WalkKind::Resumed);
-    // What the first part listed is not taken for deleted.
-    assert_eq!(r.totals().deletions_held, 0, "{:?}", r.totals());
+    // What the first part listed is not taken for gone from iCloud.
+    assert_eq!(r.totals().assets_gone, 0, "{:?}", r.totals());
     let runs = h
         .catalog()
         .reader()
@@ -151,15 +151,18 @@ fn killed_while_purging_finishes_the_purge() {
     let h = Harness::new();
     let a = h.fake.add_photos(0, 6);
     assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    // Mirror mode with no time in the trash: deleted in iCloud, purged
+    // here by the same run.
     h.catalog()
         .writer()
         .unwrap()
-        .set_retention(
+        .set_vault_policy(
             &icv_catalog::Actor::system(),
             h.account,
-            &icv_catalog::Retention {
-                mode: icv_catalog::RetentionMode::Mirror,
-                days: None,
+            &icv_catalog::VaultPolicy {
+                mode: icv_catalog::VaultMode::Mirror,
+                mirror_after_days: 0,
+                trash_days: 0,
             },
             0,
         )
@@ -171,11 +174,6 @@ fn killed_while_purging_finishes_the_purge() {
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
     assert_eq!(h.files_in_backup(), 4);
     h.check_invariants();
-    let left = h
-        .catalog()
-        .writer()
-        .unwrap()
-        .purge_candidates(h.account, None, true, false, None, 10)
-        .unwrap();
-    assert!(left.is_empty());
+    let left = h.catalog().reader().unwrap().trash(h.account, 10).unwrap();
+    assert!(left.is_empty(), "{left:?}");
 }

@@ -199,7 +199,8 @@ pub(crate) fn asset_summary(conn: &Connection, asset: AssetId) -> Result<Value> 
     let row = conn
         .prepare_cached(
             "SELECT a.account_id, a.library_id, a.record_name, a.media_kind, a.flags, a.taken_at,
-                    a.tz_offset, a.sort_key, a.favorite, a.hidden, a.title, m.filename, m.id
+                    a.tz_offset, a.sort_key, a.favorite, a.hidden, a.title, m.filename, m.id,
+                    a.icloud_state
              FROM assets a
              LEFT JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
              WHERE a.id = ?1",
@@ -219,6 +220,7 @@ pub(crate) fn asset_summary(conn: &Connection, asset: AssetId) -> Result<Value> 
                 r.get::<_, Option<String>>(10)?,
                 r.get::<_, Option<String>>(11)?,
                 r.get::<_, Option<i64>>(12)?,
+                r.get::<_, i64>(13)?,
             ))
         })
         .optional()?
@@ -258,6 +260,11 @@ pub(crate) fn asset_summary(conn: &Connection, asset: AssetId) -> Result<Value> 
         "hidden": row.9,
         "title": row.10,
         "filename": row.11,
+        "icloud_state": match crate::model::IcloudState::from_code(row.13) {
+            crate::model::IcloudState::Present => "present",
+            crate::model::IcloudState::RecentlyDeleted => "recently_deleted",
+            crate::model::IcloudState::Gone => "gone",
+        },
         "files": files,
     }))
 }
@@ -508,7 +515,6 @@ fn file_ctx<'s>(
             run,
             extract_version: 0,
             enumeration: None,
-            hold_deletions: false,
             now,
             stats,
             fts: Default::default(),
@@ -567,7 +573,7 @@ fn layout_info(conn: &Connection, asset: AssetId) -> Result<LayoutInfo> {
             "SELECT b.name FROM album_members m
              JOIN albums b ON b.library_id = m.library_id AND b.record_name = m.album_record
              WHERE m.library_id = ?1 AND m.asset_record = ?2 AND b.name IS NOT NULL
-               AND b.internal = 0 AND b.icloud_state = 0
+               AND b.internal = 0
              ORDER BY b.name, b.id LIMIT 1",
         )?
         .query_row(params![library, record], |r| r.get(0))
@@ -1100,7 +1106,7 @@ impl Writer<'_> {
                 "SELECT DISTINCT b.name FROM assets a
                  JOIN album_members m ON m.library_id = a.library_id AND m.asset_record = a.record_name
                  JOIN albums b ON b.library_id = m.library_id AND b.record_name = m.album_record
-                 WHERE a.id = ?1 AND b.name IS NOT NULL AND b.internal = 0 AND b.icloud_state = 0
+                 WHERE a.id = ?1 AND b.name IS NOT NULL AND b.internal = 0
                  ORDER BY b.name",
             )?
             .query_map([asset], |r| r.get(0))?
@@ -1134,13 +1140,32 @@ impl Writer<'_> {
     ) -> Result<usize> {
         let tx = self.tx()?;
         let n = if wanted {
+            // Not for items gone from iCloud (nothing to download) or in
+            // the vault's trash; Apple's larger still and smaller video only
+            // where the medium ones are missing, as a sync decides.
             tx.execute(
                 "UPDATE asset_files SET state = 'pending', updated_at = ?3
                  WHERE account_id = ?1 AND kind = ?2 AND state = 'skipped'
                    AND remote_removed_at IS NULL
                    AND coalesce((SELECT icloud_state FROM assets WHERE id = asset_files.asset_id),
                                 (SELECT icloud_state FROM masters WHERE id = asset_files.master_id),
-                                0) < 2",
+                                0) < 2
+                   AND NOT EXISTS (SELECT 1 FROM assets a
+                                   WHERE a.id = asset_files.asset_id AND a.area = 2)
+                   AND NOT (asset_files.master_id IS NOT NULL
+                            AND EXISTS (SELECT 1 FROM masters m JOIN assets a
+                                          ON a.library_id = m.library_id
+                                         AND a.master_record = m.record_name
+                                        WHERE m.id = asset_files.master_id)
+                            AND NOT EXISTS (SELECT 1 FROM masters m JOIN assets a
+                                              ON a.library_id = m.library_id
+                                             AND a.master_record = m.record_name
+                                            WHERE m.id = asset_files.master_id AND a.area <> 2))
+                   AND (?2 NOT IN ('large', 'video_small') OR NOT EXISTS (
+                        SELECT 1 FROM asset_files o
+                        WHERE o.kind = CASE ?2 WHEN 'large' THEN 'medium' ELSE 'video_medium' END
+                          AND (o.asset_id = asset_files.asset_id
+                               OR o.master_id = asset_files.master_id)))",
                 params![account, kind, now],
             )?
         } else {

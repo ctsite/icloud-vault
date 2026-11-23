@@ -180,6 +180,26 @@ fn job_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
 }
 
 impl Writer<'_> {
+    /// Records a failure of a run that is not tied to one file (`stage`
+    /// names the step, such as `media`).
+    pub fn record_sync_failure(
+        &mut self,
+        run: Option<SyncRunId>,
+        account: AccountId,
+        stage: &str,
+        error: &str,
+        retryable: bool,
+        now: i64,
+    ) -> Result<()> {
+        let error: String = error.chars().take(1000).collect();
+        self.conn().execute(
+            "INSERT INTO sync_failures (run_id, account_id, stage, error, retryable, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![run, account, stage, error, retryable, now],
+        )?;
+        Ok(())
+    }
+
     /// Starts a sync run; the account shows as syncing.
     pub fn start_sync_run(
         &mut self,

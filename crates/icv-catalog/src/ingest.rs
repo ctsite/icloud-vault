@@ -218,12 +218,6 @@ pub struct ChangeBatch<'a> {
     /// The generation from [`Writer::begin_enumeration`] while a full
     /// enumeration is running.
     pub enumeration: Option<i64>,
-    /// Stage deletions instead of applying them: an asset in the library
-    /// that iCloud moved to Recently Deleted, expunged or deleted for good
-    /// stays where it is, and the deletion waits in a hold until
-    /// [`Writer::release_deletion_holds`]. Lets the engine look at all the
-    /// deletions of a sync before any takes effect.
-    pub hold_deletions: bool,
 }
 
 /// What a batch did.
@@ -232,18 +226,21 @@ pub struct ApplyStats {
     pub assets_new: u64,
     pub assets_changed: u64,
     pub assets_unchanged: u64,
+    /// Moved to iCloud's Recently Deleted (they stay in the vault).
     pub assets_trashed: u64,
+    /// Back in iCloud's library.
     pub assets_restored: u64,
+    /// No longer in iCloud (they stay in the vault).
     pub assets_gone: u64,
+    /// Not taken in: no longer in iCloud when first seen.
+    pub assets_skipped_gone: u64,
     pub masters: u64,
     pub albums: u64,
     pub memberships: u64,
     pub people: u64,
     pub face_crops: u64,
     pub gone_unknown: u64,
-    /// Deletions staged in a hold instead of applied.
-    pub deletions_held: u64,
-    /// Deleted records of items purged here, ignored.
+    /// Records of items the vault does not take (back), ignored.
     pub purged_skipped: u64,
     pub events: u64,
 }
@@ -275,6 +272,8 @@ impl EnumerationCoverage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordState {
     pub record_name: String,
+    /// The asset's id (for an asset).
+    pub asset: Option<AssetId>,
     /// `CPLAsset` or `CPLMaster`.
     pub record_type: &'static str,
     pub change_tag: Option<String>,
@@ -300,7 +299,6 @@ pub(crate) struct Ctx<'a> {
     pub run: Option<SyncRunId>,
     pub extract_version: i64,
     pub enumeration: Option<i64>,
-    pub hold_deletions: bool,
     pub now: i64,
     pub stats: &'a mut ApplyStats,
     /// Assets whose search text must be rebuilt.
@@ -371,9 +369,9 @@ pub(crate) fn sort_key(
 
 fn state_of(trashed: bool, expunged: bool) -> IcloudState {
     if expunged {
-        IcloudState::Expunged
+        IcloudState::Gone
     } else if trashed {
-        IcloudState::Trashed
+        IcloudState::RecentlyDeleted
     } else {
         IcloudState::Present
     }
@@ -416,6 +414,8 @@ struct StoredAsset {
     extract_version: i64,
     meta_hash: Option<i64>,
     area: Area,
+    icloud: IcloudState,
+    hidden: bool,
     announced: bool,
     first_seen_at: i64,
 }
@@ -427,7 +427,8 @@ fn stored_asset(
 ) -> Result<Option<StoredAsset>> {
     Ok(conn
         .prepare_cached(
-            "SELECT id, change_tag, extract_version, meta_hash, area, announced_at, first_seen_at
+            "SELECT id, change_tag, extract_version, meta_hash, area, announced_at, first_seen_at,
+                    icloud_state, hidden
              FROM assets WHERE library_id = ?1 AND record_name = ?2",
         )?
         .query_row(params![library, record], |r| {
@@ -439,6 +440,8 @@ fn stored_asset(
                 area: Area::from_code(r.get(4)?),
                 announced: r.get::<_, Option<i64>>(5)?.is_some(),
                 first_seen_at: r.get(6)?,
+                icloud: IcloudState::from_code(r.get(7)?),
+                hidden: r.get(8)?,
             })
         })
         .optional()?)
@@ -454,17 +457,15 @@ fn unchanged(
 }
 
 fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result<()> {
+    // Removed from the vault (or never taken in): stays out.
     if is_purged(conn, ctx.library, &a.record_name)? {
-        if a.trashed || a.expunged {
-            ctx.stats.purged_skipped += 1;
-            return Ok(());
-        }
-        // Back in iCloud's library after all: track it again.
-        unpurge(conn, ctx.library, &a.record_name)?;
+        ctx.stats.purged_skipped += 1;
+        return Ok(());
     }
     let old = stored_asset(conn, ctx.library, &a.record_name)?;
+    let state = state_of(a.trashed, a.expunged);
     if let Some(o) = &old
-        && o.area != Area::DeletedInIcloud
+        && o.icloud == state
         && unchanged(
             &a.change_tag,
             &o.change_tag,
@@ -476,25 +477,103 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
         ctx.stats.assets_unchanged += 1;
         return Ok(());
     }
-    let mut state = state_of(a.trashed, a.expunged);
-    let mut date_expunged = a.date_expunged;
-    // A deletion of an item in the library waits in a hold: the row keeps
-    // its place, everything else about it is updated.
-    match &old {
-        Some(o)
-            if ctx.hold_deletions
-                && state != IcloudState::Present
-                && matches!(o.area, Area::Library | Area::Hidden) =>
-        {
-            hold_deletion(conn, ctx, o.id, &a.record_name, state, a.date_expunged)?;
-            state = IcloudState::Present;
-            date_expunged = None;
+    let Some(o) = old.as_ref() else {
+        if state == IcloudState::Gone {
+            // Gone from iCloud before anything of it was backed up.
+            tombstone(conn, ctx.library, &a.record_name, "CPLAsset", ctx.now)?;
+            ctx.stats.assets_skipped_gone += 1;
+            return Ok(());
         }
-        Some(_) => drop_hold(conn, ctx.library, &a.record_name)?,
-        None => {}
+        return write_asset(conn, ctx, a, state, None);
+    };
+    if state == IcloudState::Present {
+        return write_asset(conn, ctx, a, state, Some(o));
     }
-    let area = state.area(a.hidden);
-    let first_seen = old.as_ref().map_or(ctx.now, |o| o.first_seen_at);
+    // It left iCloud (or stays out of it): the vault keeps it as it was
+    // last seen there, in its place; only its iCloud state follows.
+    left_icloud(
+        conn,
+        ctx,
+        o,
+        state,
+        a.change_tag.as_deref(),
+        a.date_expunged,
+    )?;
+    put_raw(
+        conn,
+        ctx,
+        &a.record_name,
+        "CPLAsset",
+        a.change_tag.as_deref(),
+        a.raw.as_deref(),
+    )?;
+    Ok(())
+}
+
+/// Records that an asset is no longer in iCloud's library; nothing else
+/// about it changes.
+fn left_icloud(
+    conn: &Connection,
+    ctx: &mut Ctx<'_>,
+    o: &StoredAsset,
+    state: IcloudState,
+    change_tag: Option<&str>,
+    expires: Option<i64>,
+) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE assets SET icloud_state = ?2, left_icloud_at = coalesce(left_icloud_at, ?3),
+             icloud_expires_at = CASE WHEN ?2 = 1 THEN ?4 END,
+             change_tag = coalesce(?5, change_tag), extract_version = ?6,
+             seen_enumeration = max(seen_enumeration, coalesce(?7, 0)), updated_at = ?3
+         WHERE id = ?1",
+    )?
+    .execute(params![
+        o.id,
+        state.code(),
+        ctx.now,
+        expires,
+        change_tag,
+        ctx.extract_version,
+        ctx.enumeration
+    ])?;
+    if state == IcloudState::Gone {
+        files::drop_pending(conn, Owner::Asset(o.id), ctx.now)?;
+    }
+    if o.icloud == state {
+        return Ok(());
+    }
+    match state {
+        IcloudState::RecentlyDeleted => ctx.stats.assets_trashed += 1,
+        _ => ctx.stats.assets_gone += 1,
+    }
+    if o.icloud == IcloudState::Present && o.announced {
+        emit_asset_event(
+            conn,
+            ctx,
+            events::ASSET_DELETED_IN_ICLOUD,
+            AssetId::new(o.id),
+            o.area,
+            o.hidden,
+        )?;
+    }
+    Ok(())
+}
+
+/// Writes an asset that is in iCloud (or new) with everything its record
+/// says. Its area follows its hidden flag, except that an asset in the
+/// vault's trash stays there.
+fn write_asset(
+    conn: &Connection,
+    ctx: &mut Ctx<'_>,
+    a: &AssetRecord,
+    state: IcloudState,
+    old: Option<&StoredAsset>,
+) -> Result<()> {
+    let area = match old {
+        Some(o) if o.area == Area::Trash => Area::Trash,
+        _ => Area::of(a.hidden),
+    };
+    let first_seen = old.map_or(ctx.now, |o| o.first_seen_at);
     let key = sort_key(a.taken_at, a.tz_offset, a.added_at, first_seen);
     let hash = visible_hash(a)?;
     // What the asset's own record leaves open, its master may know.
@@ -506,17 +585,20 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
     let flags = MediaFlags(a.flags.0 | shape.map_or(0, |s| s.flags.0));
     let width = a.width.or(shape.and_then(|s| s.width));
     let height = a.height.or(shape.and_then(|s| s.height));
+    let expires = (state == IcloudState::RecentlyDeleted)
+        .then_some(a.date_expunged)
+        .flatten();
     let id: i64 = conn
         .prepare_cached(
             "INSERT INTO assets (library_id, account_id, record_name, change_tag, master_record,
                  taken_at, added_at, tz_offset, tz_name, sort_key, area, media_kind, flags,
-                 favorite, hidden, icloud_state, trashed_at, date_expunged, removed_at, width,
+                 favorite, hidden, icloud_state, left_icloud_at, icloud_expires_at, width,
                  height, orientation, duration_ms, title, description, keywords, latitude,
                  longitude, altitude, place, burst_id, burst_flags, subtype, subtype_v2, hdr_type,
                  edited, adjustment, contributors, meta_hash, extract_version, seen_enumeration,
                  first_seen_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 CASE WHEN ?16 = 1 THEN ?41 END, ?17, CASE WHEN ?16 >= 2 THEN ?41 END,
+                 CASE WHEN ?16 <> 0 THEN ?41 END, ?17,
                  ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33,
                  ?34, ?35, ?36, ?37, ?38, coalesce(?39, 0), ?40, ?41)
              ON CONFLICT (library_id, record_name) DO UPDATE SET
@@ -527,11 +609,10 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
                  media_kind = excluded.media_kind, flags = excluded.flags,
                  favorite = excluded.favorite, hidden = excluded.hidden,
                  icloud_state = excluded.icloud_state,
-                 trashed_at = CASE WHEN excluded.icloud_state = 1
-                                   THEN coalesce(trashed_at, excluded.updated_at) END,
-                 date_expunged = excluded.date_expunged,
-                 removed_at = CASE WHEN excluded.icloud_state >= 2
-                                   THEN coalesce(removed_at, excluded.updated_at) END,
+                 left_icloud_at = CASE WHEN excluded.icloud_state = 0 THEN NULL
+                                       ELSE coalesce(left_icloud_at, excluded.updated_at) END,
+                 icloud_expires_at = excluded.icloud_expires_at,
+                 mirror_keep = CASE WHEN excluded.icloud_state = 0 THEN 0 ELSE mirror_keep END,
                  width = excluded.width, height = excluded.height,
                  orientation = excluded.orientation, duration_ms = excluded.duration_ms,
                  title = excluded.title, description = excluded.description,
@@ -542,7 +623,6 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
                  subtype_v2 = excluded.subtype_v2, hdr_type = excluded.hdr_type,
                  edited = excluded.edited, adjustment = excluded.adjustment,
                  contributors = excluded.contributors, meta_hash = excluded.meta_hash,
-                 retained = CASE WHEN excluded.icloud_state = 0 THEN 0 ELSE retained END,
                  extract_version = excluded.extract_version,
                  seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
                  updated_at = excluded.updated_at
@@ -566,7 +646,7 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
                 a.favorite,                                  // 14
                 a.hidden,                                    // 15
                 state.code(),                                // 16
-                date_expunged,                               // 17
+                expires,                                     // 17
                 width,                                       // 18
                 height,                                      // 19
                 a.orientation,                               // 20
@@ -610,29 +690,23 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
         ctx.stats.assets_new += 1;
         return Ok(());
     };
-    let was_in_library = matches!(old.area, Area::Library | Area::Hidden);
-    let now_in_library = matches!(area, Area::Library | Area::Hidden);
+    let restored = old.icloud != IcloudState::Present;
     let changed = old.meta_hash != Some(hash);
-    let event = if was_in_library && !now_in_library {
-        ctx.stats.assets_trashed += 1;
-        Some((events::ASSET_DELETED_IN_ICLOUD, area))
-    } else if old.area == Area::RecentlyDeleted && area == Area::DeletedInIcloud {
-        Some((events::ASSET_DELETED_IN_ICLOUD, area))
-    } else if !was_in_library && now_in_library {
+    if restored {
         ctx.stats.assets_restored += 1;
-        Some((events::ASSET_UPDATED, area))
-    } else if changed {
-        Some((events::ASSET_UPDATED, area))
-    } else {
-        None
-    };
+    }
     if changed || old.area != area {
         ctx.stats.assets_changed += 1;
     }
-    if let Some((kind, area)) = event
-        && old.announced
-    {
-        emit_asset_event(conn, ctx, kind, AssetId::new(id), area, a.hidden)?;
+    if (restored || changed) && old.announced {
+        emit_asset_event(
+            conn,
+            ctx,
+            events::ASSET_UPDATED,
+            AssetId::new(id),
+            area,
+            a.hidden,
+        )?;
     }
     Ok(())
 }
@@ -641,8 +715,7 @@ pub(crate) fn area_word(area: Area) -> &'static str {
     match area {
         Area::Library => "library",
         Area::Hidden => "hidden",
-        Area::RecentlyDeleted => "recently_deleted",
-        Area::DeletedInIcloud => "deleted_in_icloud",
+        Area::Trash => "trash",
     }
 }
 
@@ -676,11 +749,8 @@ pub(crate) fn emit_asset_event(
 
 fn upsert_master(conn: &Connection, ctx: &mut Ctx<'_>, m: &MasterRecord) -> Result<()> {
     if is_purged(conn, ctx.library, &m.record_name)? {
-        if m.trashed || m.expunged {
-            ctx.stats.purged_skipped += 1;
-            return Ok(());
-        }
-        unpurge(conn, ctx.library, &m.record_name)?;
+        ctx.stats.purged_skipped += 1;
+        return Ok(());
     }
     let old: Option<(i64, Option<String>, i64, i64)> = conn
         .prepare_cached(
@@ -691,14 +761,28 @@ fn upsert_master(conn: &Connection, ctx: &mut Ctx<'_>, m: &MasterRecord) -> Resu
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })
         .optional()?;
-    if let Some((id, tag, version, state)) = &old
-        && *state != IcloudState::Gone.code()
+    let state = state_of(m.trashed, m.expunged);
+    if let Some((id, tag, version, stored)) = &old
+        && *stored == state.code()
         && unchanged(&m.change_tag, tag, *version, ctx.extract_version)
     {
         stamp_seen(conn, "masters", *id, ctx)?;
         return Ok(());
     }
-    let state = state_of(m.trashed, m.expunged);
+    if old.is_none() && state == IcloudState::Gone {
+        let used: Option<i64> = conn
+            .prepare_cached(
+                "SELECT 1 FROM assets WHERE library_id = ?1 AND master_record = ?2 LIMIT 1",
+            )?
+            .query_row(params![ctx.library, m.record_name], |r| r.get(0))
+            .optional()?;
+        if used.is_none() {
+            // Gone from iCloud before anything of it was backed up.
+            tombstone(conn, ctx.library, &m.record_name, "CPLMaster", ctx.now)?;
+            ctx.stats.purged_skipped += 1;
+            return Ok(());
+        }
+    }
     let id: i64 = conn
         .prepare_cached(
             "INSERT INTO masters (library_id, account_id, record_name, change_tag, filename,
@@ -805,13 +889,14 @@ fn upsert_album(conn: &Connection, ctx: &mut Ctx<'_>, a: &AlbumRecord) -> Result
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .optional()?;
-    if let Some((id, tag, version, _, _)) = &old
+    let state = state_of(a.trashed, a.expunged);
+    if let Some((id, tag, version, _, stored)) = &old
+        && *stored == state.code()
         && unchanged(&a.change_tag, tag, *version, ctx.extract_version)
     {
         stamp_seen(conn, "albums", *id, ctx)?;
         return Ok(());
     }
-    let state = state_of(a.trashed, a.expunged);
     conn.prepare_cached(
         "INSERT INTO albums (library_id, account_id, record_name, change_tag, name, kind, internal,
              parent_record, position, sort_ascending, sort_type, icloud_state, extract_version,
@@ -873,6 +958,7 @@ fn upsert_membership(conn: &Connection, ctx: &mut Ctx<'_>, m: &MembershipRecord)
              ON CONFLICT (library_id, record_name) DO UPDATE SET
                  album_record = excluded.album_record, asset_record = excluded.asset_record,
                  position = excluded.position, is_key = excluded.is_key,
+                 icloud_removed_at = NULL,
                  seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
                  updated_at = excluded.updated_at
              RETURNING id",
@@ -988,28 +1074,15 @@ fn upsert_face_crop(conn: &Connection, ctx: &mut Ctx<'_>, f: &FaceCropRecord) ->
     Ok(())
 }
 
-/// A record that is gone for good. Whatever it was, the catalog follows:
-/// an asset moves to "deleted in iCloud" (its files stay), a master's
-/// pending downloads are dropped, an album, membership or person row is
-/// removed.
+/// A record that is gone for good (only its name came back, or a full
+/// listing did not return it). An asset stays in the vault, now marked as
+/// no longer in iCloud; a master stops waiting for downloads; an album and
+/// an album membership are marked, and the end of the sync decides
+/// ([`Writer::settle_relations`]); people and face crops are removed.
 fn gone(conn: &Connection, ctx: &mut Ctx<'_>, record_name: &str) -> Result<()> {
     let lib = ctx.library;
-    let asset: Option<(i64, i64, bool, bool)> = conn
-        .prepare_cached(
-            "SELECT id, area, announced_at IS NOT NULL, hidden FROM assets
-             WHERE library_id = ?1 AND record_name = ?2",
-        )?
-        .query_row(params![lib, record_name], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })
-        .optional()?;
-    if let Some((id, area, announced, hidden)) = asset {
-        let area = Area::from_code(area);
-        if ctx.hold_deletions && matches!(area, Area::Library | Area::Hidden) {
-            hold_deletion(conn, ctx, id, record_name, IcloudState::Gone, None)?;
-        } else {
-            asset_gone(conn, ctx, id, area, announced, hidden)?;
-        }
+    if let Some(o) = stored_asset(conn, lib, record_name)? {
+        left_icloud(conn, ctx, &o, IcloudState::Gone, None, None)?;
         return Ok(());
     }
     let master: Option<i64> = conn
@@ -1020,25 +1093,22 @@ fn gone(conn: &Connection, ctx: &mut Ctx<'_>, record_name: &str) -> Result<()> {
         master_gone(conn, ctx, id, record_name)?;
         return Ok(());
     }
-    let album: Option<i64> = conn
-        .prepare_cached("SELECT id FROM albums WHERE library_id = ?1 AND record_name = ?2")?
-        .query_row(params![lib, record_name], |r| r.get(0))
-        .optional()?;
-    if album.is_some() {
-        album_gone(conn, ctx, record_name)?;
+    let album = conn
+        .prepare_cached(
+            "UPDATE albums SET icloud_state = 2, updated_at = ?3
+             WHERE library_id = ?1 AND record_name = ?2",
+        )?
+        .execute(params![lib, record_name, ctx.now])?;
+    if album > 0 {
         return Ok(());
     }
-    if let Some(asset_record) = conn
+    let member = conn
         .prepare_cached(
-            "DELETE FROM album_members WHERE library_id = ?1 AND record_name = ?2 RETURNING asset_record",
+            "UPDATE album_members SET icloud_removed_at = coalesce(icloud_removed_at, ?3)
+             WHERE library_id = ?1 AND record_name = ?2",
         )?
-        .query_row(params![lib, record_name], |r| r.get::<_, String>(0))
-        .optional()?
-    {
-        drop_raw(conn, lib, record_name)?;
-        if let Some(a) = asset_id_of(conn, lib, &asset_record)? {
-            ctx.fts.insert(a);
-        }
+        .execute(params![lib, record_name, ctx.now])?;
+    if member > 0 {
         return Ok(());
     }
     let n = conn
@@ -1095,47 +1165,21 @@ fn is_purged(conn: &Connection, library: LibraryId, record_name: &str) -> Result
         .is_some())
 }
 
-fn unpurge(conn: &Connection, library: LibraryId, record_name: &str) -> Result<()> {
-    conn.prepare_cached("DELETE FROM purged_records WHERE library_id = ?1 AND record_name = ?2")?
-        .execute(params![library, record_name])?;
-    Ok(())
-}
-
-/// Stages (or updates) the deletion of an asset that is in the library.
-fn hold_deletion(
+/// Remembers a record name the vault does not take (back).
+pub(crate) fn tombstone(
     conn: &Connection,
-    ctx: &mut Ctx<'_>,
-    asset: i64,
+    library: LibraryId,
     record_name: &str,
-    target: IcloudState,
-    date_expunged: Option<i64>,
+    record_type: &str,
+    now: i64,
 ) -> Result<()> {
     conn.prepare_cached(
-        "INSERT INTO deletion_holds (library_id, record_name, account_id, asset_id, target_state,
-             date_expunged, run_id, detected_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT (library_id, record_name) DO UPDATE SET target_state = excluded.target_state,
-             date_expunged = excluded.date_expunged, run_id = coalesce(excluded.run_id, run_id)",
+        "INSERT INTO purged_records (library_id, record_name, record_type, purged_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (library_id, record_name) DO UPDATE SET purged_at = excluded.purged_at",
     )?
-    .execute(params![
-        ctx.library,
-        record_name,
-        ctx.account,
-        asset,
-        target.code(),
-        date_expunged,
-        ctx.run,
-        ctx.now
-    ])?;
-    ctx.stats.deletions_held += 1;
-    Ok(())
-}
-
-/// A newer change of the record supersedes a staged deletion.
-fn drop_hold(conn: &Connection, library: LibraryId, record_name: &str) -> Result<()> {
-    conn.prepare_cached("DELETE FROM deletion_holds WHERE library_id = ?1 AND record_name = ?2")?
-        .execute(params![library, record_name])?;
-    Ok(())
+    .execute(params![library, record_name, record_type, now])?;
+    drop_raw(conn, library, record_name)
 }
 
 fn drop_raw(conn: &Connection, library: LibraryId, record_name: &str) -> Result<()> {
@@ -1144,41 +1188,8 @@ fn drop_raw(conn: &Connection, library: LibraryId, record_name: &str) -> Result<
     Ok(())
 }
 
-pub(crate) fn asset_gone(
-    conn: &Connection,
-    ctx: &mut Ctx<'_>,
-    id: i64,
-    old_area: Area,
-    announced: bool,
-    hidden: bool,
-) -> Result<()> {
-    conn.prepare_cached("DELETE FROM deletion_holds WHERE asset_id = ?1")?
-        .execute([id])?;
-    if old_area == Area::DeletedInIcloud {
-        return Ok(());
-    }
-    conn.prepare_cached(
-        "UPDATE assets SET icloud_state = 3, area = 3, trashed_at = NULL,
-             removed_at = coalesce(removed_at, ?2), updated_at = ?2 WHERE id = ?1",
-    )?
-    .execute(params![id, ctx.now])?;
-    files::drop_pending(conn, Owner::Asset(id), ctx.now)?;
-    ctx.stats.assets_gone += 1;
-    if announced {
-        emit_asset_event(
-            conn,
-            ctx,
-            events::ASSET_DELETED_IN_ICLOUD,
-            AssetId::new(id),
-            Area::DeletedInIcloud,
-            hidden,
-        )?;
-    }
-    Ok(())
-}
-
 fn master_gone(conn: &Connection, ctx: &mut Ctx<'_>, id: i64, record_name: &str) -> Result<()> {
-    conn.prepare_cached("UPDATE masters SET icloud_state = 3, updated_at = ?2 WHERE id = ?1")?
+    conn.prepare_cached("UPDATE masters SET icloud_state = 2, updated_at = ?2 WHERE id = ?1")?
         .execute(params![id, ctx.now])?;
     files::drop_pending(conn, Owner::Master(id), ctx.now)?;
     let assets: Vec<i64> = conn
@@ -1186,24 +1197,6 @@ fn master_gone(conn: &Connection, ctx: &mut Ctx<'_>, id: i64, record_name: &str)
         .query_map(params![ctx.library, record_name], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     ctx.announce.extend(assets);
-    Ok(())
-}
-
-fn album_gone(conn: &Connection, ctx: &mut Ctx<'_>, record_name: &str) -> Result<()> {
-    let members = album_member_assets(conn, ctx.library, record_name)?;
-    conn.prepare_cached("DELETE FROM albums WHERE library_id = ?1 AND record_name = ?2")?
-        .execute(params![ctx.library, record_name])?;
-    let gone_members: Vec<String> = conn
-        .prepare_cached(
-            "DELETE FROM album_members WHERE library_id = ?1 AND album_record = ?2 RETURNING record_name",
-        )?
-        .query_map(params![ctx.library, record_name], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for m in gone_members {
-        drop_raw(conn, ctx.library, &m)?;
-    }
-    drop_raw(conn, ctx.library, record_name)?;
-    ctx.fts.extend(members);
     Ok(())
 }
 
@@ -1250,6 +1243,7 @@ impl crate::db::Reader<'_> {
                         .query_row([id], |r| r.get(0))?;
                     out.push(RecordState {
                         record_name: (*name).to_owned(),
+                        asset: Some(AssetId::new(id)),
                         record_type: "CPLAsset",
                         change_tag: tag,
                         icloud_state: IcloudState::from_code(state),
@@ -1276,6 +1270,7 @@ impl crate::db::Reader<'_> {
                         .query_row([id], |r| r.get(0))?;
                     out.push(RecordState {
                         record_name: (*name).to_owned(),
+                        asset: None,
                         record_type: "CPLMaster",
                         change_tag: tag,
                         icloud_state: IcloudState::from_code(state),
@@ -1315,7 +1310,6 @@ impl Writer<'_> {
             run: batch.run,
             extract_version: batch.extract_version,
             enumeration: batch.enumeration,
-            hold_deletions: batch.hold_deletions,
             now,
             stats: &mut stats,
             fts: BTreeSet::new(),
@@ -1368,11 +1362,8 @@ impl Writer<'_> {
     }
 
     /// Ends a full enumeration: rows of the covered types that it did not
-    /// see are deleted in iCloud and treated like [`RecordChange::Gone`]
-    /// (staged in a hold for assets in the library when `hold_deletions`,
-    /// as for [`ChangeBatch::hold_deletions`]). Saves the token and the
-    /// completion time.
-    #[allow(clippy::too_many_arguments)]
+    /// see are no longer in iCloud and treated like [`RecordChange::Gone`]
+    /// (assets stay in the vault). Saves the token and the completion time.
     pub fn finish_enumeration(
         &mut self,
         library: LibraryId,
@@ -1380,7 +1371,6 @@ impl Writer<'_> {
         coverage: &EnumerationCoverage,
         sync_token: Option<&str>,
         run: Option<SyncRunId>,
-        hold_deletions: bool,
         now: i64,
     ) -> Result<ApplyStats> {
         let tx = self.tx()?;
@@ -1402,7 +1392,6 @@ impl Writer<'_> {
             run,
             extract_version: 0,
             enumeration: None,
-            hold_deletions,
             now,
             stats: &mut stats,
             fts: BTreeSet::new(),
@@ -1419,16 +1408,16 @@ impl Writer<'_> {
         };
         let mut names = Vec::new();
         if coverage.assets {
-            names.extend(unseen("assets", "AND icloud_state <> 3")?);
+            names.extend(unseen("assets", "AND icloud_state <> 2")?);
         }
         if coverage.masters {
-            names.extend(unseen("masters", "AND icloud_state <> 3")?);
+            names.extend(unseen("masters", "AND icloud_state <> 2")?);
         }
         if coverage.albums {
-            names.extend(unseen("albums", "")?);
+            names.extend(unseen("albums", "AND icloud_state <> 2")?);
         }
         if coverage.memberships {
-            names.extend(unseen("album_members", "")?);
+            names.extend(unseen("album_members", "AND icloud_removed_at IS NULL")?);
         }
         if coverage.people {
             names.extend(unseen("people", "")?);
@@ -1447,6 +1436,46 @@ impl Writer<'_> {
         )?;
         tx.commit()?;
         Ok(stats)
+    }
+
+    /// Decides what iCloud's deletions of album relations mean, at the end
+    /// of a sync: a relation iCloud no longer has is removed only when its
+    /// photo is still in iCloud (a real removal from the album); the
+    /// relations of photos that left iCloud stay, as last seen. An album
+    /// iCloud deleted stays while it holds photos that live only in the
+    /// vault, and goes once it holds none. Returns how many relations and
+    /// albums were removed.
+    pub fn settle_relations(&mut self, library: LibraryId, now: i64) -> Result<(usize, usize)> {
+        let tx = self.tx()?;
+        // Relations that really went: their photo is still in iCloud (or
+        // not in the vault at all).
+        let present = "NOT EXISTS (SELECT 1 FROM assets a WHERE a.library_id = m.library_id
+                           AND a.record_name = m.asset_record AND a.icloud_state <> 0)";
+        let removed: Vec<(String, String)> = tx
+            .prepare(&format!(
+                "DELETE FROM album_members AS m WHERE m.library_id = ?1
+                   AND (m.icloud_removed_at IS NOT NULL
+                        OR m.album_record IN (SELECT record_name FROM albums
+                                              WHERE library_id = ?1 AND icloud_state <> 0))
+                   AND {present}
+                 RETURNING record_name, asset_record"
+            ))?
+            .query_map([library], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut touched = BTreeSet::new();
+        for (name, asset) in &removed {
+            drop_raw(&tx, library, name)?;
+            if let Some(a) = asset_id_of(&tx, library, asset)? {
+                touched.insert(a);
+            }
+        }
+        let albums = drop_empty_gone_albums(&tx, library)?;
+        for a in touched {
+            fts::reindex_asset(&tx, a)?;
+        }
+        let _ = now;
+        tx.commit()?;
+        Ok((removed.len(), albums.len()))
     }
 
     /// Stored raw records of a library, in record name order after
@@ -1480,4 +1509,24 @@ impl Writer<'_> {
             )?
             .collect::<rusqlite::Result<_>>()?)
     }
+}
+
+/// Removes the library's albums that are gone from iCloud and keep no photo
+/// of the vault (nor an album inside them). Returns their record names.
+pub(crate) fn drop_empty_gone_albums(tx: &Connection, library: LibraryId) -> Result<Vec<String>> {
+    let albums: Vec<String> = tx
+        .prepare_cached(
+            "DELETE FROM albums AS b WHERE b.library_id = ?1 AND b.icloud_state <> 0
+               AND NOT EXISTS (SELECT 1 FROM album_members m WHERE m.library_id = b.library_id
+                               AND m.album_record = b.record_name)
+               AND NOT EXISTS (SELECT 1 FROM albums c WHERE c.library_id = b.library_id
+                               AND c.parent_record = b.record_name)
+             RETURNING record_name",
+        )?
+        .query_map([library], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for a in &albums {
+        drop_raw(tx, library, a)?;
+    }
+    Ok(albums)
 }

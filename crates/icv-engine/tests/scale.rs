@@ -93,9 +93,9 @@ fn ten_thousand_items_end_to_end() {
     // (and those trashed and restored again are as they were).
     assert_eq!(t.assets_changed, 30 + 40 + 20, "{t:?}");
     assert_eq!(t.memberships, 20, "{t:?}");
-    // 25 trashed + 10 expunged + 10 deleted for good: 45 out of 10,050,
-    // below the guard: applied at once.
-    assert_eq!(r.deletions.held, 45, "{:?}", r.deletions);
+    // 25 trashed + 10 expunged + 10 deleted for good left iCloud; they
+    // stay here.
+    assert_eq!(t.assets_trashed + t.assets_gone, 45, "{t:?}");
     assert!(!r.deletions.awaiting_confirmation);
     // New items (original and thumbnail) and the edited versions.
     assert_eq!(r.downloads.files, 80 + 30, "{:?}", r.downloads);
