@@ -194,6 +194,10 @@ test.describe('when the server is out of reach', () => {
 
   test('the list says so, and loads when tried again', async ({ page }) => {
     await open(page, '/me/sessions', 'admin', 'sessions-unreachable')
+    // Loading while the first tries fail.
+    const loading = page.locator('[aria-busy="true"]')
+    await expect(loading).toBeVisible()
+    await expect(loading).toContainText(zhT('Loading…'))
     const error = page.getByRole('heading', { name: zhT("The browsers couldn't be loaded") })
     await expect(error).toBeVisible({ timeout: 10_000 })
     await expect(page.getByRole('alert')).toContainText(

@@ -256,13 +256,17 @@ export function Component() {
     )
   } else if (sessions.isPending) {
     body = (
-      <div
-        aria-busy="true"
-        className="flex flex-col gap-px overflow-hidden rounded-xl border border-border bg-border"
-      >
+      <div aria-busy="true" className="overflow-hidden rounded-xl border border-border bg-card">
         <span className="sr-only">{t('Loading…')}</span>
         {[0, 1, 2].map((key) => (
-          <Skeleton key={key} className="h-[84px] rounded-none bg-card" />
+          <div key={key} className="flex gap-3.5 px-4 py-3.5 [&+&]:border-t [&+&]:border-border">
+            <Skeleton className="size-10 shrink-0 rounded-[10px]" />
+            <div className="flex flex-1 flex-col gap-2 pt-0.5">
+              <Skeleton className="h-4 w-40 max-w-full" />
+              <Skeleton className="h-3 w-56 max-w-full" />
+              <Skeleton className="h-3 w-48 max-w-full" />
+            </div>
+          </div>
         ))}
       </div>
     )

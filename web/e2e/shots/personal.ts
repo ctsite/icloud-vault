@@ -33,6 +33,15 @@ function shots(tr: Translate): ShotTuple[] {
       (page) => listed(page, tr),
     ],
     [
+      // The first tries fail, so the list is still loading for a few seconds.
+      'me-sessions-loading',
+      '/me/sessions?tweak=sessions-unreachable',
+      'admin',
+      async (page) => {
+        await expect(page.locator('[aria-busy="true"]')).toBeVisible()
+      },
+    ],
+    [
       'me-sessions-error',
       '/me/sessions?tweak=sessions-unreachable',
       'admin',
@@ -82,7 +91,7 @@ function shots(tr: Translate): ShotTuple[] {
           .getByRole('button', { name: tr('Sign out of every other browser') })
           .click()
         await expect(
-          page.getByText(tr('Signed out of {count} other browsers', { count: 3 })),
+          page.getByText(tr('Signed out of {count} other browsers', { count: 3 }), { exact: true }),
         ).toBeVisible()
       },
     ],
@@ -95,8 +104,10 @@ function shots(tr: Translate): ShotTuple[] {
       async (page) => {
         await toNotifications(page, tr)
         await page.getByRole('switch', { name: tr('Sync reports') }).click()
-        await expect(page.getByText(tr("Your change wasn't saved"))).toBeVisible()
-        await toNotifications(page, tr)
+        const failed = page.getByText(tr("Your change wasn't saved"))
+        await expect(failed).toBeVisible()
+        // Above the phone's tab bar, which would cover it at the bottom edge.
+        await failed.evaluate((el) => el.scrollIntoView({ block: 'center' }))
       },
     ],
   ]
@@ -106,6 +117,7 @@ const all = [
   'me-sessions',
   'me-sessions-only',
   'me-sessions-odd',
+  'me-sessions-loading',
   'me-sessions-error',
   'me-sessions-confirm',
   'me-sessions-confirm-failed',
@@ -121,5 +133,10 @@ export const personalShots: ShotList = {
   shots,
   overlays: ['me-sessions-confirm', 'me-sessions-confirm-failed', 'me-sessions-others'],
   english: all,
-  serverMayGoAway: ['me-sessions-error', 'me-sessions-confirm-failed', 'me-notifications-failed'],
+  serverMayGoAway: [
+    'me-sessions-loading',
+    'me-sessions-error',
+    'me-sessions-confirm-failed',
+    'me-notifications-failed',
+  ],
 }
