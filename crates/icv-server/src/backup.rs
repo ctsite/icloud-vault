@@ -184,6 +184,12 @@ pub fn effective(stored: Option<Vec<String>>, ceiling: &[PathBuf]) -> Vec<PathBu
 
 /// Free bytes on the disk holding `path` (or its nearest existing parent).
 pub fn free_bytes(path: &Path) -> Option<u64> {
+    disk_bytes(path).map(|(_, free)| free)
+}
+
+/// The size of the disk holding `path` (or its nearest existing parent)
+/// and its free bytes.
+pub fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
     let mut p = path.to_path_buf();
     loop {
         if p.exists() {
@@ -196,7 +202,10 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         let s = rustix::fs::statvfs(&p).ok()?;
-        Some(s.f_bavail.saturating_mul(s.f_frsize))
+        Some((
+            s.f_blocks.saturating_mul(s.f_frsize),
+            s.f_bavail.saturating_mul(s.f_frsize),
+        ))
     }
     #[cfg(not(unix))]
     {

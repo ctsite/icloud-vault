@@ -407,6 +407,34 @@ impl Reader<'_> {
         })
     }
 
+    /// One notification of a user.
+    pub fn notification(
+        &self,
+        user: UserId,
+        id: NotificationId,
+    ) -> Result<Option<crate::notifications::Notification>> {
+        self.snapshot(|c| {
+            Ok(c.query_row(
+                "SELECT id, kind, severity, account_id, payload, created_at, read_at
+                 FROM notifications WHERE user_id = ?1 AND id = ?2",
+                params![user, id],
+                |r| {
+                    let payload: Option<String> = r.get(4)?;
+                    Ok(crate::notifications::Notification {
+                        id: r.get(0)?,
+                        kind: r.get(1)?,
+                        severity: r.get(2)?,
+                        account: r.get(3)?,
+                        payload: crate::sql::parse_json(payload.as_deref()),
+                        created_at: r.get(5)?,
+                        read_at: r.get(6)?,
+                    })
+                },
+            )
+            .optional()?)
+        })
+    }
+
     /// The newest notification's id (0 when none).
     pub fn latest_notification_id(&self) -> Result<NotificationId> {
         self.snapshot(|c| {

@@ -679,27 +679,34 @@ async fn apple_and_channel_secrets_never_appear_in_logs_or_answers() {
     let root = t.setup().await;
     // A wrong try first, then the right one.
     root.post(
-        "/api/v1/accounts/link",
+        "/api/v1/apple/sessions",
         json!({"appleId": "leak@example.invalid", "password": "a wrong apple password"}),
     )
     .await;
     let r = root
         .post(
-            "/api/v1/accounts/link",
+            "/api/v1/apple/sessions",
             json!({"appleId": "leak@example.invalid", "password": apple_password}),
         )
         .await;
     let flow = r.body["id"].as_str().unwrap().to_owned();
     let code = fake.device_code("leak@example.invalid").unwrap();
     root.post(
-        &format!("/api/v1/accounts/link/{flow}/code"),
+        &format!("/api/v1/apple/sessions/{flow}/verify"),
         json!({"code": code}),
     )
     .await;
+    let flow_view = root
+        .get(&format!("/api/v1/apple/sessions/{flow}"))
+        .await
+        .text;
     let r = root
         .post(
-            &format!("/api/v1/accounts/link/{flow}/complete"),
-            json!({"name": "Leak", "backupFolder": t.photos().join("leak").display().to_string()}),
+            "/api/v1/accounts",
+            json!({
+                "session": flow, "name": "Leak", "ownerId": my_id(&root).await,
+                "backupFolder": t.photos().join("leak").display().to_string(),
+            }),
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.text);
@@ -738,12 +745,11 @@ async fn apple_and_channel_secrets_never_appear_in_logs_or_answers() {
             .filter(|c| c.value.len() > 12)
             .map(|c| c.value.clone()),
     );
-    let mut answers = String::new();
+    let mut answers = flow_view;
     for path in [
         "/api/v1/accounts".to_owned(),
         format!("/api/v1/accounts/{account}"),
         format!("/api/v1/accounts/{account}/runs"),
-        format!("/api/v1/accounts/link/{flow}"),
         "/api/v1/notification-channels".to_owned(),
         "/api/v1/me/notification-channels".to_owned(),
         format!("/api/v1/notification-channels/{channel}/deliveries"),

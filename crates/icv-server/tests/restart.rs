@@ -39,7 +39,7 @@ fn a_restart_in_the_middle_of_a_sync_picks_up_cleanly() {
             &ann,
             "ann@example.invalid",
             PW,
-            json!({"start": "none"}),
+            json!({"firstRun": "none"}),
         )
         .await;
         sync_now(&ann, &account).await;

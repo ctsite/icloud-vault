@@ -1,8 +1,8 @@
 //! Linking an Apple ID from the website and signing in to Apple again,
 //! against the stand-in for Apple's sign-in service and iCloud
 //! (`icv-testkit`): every outcome of a sign-in, the code (wrong, expired,
-//! sent again), the flow's lifetime, the limits on sign-ins (also after a
-//! restart), the password kept or not, signing in again by the owner, an
+//! sent again), the session's lifetime, the limits on sign-ins (also after
+//! a restart), the password kept or not, signing in again by the owner, an
 //! administrator, or the service itself.
 
 mod common;
@@ -10,7 +10,7 @@ mod common;
 use std::time::Duration;
 
 use common::*;
-use icv_catalog::AccountId;
+use icv_catalog::{AccountId, AccountStatus};
 use icv_testkit::{AppleAccount, AuthFault, AuthStep, Fake};
 use serde_json::{Value, json};
 
@@ -27,57 +27,42 @@ fn fake_with(f: impl FnOnce(&mut AppleAccount)) -> Fake {
 }
 
 async fn start(c: &Client, body: Value) -> Resp {
-    c.post("/api/v1/accounts/link", body).await
+    c.post("/api/v1/apple/sessions", body).await
 }
 
 fn link_body() -> Value {
     json!({"appleId": APPLE_ID, "password": APPLE_PASSWORD})
 }
 
-/// Starts linking and enters the code: the flow is signed in.
-async fn signed_in(t: &TestServer, fake: &Fake, c: &Client) -> String {
-    let r = start(c, link_body()).await;
-    assert_eq!(r.status, 201, "{}", r.text);
-    assert_eq!(r.body["state"], "code_required", "{}", r.text);
-    let flow = r.body["id"].as_str().unwrap().to_owned();
-    let code = fake.device_code(APPLE_ID).unwrap();
-    let r = c
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": code}),
-        )
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["state"], "authenticated");
-    let _ = t;
-    flow
+fn session_path(id: &str) -> String {
+    format!("/api/v1/apple/sessions/{id}")
 }
 
-async fn complete(t: &TestServer, c: &Client, flow: &str, extra: Value) -> Resp {
+async fn verify(c: &Client, id: &str, code: &str) -> Resp {
+    c.post(
+        &format!("/api/v1/apple/sessions/{id}/verify"),
+        json!({"code": code}),
+    )
+    .await
+}
+
+async fn another_code(c: &Client, id: &str) -> Resp {
+    c.post_empty(&format!("/api/v1/apple/sessions/{id}/code"))
+        .await
+}
+
+/// The request making Meiling's account from a verified session.
+async fn new_account(t: &TestServer, c: &Client, session: &str, extra: Value) -> Resp {
     let mut body = json!({
+        "session": session,
         "name": "Meiling's iCloud",
+        "ownerId": my_id(c).await,
         "backupFolder": t.photos().join("meiling").display().to_string(),
     });
     if let (Value::Object(b), Value::Object(e)) = (&mut body, extra) {
         b.extend(e);
     }
-    c.post(&format!("/api/v1/accounts/link/{flow}/complete"), body)
-        .await
-}
-
-/// Starts a sync, waiting for one that runs to end first.
-async fn sync_now(c: &Client, account: &str) {
-    for _ in 0..200 {
-        let r = c
-            .post_empty(&format!("/api/v1/accounts/{account}/sync"))
-            .await;
-        if r.status == 202 {
-            return;
-        }
-        assert_eq!(r.code(), "sync.already_running", "{}", r.text);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("no sync could start");
+    c.post("/api/v1/accounts", body).await
 }
 
 async fn wait_status(c: &Client, account: &str, want: &str) -> Value {
@@ -99,114 +84,145 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
     let t = TestServer::with_fake(&fake, |_| {}).await;
     let root = t.setup().await;
     let (ann, ann_id) = t.user(&root, "ann", "user").await;
+    // What the flow needs first.
+    let r = ann.get("/api/v1/link").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["allowed"], true);
+    assert_eq!(r.body["canChooseOwner"], false);
+    assert_eq!(r.body["people"], json!([]));
+    assert_eq!(r.body["roots"][0]["path"], t.photos().display().to_string());
+    assert!(r.body["roots"][0]["totalBytes"].as_u64().unwrap() > 0);
+    assert_eq!(
+        r.body["defaults"]["template"],
+        "{yyyy}/{mm}/{dd}/{filename}"
+    );
+    assert_eq!(r.body["defaults"]["policy"]["mirrorAfterDays"], 7);
+    assert_eq!(
+        r.body["defaults"]["schedule"]["windows"][0]["start"],
+        "02:00"
+    );
+    let admin_view = root.get("/api/v1/link").await;
+    assert_eq!(admin_view.body["canChooseOwner"], true);
+    assert!(admin_view.body["people"].as_array().unwrap().len() >= 2);
+    // The sign-in: a code on the trusted devices.
     let r = start(&ann, link_body()).await;
     assert_eq!(r.status, 201, "{}", r.text);
-    let flow = r.body["id"].as_str().unwrap().to_owned();
-    assert_eq!(r.body["state"], "code_required");
-    assert_eq!(r.body["kind"], "link");
-    assert_eq!(r.body["owner"]["id"], ann_id.to_string());
-    assert_eq!(r.body["code"]["length"], 6);
-    assert_eq!(r.body["code"]["attemptsLeft"], 3);
+    let id = r.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.body["state"], "code_sent");
+    assert_eq!(r.body["purpose"], "link");
+    assert!(r.body["accountId"].is_null());
+    assert_eq!(r.body["appleId"], APPLE_ID);
+    assert_eq!(r.body["realm"], "global");
+    assert_eq!(r.body["keepPassword"], true);
+    assert_eq!(r.body["codeLength"], 6);
+    assert_eq!(r.body["attemptsLeft"], 5);
+    assert!(r.body["codeSentAt"].is_string() && r.body["resendAt"].is_string());
+    assert!(r.body["expiresAt"].is_string());
     assert!(!r.text.contains(APPLE_PASSWORD));
     assert_eq!(fake.apple_stats(APPLE_ID).codes_sent, 1);
-    // A wrong code: the tries left.
-    let r = ann
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": "000000"}),
-        )
-        .await;
+    // A wrong code: the tries left go down. Not a code at all: the same
+    // answer, nothing sent to Apple.
+    let r = verify(&ann, &id, "000000").await;
     assert_eq!(r.status, 422, "{}", r.text);
-    assert_eq!(r.body["fields"]["code"]["code"], "apple.code_incorrect");
-    assert_eq!(r.body["fields"]["code"]["args"]["attemptsLeft"], 2);
-    let r = ann
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": "12ab56"}),
-        )
-        .await;
-    assert_eq!(r.body["fields"]["code"]["code"], "apple.code_format");
-    // The flow says where it is.
-    let r = ann.get(&format!("/api/v1/accounts/link/{flow}")).await;
-    assert_eq!(r.body["state"], "code_required");
-    assert_eq!(r.body["code"]["attemptsLeft"], 2);
+    assert_eq!(r.body["fields"]["code"]["code"], "apple.code_wrong");
+    assert_eq!(
+        r.body["fields"]["code"]["message"],
+        "That code is not right. Check the digits shown on the device and enter them again."
+    );
+    let submitted = fake.apple_stats(APPLE_ID).codes_submitted;
+    let r = verify(&ann, &id, "12ab56").await;
+    assert_eq!(r.body["fields"]["code"]["code"], "apple.code_wrong");
+    assert_eq!(fake.apple_stats(APPLE_ID).codes_submitted, submitted);
+    let r = ann.get(&session_path(&id)).await;
+    assert_eq!(r.body["state"], "code_sent");
+    assert_eq!(r.body["attemptsLeft"], 4);
     // Another browser of the same user does not see it.
     let other = t.client();
     other.sign_in("ann", PASSWORD).await;
-    assert_eq!(
-        other
-            .get(&format!("/api/v1/accounts/link/{flow}"))
-            .await
-            .status,
-        404
-    );
-    // The right code: signed in, trusted.
+    let r = other.get(&session_path(&id)).await;
+    assert_eq!((r.status, r.code()), (410, "link.session_expired"));
+    // No account before the code.
+    let r = new_account(&t, &ann, &id, json!({})).await;
+    assert_eq!((r.status, r.code()), (409, "link.session_not_verified"));
+    // The right code: verified, trusted.
     let code = fake.device_code(APPLE_ID).unwrap();
-    let r = ann
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": code}),
-        )
-        .await;
+    let r = verify(&ann, &id, &code).await;
     assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["state"], "authenticated");
+    assert_eq!(r.body["state"], "verified");
+    assert!(r.body["firstName"].is_null() || r.body["firstName"].is_string());
     let s = fake.apple_stats(APPLE_ID);
     assert_eq!((s.sign_ins, s.trusts, s.account_logins), (1, 1, 1));
+    // The same code again answers the session again.
+    let r = verify(&ann, &id, &code).await;
+    assert_eq!(r.body["state"], "verified", "{}", r.text);
     // Options that do not fit are refused field by field.
-    let r = complete(
+    let r = new_account(
         &t,
         &ann,
-        &flow,
-        json!({"backupFolder": "/etc/x", "schedule": {"enabled": true, "everyMinutes": 1, "cron": null, "windows": []}}),
+        &id,
+        json!({
+            "name": " ",
+            "ownerId": "999",
+            "backupFolder": "/etc/x",
+            "schedule": {"enabled": true, "everyMinutes": 1, "cron": null, "windows": []},
+            "template": "{yyyy}",
+            "policy": {"mode": "vault", "mirrorAfterDays": 900},
+        }),
     )
     .await;
     assert_eq!(r.status, 422, "{}", r.text);
+    let f = &r.body["fields"];
+    assert_eq!(f["name"]["code"], "account.name_required");
+    assert_eq!(f["ownerId"]["code"], "owner.required");
+    assert_eq!(f["backupFolder"]["code"], "folder.outside_roots");
     assert_eq!(
-        r.body["fields"]["backupFolder"]["code"],
-        "backup.outside_roots"
+        f["schedule.everyMinutes"]["code"],
+        "schedule.interval_invalid"
     );
-    let r = complete(
+    assert_eq!(f["template"]["code"], "template.invalid");
+    assert_eq!(f["policy.mirrorAfterDays"]["code"], "policy.days_invalid");
+    let r = new_account(
         &t,
         &ann,
-        &flow,
-        json!({"schedule": {"enabled": true, "everyMinutes": 1, "cron": null, "windows": []}, "template": "{yyyy}"}),
-    )
-    .await;
-    assert_eq!(r.status, 422, "{}", r.text);
-    assert_eq!(r.body["fields"]["schedule"]["code"], "schedule.invalid");
-    assert_eq!(r.body["fields"]["template"]["code"], "layout.invalid");
-    // Mirror mode needs its confirmation.
-    let r = complete(
-        &t,
-        &ann,
-        &flow,
-        json!({"policy": {"mode": "mirror", "mirrorAfterDays": 7, "trashDays": 30}}),
+        &id,
+        json!({"backupFolder": format!("{}/../x", t.photos().display())}),
     )
     .await;
     assert_eq!(
-        (r.status, r.code()),
-        (409, "account.mirror_confirmation_required")
+        r.body["fields"]["backupFolder"]["code"], "folder.name_invalid",
+        "{}",
+        r.text
     );
-    let r = complete(&t, &ann, &flow, json!({"viewers": [ann_id.to_string()]})).await;
+    // Made: the folder too.
+    let r = new_account(
+        &t,
+        &ann,
+        &id,
+        json!({"viewerIds": [ann_id.to_string()], "policy": {"mode": "mirror", "mirrorAfterDays": 3}}),
+    )
+    .await;
     assert_eq!(r.status, 201, "{}", r.text);
     let account = r.body["id"].as_str().unwrap().to_owned();
     assert_eq!(r.body["access"], "owner");
+    assert_eq!(r.body["mode"], "mirror");
+    assert_eq!(r.body["policy"]["mirrorAfterDays"], 3);
     assert_eq!(r.body["signIn"]["passwordStored"], true);
     assert!(r.body["signIn"]["trustExpiresAt"].is_string());
     assert_eq!(r.body["schedule"]["everyMinutes"], 1440);
     assert!(!r.text.contains(APPLE_PASSWORD));
-    // The flow is done and forgets its secrets.
-    let r = ann.get(&format!("/api/v1/accounts/link/{flow}")).await;
-    assert_eq!(r.body["state"], "done");
-    assert_eq!(r.body["accountId"], account);
+    assert!(t.photos().join("meiling").is_dir());
+    // The session is over and forgot its secrets.
+    let r = ann.get(&session_path(&id)).await;
+    assert_eq!((r.status, r.code()), (410, "link.session_expired"));
+    assert_eq!(t.server().state().flows_len(), 0);
     // The session and the password are sealed in the catalog.
-    let id = AccountId::new(account.parse().unwrap());
+    let aid = AccountId::new(account.parse().unwrap());
     let reader = t.catalog.reader().unwrap();
     let session = reader
-        .account_secret(id, "icloud_session")
+        .account_secret(aid, "icloud_session")
         .unwrap()
         .unwrap();
-    let password = reader.account_secret(id, "password").unwrap().unwrap();
+    let password = reader.account_secret(aid, "password").unwrap().unwrap();
     assert!(
         !password
             .ciphertext
@@ -215,20 +231,40 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
     );
     assert!(!session.ciphertext.windows(12).any(|w| w == b"WEBAUTH-TOKE"));
     drop(reader);
+    let audit = root.get("/api/v1/audit?action=account.create").await;
+    assert_eq!(
+        audit.body["items"].as_array().unwrap().len(),
+        1,
+        "{}",
+        audit.text
+    );
     // The first sync ran with the new session (the stand-in checks it).
     let d = wait_status(&ann, &account, "ok").await;
     assert_eq!(d["itemCount"], 3);
     assert!(fake.apple_stats(APPLE_ID).validations >= 1);
-    // Linking the same Apple ID again is refused before Apple is asked.
+    // Linking the same Apple ID again is refused before Apple is asked:
+    // naming the account to someone who sees it.
     let before = fake.apple_stats(APPLE_ID).sign_ins;
     let r = start(&root, link_body()).await;
-    assert_eq!((r.status, r.code()), (409, "account.apple_id_taken"));
+    assert_eq!((r.status, r.code()), (409, "apple.already_linked"));
+    assert_eq!(
+        r.body["message"],
+        "This Apple ID is already linked as {account}."
+    );
+    assert_eq!(r.body["args"]["account"], "Meiling's iCloud");
+    let (bob, _) = t.user(&root, "bob", "user").await;
+    let r = start(&bob, link_body()).await;
+    assert_eq!((r.status, r.code()), (409, "apple.already_linked"));
+    assert_eq!(
+        r.body["message"],
+        "This Apple ID is already linked to Vault for iCloud. Ask an administrator about it."
+    );
     assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, before);
 }
 
 #[tokio::test]
 async fn sign_in_outcomes_each_have_their_answer() {
-    // A wrong password: the flow ends; nothing is kept.
+    // A wrong password: the session ends; nothing is kept.
     let fake = fake_with(|_| {});
     let t = TestServer::with_fake(&fake, |_| {}).await;
     let root = t.setup().await;
@@ -238,20 +274,42 @@ async fn sign_in_outcomes_each_have_their_answer() {
     )
     .await;
     assert_eq!(r.status, 422, "{}", r.text);
+    assert_eq!(r.body["fields"]["password"]["code"], "apple.wrong_password");
+    assert_eq!(t.server().state().flows_len(), 0);
+    // What is not an Apple ID never reaches Apple.
+    for (body, code) in [
+        (
+            json!({"appleId": " ", "password": "x"}),
+            "apple_id.required",
+        ),
+        (
+            json!({"appleId": "not an id", "password": "x"}),
+            "apple_id.invalid",
+        ),
+    ] {
+        let r = start(&root, body).await;
+        assert_eq!(r.body["fields"]["appleId"]["code"], code, "{}", r.text);
+    }
+    let r = start(&root, json!({"appleId": APPLE_ID, "password": ""})).await;
     assert_eq!(
         r.body["fields"]["password"]["code"],
-        "apple.password_incorrect"
+        "apple.password_required"
     );
-    assert_eq!(t.server().state().flows_len(), 0);
-    // Locked, throttled.
+    // Locked.
     fake.apple(|i| i.account_mut(APPLE_ID).unwrap().locked = true);
     let r = start(&root, link_body()).await;
     assert_eq!((r.status, r.code()), (409, "apple.account_locked"));
-    // A locked Apple ID is not tried again for a while.
+    // A locked Apple ID is not tried again for a day (the same answer).
     fake.apple(|i| i.account_mut(APPLE_ID).unwrap().locked = false);
     let before = fake.apple_stats(APPLE_ID).sign_ins;
     let r = start(&root, link_body()).await;
-    assert_eq!((r.status, r.code()), (409, "apple.account_locked"));
+    assert_eq!(
+        (r.status, r.code()),
+        (409, "apple.account_locked"),
+        "{}",
+        r.text
+    );
+    assert!(r.header("retry-after").is_some());
     assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, before);
 
     let others = [
@@ -261,6 +319,7 @@ async fn sign_in_outcomes_each_have_their_answer() {
         ("adp@example.invalid", "apple.adp", 409),
         ("noweb@example.invalid", "apple.web_access_off", 409),
         ("terms@example.invalid", "apple.repair_needed", 409),
+        ("china@example.invalid", "apple.wrong_region", 409),
     ];
     for (id, _, _) in &others {
         let mut a = AppleAccount::new(id, APPLE_PASSWORD);
@@ -270,6 +329,7 @@ async fn sign_in_outcomes_each_have_their_answer() {
             "adp@example.invalid" => a.adp = true,
             "noweb@example.invalid" => a.web_access = false,
             "terms@example.invalid" => a.repair_needed = true,
+            "china@example.invalid" => a.other_realm = true,
             _ => {}
         }
         fake.add_apple_account(a);
@@ -279,22 +339,29 @@ async fn sign_in_outcomes_each_have_their_answer() {
         let r = start(&root, json!({"appleId": id, "password": APPLE_PASSWORD})).await;
         let r = if r.status == 201 {
             // These show only after the code, at the account login.
-            let flow = r.body["id"].as_str().unwrap().to_owned();
+            let session = r.body["id"].as_str().unwrap().to_owned();
             let c = fake.device_code(id).unwrap();
-            root.post(
-                &format!("/api/v1/accounts/link/{flow}/code"),
-                json!({"code": c}),
-            )
-            .await
+            let r = verify(&root, &session, &c).await;
+            // The session ended with it.
+            assert_eq!(root.get(&session_path(&session)).await.status, 410);
+            r
         } else {
             r
         };
         assert_eq!((r.status, r.code()), (status, code), "{id}: {}", r.text);
-        if code == "apple.throttled" {
-            assert_eq!(r.header("retry-after"), Some("120"));
+        match code {
+            "apple.throttled" => {
+                assert_eq!(r.header("retry-after"), Some("120"));
+                assert_eq!(r.body["args"]["minutes"], 2);
+            }
+            "apple.wrong_region" => assert_eq!(
+                r.body["message"],
+                "This Apple ID uses iCloud in China mainland. Choose China mainland as the region and sign in again."
+            ),
+            _ => {}
         }
     }
-    // Escrow after the code: the password proof again, then signed in.
+    // Escrow after the code: the password proof again, then verified.
     let mut a = AppleAccount::new("escrow@example.invalid", APPLE_PASSWORD);
     a.escrow_after_code = true;
     fake.add_apple_account(a);
@@ -303,29 +370,16 @@ async fn sign_in_outcomes_each_have_their_answer() {
         json!({"appleId": "escrow@example.invalid", "password": APPLE_PASSWORD}),
     )
     .await;
-    let flow = r.body["id"].as_str().unwrap().to_owned();
+    let session = r.body["id"].as_str().unwrap().to_owned();
     let c = fake.device_code("escrow@example.invalid").unwrap();
-    let r = root
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": c}),
-        )
-        .await;
-    assert_eq!(r.body["state"], "authenticated", "{}", r.text);
+    let r = verify(&root, &session, &c).await;
+    assert_eq!(r.body["state"], "verified", "{}", r.text);
     assert_eq!(fake.apple_stats("escrow@example.invalid").escrows, 1);
-    // Leaving a flow forgets it.
-    assert_eq!(
-        root.delete(&format!("/api/v1/accounts/link/{flow}"))
-            .await
-            .status,
-        204
-    );
-    assert_eq!(
-        root.get(&format!("/api/v1/accounts/link/{flow}"))
-            .await
-            .status,
-        404
-    );
+    // Dropping a session forgets it; dropping it again is fine.
+    assert_eq!(root.delete(&session_path(&session)).await.status, 204);
+    let r = root.get(&session_path(&session)).await;
+    assert_eq!((r.status, r.code()), (410, "link.session_expired"));
+    assert_eq!(root.delete(&session_path(&session)).await.status, 204);
 }
 
 #[tokio::test]
@@ -339,79 +393,57 @@ async fn codes_expire_and_can_be_sent_again_within_limits() {
     .await;
     let root = t.setup().await;
     let r = start(&root, link_body()).await;
-    let flow = r.body["id"].as_str().unwrap().to_owned();
+    let id = r.body["id"].as_str().unwrap().to_owned();
     let first = fake.device_code(APPLE_ID).unwrap();
     // Too soon for another.
-    let r = root
-        .post_empty(&format!("/api/v1/accounts/link/{flow}/resend"))
-        .await;
-    assert_eq!((r.status, r.code()), (429, "link.resend_too_soon"));
+    let r = another_code(&root, &id).await;
+    assert_eq!((r.status, r.code()), (429, "apple.code_too_soon"));
+    assert!(r.body["args"]["seconds"].as_u64().unwrap() >= 1);
     tokio::time::sleep(Duration::from_millis(700)).await;
     // Too old: not even sent to Apple.
     let submitted = fake.apple_stats(APPLE_ID).codes_submitted;
-    let r = root
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": first}),
-        )
-        .await;
-    assert_eq!((r.status, r.code()), (409, "apple.code_expired"));
+    let r = verify(&root, &id, &first).await;
+    assert_eq!(r.body["fields"]["code"]["code"], "apple.code_wrong");
     assert_eq!(fake.apple_stats(APPLE_ID).codes_submitted, submitted);
     // A new code; the old one stops working.
-    let r = root
-        .post_empty(&format!("/api/v1/accounts/link/{flow}/resend"))
-        .await;
+    let r = another_code(&root, &id).await;
     assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["code"]["resendsLeft"], 1);
+    assert_eq!(r.body["resendsLeft"], 1);
     let second = fake.device_code(APPLE_ID).unwrap();
     if second != first {
-        let r = root
-            .post(
-                &format!("/api/v1/accounts/link/{flow}/code"),
-                json!({"code": first}),
-            )
-            .await;
+        let r = verify(&root, &id, &first).await;
         assert_eq!(r.status, 422, "{}", r.text);
     }
-    // Three wrong codes: a new one is needed.
-    for _ in 0..3 {
-        root.post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": "999999"}),
-        )
-        .await;
-    }
-    let r = root
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": second}),
-        )
-        .await;
-    assert_eq!((r.status, r.code()), (409, "apple.code_attempts"));
     tokio::time::sleep(Duration::from_millis(350)).await;
-    let r = root
-        .post_empty(&format!("/api/v1/accounts/link/{flow}/resend"))
-        .await;
+    let r = another_code(&root, &id).await;
     assert_eq!(r.status, 200, "{}", r.text);
     let third = fake.device_code(APPLE_ID).unwrap();
     tokio::time::sleep(Duration::from_millis(350)).await;
-    // No more codes for this flow.
-    let r = root
-        .post_empty(&format!("/api/v1/accounts/link/{flow}/resend"))
-        .await;
+    // No more codes for this session.
+    let r = another_code(&root, &id).await;
     assert_eq!((r.status, r.code()), (429, "link.resend_limit"));
-    let r = root
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": third}),
-        )
-        .await;
-    assert_eq!(r.body["state"], "authenticated", "{}", r.text);
+    let r = verify(&root, &id, &third).await;
+    assert_eq!(r.body["state"], "verified", "{}", r.text);
+    root.delete(&session_path(&id)).await;
+    // Five wrong codes end the session.
+    let r = start(&root, link_body()).await;
+    let id = r.body["id"].as_str().unwrap().to_owned();
+    for i in 0..5 {
+        let r = verify(&root, &id, "999999").await;
+        if i < 4 {
+            assert_eq!(r.status, 422, "{}", r.text);
+        } else {
+            assert_eq!((r.status, r.code()), (409, "apple.too_many_codes"));
+        }
+    }
+    let r = root.get(&session_path(&id)).await;
+    assert_eq!((r.status, r.code()), (410, "link.session_expired"));
 }
 
 #[tokio::test]
-async fn flows_expire_one_per_apple_id_and_users_may_be_kept_from_linking() {
+async fn sessions_expire_one_per_apple_id_and_users_may_be_kept_from_linking() {
     let fake = fake_with(|_| {});
+    fake.add_apple_account(AppleAccount::new("x@example.invalid", APPLE_PASSWORD));
     let t = TestServer::with_fake(&fake, |o| {
         o.apple_limits.flow_lifetime = Duration::from_millis(500);
         o.apple_limits.code_lifetime = Duration::from_millis(500);
@@ -421,39 +453,56 @@ async fn flows_expire_one_per_apple_id_and_users_may_be_kept_from_linking() {
     let (ann, _) = t.user(&root, "ann", "user").await;
     let (bob, bob_id) = t.user(&root, "bob", "user").await;
     let r = start(&ann, link_body()).await;
-    let flow = r.body["id"].as_str().unwrap().to_owned();
+    let id = r.body["id"].as_str().unwrap().to_owned();
     // Someone else cannot start on the same Apple ID meanwhile.
     let r = start(&bob, link_body()).await;
     assert_eq!((r.status, r.code()), (409, "link.in_progress"));
-    // A user links only their own.
-    let r = start(
-        &ann,
-        json!({"appleId": "x@example.invalid", "password": "x", "ownerId": bob_id.to_string()}),
-    )
-    .await;
-    assert_eq!((r.status, r.code()), (403, "auth.forbidden"));
     tokio::time::sleep(Duration::from_millis(700)).await;
-    let r = ann.get(&format!("/api/v1/accounts/link/{flow}")).await;
-    assert_eq!((r.status, r.code()), (410, "link.expired"));
-    assert_eq!(
-        ann.get(&format!("/api/v1/accounts/link/{flow}"))
-            .await
-            .status,
-        404
-    );
+    let r = ann.get(&session_path(&id)).await;
+    assert_eq!((r.status, r.code()), (410, "link.session_expired"));
     assert_eq!(t.server().state().flows_len(), 0);
-    // The instance can keep users from linking; administrators still can.
+    // A user links only for themselves.
+    let session =
+        verified_session(&fake, &ann, "x@example.invalid", APPLE_PASSWORD, json!({})).await;
+    let r = ann
+        .post(
+            "/api/v1/accounts",
+            json!({
+                "session": session, "name": "X", "ownerId": bob_id.to_string(),
+                "backupFolder": t.photos().join("x").display().to_string(),
+            }),
+        )
+        .await;
+    assert_eq!((r.status, r.code()), (403, "auth.forbidden"));
+    ann.delete(&session_path(&session)).await;
+    // The instance can keep users from linking; administrators still can,
+    // for anyone.
     root.patch("/api/v1/settings", json!({"usersMayLinkAccounts": false}))
         .await;
+    let r = ann.get("/api/v1/link").await;
+    assert_eq!(r.body["allowed"], false);
+    assert_eq!(r.body["reason"]["code"], "link.not_allowed");
+    assert_eq!(r.body["roots"], json!([]));
     let r = start(&ann, link_body()).await;
-    assert_eq!((r.status, r.code()), (403, "link.disabled"));
-    let r = start(
-        &root,
-        json!({"appleId": APPLE_ID, "password": APPLE_PASSWORD, "ownerId": bob_id.to_string()}),
-    )
-    .await;
+    assert_eq!((r.status, r.code()), (403, "link.not_allowed"));
+    let session = verified_session(&fake, &root, APPLE_ID, APPLE_PASSWORD, json!({})).await;
+    let r = root
+        .post(
+            "/api/v1/accounts",
+            json!({
+                "session": session, "name": "Meiling", "ownerId": bob_id.to_string(),
+                "backupFolder": t.photos().join("meiling").display().to_string(),
+                "firstRun": "dry_run",
+            }),
+        )
+        .await;
     assert_eq!(r.status, 201, "{}", r.text);
+    let account = r.body["id"].as_str().unwrap().to_owned();
     assert_eq!(r.body["owner"]["username"], "bob");
+    // A dry run first: the account stays new.
+    wait_status(&bob, &account, "new").await;
+    let runs = bob.get(&format!("/api/v1/accounts/{account}/runs")).await;
+    assert_eq!(runs.body["items"][0]["kind"], "dry_run", "{}", runs.text);
 }
 
 #[tokio::test]
@@ -468,19 +517,12 @@ async fn sign_ins_are_limited_also_across_restarts() {
             json!({"appleId": APPLE_ID, "password": "wrong password"}),
         )
         .await;
-        assert_eq!(
-            r.body["fields"]["password"]["code"],
-            "apple.password_incorrect"
-        );
+        assert_eq!(r.body["fields"]["password"]["code"], "apple.wrong_password");
     }
     let r = start(&root, link_body()).await;
-    assert_eq!(
-        (r.status, r.code()),
-        (429, "apple.password_limit"),
-        "{}",
-        r.text
-    );
+    assert_eq!((r.status, r.code()), (429, "apple.throttled"), "{}", r.text);
     assert!(r.header("retry-after").is_some());
+    assert!(r.body["args"]["minutes"].as_u64().unwrap() > 60);
     assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, 2);
     // The Apple ID counts in any case of letters.
     let r = start(
@@ -488,7 +530,7 @@ async fn sign_ins_are_limited_also_across_restarts() {
         json!({"appleId": APPLE_ID.to_uppercase(), "password": APPLE_PASSWORD}),
     )
     .await;
-    assert_eq!(r.code(), "apple.password_limit");
+    assert_eq!(r.code(), "apple.throttled");
     // After a restart the record is still there.
     let mut t = t;
     t.stop().await;
@@ -496,7 +538,7 @@ async fn sign_ins_are_limited_also_across_restarts() {
     let root = t.client();
     root.sign_in("root", ROOT_PASSWORD).await;
     let r = start(&root, link_body()).await;
-    assert_eq!(r.code(), "apple.password_limit");
+    assert_eq!(r.code(), "apple.throttled");
     assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, 2);
     // Another Apple ID: three sign-ins, then the window is full.
     let other = "other@example.invalid";
@@ -504,11 +546,11 @@ async fn sign_ins_are_limited_also_across_restarts() {
     for _ in 0..3 {
         let r = start(&root, json!({"appleId": other, "password": APPLE_PASSWORD})).await;
         assert_eq!(r.status, 201, "{}", r.text);
-        let flow = r.body["id"].as_str().unwrap().to_owned();
-        root.delete(&format!("/api/v1/accounts/link/{flow}")).await;
+        let id = r.body["id"].as_str().unwrap().to_owned();
+        root.delete(&session_path(&id)).await;
     }
     let r = start(&root, json!({"appleId": other, "password": APPLE_PASSWORD})).await;
-    assert_eq!((r.status, r.code()), (429, "apple.sign_in_limit"));
+    assert_eq!((r.status, r.code()), (429, "apple.throttled"));
     assert_eq!(fake.apple_stats(other).sign_ins, 3);
 }
 
@@ -518,22 +560,15 @@ async fn without_a_stored_password_signing_in_again_asks_for_it() {
     let t = TestServer::with_fake(&fake, |_| {}).await;
     let root = t.setup().await;
     let (ann, _) = t.user(&root, "ann", "user").await;
-    let r = start(
+    let account = link_account(
+        &t,
+        &fake,
         &ann,
-        json!({"appleId": APPLE_ID, "password": APPLE_PASSWORD, "storePassword": false}),
+        APPLE_ID,
+        APPLE_PASSWORD,
+        json!({"keepPassword": false}),
     )
     .await;
-    let flow = r.body["id"].as_str().unwrap().to_owned();
-    let code = fake.device_code(APPLE_ID).unwrap();
-    ann.post(
-        &format!("/api/v1/accounts/link/{flow}/code"),
-        json!({"code": code}),
-    )
-    .await;
-    let r = complete(&t, &ann, &flow, json!({})).await;
-    assert_eq!(r.status, 201, "{}", r.text);
-    assert_eq!(r.body["signIn"]["passwordStored"], false);
-    let account = r.body["id"].as_str().unwrap().to_owned();
     let id = AccountId::new(account.parse().unwrap());
     assert!(
         t.catalog
@@ -543,7 +578,8 @@ async fn without_a_stored_password_signing_in_again_asks_for_it() {
             .unwrap()
             .is_none()
     );
-    wait_status(&ann, &account, "ok").await;
+    let d = wait_status(&ann, &account, "ok").await;
+    assert_eq!(d["signIn"]["passwordStored"], false);
     // The session ends (as after a long time): the next sync says so and
     // the owner and the administrators are told.
     fake.apple(|i| i.expire_web_sessions(APPLE_ID));
@@ -559,6 +595,7 @@ async fn without_a_stored_password_signing_in_again_asks_for_it() {
         "{}",
         n.text
     );
+    assert_eq!(n.body["needsActionCount"], 1, "{}", n.text);
     assert!(
         !n.text.contains("sign in again"),
         "no English sentence is stored: {}",
@@ -570,30 +607,42 @@ async fn without_a_stored_password_signing_in_again_asks_for_it() {
         .await;
     assert_eq!((r.status, r.code()), (409, "account.needs_reauth"));
     // Without a stored password, signing in again needs it.
-    let r = ann
-        .post_empty(&format!("/api/v1/accounts/{account}/reauth"))
-        .await;
+    let path = format!("/api/v1/accounts/{account}/sign-in");
+    let r = ann.post_empty(&path).await;
     assert_eq!(r.status, 422, "{}", r.text);
     assert_eq!(
         r.body["fields"]["password"]["code"],
         "apple.password_required"
     );
-    // With it, the trust token spares the code.
+    assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, sign_ins);
+    // With it, the trust token spares the code; the password is kept now.
+    let mut events = Events::open(&ann, None).await;
     let r = ann
         .post(
-            &format!("/api/v1/accounts/{account}/reauth"),
-            json!({"password": APPLE_PASSWORD}),
+            &path,
+            json!({"password": APPLE_PASSWORD, "keepPassword": true}),
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.text);
-    assert_eq!(r.body["state"], "done", "{}", r.text);
+    assert_eq!(r.body["state"], "verified", "{}", r.text);
+    assert_eq!(r.body["purpose"], "sign_in_again");
+    assert_eq!(r.body["accountId"], account);
     assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, sign_ins + 1);
     assert_eq!(
         fake.apple_stats(APPLE_ID).codes_sent,
         1,
         "no new code was needed"
     );
-    wait_status(&ann, &account, "ok").await;
+    let d = wait_status(&ann, &account, "ok").await;
+    assert_eq!(d["signIn"]["passwordStored"], true);
+    // Its notification no longer asks for anything.
+    let n = ann.get("/api/v1/notifications").await;
+    assert_eq!(n.body["needsActionCount"], 0, "{}", n.text);
+    assert!(
+        events
+            .until("event: notification", Duration::from_secs(5))
+            .await
+    );
 }
 
 #[tokio::test]
@@ -608,15 +657,37 @@ async fn signing_in_again_by_the_owner_an_administrator_or_the_service() {
     let (ann, _) = t.user(&root, "ann", "user").await;
     let (bob, bob_id) = t.user(&root, "bob", "user").await;
     let (cat, _) = t.user(&root, "cat", "user").await;
-    let flow = signed_in(&t, &fake, &ann).await;
-    let r = complete(
+    let account = link_account(
         &t,
+        &fake,
         &ann,
-        &flow,
-        json!({"viewers": [bob_id.to_string()], "start": "none"}),
+        APPLE_ID,
+        APPLE_PASSWORD,
+        json!({"viewerIds": [bob_id.to_string()], "firstRun": "none"}),
     )
     .await;
-    let account = r.body["id"].as_str().unwrap().to_owned();
+    let id = AccountId::new(account.parse().unwrap());
+    let path = format!("/api/v1/accounts/{account}/sign-in");
+    // Marked as needing a sign-in while its web session still works: no
+    // sign-in at all, verified at once.
+    t.catalog
+        .writer()
+        .unwrap()
+        .set_account_state(
+            id,
+            AccountStatus::NeedsReauth,
+            Some("account.session_expired"),
+            &json!({}),
+            None,
+            1,
+        )
+        .unwrap();
+    let sign_ins = fake.apple_stats(APPLE_ID).sign_ins;
+    let r = ann.post_empty(&path).await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    assert_eq!(r.body["state"], "verified");
+    assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, sign_ins);
+    wait_status(&ann, &account, "ok").await;
     // The session ends but the trust lasts: the service signs in again by
     // itself with the stored password, once, without a code.
     fake.apple(|i| i.expire_web_sessions(APPLE_ID));
@@ -625,7 +696,7 @@ async fn signing_in_again_by_the_owner_an_administrator_or_the_service() {
     let mut ok = false;
     for _ in 0..200 {
         let d = ann.get(&format!("/api/v1/accounts/{account}")).await.body;
-        if fake.apple_stats(APPLE_ID).sign_ins == 2
+        if fake.apple_stats(APPLE_ID).sign_ins == sign_ins + 1
             && d["status"] != "needs_reauth"
             && d["sync"].is_null()
         {
@@ -652,38 +723,33 @@ async fn signing_in_again_by_the_owner_an_administrator_or_the_service() {
         "nobody was there for a code"
     );
     // A viewer may not; someone unrelated does not even see it.
-    let r = bob
-        .post_empty(&format!("/api/v1/accounts/{account}/reauth"))
-        .await;
+    let r = bob.post_empty(&path).await;
     assert_eq!((r.status, r.code()), (403, "auth.forbidden"));
-    let r = cat
-        .post_empty(&format!("/api/v1/accounts/{account}/reauth"))
-        .await;
+    let r = cat.post_empty(&path).await;
     assert_eq!(r.status, 404);
     // An administrator for the owner: the stored password, then the code
     // (on the owner's devices).
-    let r = admin
-        .post_empty(&format!("/api/v1/accounts/{account}/reauth"))
-        .await;
+    let r = admin.post_empty(&path).await;
     assert_eq!(r.status, 201, "{}", r.text);
-    assert_eq!(r.body["state"], "code_required");
-    assert_eq!(r.body["kind"], "reauth");
-    assert_eq!(r.body["owner"]["username"], "ann");
-    let flow = r.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.body["state"], "code_sent");
+    assert_eq!(r.body["purpose"], "sign_in_again");
+    assert_eq!(r.body["accountId"], account);
+    let session = r.body["id"].as_str().unwrap().to_owned();
+    // Only the one who started it continues it.
+    let r = ann.get(&session_path(&session)).await;
+    assert_eq!(r.status, 410);
     let code = fake.device_code(APPLE_ID).unwrap();
-    let r = admin
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": code}),
-        )
-        .await;
-    assert_eq!(r.body["state"], "done", "{}", r.text);
+    let r = verify(&admin, &session, &code).await;
+    assert_eq!(r.body["state"], "verified", "{}", r.text);
+    // Signing in again ends the session.
+    assert_eq!(admin.get(&session_path(&session)).await.status, 410);
     let d = wait_status(&ann, &account, "ok").await;
     assert!(d["statusDetail"].is_null());
+    assert!(d["signIn"]["trustExpiresAt"].is_string());
     // The audit log names who signed in.
     let audit = root.get("/api/v1/audit?action=account.sign_in").await;
     assert!(
-        audit.body["items"].as_array().unwrap().len() >= 2,
+        audit.body["items"].as_array().unwrap().len() >= 3,
         "{}",
         audit.text
     );

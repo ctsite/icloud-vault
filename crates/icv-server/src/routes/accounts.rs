@@ -97,10 +97,12 @@ pub struct FiltersView {
     pub to: Option<String>,
     /// `photo`, `video`, `live`.
     pub media: Vec<String>,
+    /// Only the most recent so many items.
+    pub recent: Option<i64>,
 }
 
 /// What iCloud deletions do here.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyView {
     /// `vault` (deleted in iCloud, kept here) or `mirror`.
@@ -108,6 +110,33 @@ pub struct PolicyView {
     /// Mirror mode: days after leaving iCloud before the trash.
     pub mirror_after_days: i64,
     pub trash_days: i64,
+    /// When mirror mode was turned on; null in vault mode.
+    pub mirror_since: Option<String>,
+}
+
+/// A sync mode to set.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PolicyInput {
+    /// `vault` or `mirror`.
+    pub mode: String,
+    /// 0 to 365.
+    pub mirror_after_days: i64,
+    /// Days in the vault's trash before the purge, 1 to 365 (addition;
+    /// left out: unchanged).
+    pub trash_days: Option<i64>,
+}
+
+/// Versions to change; the others stay.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct VersionsPatch {
+    pub originals: Option<bool>,
+    pub edited: Option<bool>,
+    pub live_videos: Option<bool>,
+    pub raw_pairs: Option<bool>,
+    pub renditions: Option<bool>,
+    pub recently_deleted: Option<bool>,
 }
 
 /// An account in a list.
@@ -307,7 +336,7 @@ pub(crate) async fn load_managed(state: &AppState, s: &SessionAuth, id: &str) ->
     Ok(l)
 }
 
-fn status_word(a: &Account) -> &'static str {
+pub(crate) fn status_word(a: &Account) -> &'static str {
     if !a.enabled {
         return "disabled";
     }
@@ -409,6 +438,7 @@ fn filters_view(v: &Value) -> FiltersView {
         from: f.from,
         to: f.to,
         media: f.media,
+        recent: f.recent.and_then(|n| i64::try_from(n).ok()),
     }
 }
 
@@ -543,6 +573,10 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
             mode: a.policy.mode.as_str().into(),
             mirror_after_days: a.policy.mirror_after_days,
             trash_days: a.policy.trash_days,
+            mirror_since: rfc3339_opt(
+                a.mirror_since
+                    .filter(|_| a.policy.mode == VaultMode::Mirror),
+            ),
         },
         schedule: schedule_view(&a.schedule),
         versions: versions_view(&options),
@@ -677,38 +711,10 @@ pub async fn get_account(
     Ok(Json(detail(&state, &l, s.user.id).await?))
 }
 
-/// Settings of an account, as sent; missing fields stay.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct SettingsInput {
-    pub schedule: Option<ScheduleView>,
-    pub versions: Option<VersionsView>,
-    pub filters: Option<FiltersView>,
-    /// The file layout, e.g. `{yyyy}/{mm}/{dd}/{filename}`.
-    pub template: Option<String>,
-    pub policy: Option<PolicyView>,
-    /// Required to turn mirror mode on: it deletes here what is deleted in
-    /// iCloud from then on (not what left iCloud before).
-    pub confirm_mirror: Option<bool>,
-    /// Requests to iCloud at a time (1 to the service's limit); null for
-    /// the default.
-    #[serde(default, deserialize_with = "crate::routes::views::double_option")]
-    #[schema(value_type = Option<u32>)]
-    pub concurrency: Option<Option<u32>>,
-}
-
-/// Checked settings, as the catalog stores them.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Settings {
-    pub schedule: Option<Value>,
-    pub filters: Option<Value>,
-    pub options: Option<Value>,
-    pub template: Option<String>,
-    pub policy: Option<VaultPolicy>,
-}
-
-/// The fewest minutes between scheduled runs (Apple dislikes more).
+/// The fewest minutes between scheduled runs (Apple dislikes more), and
+/// the most (a week).
 pub const MIN_EVERY_MINUTES: u32 = 15;
+pub const MAX_EVERY_MINUTES: u32 = 10_080;
 
 fn valid_date(s: &str) -> bool {
     let b = s.as_bytes();
@@ -720,149 +726,146 @@ fn valid_date(s: &str) -> bool {
         && s[8..].parse::<u32>().is_ok_and(|d| (1..=31).contains(&d))
 }
 
-/// Checks settings against `current` options (and the current mode, for
-/// the mirror confirmation).
-pub(crate) fn check_settings(
-    state: &AppState,
-    input: SettingsInput,
-    current_options: &Value,
-    current_mode: Option<VaultMode>,
-) -> ApiResult<Settings> {
-    let mut out = Settings::default();
-    let mut err = ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
-    let range = |min: i64, max: i64| {
-        Message::new(m::RANGE_INVALID)
-            .arg("min", min)
-            .arg("max", max)
-    };
-    if let Some(s) = input.schedule {
-        let stored = icv_engine::Schedule {
-            enabled: s.enabled,
-            every_minutes: s.every_minutes,
-            cron: s.cron.filter(|c| !c.trim().is_empty()),
-            windows: s
-                .windows
-                .into_iter()
-                .map(|w| icv_engine::Window {
-                    start: w.start,
-                    end: w.end,
-                })
-                .collect(),
-        };
-        let too_often = stored
-            .every_minutes
-            .is_some_and(|n| !(MIN_EVERY_MINUTES..=43_200).contains(&n));
-        if too_often || stored.validate().is_err() || stored.windows.len() > 8 {
-            err = err.field_message(
-                "schedule",
-                "schedule.invalid",
-                Message::new(m::SCHEDULE_INVALID).arg("min", MIN_EVERY_MINUTES),
-            );
-        } else {
-            out.schedule = Some(serde_json::to_value(&stored).map_err(ApiError::internal)?);
-        }
-    }
-    if let Some(f) = input.filters {
-        let media_ok = f
-            .media
-            .iter()
-            .all(|x| matches!(x.as_str(), "photo" | "video" | "live"));
-        let dates_ok = f.from.as_deref().is_none_or(valid_date)
-            && f.to.as_deref().is_none_or(valid_date)
-            && match (&f.from, &f.to) {
-                (Some(a), Some(b)) => a <= b,
-                _ => true,
-            };
-        let albums_ok =
-            f.albums.len() <= 100 && f.albums.iter().all(|a| !a.is_empty() && a.len() <= 200);
-        if media_ok && dates_ok && albums_ok {
-            out.filters = Some(serde_json::json!({
-                "albums": f.albums, "from": f.from, "to": f.to, "media": f.media,
-            }));
-        } else {
-            err = err.field("filters", "filters.invalid");
-        }
-    }
-    if let Some(t) = input.template {
-        if t.len() <= 300 && icv_engine::Template::parse(&t).is_ok() {
-            out.template = Some(t);
-        } else {
-            err = err.field("template", "layout.invalid");
-        }
-    }
-    let limit = state.engine().config().account_concurrency.max(1);
-    if input.versions.is_some() || input.concurrency.is_some() {
-        let mut o = options_of(current_options);
-        if let Some(v) = input.versions {
-            o.versions = icv_engine::Versions {
-                originals: v.originals,
-                edited: v.edited,
-                live_videos: v.live_videos,
-                raw_pairs: v.raw_pairs,
-                renditions: v.renditions,
-                recently_deleted: v.recently_deleted,
-            };
-        }
-        if let Some(c) = input.concurrency {
-            match c {
-                Some(n) if n == 0 || n as usize > limit => {
-                    err = err.field_message("concurrency", "range.invalid", range(1, limit as i64));
-                }
-                n => o.concurrency = n.map(|n| n as usize),
+fn hm(s: &str) -> Option<u32> {
+    let (h, m) = s.trim().split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60 && s.trim().len() == 5).then_some(h * 60 + m)
+}
+
+/// Checks a schedule; the problems go into `err` (fields
+/// `schedule.everyMinutes`, `schedule.cron`, `schedule.windows`).
+pub(crate) fn check_schedule(s: &ScheduleView, err: &mut ApiError) -> Option<Value> {
+    let cron = s.cron.clone().filter(|c| !c.trim().is_empty());
+    let mut ok = true;
+    match &cron {
+        Some(c) => {
+            if icv_engine::Cron::parse(c).is_err() {
+                *err = err.clone().field("schedule.cron", "schedule.cron_invalid");
+                ok = false;
             }
         }
-        out.options = Some(serde_json::to_value(&o).map_err(ApiError::internal)?);
-    }
-    if let Some(p) = input.policy {
-        let mode = VaultMode::parse(&p.mode).ok();
-        if mode.is_none() {
-            err = err.field("policy", "value.invalid");
-        } else if !(0..=365).contains(&p.mirror_after_days) {
-            err = err.field_message("policy", "range.invalid", range(0, 365));
-        } else if !(1..=365).contains(&p.trash_days) {
-            err = err.field_message("policy", "range.invalid", range(1, 365));
-        } else {
-            out.policy = Some(VaultPolicy {
-                mode: mode.unwrap_or(VaultMode::Vault),
-                mirror_after_days: p.mirror_after_days,
-                trash_days: p.trash_days,
-            });
+        None => {
+            if !s
+                .every_minutes
+                .is_some_and(|n| (MIN_EVERY_MINUTES..=MAX_EVERY_MINUTES).contains(&n))
+            {
+                *err = err
+                    .clone()
+                    .field("schedule.everyMinutes", "schedule.interval_invalid");
+                ok = false;
+            }
         }
     }
-    if !err.fields.is_empty() {
-        return Err(err);
+    let windows_ok = s.windows.len() <= 8
+        && s.windows.iter().all(|w| match (hm(&w.start), hm(&w.end)) {
+            (Some(a), Some(b)) => a != b,
+            _ => false,
+        });
+    if !windows_ok {
+        *err = err
+            .clone()
+            .field("schedule.windows", "schedule.window_invalid");
+        ok = false;
     }
-    if let Some(p) = &out.policy
-        && p.mode == VaultMode::Mirror
-        && current_mode != Some(VaultMode::Mirror)
-        && input.confirm_mirror != Some(true)
+    if !ok {
+        return None;
+    }
+    let stored = icv_engine::Schedule {
+        enabled: s.enabled,
+        every_minutes: if cron.is_some() {
+            None
+        } else {
+            s.every_minutes
+        },
+        cron,
+        windows: s
+            .windows
+            .iter()
+            .map(|w| icv_engine::Window {
+                start: w.start.trim().to_owned(),
+                end: w.end.trim().to_owned(),
+            })
+            .collect(),
+    };
+    serde_json::to_value(&stored).ok()
+}
+
+/// Checks filters; the problems go into `err` (fields `filters.…`).
+pub(crate) fn check_filters(f: &FiltersView, err: &mut ApiError) -> Option<Value> {
+    let mut ok = true;
+    for (name, v) in [("filters.from", &f.from), ("filters.to", &f.to)] {
+        if v.as_deref().is_some_and(|d| !valid_date(d)) {
+            *err = err.clone().field(name, "filters.date_invalid");
+            ok = false;
+        }
+    }
+    if ok
+        && let (Some(a), Some(b)) = (&f.from, &f.to)
+        && a > b
     {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "account.mirror_confirmation_required",
-        ));
+        *err = err.clone().field("filters.to", "filters.range_invalid");
+        ok = false;
     }
-    Ok(out)
+    if f.recent.is_some_and(|n| n < 1) {
+        *err = err
+            .clone()
+            .field("filters.recent", "filters.recent_invalid");
+        ok = false;
+    }
+    if !f
+        .media
+        .iter()
+        .all(|x| matches!(x.as_str(), "photo" | "video" | "live"))
+    {
+        *err = err.clone().field("filters.media", "filters.media_invalid");
+        ok = false;
+    }
+    if f.albums.len() > 100 || f.albums.iter().any(|a| a.is_empty() || a.len() > 200) {
+        *err = err.clone().field("filters.albums", "value.invalid");
+        ok = false;
+    }
+    ok.then(|| {
+        serde_json::json!({
+            "albums": f.albums, "from": f.from, "to": f.to, "media": f.media,
+            "recent": f.recent,
+        })
+    })
 }
 
 /// Changes to an account; missing fields stay.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AccountChange {
+    /// 1 to 100 characters.
     pub name: Option<String>,
-    /// Turns the account off (its syncs stop) or on.
+    /// With cron set, `everyMinutes` is ignored.
+    pub schedule: Option<ScheduleView>,
+    pub policy: Option<PolicyInput>,
+    /// Required when `policy` turns mirror mode on: it then deletes here
+    /// what is deleted in iCloud from now on (not what left before).
+    pub confirm_mirror: Option<bool>,
+    /// Merged into the versions kept.
+    pub versions: Option<VersionsPatch>,
+    pub filters: Option<FiltersView>,
+    /// Turns the account off (a run in progress stops) or on.
+    /// Administrators only.
     pub enabled: Option<bool>,
-    /// `false` forgets the stored Apple ID password (it is then asked at
-    /// every new sign-in). To store one, sign in again with it.
+    /// The file layout (addition).
+    pub template: Option<String>,
+    /// Requests to iCloud at a time, 1 to the service's limit; null for
+    /// the default (addition).
+    #[serde(default, deserialize_with = "crate::routes::views::double_option")]
+    #[schema(value_type = Option<u32>)]
+    pub concurrency: Option<Option<u32>>,
+    /// `false` forgets the stored Apple ID password (addition). To keep
+    /// one, sign in again with it.
     pub save_password: Option<bool>,
-    #[serde(flatten)]
-    pub settings: SettingsInput,
 }
 
-/// Changes an account's name, settings, sync mode, or turns it off and
-/// on. Turning mirror mode on needs `confirmMirror` (`409
-/// account.mirror_confirmation_required` otherwise); it applies to photos
-/// that leave iCloud from then on only.
+/// Changes an account: its name, schedule, sync mode, versions, filters;
+/// administrators also turn it off and on. Turning mirror mode on needs
+/// `confirmMirror` (`409 account.mirror_unconfirmed`); it applies to
+/// photos that leave iCloud from then on.
 #[utoipa::path(patch, path = "/api/v1/accounts/{id}", tag = "accounts",
     params(("id" = String, Path)), request_body = AccountChange,
     responses((status = 200, body = AccountDetail), (status = 403, body = Problem),
@@ -875,36 +878,123 @@ pub async fn update_account(
     ApiJson(req): ApiJson<AccountChange>,
 ) -> ApiResult<Json<AccountDetail>> {
     let l = load_managed(&state, &s, &id).await?;
+    if req.enabled.is_some() && !l.standing.admin {
+        return Err(ApiError::forbidden());
+    }
     let account = l.account.id;
+    let mut err = ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
     let name = match &req.name {
         Some(n) => {
-            Some(display_name(n).ok_or_else(|| ApiError::validation("name", "name.invalid"))?)
+            let v = display_name(n);
+            if v.is_none() {
+                err = err.field("name", "name.invalid");
+            }
+            v
+        }
+        None => None,
+    };
+    let schedule = req
+        .schedule
+        .as_ref()
+        .and_then(|x| check_schedule(x, &mut err));
+    let filters = req
+        .filters
+        .as_ref()
+        .and_then(|x| check_filters(x, &mut err));
+    if let Some(t) = &req.template
+        && (t.len() > 300 || icv_engine::Template::parse(t).is_err())
+    {
+        err = err.field("template", "template.invalid");
+    }
+    let limit = state.engine().config().account_concurrency.max(1);
+    let mut options = options_of(&l.account.options);
+    if let Some(v) = &req.versions {
+        let o = &mut options.versions;
+        for (field, value) in [
+            (&mut o.originals, v.originals),
+            (&mut o.edited, v.edited),
+            (&mut o.live_videos, v.live_videos),
+            (&mut o.raw_pairs, v.raw_pairs),
+            (&mut o.renditions, v.renditions),
+            (&mut o.recently_deleted, v.recently_deleted),
+        ] {
+            if let Some(x) = value {
+                *field = x;
+            }
+        }
+    }
+    if let Some(c) = req.concurrency {
+        match c {
+            Some(n) if n == 0 || n as usize > limit => {
+                err = err.field_message(
+                    "concurrency",
+                    "range.invalid",
+                    Message::new(m::RANGE_INVALID)
+                        .arg("min", 1)
+                        .arg("max", limit),
+                );
+            }
+            n => options.concurrency = n.map(|n| n as usize),
+        }
+    }
+    let policy = match &req.policy {
+        Some(p) => {
+            let mode = VaultMode::parse(&p.mode).ok();
+            if mode.is_none() {
+                err = err.field("policy.mode", "value.invalid");
+            }
+            if !(0..=365).contains(&p.mirror_after_days) {
+                err = err.field("policy.mirrorAfterDays", "policy.days_invalid");
+            }
+            if p.trash_days.is_some_and(|d| !(1..=365).contains(&d)) {
+                err = err.field_message(
+                    "policy.trashDays",
+                    "range.invalid",
+                    Message::new(m::RANGE_INVALID).arg("min", 1).arg("max", 365),
+                );
+            }
+            mode.map(|mode| VaultPolicy {
+                mode,
+                mirror_after_days: p.mirror_after_days,
+                trash_days: p.trash_days.unwrap_or(l.account.policy.trash_days),
+            })
         }
         None => None,
     };
     if req.save_password == Some(true) && !l.account.save_password {
-        return Err(ApiError::validation("savePassword", "value.invalid"));
+        err = err.field("savePassword", "value.invalid");
     }
-    let settings = check_settings(
-        &state,
-        req.settings,
-        &l.account.options,
-        Some(l.account.policy.mode),
-    )?;
+    if !err.fields.is_empty() {
+        return Err(err);
+    }
+    if let Some(p) = &policy
+        && p.mode == VaultMode::Mirror
+        && l.account.policy.mode != VaultMode::Mirror
+        && req.confirm_mirror != Some(true)
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "account.mirror_unconfirmed",
+        ));
+    }
+    let options = (req.versions.is_some() || req.concurrency.is_some())
+        .then(|| serde_json::to_value(&options))
+        .transpose()
+        .map_err(ApiError::internal)?;
     let actor = s.actor();
     let now = now_ms();
     let enabled = req.enabled;
     let forget_password = req.save_password == Some(false);
-    let a2 = actor.clone();
+    let template = req.template.clone();
     state
         .db(move |c| {
             let mut w = c.writer()?;
             let update = AccountUpdate {
                 display_name: name.as_deref(),
-                layout_template: settings.template.as_deref(),
-                schedule: settings.schedule.clone(),
-                filters: settings.filters.clone(),
-                options: settings.options.clone(),
+                layout_template: template.as_deref(),
+                schedule: schedule.clone(),
+                filters: filters.clone(),
+                options: options.clone(),
                 save_password: forget_password.then_some(false),
                 ..AccountUpdate::default()
             };
@@ -915,13 +1005,13 @@ pub async fn update_account(
                 || update.options.is_some()
                 || update.save_password.is_some();
             if any {
-                w.update_account(&a2, account, &update, now)?;
+                w.update_account(&actor, account, &update, now)?;
             }
-            if let Some(p) = &settings.policy {
-                w.set_vault_policy(&a2, account, p, now)?;
+            if let Some(p) = &policy {
+                w.set_vault_policy(&actor, account, p, now)?;
             }
             if let Some(e) = enabled {
-                w.set_account_enabled(&a2, account, e, now)?;
+                w.set_account_enabled(&actor, account, e, now)?;
             }
             Ok(())
         })
@@ -1354,6 +1444,16 @@ pub struct SyncFailureList {
 }
 
 /// The reason of a failure, from its step and its technical text.
+/// The engine's step of a failure as the website groups them.
+fn failure_stage(stage: &str) -> &str {
+    match stage {
+        "url" | "request" | "receive" => "download",
+        "check" => "verify",
+        "prepare" | "place" | "record" => "write",
+        other => other,
+    }
+}
+
 fn failure_reason(error: &str, stage: &str, attempts: u32) -> MessageView {
     let (step, rest) = error.split_once(": ").unwrap_or((stage, error));
     let low = rest.to_ascii_lowercase();
@@ -1415,7 +1515,7 @@ pub async fn list_failures(
                     run_id: f.run.map(|r| r.to_string()),
                     file_name: d.file_name.filter(|_| sees),
                     reason: failure_reason(&f.error, &f.stage, attempts),
-                    stage: f.stage,
+                    stage: failure_stage(&f.stage).to_owned(),
                     retryable: f.retryable,
                     created_at: rfc3339(f.created_at),
                     detail: sees.then_some(f.error),
@@ -1455,6 +1555,7 @@ pub async fn retry_failures(
     OptionalJson(req): OptionalJson<RetryRequest>,
 ) -> ApiResult<Json<RetryResult>> {
     let l = load_managed(&state, &s, &id).await?;
+    may_sync(&l.account)?;
     let ids = match req.and_then(|r| r.ids) {
         Some(list) => Some(
             list.iter()
@@ -1471,7 +1572,7 @@ pub async fn retry_failures(
                 .retry_sync_failures(account, ids.as_deref(), now)
         })
         .await?;
-    let sync = if may_sync(&l.account).is_ok() && !state.engine().is_running(account) {
+    let sync = if !state.engine().is_running(account) {
         match state
             .start_sync(account, SyncMode::Auto, RunCause::Retry, Some(s.user.id))
             .await
@@ -1484,6 +1585,37 @@ pub async fn retry_failures(
     };
     state.account_updated(account);
     Ok(Json(RetryResult { queued, sync }))
+}
+
+/// Users who could be added as viewers.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserList {
+    pub items: Vec<UserSummary>,
+}
+
+/// The users who could be added as viewers: everyone but the owner, the
+/// viewers and the super administrator (who sees every account anyway).
+/// Administrators and the owner.
+#[utoipa::path(get, path = "/api/v1/accounts/{id}/viewer-candidates", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 200, body = UserList), (status = 403, body = Problem), (status = 404, body = Problem)),
+    security(("session" = [])))]
+pub async fn viewer_candidates(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<UserList>> {
+    let l = load_managed(&state, &s, &id).await?;
+    let mut items: Vec<&User> = l
+        .users
+        .values()
+        .filter(|u| !u.disabled && u.role != icv_catalog::Role::SuperAdmin)
+        .filter(|u| !l.grants.iter().any(|g| g.user == u.id))
+        .collect();
+    items.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+    Ok(Json(UserList {
+        items: items.into_iter().map(UserSummary::from).collect(),
+    }))
 }
 
 /// Mirror mode: lets the held deletions go to the vault's trash (they
@@ -1522,7 +1654,7 @@ async fn resolve_held(
 ) -> ApiResult<Json<AccountDetail>> {
     let l = load_managed(state, s, id).await?;
     if l.account.deletions_held_at.is_none() {
-        return Err(ApiError::new(StatusCode::CONFLICT, "account.not_held"));
+        return Err(ApiError::new(StatusCode::CONFLICT, "account.nothing_held"));
     }
     let (actor, account, now) = (s.actor(), l.account.id, now_ms());
     state
@@ -1634,16 +1766,16 @@ pub async fn removal_preview(
     }))
 }
 
-/// How to remove an account.
+/// How to remove an account (optional: without it the files stay).
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RemoveAccount {
     /// `keep`: the backed-up files stay in the backup folder (the
-    /// default the website offers); `erase`: the files this service wrote
-    /// there are deleted (nothing else in the folder).
+    /// default); `erase`: the files this service wrote there are deleted
+    /// (nothing else in the folder).
     pub files: String,
-    /// The account's name, typed to confirm.
-    pub confirm_name: String,
+    /// The account's name, typed to confirm an erase.
+    pub confirm_name: Option<String>,
 }
 
 /// What removing did.
@@ -1704,27 +1836,36 @@ fn erase_files(backup_dir: &Path, paths: &[String]) -> usize {
     erased
 }
 
-/// Removes an account: its catalog, sessions and settings. The backed-up
-/// files stay unless `files` is `erase`, which deletes only the files this
-/// service wrote. Administrators; the name must be typed to confirm.
+/// Removes an account: what the catalog knows of it, its sessions and
+/// settings; a run in progress stops. The backed-up files stay on the
+/// disk (`204`). With `files: erase` (and the name typed to confirm) the
+/// files this service wrote are deleted too (`200` with what was done).
+/// Administrators only.
 #[utoipa::path(delete, path = "/api/v1/accounts/{id}", tag = "accounts",
-    params(("id" = String, Path)), request_body = RemoveAccount,
-    responses((status = 200, body = RemovalResult), (status = 403, body = Problem),
+    params(("id" = String, Path)), request_body(content = Option<RemoveAccount>),
+    responses((status = 204), (status = 200, body = RemovalResult), (status = 403, body = Problem),
               (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn remove_account(
     State(state): State<AppState>,
     Admin(s): Admin,
     ApiPath(id): ApiPath<String>,
-    ApiJson(req): ApiJson<RemoveAccount>,
-) -> ApiResult<Json<RemovalResult>> {
+    OptionalJson(req): OptionalJson<RemoveAccount>,
+) -> ApiResult<Response> {
     let l = load(&state, &s, &id).await?;
-    let erase = match req.files.as_str() {
-        "keep" => false,
-        "erase" => true,
-        _ => return Err(ApiError::validation("files", "value.invalid")),
+    let answer_body = req.is_some();
+    let erase = match req.as_ref().map(|r| r.files.as_str()) {
+        None | Some("keep") => false,
+        Some("erase") => true,
+        Some(_) => return Err(ApiError::validation("files", "value.invalid")),
     };
-    if req.confirm_name.trim() != l.account.display_name.trim() {
+    if erase
+        && req
+            .as_ref()
+            .and_then(|r| r.confirm_name.as_deref())
+            .map(str::trim)
+            != Some(l.account.display_name.trim())
+    {
         return Err(ApiError::validation(
             "confirmName",
             "account.remove_confirmation",
@@ -1775,10 +1916,14 @@ pub async fn remove_account(
         .await?;
     state.access_changed();
     state.account_updated(account);
+    if !answer_body {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
     Ok(Json(RemovalResult {
         files_erased: erased,
         files_kept: total - erased,
-    }))
+    })
+    .into_response())
 }
 
 /// The scheduler's view of one account.

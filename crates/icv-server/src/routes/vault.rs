@@ -321,7 +321,7 @@ pub struct LayoutPreview {
 }
 
 /// Where a few example files would go with a file layout (`422
-/// layout.invalid` for one that cannot be used).
+/// template.invalid` for one that cannot be used).
 #[utoipa::path(post, path = "/api/v1/accounts/layout-preview", tag = "accounts",
     request_body = LayoutPreviewRequest,
     responses((status = 200, body = LayoutPreview), (status = 422, body = Problem)),
@@ -334,10 +334,10 @@ pub async fn layout_preview(
     use icv_catalog::{FileKind, MediaKind};
     use icv_engine::layout::FileFacts;
     if req.template.len() > 300 {
-        return Err(ApiError::validation("template", "layout.invalid"));
+        return Err(ApiError::validation("template", "template.invalid"));
     }
     let t = icv_engine::Template::parse(&req.template)
-        .map_err(|_| ApiError::validation("template", "layout.invalid"))?;
+        .map_err(|_| ApiError::validation("template", "template.invalid"))?;
     // 2026-11-23 10:12 and 2025-08-10 18:40, local time.
     let samples: [(i64, &str, &str, MediaKind, Option<&str>); 3] = [
         (

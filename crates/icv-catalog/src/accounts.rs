@@ -11,7 +11,7 @@ use crate::audit::{self, Actor, AuditEntry, require_admin, role_of};
 use crate::db::{Reader, Writer};
 use crate::error::{Error, Result, conflict_on_unique};
 use crate::events::{self, EventDraft};
-use crate::ids::{AccountId, LibraryId, UserId};
+use crate::ids::{AccountId, LibraryId, NotificationId, UserId};
 use crate::model::{
     AccessRole, AccountStatus, CkDatabase, LibraryKind, Realm, VaultMode, VaultPolicy, parse_word,
 };
@@ -83,6 +83,8 @@ pub struct Account {
     pub signed_in_at: Option<i64>,
     /// When the trust of that sign-in is expected to run out.
     pub trust_expires_at: Option<i64>,
+    /// Mirror mode: when it was turned on.
+    pub mirror_since: Option<i64>,
 }
 
 /// An account as a viewer sees it in the album: no settings.
@@ -220,7 +222,8 @@ const ACCOUNT_COLUMNS: &str = "a.id, a.display_name, a.apple_id, a.realm, a.back
      a.status_detail, a.last_sync_at, a.last_success_at,
      (SELECT g.user_id FROM account_access g WHERE g.account_id = a.id AND g.role = 'owner'),
      a.created_at, a.vault_mode, a.mirror_after_days, a.trash_days, a.deletions_held_at,
-     a.status_since, a.status_code, a.status_args, a.signed_in_at, a.trust_expires_at";
+     a.status_since, a.status_code, a.status_args, a.signed_in_at, a.trust_expires_at,
+     a.mirror_since";
 
 fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let realm: String = r.get(3)?;
@@ -258,6 +261,7 @@ fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         status_args: json(23)?,
         signed_in_at: r.get(24)?,
         trust_expires_at: r.get(25)?,
+        mirror_since: r.get(26)?,
     })
 }
 
@@ -558,9 +562,10 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Turns an account off (its syncs stop; the status says `disabled`)
-    /// or on again (back to `ok`, or `new` before its first success).
-    /// Administrators or the owner; audited.
+    /// Turns an account off (its syncs stop) or on again. Its status is
+    /// kept, so it comes back as it was (`needs_reauth` included); the
+    /// server shows a turned-off account as `disabled`. Administrators or
+    /// the owner (the server lets only administrators); audited.
     pub fn set_account_enabled(
         &mut self,
         actor: &Actor,
@@ -571,25 +576,10 @@ impl Writer<'_> {
         let tx = self.tx()?;
         account_exists(&tx, account)?;
         require_admin_or_owner(&tx, actor, account)?;
-        if enabled {
-            tx.execute(
-                "UPDATE accounts SET enabled = 1,
-                     status = CASE WHEN status = 'disabled'
-                                   THEN CASE WHEN last_success_at IS NULL THEN 'new' ELSE 'ok' END
-                                   ELSE status END,
-                     status_code = CASE WHEN status = 'disabled' THEN NULL ELSE status_code END,
-                     status_args = CASE WHEN status = 'disabled' THEN NULL ELSE status_args END,
-                     updated_at = ?2
-                 WHERE id = ?1",
-                params![account, now],
-            )?;
-        } else {
-            tx.execute(
-                "UPDATE accounts SET enabled = 0, status = 'disabled', status_code = NULL,
-                     status_args = NULL, updated_at = ?2 WHERE id = ?1",
-                params![account, now],
-            )?;
-        }
+        tx.execute(
+            "UPDATE accounts SET enabled = ?2, updated_at = ?3 WHERE id = ?1",
+            params![account, enabled, now],
+        )?;
         audit::record(
             &tx,
             actor,
@@ -608,14 +598,15 @@ impl Writer<'_> {
 
     /// Someone signed in to Apple for the account again (password and,
     /// unless trust allowed skipping it, the code): it may sync again. A
-    /// disabled account stays disabled.
+    /// disabled account stays disabled. Its unread `account.needs_reauth`
+    /// notifications are marked read; they are returned, with their users.
     pub fn record_account_sign_in(
         &mut self,
         actor: &Actor,
         account: AccountId,
         trust_expires_at: Option<i64>,
         now: i64,
-    ) -> Result<()> {
+    ) -> Result<Vec<(UserId, NotificationId)>> {
         let tx = self.tx()?;
         account_exists(&tx, account)?;
         tx.execute(
@@ -643,8 +634,21 @@ impl Writer<'_> {
                 .account(account),
             now,
         )?;
+        // Its "needs signing in" notifications no longer need anything.
+        let mut resolved = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE notifications SET read_at = ?2
+                 WHERE account_id = ?1 AND kind = 'account.needs_reauth' AND read_at IS NULL
+                 RETURNING user_id, id",
+            )?;
+            let rows = stmt.query_map(params![account, now], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            for row in rows {
+                resolved.push(row?);
+            }
+        }
         tx.commit()?;
-        Ok(())
+        Ok(resolved)
     }
 
     /// Stores (or replaces) a sealed secret of an account.

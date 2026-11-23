@@ -121,6 +121,38 @@ pub(crate) async fn dispatch_loop(state: AppState) {
     }
 }
 
+/// Sends notifications that changed (marked read when what they asked for
+/// was done) to their users' event streams again.
+pub(crate) async fn republish(state: &AppState, changed: Vec<(UserId, NotificationId)>) {
+    if changed.is_empty() {
+        return;
+    }
+    let Ok((rows, names)) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            let mut rows = Vec::new();
+            for (user, id) in changed {
+                if let Some(n) = r.notification(user, id)? {
+                    rows.push((user, n));
+                }
+            }
+            let names = names_of(&r, rows.iter().filter_map(|(_, n)| n.account))?;
+            Ok((rows, names))
+        })
+        .await
+    else {
+        return;
+    };
+    for (user, n) in rows {
+        let view = view_of(n, &names);
+        state.publish(ServerEvent {
+            audience: Audience::User(user),
+            event: "notification".into(),
+            data: serde_json::to_value(&view).unwrap_or(Value::Null),
+        });
+    }
+}
+
 /// The language messages to `user` are written in.
 async fn language_of(state: &AppState, u: &icv_catalog::User) -> Lang {
     if let Some(l) = u.locale.as_deref() {

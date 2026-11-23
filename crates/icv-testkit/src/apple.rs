@@ -66,6 +66,8 @@ pub struct AppleAccount {
     pub escrow_with_trust: bool,
     /// Asks for the escrow proof after the code.
     pub escrow_after_code: bool,
+    /// Belongs to the other realm (accountLogin names `domainToUse`).
+    pub other_realm: bool,
 }
 
 impl AppleAccount {
@@ -83,6 +85,7 @@ impl AppleAccount {
             lock_after: None,
             escrow_with_trust: false,
             escrow_after_code: false,
+            other_realm: false,
         }
     }
 }
@@ -772,7 +775,7 @@ impl Identity {
     }
 
     fn login_body(&self, account: &AppleAccount, trusted: bool, base: &str) -> Value {
-        json!({
+        let mut body = json!({
             "dsInfo": {"dsid": account.dsid, "hsaVersion": 2, "isWebAccessAllowed": account.web_access,
                        "hasICloudQualifyingDevice": true},
             "hsaChallengeRequired": !trusted,
@@ -781,7 +784,11 @@ impl Identity {
             "isRepairNeeded": account.repair_needed,
             "isExtendedLogin": true,
             "webservices": {"ckdatabasews": {"url": base, "status": "active", "pcsRequired": true}},
-        })
+        });
+        if account.other_realm {
+            body["domainToUse"] = json!("iCloud.com.cn");
+        }
+        body
     }
 
     fn web_cookie(&mut self, apple_id: &str, now: i64) -> String {

@@ -54,7 +54,7 @@ async fn world(photos: u64) -> World {
         &ann,
         "ann@example.invalid",
         PW,
-        json!({"viewers": [bob_id.to_string()]}),
+        json!({"viewerIds": [bob_id.to_string()]}),
     )
     .await;
     settled(&ann, &account, "ok").await;
@@ -147,13 +147,33 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
         "sync/cancel",
         "failures/retry",
         "held/keep",
-        "reauth",
+        "sign-in",
     ] {
         let r = w.bob.post_empty(&format!("{path}/{p}")).await;
         assert_eq!(r.status, 403, "{p}: {}", r.text);
         let r = w.cat.post_empty(&format!("{path}/{p}")).await;
         assert_eq!(r.status, 404, "{p}: {}", r.text);
     }
+    // Who could be added as a viewer: for those who manage it.
+    let cand = format!("{path}/viewer-candidates");
+    assert_eq!(w.bob.get(&cand).await.status, 403);
+    assert_eq!(w.cat.get(&cand).await.status, 404);
+    let r = w.ann.get(&cand).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let names: Vec<&str> = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["username"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"cat") && !names.contains(&"bob") && !names.contains(&"ann"),
+        "{names:?}"
+    );
+    assert!(
+        !names.contains(&"root"),
+        "the super administrator sees it anyway"
+    );
     // Viewers: the owner adds and removes; an administrator adding
     // themself is audited as such.
     let cat_path = format!("{path}/viewers/{}", w.cat_id);
@@ -197,19 +217,16 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
         vec![(a.clone(), "viewer".into())]
     );
     w.ada.delete(&format!("{path}/viewers/{}", w.ada_id)).await;
-    // Removing: administrators only, after typing the name.
-    let remove = json!({"files": "keep", "confirmName": "Ann's photos"});
-    let r = w
-        .ann
-        .send(reqwest::Method::DELETE, &path, Some(remove.clone()))
-        .await;
+    // Removing: administrators only; erasing the files needs the name
+    // typed, keeping them (no body) does not.
+    let r = w.ann.delete(&path).await;
     assert_eq!(r.status, 403);
     let r = w
         .ada
         .send(
             reqwest::Method::DELETE,
             &path,
-            Some(json!({"files": "keep", "confirmName": "nope"})),
+            Some(json!({"files": "erase", "confirmName": "nope"})),
         )
         .await;
     assert_eq!(
@@ -220,12 +237,8 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
     assert_eq!(r.body["files"], 3, "{}", r.text);
     let folder = w.t.photos().join("ann");
     let files_before = count_files(&folder);
-    let r = w
-        .ada
-        .send(reqwest::Method::DELETE, &path, Some(remove))
-        .await;
-    assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["filesKept"], 3);
+    let r = w.ada.delete(&path).await;
+    assert_eq!(r.status, 204, "{}", r.text);
     assert_eq!(
         count_files(&folder),
         files_before,
@@ -281,49 +294,75 @@ async fn settings_are_checked_and_mirror_mode_needs_confirming() {
     let bad = [
         (
             json!({"schedule": {"enabled": true, "everyMinutes": 5, "cron": null, "windows": []}}),
-            "schedule",
-            "schedule.invalid",
+            "schedule.everyMinutes",
+            "schedule.interval_invalid",
+        ),
+        (
+            json!({"schedule": {"enabled": true, "everyMinutes": 20160, "cron": null, "windows": []}}),
+            "schedule.everyMinutes",
+            "schedule.interval_invalid",
         ),
         (
             json!({"schedule": {"enabled": true, "everyMinutes": null, "cron": "61 * * * *", "windows": []}}),
-            "schedule",
-            "schedule.invalid",
+            "schedule.cron",
+            "schedule.cron_invalid",
         ),
         (
             json!({"schedule": {"enabled": true, "everyMinutes": 60, "cron": null, "windows": [{"start": "25:00", "end": "06:00"}]}}),
-            "schedule",
-            "schedule.invalid",
+            "schedule.windows",
+            "schedule.window_invalid",
+        ),
+        (
+            json!({"schedule": {"enabled": true, "everyMinutes": 60, "cron": null, "windows": [{"start": "02:00", "end": "02:00"}]}}),
+            "schedule.windows",
+            "schedule.window_invalid",
         ),
         (
             json!({"filters": {"albums": [], "from": "2024-05-01", "to": "2024-01-01", "media": []}}),
-            "filters",
-            "filters.invalid",
+            "filters.to",
+            "filters.range_invalid",
+        ),
+        (
+            json!({"filters": {"albums": [], "from": "May 1st", "to": null, "media": []}}),
+            "filters.from",
+            "filters.date_invalid",
         ),
         (
             json!({"filters": {"albums": [], "from": null, "to": null, "media": ["sound"]}}),
-            "filters",
-            "filters.invalid",
+            "filters.media",
+            "filters.media_invalid",
         ),
+        (
+            json!({"filters": {"albums": [], "from": null, "to": null, "media": [], "recent": 0}}),
+            "filters.recent",
+            "filters.recent_invalid",
+        ),
+        (json!({"name": "  "}), "name", "name.invalid"),
         (
             json!({"template": "{yyyy}/../{filename}"}),
             "template",
-            "layout.invalid",
+            "template.invalid",
         ),
         (
             json!({"template": "/{filename}"}),
             "template",
-            "layout.invalid",
+            "template.invalid",
         ),
         (json!({"concurrency": 0}), "concurrency", "range.invalid"),
         (json!({"concurrency": 99}), "concurrency", "range.invalid"),
         (
+            json!({"policy": {"mode": "vault", "mirrorAfterDays": 400}}),
+            "policy.mirrorAfterDays",
+            "policy.days_invalid",
+        ),
+        (
             json!({"policy": {"mode": "vault", "mirrorAfterDays": 0, "trashDays": 0}}),
-            "policy",
+            "policy.trashDays",
             "range.invalid",
         ),
         (
-            json!({"policy": {"mode": "sideways", "mirrorAfterDays": 0, "trashDays": 30}}),
-            "policy",
+            json!({"policy": {"mode": "sideways", "mirrorAfterDays": 0}}),
+            "policy.mode",
             "value.invalid",
         ),
     ];
@@ -334,8 +373,8 @@ async fn settings_are_checked_and_mirror_mode_needs_confirming() {
     }
     let good = json!({
         "schedule": {"enabled": true, "everyMinutes": null, "cron": "30 2 * * *", "windows": [{"start": "01:00", "end": "06:00"}]},
-        "filters": {"albums": ["Family"], "from": "2020-01-01", "to": null, "media": ["photo", "live"]},
-        "versions": {"originals": true, "edited": false, "liveVideos": true, "rawPairs": false, "renditions": true, "recentlyDeleted": false},
+        "filters": {"albums": ["Family"], "from": "2020-01-01", "to": null, "media": ["photo", "live"], "recent": 500},
+        "versions": {"edited": false, "rawPairs": false},
         "template": "{yyyy}/{mm}/{filename}",
         "concurrency": 2,
     });
@@ -343,21 +382,26 @@ async fn settings_are_checked_and_mirror_mode_needs_confirming() {
     assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(r.body["schedule"]["cron"], "30 2 * * *");
     assert_eq!(r.body["versions"]["edited"], false);
+    assert_eq!(r.body["versions"]["originals"], true, "versions merge");
+    assert_eq!(r.body["filters"]["recent"], 500);
     assert_eq!(r.body["filters"]["media"], json!(["photo", "live"]));
     assert_eq!(r.body["concurrency"], 2);
     assert_eq!(r.body["backupFolder"]["template"], "{yyyy}/{mm}/{filename}");
     // Mirror mode: confirmed, it applies from now on.
-    let mirror = json!({"policy": {"mode": "mirror", "mirrorAfterDays": 7, "trashDays": 30}});
+    let mirror = json!({"policy": {"mode": "mirror", "mirrorAfterDays": 7}});
     let r = w.ann.patch(&path, mirror.clone()).await;
+    assert_eq!((r.status, r.code()), (409, "account.mirror_unconfirmed"));
     assert_eq!(
-        (r.status, r.code()),
-        (409, "account.mirror_confirmation_required")
+        r.body["message"],
+        "Confirm turning on mirror mode: photos deleted in iCloud will then be deleted here too."
     );
     let mut confirmed = mirror.clone();
     confirmed["confirmMirror"] = json!(true);
     let r = w.ann.patch(&path, confirmed).await;
     assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(r.body["mode"], "mirror");
+    let since = r.body["policy"]["mirrorSince"].clone();
+    assert!(since.is_string(), "{}", r.text);
     assert_eq!(
         r.body["freeSpace"]["reason"]["code"],
         "free_space.mirror_mode"
@@ -371,12 +415,28 @@ async fn settings_are_checked_and_mirror_mode_needs_confirming() {
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
-    // Turned off: no syncs; on again.
+    assert_eq!(
+        r.body["policy"]["mirrorSince"], since,
+        "the delay keeps mirrorSince"
+    );
+    // Back to vault mode clears it.
+    let r = w
+        .ann
+        .patch(
+            &path,
+            json!({"policy": {"mode": "vault", "mirrorAfterDays": 0}}),
+        )
+        .await;
+    assert!(r.body["policy"]["mirrorSince"].is_null(), "{}", r.text);
+    // Turned off (administrators only): no syncs, no next run; on again.
     let r = w.ann.patch(&path, json!({"enabled": false})).await;
-    assert_eq!(r.body["status"], "disabled");
+    assert_eq!((r.status, r.code()), (403, "auth.forbidden"));
+    let r = w.ada.patch(&path, json!({"enabled": false})).await;
+    assert_eq!(r.body["status"], "disabled", "{}", r.text);
+    assert!(r.body["nextRunAt"].is_null());
     let r = w.ann.post_empty(&format!("{path}/sync")).await;
     assert_eq!((r.status, r.code()), (409, "account.disabled"));
-    let r = w.ann.patch(&path, json!({"enabled": true})).await;
+    let r = w.ada.patch(&path, json!({"enabled": true})).await;
     assert_eq!(r.body["status"], "ok");
     // Forgetting the stored password.
     let r = w.ann.patch(&path, json!({"savePassword": false})).await;
@@ -406,7 +466,7 @@ async fn settings_are_checked_and_mirror_mode_needs_confirming() {
             json!({"template": "{nope}"}),
         )
         .await;
-    assert_eq!(r.body["fields"]["template"]["code"], "layout.invalid");
+    assert_eq!(r.body["fields"]["template"]["code"], "template.invalid");
 }
 
 #[tokio::test]
@@ -648,7 +708,7 @@ async fn mirror_mode_holds_large_deletions_for_a_decision() {
     assert_eq!(r.status, 200, "{}", r.text);
     assert!(r.body["held"].is_null());
     let r = w.ann.post_empty(&format!("{path}/held/confirm")).await;
-    assert_eq!((r.status, r.code()), (409, "account.not_held"));
+    assert_eq!((r.status, r.code()), (409, "account.nothing_held"));
     let _ = (w.bob_id, w.cat_id);
 }
 

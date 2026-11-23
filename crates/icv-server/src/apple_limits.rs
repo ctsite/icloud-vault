@@ -68,6 +68,14 @@ fn seconds_until(at: i64, now: i64) -> u64 {
     u64::try_from((at - now).max(1000) / 1000).unwrap_or(1)
 }
 
+/// The technical details of this service's own refusals (all answered as
+/// `apple.throttled`, as Apple's own limit is).
+pub const PASSWORD_LIMIT: &str = "the password of this Apple ID was refused too often recently";
+pub const APPLE_ID_LIMIT: &str = "this Apple ID was signed in to too often recently";
+pub const INSTANCE_LIMIT: &str = "this service signed in to Apple too often recently";
+pub const RECENTLY_LOCKED: &str = "Apple said this Apple ID is locked";
+pub const RECENTLY_THROTTLED: &str = "Apple asked to slow down";
+
 /// A sign-in under way.
 #[derive(Debug, Clone, Copy)]
 pub struct Attempt {
@@ -89,6 +97,7 @@ pub fn decide(
         .filter(|s| s.at + ms(limits.after_locked) > now)
     {
         return Err(ApiError::new(StatusCode::CONFLICT, "apple.account_locked")
+            .detail(RECENTLY_LOCKED)
             .retry_after(seconds_until(l.at + ms(limits.after_locked), now)));
     }
     if let Some(t) = mine
@@ -98,6 +107,7 @@ pub fn decide(
     {
         return Err(
             ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.throttled")
+                .detail(RECENTLY_THROTTLED)
                 .retry_after(seconds_until(t.at + ms(limits.after_throttled), now)),
         );
     }
@@ -110,7 +120,8 @@ pub fn decide(
         // The oldest of the last ones decides when another may go.
         let oldest = wrong[limits.wrong_passwords as usize - 1].at;
         return Err(
-            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.password_limit")
+            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.throttled")
+                .detail(PASSWORD_LIMIT)
                 .arg("count", wrong.len())
                 .retry_after(seconds_until(
                     oldest + ms(limits.wrong_password_window),
@@ -122,7 +133,8 @@ pub fn decide(
     if recent.len() >= limits.per_apple_id as usize {
         let oldest = recent[limits.per_apple_id as usize - 1].at;
         return Err(
-            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.sign_in_limit")
+            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.throttled")
+                .detail(APPLE_ID_LIMIT)
                 .retry_after(seconds_until(oldest + ms(limits.window), now)),
         );
     }
@@ -130,7 +142,8 @@ pub fn decide(
     if everyone.len() >= limits.per_instance as usize {
         let oldest = everyone[limits.per_instance as usize - 1].at;
         return Err(
-            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.sign_in_busy")
+            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.throttled")
+                .detail(INSTANCE_LIMIT)
                 .retry_after(seconds_until(oldest + ms(limits.window), now)),
         );
     }
@@ -250,7 +263,7 @@ mod tests {
             .map(|i| s("a", now - (i + 1) * min, Some(Outcome::SecondFactor)))
             .collect();
         let e = decide(&l, "a", &five, now).unwrap_err();
-        assert_eq!(e.code, "apple.sign_in_limit");
+        assert_eq!(e.detail.as_deref(), Some(APPLE_ID_LIMIT));
         // Another Apple ID is not affected, until the whole service is.
         assert!(decide(&l, "b", &five, now).is_ok());
         let many: Vec<_> = (0..20)
@@ -258,7 +271,7 @@ mod tests {
             .collect();
         assert_eq!(
             decide(&l, "b", &many, now).unwrap_err().code,
-            "apple.sign_in_busy"
+            "apple.throttled"
         );
         // Outside the window they no longer count.
         let old: Vec<_> = (0..5)
@@ -276,7 +289,7 @@ mod tests {
             s("a", now - 9 * 3_600_000, Some(Outcome::WrongPassword)),
         ];
         let e = decide(&l, "a", &two, now).unwrap_err();
-        assert_eq!(e.code, "apple.password_limit");
+        assert_eq!(e.detail.as_deref(), Some(PASSWORD_LIMIT));
         assert_eq!(e.status, StatusCode::TOO_MANY_REQUESTS);
         assert!(decide(&l, "a", &two[..1], now).is_ok());
         let locked = [s("a", now - 3_600_000, Some(Outcome::Locked))];

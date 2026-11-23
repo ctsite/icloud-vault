@@ -96,32 +96,37 @@ messages! {
     // Linking an Apple ID and signing in to Apple again.
     LINK_IN_PROGRESS = "Someone is already signing in to this Apple ID here. Finish or cancel that first.";
     LINK_TOO_MANY = "Too many sign-ins to Apple are under way. Try again in {minutes} minutes.";
-    LINK_EXPIRED = "This sign-in took too long and was cancelled. Start again.";
     LINK_WRONG_STEP = "This step does not fit where the sign-in is now. Reload and continue.";
-    LINK_RESEND_TOO_SOON = "Wait a little before asking for another code: try again in {retryAfterSeconds} seconds.";
     LINK_RESEND_LIMIT = "No more codes can be sent for this sign-in. Cancel it and start again later.";
-    LINK_DISABLED = "Linking your own iCloud account is turned off. Ask an administrator to add it for you.";
-    APPLE_ID_TAKEN = "This Apple ID is already linked here.";
-    APPLE_PASSWORD_INCORRECT = "Apple did not accept this password. Check it at icloud.com before trying again: repeated failures can lock the Apple ID.";
-    APPLE_PASSWORD_REQUIRED = "Enter the Apple ID password: it is not stored here.";
-    APPLE_ACCOUNT_LOCKED = "Apple has locked this Apple ID for security reasons. Unlock it at iforgot.apple.com, then try again.";
-    APPLE_THROTTLED = "Apple is limiting sign-ins for the moment. Try again in {minutes} minutes.";
-    APPLE_SIGN_IN_LIMIT = "This Apple ID was signed in to several times recently. To keep Apple from locking it, wait {minutes} minutes before trying again.";
-    APPLE_SIGN_IN_BUSY = "Many Apple sign-ins happened here recently. Try again in {minutes} minutes.";
-    APPLE_PASSWORD_LIMIT = "Apple refused this Apple ID's password {count} times. To keep Apple from locking it, wait {minutes} minutes, and check the password at icloud.com first.";
-    APPLE_SECURITY_KEY = "This Apple ID signs in with a security key, which is not supported yet.";
-    APPLE_SMS_ONLY = "This Apple ID gets its codes only by text message, which is not supported yet. Sign in to it on an iPhone, iPad or Mac first.";
-    APPLE_CODE_LIMIT = "Apple has sent too many codes to this Apple ID for now. Try again in {minutes} minutes.";
-    APPLE_ADP = "This Apple ID has Advanced Data Protection turned on, which is not supported yet.";
-    APPLE_WEB_ACCESS_OFF = "Turn on Access iCloud Data on the Web in this Apple ID's iCloud settings, then try again.";
+    LINK_NOT_ALLOWED = "Only administrators can link iCloud accounts on this site. Ask an administrator to add yours.";
+    LINK_SESSION_EXPIRED = "Apple's sign-in for this account timed out. Sign in again to continue.";
+    LINK_SESSION_NOT_VERIFIED = "Enter the code from the trusted device first.";
+    APPLE_ALREADY_LINKED = "This Apple ID is already linked as {account}.";
+    APPLE_ALREADY_LINKED_ELSEWHERE = "This Apple ID is already linked to Vault for iCloud. Ask an administrator about it.";
+    APPLE_WRONG_PASSWORD = "Apple didn't accept this Apple ID and password. Check them by signing in at icloud.com, then try again.";
+    APPLE_STORED_PASSWORD_WRONG = "Apple didn't accept the stored password; it may have been changed. Enter the current password.";
+    APPLE_PASSWORD_REQUIRED = "Enter the Apple ID's password.";
+    APPLE_ID_REQUIRED = "Enter the Apple ID.";
+    APPLE_ID_INVALID = "Enter the Apple ID as an email address or a phone number.";
+    APPLE_ACCOUNT_LOCKED = "Apple has locked this Apple ID for security. Unlock it at iforgot.apple.com, then try again.";
+    APPLE_THROTTLED = "Apple is limiting sign-ins for this Apple ID. Wait {minutes} minutes before trying again; trying sooner can lock it.";
+    APPLE_SECURITY_KEY = "This Apple ID signs in with a security key, which Vault for iCloud can't use yet, so it can't be linked.";
+    APPLE_SMS_ONLY = "This Apple ID gets its codes only by text message, which Vault for iCloud can't use yet. Sign in to it on an iPhone, iPad or Mac first, so that device can show the code.";
+    APPLE_ADP = "This Apple ID has Advanced Data Protection on, so its photos can't be read through iCloud on the web. Vault for iCloud can't back it up while that is on.";
+    APPLE_WEB_ACCESS_OFF = "Access to iCloud data on the web is off for this Apple ID. Turn it on in the iCloud settings of an iPhone, iPad or Mac, then link again.";
     APPLE_REPAIR_NEEDED = "This Apple ID needs attention at icloud.com first, for example new terms to accept. Sign in there, then try again.";
-    APPLE_OTHER_REALM = "This Apple ID belongs to the other region. Choose the other region and try again.";
-    APPLE_UNAVAILABLE = "Apple's sign-in service could not be reached or answered unexpectedly. Try again later.";
-    APPLE_CODE_FORMAT = "Enter the digits shown on the device.";
-    APPLE_CODE_INCORRECT = "That code is not right. Check the digits on the device; {attemptsLeft} more tries before a new code is needed.";
-    APPLE_CODE_INCORRECT_LAST = "That code is not right. Send a new code to try again.";
-    APPLE_CODE_EXPIRED = "The code has expired. Send a new one.";
-    APPLE_CODE_ATTEMPTS = "Too many wrong codes. Send a new one.";
+    APPLE_WRONG_REGION_CHINA = "This Apple ID uses iCloud in China mainland. Choose China mainland as the region and sign in again.";
+    APPLE_WRONG_REGION_GLOBAL = "This Apple ID uses iCloud outside China mainland. Choose Global as the region and sign in again.";
+    APPLE_UNAVAILABLE = "Apple's sign-in service didn't answer. Try again in a few minutes.";
+    APPLE_CODE_WRONG = "That code is not right. Check the digits shown on the device and enter them again.";
+    APPLE_TOO_MANY_CODES = "Too many wrong codes, so Apple stopped this sign-in. Wait a few minutes, then sign in again for a new code.";
+    APPLE_CODE_TOO_SOON = "Wait {seconds} seconds before asking for another code.";
+    ACCOUNT_NAME_REQUIRED = "Enter a name for this iCloud account.";
+    OWNER_REQUIRED = "Choose who owns this iCloud account.";
+    FOLDER_OUTSIDE_ROOTS = "Choose a folder inside one of the allowed folders.";
+    FOLDER_NAME_INVALID = "Use a folder name without slashes, and not only dots.";
+    FOLDER_IN_USE = "This folder overlaps another iCloud account's backup folder. Choose another.";
+    TEMPLATE_INVALID = "This file layout template can't be used. Check it against the fields listed under it.";
 
     // iCloud accounts and their syncs.
     SYNC_ALREADY_RUNNING = "A sync is already running for this account.";
@@ -130,9 +135,9 @@ messages! {
     ACCOUNT_TURNED_OFF = "This account is turned off. Turn it on first.";
     ACCOUNT_NO_SESSION = "No Apple sign-in is kept for this account. Sign in to Apple again.";
     OWNER_IS_NOT_VIEWER = "The owner sees the account already.";
-    MIRROR_CONFIRMATION = "Mirror mode deletes here what is deleted in iCloud from now on; photos that already left iCloud stay. Confirm to turn it on.";
+    MIRROR_UNCONFIRMED = "Confirm turning on mirror mode: photos deleted in iCloud will then be deleted here too.";
     REMOVE_CONFIRMATION = "Type the account's name to confirm.";
-    NOT_HELD = "No deletions are waiting for a decision.";
+    NOTHING_HELD = "Nothing is waiting for a decision on this account.";
     SESSION_EXPIRED = "Apple's sign-in expired on {expiredAt} and syncing is paused. The code will go to {owner}'s trusted devices.";
     SYNC_DISK_FULL = "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed. Free up space or choose another backup folder, then retry.";
     SYNC_THROTTLED = "Apple asked to slow down, so this sync stopped. The next one tries again.";
@@ -167,9 +172,14 @@ messages! {
     BACKUP_IN_USE = "Another iCloud account already uses this folder, or one inside or around it.";
 
     // Account settings.
-    SCHEDULE_INVALID = "Use a schedule of at least every {min} minutes, a valid cron expression, and times as HH:MM.";
-    LAYOUT_INVALID = "This layout cannot be used: every level needs text, and the last level needs the file name.";
-    FILTERS_INVALID = "Use dates as YYYY-MM-DD, the earlier first, and media types photo, video or live.";
+    SCHEDULE_INTERVAL_INVALID = "Sync at most every 15 minutes and at least once a week.";
+    SCHEDULE_WINDOW_INVALID = "Use a start and an end time such as 02:00 and 06:00, not the same time.";
+    SCHEDULE_CRON_INVALID = "Use a cron expression of five fields, such as 30 2 * * *.";
+    POLICY_DAYS_INVALID = "Use 0 to 365 days.";
+    FILTERS_DATE_INVALID = "Use a date such as 2024-01-31.";
+    FILTERS_RANGE_INVALID = "The first day must come before the last day.";
+    FILTERS_RECENT_INVALID = "Use a whole number above 0.";
+    FILTERS_MEDIA_INVALID = "Choose photos, videos or Live Photos.";
     RANGE_INVALID = "Use a number from {min} to {max}.";
 
     // Notification channels.
@@ -280,8 +290,8 @@ messages! {
     AUDIT_ACCOUNT_ENABLE = "{actor} turned on an iCloud account.";
     AUDIT_ACCOUNT_DISABLE = "{actor} turned off an iCloud account.";
     AUDIT_ACCOUNT_SIGN_IN = "{actor} signed in to Apple for an iCloud account.";
-    AUDIT_DELETIONS_CONFIRM = "{actor} let the held deletions go to the trash.";
-    AUDIT_DELETIONS_DISMISS = "{actor} kept the held deletions.";
+    AUDIT_DELETIONS_CONFIRM = "{actor} let the photos held for an iCloud account go to the trash.";
+    AUDIT_DELETIONS_DISMISS = "{actor} kept the photos held for an iCloud account.";
     AUDIT_CHANNEL_CREATE = "{actor} added a notification channel.";
     AUDIT_CHANNEL_UPDATE = "{actor} changed a notification channel.";
     AUDIT_CHANNEL_DELETE = "{actor} removed a notification channel.";

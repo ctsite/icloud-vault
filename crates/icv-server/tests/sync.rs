@@ -37,7 +37,7 @@ async fn syncs_are_started_paused_resumed_and_cancelled_with_live_progress() {
         &ann,
         "ann@example.invalid",
         PW,
-        json!({"start": "none", "viewers": [bob_id.to_string()]}),
+        json!({"firstRun": "none", "viewerIds": [bob_id.to_string()]}),
     )
     .await;
     let mut ann_events = Events::open(&ann, None).await;
@@ -170,7 +170,7 @@ async fn a_reconnecting_stream_gets_what_it_missed() {
         &ann,
         "ann@example.invalid",
         PW,
-        json!({"start": "none"}),
+        json!({"firstRun": "none"}),
     )
     .await;
     let first = Events::open(&ann, None).await;
@@ -240,7 +240,7 @@ async fn a_stream_opened_during_a_run_gets_its_progress_at_once() {
         &ann,
         "ann@example.invalid",
         PW,
-        json!({"start": "none"}),
+        json!({"firstRun": "none"}),
     )
     .await;
     sync_now(&ann, &account).await;

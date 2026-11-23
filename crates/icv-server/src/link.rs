@@ -1,28 +1,27 @@
-//! Signing in to Apple from the browser: linking a new Apple ID, and
-//! signing in again for an account whose session or trust ran out.
+//! Apple sign-in sessions: linking a new Apple ID from the browser, and
+//! signing an existing account in to Apple again.
 //!
-//! A flow is a small server-side state machine:
+//! A session is a small server-side state machine:
 //!
 //! ```text
-//! start ── sign-in (SRP) ──▶ code_required ── code ──▶ trust, account login
-//!            │                    ▲   │                       │
-//!            │                    └ resend                    ▼
-//!            └── signed in with the trust token ──────▶ authenticated ── options ──▶ done
-//!                                                      (linking)          (account made)
-//!                                                       done (signing in again)
+//! start ── sign-in (SRP) ──▶ code_sent ── code ──▶ trust, account login ──▶ verified
+//!            │                  ▲    │                                       │
+//!            │                  └ another code                               ├─ linking: the account is made
+//!            └── accepted with the trust token ─────────────────────────────▶└─ signing in again: renewed, ended
 //! ```
 //!
 //! * It lives in memory only, bound to the web session that started it,
-//!   for a short time ([`crate::AppleLimits::flow_lifetime`], longer once
-//!   signed in), and is dropped on abandon, expiry or a final failure. The
-//!   Apple ID password stays in it, in memory, until the account is made
-//!   (escrow may need it after the code); it is never logged or sent back.
-//! * One flow per Apple ID at a time, a few per user and in all.
+//!   for a short time (10 minutes after the last code was asked for, 30
+//!   minutes once verified), and is dropped on abandon, expiry or a final
+//!   failure. The Apple ID password stays in it, in memory, until the
+//!   account is made or renewed (escrow may need it after the code); it is
+//!   never logged or sent back.
+//! * One session per Apple ID at a time, a few per user and in all.
 //! * Every sign-in counts against [`crate::apple_limits`]; failures are
 //!   reported, never retried.
 //! * Each step runs in a task of its own, so a request that times out or
-//!   a browser that goes away does not cut a sign-in in half; the flow's
-//!   state tells the outcome afterwards.
+//!   a browser that goes away does not cut a sign-in in half; the
+//!   session's state tells the outcome afterwards.
 //!
 //! The code itself passes through memory only.
 
@@ -40,8 +39,7 @@ use zeroize::Zeroizing;
 
 use crate::apple_limits::{self, Outcome};
 use crate::error::ApiError;
-use crate::messages::Message;
-use crate::routes::views::UserSummary;
+use crate::messages::{self as m, Message};
 use crate::secrets::account_context;
 use crate::state::AppState;
 use crate::util::{now_ms, random_token, rfc3339};
@@ -53,83 +51,88 @@ pub const PASSWORD_SECRET: &str = "password";
 /// `Max-Age` on a real account; Apple does not say).
 pub const TRUST_LIFETIME_MS: i64 = 30 * 86_400_000;
 
-/// What a flow is for.
+/// What a session is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FlowKind {
-    /// A new account for `owner`.
-    Link { owner: UserId },
+pub enum Purpose {
+    /// A new account (made with `POST /accounts`).
+    Link,
     /// An existing account signs in again.
-    Reauth { account: AccountId },
+    SignInAgain { account: AccountId },
 }
 
-/// Where a flow is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FlowState {
-    /// Signing in to Apple.
+/// Where a session is (inside; the website sees `code_sent` and
+/// `verified`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
     SigningIn,
-    /// Waiting for the code shown on the trusted devices.
-    CodeRequired,
-    /// Checking the code with Apple.
+    CodeSent,
     Verifying,
-    /// Signed in; waiting for the account's options (linking only).
-    Authenticated,
-    /// Finished: the account was made, or signed in again.
+    Verified,
+    /// Signing in again: renewed; the session is over.
     Done,
-    /// Stopped; `error` says why. Start again.
     Failed,
 }
 
-pub(crate) struct FlowInner {
+/// What to do with the Apple ID password once signed in.
+#[derive(Clone)]
+pub enum PasswordChoice {
+    /// Seal it with the account (replacing one stored before).
+    Store(Zeroizing<String>),
+    /// Keep none (and forget one stored before).
+    Forget,
+    /// Leave what is stored as it is (signing in with the stored one).
+    Keep,
+}
+
+pub(crate) struct SessionInner {
     apple_id: String,
     realm: icv_catalog::Realm,
     password: Zeroizing<String>,
-    store_password: bool,
+    /// The password was typed (not the stored one).
+    typed: bool,
+    keep_password: bool,
     auth: Option<AuthClient>,
-    state: FlowState,
+    stage: Stage,
     code_sent_at: Option<Instant>,
     code_sent_ms: Option<i64>,
     code_length: u64,
     resends: u32,
     wrong_codes: u32,
-    failure: Option<ApiError>,
-    account: Option<AccountId>,
-    /// Whether a trust token came back (for the expected trust expiry).
+    /// Whether a new trust token came back (the trust then runs from now).
     trusted: bool,
+    first_name: Option<String>,
 }
 
-/// One flow.
-pub struct Flow {
+/// One session.
+pub struct AppleSession {
     pub id: String,
     pub user: UserId,
-    pub session: SessionId,
+    pub web_session: SessionId,
     pub apple_key: String,
-    pub kind: FlowKind,
-    owner: UserSummary,
-    created_ms: i64,
+    pub purpose: Purpose,
     deadline: Mutex<(Instant, i64)>,
-    /// Cleared once the flow is done (it stays a little for its status)
-    /// or failed: it no longer holds its Apple ID.
+    /// Cleared once verified-and-used or failed: it no longer holds its
+    /// Apple ID.
     active: std::sync::atomic::AtomicBool,
-    inner: tokio::sync::Mutex<FlowInner>,
+    inner: tokio::sync::Mutex<SessionInner>,
 }
 
-/// The flows under way.
+/// The sessions under way.
 #[derive(Default)]
 pub struct Flows {
-    map: Mutex<HashMap<String, Arc<Flow>>>,
+    map: Mutex<HashMap<String, Arc<AppleSession>>>,
     /// Serialises the limit check and the record of a sign-in.
     pub(crate) sign_in_lock: tokio::sync::Mutex<()>,
 }
 
 impl Flows {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Flow>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<AppleSession>>> {
         self.map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// How many flows are under way.
+    /// How many sessions are kept.
     pub fn len(&self) -> usize {
         self.lock().len()
     }
@@ -143,50 +146,56 @@ impl Flows {
     }
 }
 
-/// The code step, as the website shows it.
+/// How big the iCloud library is, as far as iCloud tells (not known yet:
+/// always null).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct CodeView {
-    pub sent_at: String,
-    /// After this the code is refused; send a new one.
-    pub expires_at: String,
-    pub length: u64,
-    /// When another code may be sent.
-    pub resend_available_at: String,
-    pub resends_left: u32,
-    /// Wrong codes left before a new code must be sent.
-    pub attempts_left: u32,
+pub struct LibraryEstimate {
+    pub item_count: Option<u64>,
+    pub approx_bytes: Option<u64>,
 }
 
-/// A flow, as the website sees it.
+/// An Apple sign-in in progress, as the website sees it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct FlowView {
+pub struct AppleSessionView {
     pub id: String,
-    /// `link` or `reauth`.
-    pub kind: String,
-    pub state: FlowState,
+    /// `link` or `sign_in_again`.
+    pub purpose: String,
+    /// The account signing in again; null while linking.
+    pub account_id: Option<String>,
     pub apple_id: String,
     /// `global` or `china`.
     pub realm: String,
-    /// Whose trusted devices get the code: the account's owner.
-    pub owner: UserSummary,
-    /// The account signing in again, or the one made.
-    pub account_id: Option<String>,
-    pub store_password: bool,
-    pub code: Option<CodeView>,
-    pub created_at: String,
+    /// Whether the password will be kept (sealed) with the account.
+    pub keep_password: bool,
+    /// `code_sent` (the trusted devices show a code) or `verified`
+    /// (Apple accepted the sign-in); `signing_in` while the first step
+    /// still runs.
+    pub state: String,
+    /// Digits in Apple's code (6).
+    pub code_length: u64,
+    /// When the last code was asked for.
+    pub code_sent_at: Option<String>,
+    /// When another code may be asked for.
+    pub resend_at: Option<String>,
+    /// When the session is dropped.
     pub expires_at: String,
-    /// Why the last step failed (with a `code` for programs).
-    #[schema(value_type = Option<Object>)]
-    pub error: Option<serde_json::Value>,
+    /// Not known yet: always null.
+    pub library: Option<LibraryEstimate>,
+    /// The Apple ID's first name, after verification, when Apple says it.
+    pub first_name: Option<String>,
+    /// Wrong codes left before the sign-in ends (addition).
+    pub attempts_left: u32,
+    /// Codes that may still be asked for (addition).
+    pub resends_left: u32,
 }
 
 fn ms(d: Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
-impl Flow {
+impl AppleSession {
     fn extend(&self, by: Duration) {
         let mut d = self
             .deadline
@@ -219,86 +228,84 @@ impl Flow {
             .1
     }
 
-    fn view(&self, inner: &FlowInner, state: &AppState) -> FlowView {
+    fn view(&self, inner: &SessionInner, state: &AppState) -> AppleSessionView {
         let limits = state.options().apple_limits;
-        let code = match (inner.state, inner.code_sent_at, inner.code_sent_ms) {
-            (FlowState::CodeRequired | FlowState::Verifying, Some(at), Some(at_ms)) => {
-                let since = ms(at.elapsed());
-                let now = now_ms();
-                Some(CodeView {
-                    sent_at: rfc3339(at_ms),
-                    expires_at: rfc3339(at_ms + ms(limits.code_lifetime)),
-                    length: inner.code_length,
-                    resend_available_at: rfc3339(now + (ms(limits.resend_after) - since).max(0)),
-                    resends_left: limits.resends.saturating_sub(inner.resends),
-                    attempts_left: limits.wrong_codes.saturating_sub(inner.wrong_codes),
-                })
-            }
+        let now = now_ms();
+        let resend_at = match (inner.stage, inner.code_sent_at) {
+            (Stage::CodeSent | Stage::Verifying, Some(at)) => Some(rfc3339(
+                now + (ms(limits.resend_after) - ms(at.elapsed())).max(0),
+            )),
             _ => None,
         };
-        FlowView {
+        AppleSessionView {
             id: self.id.clone(),
-            kind: match self.kind {
-                FlowKind::Link { .. } => "link",
-                FlowKind::Reauth { .. } => "reauth",
+            purpose: match self.purpose {
+                Purpose::Link => "link",
+                Purpose::SignInAgain { .. } => "sign_in_again",
             }
             .into(),
-            state: inner.state,
+            account_id: match self.purpose {
+                Purpose::SignInAgain { account } => Some(account.to_string()),
+                Purpose::Link => None,
+            },
             apple_id: inner.apple_id.clone(),
             realm: inner.realm.as_str().into(),
-            owner: self.owner.clone(),
-            account_id: inner.account.map(|a| a.to_string()),
-            store_password: inner.store_password,
-            code,
-            created_at: rfc3339(self.created_ms),
+            keep_password: inner.keep_password,
+            state: match inner.stage {
+                Stage::SigningIn => "signing_in",
+                Stage::CodeSent | Stage::Verifying => "code_sent",
+                Stage::Verified | Stage::Done => "verified",
+                Stage::Failed => "failed",
+            }
+            .into(),
+            code_length: inner.code_length,
+            code_sent_at: inner.code_sent_ms.map(rfc3339),
+            resend_at,
             expires_at: rfc3339(self.expires_ms()),
-            error: inner.failure.as_ref().map(error_value),
+            library: None,
+            first_name: inner.first_name.clone(),
+            attempts_left: limits.wrong_codes.saturating_sub(inner.wrong_codes),
+            resends_left: limits.resends.saturating_sub(inner.resends),
         }
     }
 }
 
-fn error_value(e: &ApiError) -> serde_json::Value {
-    serde_json::json!({
-        "code": e.code,
-        "message": e.message.message,
-        "args": e.message.args,
-    })
-}
-
-/// What starts a flow.
+/// What starts a session.
 pub struct Start {
     pub user: UserId,
-    pub session: SessionId,
-    pub kind: FlowKind,
-    pub owner: UserSummary,
+    pub web_session: SessionId,
+    pub purpose: Purpose,
     pub apple_id: String,
     pub realm: icv_catalog::Realm,
-    pub password: Option<Zeroizing<String>>,
-    pub store_password: bool,
+    pub password: Zeroizing<String>,
+    /// The password was typed (not the stored one).
+    pub typed: bool,
+    pub keep_password: bool,
     /// The saved session to start from (signing in again).
     pub session_state: Option<SessionState>,
 }
 
-/// Starts a flow and runs its first step.
-pub async fn start(state: &AppState, s: Start) -> Result<(Arc<Flow>, FlowView), ApiError> {
+/// `410 link.session_expired`.
+pub fn expired() -> ApiError {
+    ApiError::new(StatusCode::GONE, "link.session_expired")
+}
+
+/// Starts a session and runs its first step (the sign-in).
+pub async fn start(state: &AppState, s: Start) -> Result<AppleSessionView, ApiError> {
     let limits = state.options().apple_limits;
     let key = apple_limits::apple_key(&s.apple_id);
-    let flow = {
+    let session = {
         let mut map = state.inner.flows.lock();
         map.retain(|_, f| !f.expired());
         if map.values().any(|f| f.apple_key == key && f.is_active()) {
             return Err(ApiError::new(StatusCode::CONFLICT, "link.in_progress"));
         }
-        if map.len() >= limits.flows {
-            return Err(
-                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.too_many").retry_after(60),
-            );
-        }
-        if map
-            .values()
-            .filter(|f| f.user == s.user && f.is_active())
-            .count()
-            >= limits.flows_per_user
+        if map.len() >= limits.flows
+            || map
+                .values()
+                .filter(|f| f.user == s.user && f.is_active())
+                .count()
+                >= limits.flows_per_user
         {
             return Err(
                 ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.too_many").retry_after(60),
@@ -311,116 +318,118 @@ pub async fn start(state: &AppState, s: Start) -> Result<(Arc<Flow>, FlowView), 
         };
         let auth = AuthClient::new(realm, initial).map_err(ApiError::internal)?;
         let now = now_ms();
-        let flow = Arc::new(Flow {
+        let session = Arc::new(AppleSession {
             id: random_token(),
             user: s.user,
-            session: s.session,
+            web_session: s.web_session,
             apple_key: key,
-            kind: s.kind,
-            owner: s.owner,
-            created_ms: now,
+            purpose: s.purpose,
             deadline: Mutex::new((
                 Instant::now() + limits.flow_lifetime,
                 now + ms(limits.flow_lifetime),
             )),
             active: std::sync::atomic::AtomicBool::new(true),
-            inner: tokio::sync::Mutex::new(FlowInner {
+            inner: tokio::sync::Mutex::new(SessionInner {
                 apple_id: s.apple_id.trim().to_owned(),
                 realm: s.realm,
-                password: s.password.unwrap_or_default(),
-                store_password: s.store_password,
+                password: s.password,
+                typed: s.typed,
+                keep_password: s.keep_password,
                 auth: Some(auth),
-                state: FlowState::SigningIn,
+                stage: Stage::SigningIn,
                 code_sent_at: None,
                 code_sent_ms: None,
                 code_length: 6,
                 resends: 0,
                 wrong_codes: 0,
-                failure: None,
-                account: match s.kind {
-                    FlowKind::Reauth { account } => Some(account),
-                    FlowKind::Link { .. } => None,
-                },
                 trusted: false,
+                first_name: None,
             }),
         });
-        map.insert(flow.id.clone(), flow.clone());
-        flow
+        map.insert(session.id.clone(), session.clone());
+        session
     };
     let st = state.clone();
-    let f = flow.clone();
-    let view = run_step(state, &flow, async move { step_sign_in(&st, &f).await }).await?;
-    Ok((flow, view))
+    let f = session.clone();
+    run_step(state, &session, async move { step_sign_in(&st, &f).await }).await
 }
 
-/// Finds a flow of this browser session. Gone or another's: 404; past its
-/// time: `410 link.expired` (and it is dropped).
-pub fn find(state: &AppState, id: &str, session: SessionId) -> Result<Arc<Flow>, ApiError> {
-    let flow = state
+/// Finds a session of this web session; anything else (unknown, another
+/// user's or browser's, dropped) is `410 link.session_expired`.
+pub fn find(
+    state: &AppState,
+    id: &str,
+    web_session: SessionId,
+) -> Result<Arc<AppleSession>, ApiError> {
+    let session = state
         .inner
         .flows
         .lock()
         .get(id)
         .cloned()
-        .filter(|f| f.session == session)
-        .ok_or_else(ApiError::not_found)?;
-    if flow.expired() {
+        .filter(|f| f.web_session == web_session)
+        .ok_or_else(expired)?;
+    if session.expired() {
         state.inner.flows.remove(id);
-        return Err(ApiError::new(StatusCode::GONE, "link.expired"));
+        return Err(expired());
     }
-    Ok(flow)
+    Ok(session)
 }
 
-/// The flow's view now.
-pub async fn view(state: &AppState, flow: &Flow) -> FlowView {
-    let inner = flow.inner.lock().await;
-    flow.view(&inner, state)
+/// The session's view now.
+pub async fn view(state: &AppState, session: &AppleSession) -> AppleSessionView {
+    let inner = session.inner.lock().await;
+    session.view(&inner, state)
 }
 
-/// Drops a flow (and the password it holds).
-pub fn abandon(state: &AppState, flow: &Flow) {
-    state.inner.flows.remove(&flow.id);
+/// Drops a session (and the password it holds).
+pub fn abandon(state: &AppState, id: &str) {
+    state.inner.flows.remove(id);
 }
 
 /// Runs a step in a task of its own and waits for it. The step's error is
-/// the answer; a final failure drops the flow.
+/// the answer; a final failure (or the end of signing in again) drops
+/// the session.
 async fn run_step(
     state: &AppState,
-    flow: &Arc<Flow>,
+    session: &Arc<AppleSession>,
     step: impl std::future::Future<Output = Result<(), ApiError>> + Send + 'static,
-) -> Result<FlowView, ApiError> {
+) -> Result<AppleSessionView, ApiError> {
     let handle = tokio::spawn(step);
     let r = match handle.await {
         Ok(r) => r,
         Err(e) => Err(ApiError::internal(e)),
     };
-    let inner = flow.inner.lock().await;
-    let view = flow.view(&inner, state);
-    if inner.state == FlowState::Failed {
-        flow.settle();
+    let inner = session.inner.lock().await;
+    let view = session.view(&inner, state);
+    if matches!(inner.stage, Stage::Failed | Stage::Done) {
+        session.settle();
         drop(inner);
-        state.inner.flows.remove(&flow.id);
+        state.inner.flows.remove(&session.id);
     }
     r.map(|()| view)
 }
 
-/// Marks the flow failed with `e` (final: the flow goes), or only records
-/// `e` (the flow stays where it is).
-fn fail(inner: &mut FlowInner, e: ApiError, last: bool) -> ApiError {
-    if last {
-        inner.state = FlowState::Failed;
-        inner.password = Zeroizing::default();
-        inner.auth = None;
-    }
-    inner.failure = Some(e.clone());
+/// Ends the session with `e`: the password and the client go.
+fn fail(inner: &mut SessionInner, e: ApiError) -> ApiError {
+    inner.stage = Stage::Failed;
+    inner.password = Zeroizing::default();
+    inner.auth = None;
     e
 }
 
 /// Apple's answer as an error of ours, and how to record it.
-fn auth_error(e: &AuthError) -> (ApiError, Outcome) {
+fn auth_error(e: &AuthError, typed: bool) -> (ApiError, Outcome) {
     match e {
         AuthError::WrongPassword => (
-            ApiError::validation("password", "apple.password_incorrect"),
+            ApiError::validation(
+                "password",
+                if typed {
+                    "apple.wrong_password"
+                } else {
+                    "apple.stored_password_wrong"
+                },
+            ),
             Outcome::WrongPassword,
         ),
         AuthError::AccountLocked => (
@@ -439,36 +448,38 @@ fn auth_error(e: &AuthError) -> (ApiError, Outcome) {
     }
 }
 
-async fn step_sign_in(state: &AppState, flow: &Arc<Flow>) -> Result<(), ApiError> {
-    let mut inner = flow.inner.lock().await;
-    let (account, user) = match flow.kind {
-        FlowKind::Link { .. } => (None, Some(flow.user)),
-        FlowKind::Reauth { account } => (Some(account), Some(flow.user)),
+fn lost() -> ApiError {
+    ApiError::internal("the sign-in lost its client")
+}
+
+async fn step_sign_in(state: &AppState, session: &Arc<AppleSession>) -> Result<(), ApiError> {
+    let mut inner = session.inner.lock().await;
+    let account = match session.purpose {
+        Purpose::Link => None,
+        Purpose::SignInAgain { account } => Some(account),
     };
-    let attempt = match apple_limits::begin(state, &inner.apple_id, account, user).await {
-        Ok(a) => a,
-        Err(e) => return Err(fail(&mut inner, e, true)),
-    };
+    let attempt =
+        match apple_limits::begin(state, &inner.apple_id, account, Some(session.user)).await {
+            Ok(a) => a,
+            Err(e) => return Err(fail(&mut inner, e)),
+        };
     let apple_id = inner.apple_id.clone();
     let password = inner.password.clone();
+    let typed = inner.typed;
     let Some(mut auth) = inner.auth.take() else {
-        return Err(fail(
-            &mut inner,
-            ApiError::internal("the flow lost its client"),
-            true,
-        ));
+        return Err(fail(&mut inner, lost()));
     };
     let outcome = auth.sign_in(&apple_id, &password).await;
     inner.auth = Some(auth);
     match outcome {
         Ok(SignInOutcome::Authenticated) => {
             apple_limits::finish(state, attempt, Outcome::Ok).await;
-            finish_sign_in(state, flow, &mut inner, false).await
+            finish_sign_in(state, session, &mut inner, false).await
         }
         Ok(SignInOutcome::EscrowRequired) => {
             apple_limits::finish(state, attempt, Outcome::Ok).await;
-            escrow(state, flow, &mut inner).await?;
-            finish_sign_in(state, flow, &mut inner, false).await
+            escrow(state, session, &mut inner).await?;
+            finish_sign_in(state, session, &mut inner, false).await
         }
         Ok(SignInOutcome::SecondFactorRequired {
             security_keys: true,
@@ -477,22 +488,21 @@ async fn step_sign_in(state: &AppState, flow: &Arc<Flow>) -> Result<(), ApiError
             Err(fail(
                 &mut inner,
                 ApiError::new(StatusCode::CONFLICT, "apple.security_key"),
-                true,
             ))
         }
         Ok(SignInOutcome::SecondFactorRequired { .. }) => {
             apple_limits::finish(state, attempt, Outcome::SecondFactor).await;
-            request_code(state, flow, &mut inner).await
+            request_code(state, session, &mut inner).await
         }
         Err(e) => {
-            let (err, outcome) = auth_error(&e);
+            let (err, outcome) = auth_error(&e, typed);
             apple_limits::finish(state, attempt, outcome).await;
             tracing::info!(
                 step = "sign-in",
                 outcome = outcome.as_str(),
                 "Apple sign-in"
             );
-            Err(fail(&mut inner, err, true))
+            Err(fail(&mut inner, err))
         }
     }
 }
@@ -500,15 +510,12 @@ async fn step_sign_in(state: &AppState, flow: &Arc<Flow>) -> Result<(), ApiError
 /// Asks Apple to show a code on the trusted devices.
 async fn request_code(
     state: &AppState,
-    flow: &Arc<Flow>,
-    inner: &mut FlowInner,
+    session: &Arc<AppleSession>,
+    inner: &mut SessionInner,
 ) -> Result<(), ApiError> {
+    let typed = inner.typed;
     let Some(auth) = inner.auth.as_mut() else {
-        return Err(fail(
-            inner,
-            ApiError::internal("the flow lost its client"),
-            true,
-        ));
+        return Err(fail(inner, lost()));
     };
     match auth.request_device_code().await {
         Ok(r) => {
@@ -516,48 +523,50 @@ async fn request_code(
                 return Err(fail(
                     inner,
                     ApiError::new(StatusCode::CONFLICT, "apple.sms_only"),
-                    true,
                 ));
             }
             if r.too_many_sent || r.too_many_tried || r.locked {
                 return Err(fail(
                     inner,
-                    ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.code_limit")
-                        .retry_after(900),
-                    true,
+                    ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.throttled")
+                        .retry_after(900)
+                        .detail("Apple says too many codes were sent or tried"),
                 ));
             }
-            inner.state = FlowState::CodeRequired;
+            inner.stage = Stage::CodeSent;
             inner.code_sent_at = Some(Instant::now());
             inner.code_sent_ms = Some(now_ms());
             inner.code_length = r.code_length.unwrap_or(6);
-            inner.wrong_codes = 0;
-            inner.failure = None;
-            // The code lives a few minutes; the flow lives at least as long.
-            let limits = state.options().apple_limits;
-            flow.extend(limits.flow_lifetime.max(limits.code_lifetime));
+            // Ten minutes from the last code asked for.
+            session.extend(state.options().apple_limits.flow_lifetime);
             Ok(())
         }
         Err(e) => {
-            let (err, _) = auth_error(&e);
-            Err(fail(inner, err, true))
+            let (err, _) = auth_error(&e, typed);
+            Err(fail(inner, err))
         }
     }
 }
 
 /// The second proof of the password some accounts need.
-async fn escrow(state: &AppState, flow: &Arc<Flow>, inner: &mut FlowInner) -> Result<(), ApiError> {
-    let attempt = match apple_limits::begin(state, &inner.apple_id, None, Some(flow.user)).await {
-        Ok(a) => a,
-        Err(e) => return Err(fail(inner, e, true)),
+async fn escrow(
+    state: &AppState,
+    session: &Arc<AppleSession>,
+    inner: &mut SessionInner,
+) -> Result<(), ApiError> {
+    let account = match session.purpose {
+        Purpose::Link => None,
+        Purpose::SignInAgain { account } => Some(account),
     };
+    let attempt =
+        match apple_limits::begin(state, &inner.apple_id, account, Some(session.user)).await {
+            Ok(a) => a,
+            Err(e) => return Err(fail(inner, e)),
+        };
     let password = inner.password.clone();
+    let typed = inner.typed;
     let Some(auth) = inner.auth.as_mut() else {
-        return Err(fail(
-            inner,
-            ApiError::internal("the flow lost its client"),
-            true,
-        ));
+        return Err(fail(inner, lost()));
     };
     match auth.complete_escrow(&password).await {
         Ok(()) => {
@@ -565,17 +574,23 @@ async fn escrow(state: &AppState, flow: &Arc<Flow>, inner: &mut FlowInner) -> Re
             Ok(())
         }
         Err(e) => {
-            let (err, outcome) = auth_error(&e);
+            let (err, outcome) = auth_error(&e, typed);
             apple_limits::finish(state, attempt, outcome).await;
-            Err(fail(inner, err, true))
+            Err(fail(inner, err))
         }
     }
 }
 
 /// Checks what accountLogin said about the account.
-fn check_login(login: &AccountLogin) -> Result<(), ApiError> {
+fn check_login(login: &AccountLogin, realm: icv_catalog::Realm) -> Result<(), ApiError> {
     if login.domain_to_use.is_some() {
-        return Err(ApiError::new(StatusCode::CONFLICT, "apple.other_realm"));
+        // It belongs to the other realm.
+        let key = match realm {
+            icv_catalog::Realm::Global => m::APPLE_WRONG_REGION_CHINA,
+            icv_catalog::Realm::China => m::APPLE_WRONG_REGION_GLOBAL,
+        };
+        return Err(ApiError::new(StatusCode::CONFLICT, "apple.wrong_region")
+            .with_message(Message::new(key)));
     }
     if login.adp_enabled {
         return Err(ApiError::new(StatusCode::CONFLICT, "apple.adp"));
@@ -593,67 +608,71 @@ fn check_login(login: &AccountLogin) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// After the password (and code): account login, then the flow is signed
-/// in (linking) or done (signing in again).
+/// After the password (and code): account login, then the session is
+/// verified (linking) or the account renewed (signing in again).
 async fn finish_sign_in(
     state: &AppState,
-    flow: &Arc<Flow>,
-    inner: &mut FlowInner,
+    session: &Arc<AppleSession>,
+    inner: &mut SessionInner,
     trusted_now: bool,
 ) -> Result<(), ApiError> {
+    let typed = inner.typed;
     let Some(auth) = inner.auth.as_mut() else {
-        return Err(fail(
-            inner,
-            ApiError::internal("the flow lost its client"),
-            true,
-        ));
+        return Err(fail(inner, lost()));
     };
     let login = match auth.account_login().await {
         Ok(l) => l,
         Err(e) => {
-            let (err, _) = auth_error(&e);
-            return Err(fail(inner, err, true));
+            let (err, _) = auth_error(&e, typed);
+            return Err(fail(inner, err));
         }
     };
-    if let Err(e) = check_login(&login) {
-        return Err(fail(inner, e, true));
+    if let Err(e) = check_login(&login, inner.realm) {
+        return Err(fail(inner, e));
     }
+    inner.first_name = login
+        .raw
+        .pointer("/dsInfo/firstName")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
     inner.trusted = trusted_now || inner.trusted;
-    inner.failure = None;
-    match flow.kind {
-        FlowKind::Link { .. } => {
-            inner.state = FlowState::Authenticated;
-            flow.extend(state.options().apple_limits.options_lifetime);
+    match session.purpose {
+        Purpose::Link => {
+            inner.stage = Stage::Verified;
+            session.extend(state.options().apple_limits.options_lifetime);
             Ok(())
         }
-        FlowKind::Reauth { account } => {
-            let session = inner.auth.as_ref().map(AuthClient::state);
-            let password = inner.store_password.then(|| inner.password.clone());
+        Purpose::SignInAgain { account } => {
+            let st = inner.auth.as_ref().map(AuthClient::state);
+            let choice = if !inner.typed {
+                PasswordChoice::Keep
+            } else if inner.keep_password {
+                PasswordChoice::Store(inner.password.clone())
+            } else {
+                PasswordChoice::Forget
+            };
             let trusted = inner.trusted;
-            match save_signed_in(state, account, flow.user, session, password, trusted, true).await
-            {
+            match save_signed_in(state, account, session.user, st, choice, trusted, true).await {
                 Ok(()) => {
-                    inner.state = FlowState::Done;
+                    inner.stage = Stage::Done;
                     inner.password = Zeroizing::default();
                     inner.auth = None;
-                    flow.settle();
-                    flow.extend(Duration::from_secs(120));
                     Ok(())
                 }
-                Err(e) => Err(fail(inner, e, true)),
+                Err(e) => Err(fail(inner, e)),
             }
         }
     }
 }
 
-/// Keeps a new session (and a password, when stored) for an account,
+/// Keeps a new session for an account (and its password, as chosen),
 /// marks it signed in, and lets it sync.
-async fn save_signed_in(
+pub(crate) async fn save_signed_in(
     state: &AppState,
     account: AccountId,
     actor_user: UserId,
     session: Option<SessionState>,
-    password: Option<Zeroizing<String>>,
+    password: PasswordChoice,
     trusted: bool,
     sync_now: bool,
 ) -> Result<(), ApiError> {
@@ -663,24 +682,29 @@ async fn save_signed_in(
             .await?
             .map_err(ApiError::internal)?;
     }
-    let stored = password.is_some();
-    if let Some(p) = password {
-        store_password(state, account, &p).await?;
-    }
+    let save_password = match &password {
+        PasswordChoice::Store(p) => {
+            store_password(state, account, p).await?;
+            Some(true)
+        }
+        PasswordChoice::Forget => Some(false),
+        PasswordChoice::Keep => None,
+    };
     let now = now_ms();
     let trust = trusted.then_some(now + TRUST_LIFETIME_MS);
     let actor = Actor::user(actor_user);
-    state
+    let resolved = state
         .db(move |c| {
             let mut w = c.writer()?;
-            if stored {
+            if let Some(save) = save_password {
                 let current = c.reader()?.account(account)?;
-                if current.is_some_and(|a| !a.save_password) {
+                if current.is_some_and(|a| a.save_password != save) || !save {
+                    // Turning it off also deletes the sealed password.
                     w.update_account(
                         &Actor::system(),
                         account,
                         &icv_catalog::AccountUpdate {
-                            save_password: Some(true),
+                            save_password: Some(save),
                             ..Default::default()
                         },
                         now,
@@ -690,6 +714,7 @@ async fn save_signed_in(
             w.record_account_sign_in(&actor, account, trust, now)
         })
         .await?;
+    crate::notify::republish(state, resolved).await;
     state.account_updated(account);
     if sync_now {
         state.scheduler().sync_now(account);
@@ -744,28 +769,31 @@ pub async fn stored_password(
     Ok(Some(Zeroizing::new(text)))
 }
 
-/// The view of a sign-in that needed no flow: the saved session still
-/// worked.
-pub fn done_view(
+/// The view of a sign-in again that needed no session: the saved web
+/// session still worked.
+pub fn verified_view(
     apple_id: &str,
     realm: icv_catalog::Realm,
-    owner: UserSummary,
     account: AccountId,
-) -> FlowView {
+    keep: bool,
+) -> AppleSessionView {
     let now = now_ms();
-    FlowView {
+    AppleSessionView {
         id: String::new(),
-        kind: "reauth".into(),
-        state: FlowState::Done,
+        purpose: "sign_in_again".into(),
+        account_id: Some(account.to_string()),
         apple_id: apple_id.to_owned(),
         realm: realm.as_str().into(),
-        owner,
-        account_id: Some(account.to_string()),
-        store_password: false,
-        code: None,
-        created_at: rfc3339(now),
+        keep_password: keep,
+        state: "verified".into(),
+        code_length: 6,
+        code_sent_at: None,
+        resend_at: None,
         expires_at: rfc3339(now),
-        error: None,
+        library: None,
+        first_name: None,
+        attempts_left: 0,
+        resends_left: 0,
     }
 }
 
@@ -779,128 +807,125 @@ fn clean_code(code: &str) -> Option<String> {
         .then_some(digits)
 }
 
-/// Sends the code shown on the devices.
-pub async fn submit_code(
-    state: &AppState,
-    flow: &Arc<Flow>,
-    code: &str,
-) -> Result<FlowView, ApiError> {
-    let code = clean_code(code).ok_or_else(|| ApiError::validation("code", "apple.code_format"))?;
-    let st = state.clone();
-    let f = flow.clone();
-    run_step(state, flow, async move { step_code(&st, &f, code).await }).await
+fn code_wrong() -> ApiError {
+    ApiError::validation("code", "apple.code_wrong")
 }
 
-async fn step_code(state: &AppState, flow: &Arc<Flow>, code: String) -> Result<(), ApiError> {
+/// Sends the code shown on the devices. Repeating it on a verified
+/// session answers the session again.
+pub async fn submit_code(
+    state: &AppState,
+    session: &Arc<AppleSession>,
+    code: &str,
+) -> Result<AppleSessionView, ApiError> {
+    {
+        let inner = session.inner.lock().await;
+        if inner.stage == Stage::Verified {
+            return Ok(session.view(&inner, state));
+        }
+    }
+    let code = clean_code(code).ok_or_else(code_wrong)?;
+    let st = state.clone();
+    let f = session.clone();
+    run_step(
+        state,
+        session,
+        async move { step_code(&st, &f, code).await },
+    )
+    .await
+}
+
+async fn step_code(
+    state: &AppState,
+    session: &Arc<AppleSession>,
+    code: String,
+) -> Result<(), ApiError> {
     let limits = state.options().apple_limits;
-    let mut inner = flow.inner.lock().await;
-    if inner.state != FlowState::CodeRequired {
+    let mut inner = session.inner.lock().await;
+    if inner.stage != Stage::CodeSent {
         return Err(ApiError::new(StatusCode::CONFLICT, "link.wrong_step"));
     }
     if inner
         .code_sent_at
         .is_none_or(|at| at.elapsed() > limits.code_lifetime)
     {
-        // Not sent to Apple: an old code would only count as a wrong one.
-        return Err(fail(
-            &mut inner,
-            ApiError::new(StatusCode::CONFLICT, "apple.code_expired"),
-            false,
-        ));
+        // Too old to be accepted: not sent to Apple (Apple answers a
+        // wrong and an expired code alike).
+        return Err(code_wrong());
     }
-    if inner.wrong_codes >= limits.wrong_codes {
-        return Err(fail(
-            &mut inner,
-            ApiError::new(StatusCode::CONFLICT, "apple.code_attempts"),
-            false,
-        ));
-    }
-    inner.state = FlowState::Verifying;
+    inner.stage = Stage::Verifying;
+    let typed = inner.typed;
     let Some(auth) = inner.auth.as_mut() else {
-        return Err(fail(
-            &mut inner,
-            ApiError::internal("the flow lost its client"),
-            true,
-        ));
+        return Err(fail(&mut inner, lost()));
     };
     let outcome = auth.submit_device_code(&code).await;
     match outcome {
         Ok(CodeOutcome::Rejected) => {
-            inner.state = FlowState::CodeRequired;
+            inner.stage = Stage::CodeSent;
             inner.wrong_codes += 1;
-            let left = limits.wrong_codes.saturating_sub(inner.wrong_codes);
-            Err(fail(
-                &mut inner,
-                ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").field_message(
-                    "code",
-                    "apple.code_incorrect",
-                    Message::new(if left == 0 {
-                        crate::messages::APPLE_CODE_INCORRECT_LAST
-                    } else {
-                        crate::messages::APPLE_CODE_INCORRECT
-                    })
-                    .arg("attemptsLeft", left),
-                ),
-                false,
-            ))
+            if inner.wrong_codes >= limits.wrong_codes {
+                return Err(fail(
+                    &mut inner,
+                    ApiError::new(StatusCode::CONFLICT, "apple.too_many_codes"),
+                ));
+            }
+            Err(code_wrong())
         }
         Ok(CodeOutcome::Accepted { escrow_required }) => {
             if escrow_required {
-                escrow(state, flow, &mut inner).await?;
+                escrow(state, session, &mut inner).await?;
             }
             let Some(auth) = inner.auth.as_mut() else {
-                return Err(fail(
-                    &mut inner,
-                    ApiError::internal("the flow lost its client"),
-                    true,
-                ));
+                return Err(fail(&mut inner, lost()));
             };
             let trusted = match auth.trust().await {
                 Ok(t) => t,
                 Err(e) => {
-                    let (err, _) = auth_error(&e);
-                    return Err(fail(&mut inner, err, true));
+                    let (err, _) = auth_error(&e, typed);
+                    return Err(fail(&mut inner, err));
                 }
             };
-            finish_sign_in(state, flow, &mut inner, trusted).await
+            finish_sign_in(state, session, &mut inner, trusted).await
         }
         Err(e) => {
-            inner.state = FlowState::CodeRequired;
-            let (err, _) = auth_error(&e);
-            let last = !matches!(e, AuthError::Throttled { .. });
-            Err(fail(&mut inner, err, last))
+            inner.stage = Stage::CodeSent;
+            let (err, _) = auth_error(&e, typed);
+            if matches!(e, AuthError::Throttled { .. }) {
+                return Err(err);
+            }
+            Err(fail(&mut inner, err))
         }
     }
 }
 
 /// Asks for another code (the previous one stops working).
-pub async fn resend(state: &AppState, flow: &Arc<Flow>) -> Result<FlowView, ApiError> {
+pub async fn resend(
+    state: &AppState,
+    session: &Arc<AppleSession>,
+) -> Result<AppleSessionView, ApiError> {
     let st = state.clone();
-    let f = flow.clone();
-    run_step(state, flow, async move {
+    let f = session.clone();
+    run_step(state, session, async move {
         let limits = st.options().apple_limits;
         let mut inner = f.inner.lock().await;
-        if inner.state != FlowState::CodeRequired {
+        if inner.stage != Stage::CodeSent {
             return Err(ApiError::new(StatusCode::CONFLICT, "link.wrong_step"));
-        }
-        if inner.resends >= limits.resends {
-            return Err(fail(
-                &mut inner,
-                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.resend_limit")
-                    .retry_after(u64::try_from(f.expires_ms() - now_ms()).unwrap_or(1000) / 1000),
-                false,
-            ));
         }
         if let Some(at) = inner.code_sent_at
             && at.elapsed() < limits.resend_after
         {
             let wait = (limits.resend_after - at.elapsed()).as_secs().max(1);
-            return Err(fail(
-                &mut inner,
-                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.resend_too_soon")
-                    .retry_after(wait),
-                false,
-            ));
+            return Err(
+                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.code_too_soon")
+                    .retry_after(wait)
+                    .arg("seconds", wait),
+            );
+        }
+        if inner.resends >= limits.resends {
+            return Err(
+                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.resend_limit")
+                    .retry_after(u64::try_from(f.expires_ms() - now_ms()).unwrap_or(1000) / 1000),
+            );
         }
         inner.resends += 1;
         request_code(&st, &f, &mut inner).await
@@ -908,70 +933,55 @@ pub async fn resend(state: &AppState, flow: &Arc<Flow>) -> Result<FlowView, ApiE
     .await
 }
 
-/// What [`signed_in`] hands over to make the account.
-pub struct SignedIn {
+/// What a verified linking session hands over to make the account.
+pub struct Verified {
     pub apple_id: String,
     pub realm: icv_catalog::Realm,
-    pub owner: UserId,
     pub session: SessionState,
-    pub password: Option<Zeroizing<String>>,
+    pub password: PasswordChoice,
     pub trusted: bool,
 }
 
-/// The signed-in state of a linking flow, for making its account. The
-/// flow stays until [`finish_link`] or expiry.
-pub async fn signed_in(flow: &Arc<Flow>) -> Result<SignedIn, ApiError> {
-    let inner = flow.inner.lock().await;
-    let FlowKind::Link { owner } = flow.kind else {
-        return Err(ApiError::new(StatusCode::CONFLICT, "link.wrong_step"));
-    };
-    if inner.state != FlowState::Authenticated {
-        return Err(ApiError::new(StatusCode::CONFLICT, "link.wrong_step"));
+/// The verified state of a linking session, for making its account. The
+/// session stays until [`finish_link`] or expiry.
+pub async fn verified(session: &Arc<AppleSession>) -> Result<Verified, ApiError> {
+    let inner = session.inner.lock().await;
+    if session.purpose != Purpose::Link {
+        return Err(expired());
     }
-    let session = inner
+    if inner.stage != Stage::Verified {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "link.session_not_verified",
+        ));
+    }
+    let st = inner
         .auth
         .as_ref()
         .map(AuthClient::state)
-        .ok_or_else(|| ApiError::internal("the flow lost its client"))?;
-    Ok(SignedIn {
+        .ok_or_else(lost)?;
+    Ok(Verified {
         apple_id: inner.apple_id.clone(),
         realm: inner.realm,
-        owner,
-        session,
-        password: inner.store_password.then(|| inner.password.clone()),
+        session: st,
+        password: if inner.keep_password {
+            PasswordChoice::Store(inner.password.clone())
+        } else {
+            PasswordChoice::Forget
+        },
         trusted: inner.trusted,
     })
 }
 
-/// The account was made: the flow is done and forgets its secrets.
-pub async fn finish_link(flow: &Arc<Flow>, account: AccountId) {
-    let mut inner = flow.inner.lock().await;
-    inner.state = FlowState::Done;
-    inner.account = Some(account);
+/// The account was made: the session is over and forgets its secrets.
+pub async fn finish_link(state: &AppState, session: &Arc<AppleSession>) {
+    let mut inner = session.inner.lock().await;
+    inner.stage = Stage::Done;
     inner.password = Zeroizing::default();
     inner.auth = None;
     drop(inner);
-    flow.settle();
-    flow.extend(Duration::from_secs(120));
-}
-
-/// Saves the new account's session and password, and marks it signed in.
-pub async fn keep_new_account_secrets(
-    state: &AppState,
-    account: AccountId,
-    actor: UserId,
-    s: &SignedIn,
-) -> Result<(), ApiError> {
-    save_signed_in(
-        state,
-        account,
-        actor,
-        Some(s.session.clone()),
-        s.password.clone(),
-        s.trusted,
-        false,
-    )
-    .await
+    session.settle();
+    state.inner.flows.remove(&session.id);
 }
 
 /// Signing in again without a person: the account's session ended and its
@@ -1032,7 +1042,7 @@ pub async fn after_session_ended(state: &AppState, account: AccountId) {
             false
         }
         Err(e) => {
-            let (_, o) = auth_error(&e);
+            let (_, o) = auth_error(&e, false);
             apple_limits::finish(state, attempt, o).await;
             false
         }
@@ -1048,7 +1058,7 @@ pub async fn after_session_ended(state: &AppState, account: AccountId) {
     let Ok(login) = auth.account_login().await else {
         return;
     };
-    if check_login(&login).is_err() {
+    if check_login(&login, acct.realm).is_err() {
         return;
     }
     let s = auth.state();
@@ -1062,17 +1072,20 @@ pub async fn after_session_ended(state: &AppState, account: AccountId) {
         return;
     }
     let now = now_ms();
-    let _ = state
+    if let Ok(resolved) = state
         .db(move |c| {
             c.writer()?
                 .record_account_sign_in(&Actor::system(), account, None, now)
         })
-        .await;
+        .await
+    {
+        crate::notify::republish(state, resolved).await;
+    }
     state.account_updated(account);
     state.scheduler().sync_now(account);
 }
 
-/// Drops expired flows (with their passwords) every few seconds.
+/// Drops expired sessions (with their passwords) every few seconds.
 pub(crate) async fn sweep_loop(state: AppState) {
     let mut tick = tokio::time::interval(Duration::from_secs(5));
     let stop = state.inner.stop.clone();

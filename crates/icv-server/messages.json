@@ -21,6 +21,10 @@
   },
   {
     "args": [],
+    "message": "Access to iCloud data on the web is off for this Apple ID. Turn it on in the iCloud settings of an iPhone, iPad or Mac, then link again."
+  },
+  {
+    "args": [],
     "message": "Another iCloud account already uses this folder, or one inside or around it."
   },
   {
@@ -29,30 +33,21 @@
   },
   {
     "args": [],
-    "message": "Apple did not accept this password. Check it at icloud.com before trying again: repeated failures can lock the Apple ID."
+    "message": "Apple didn't accept the stored password; it may have been changed. Enter the current password."
   },
   {
     "args": [],
-    "message": "Apple has locked this Apple ID for security reasons. Unlock it at iforgot.apple.com, then try again."
+    "message": "Apple didn't accept this Apple ID and password. Check them by signing in at icloud.com, then try again."
+  },
+  {
+    "args": [],
+    "message": "Apple has locked this Apple ID for security. Unlock it at iforgot.apple.com, then try again."
   },
   {
     "args": [
       "minutes"
     ],
-    "message": "Apple has sent too many codes to this Apple ID for now. Try again in {minutes} minutes."
-  },
-  {
-    "args": [
-      "minutes"
-    ],
-    "message": "Apple is limiting sign-ins for the moment. Try again in {minutes} minutes."
-  },
-  {
-    "args": [
-      "count",
-      "minutes"
-    ],
-    "message": "Apple refused this Apple ID's password {count} times. To keep Apple from locking it, wait {minutes} minutes, and check the password at icloud.com first."
+    "message": "Apple is limiting sign-ins for this Apple ID. Wait {minutes} minutes before trying again; trying sooner can lock it."
   },
   {
     "args": [
@@ -69,7 +64,11 @@
   },
   {
     "args": [],
-    "message": "Apple's sign-in service could not be reached or answered unexpectedly. Try again later."
+    "message": "Apple's sign-in for this account timed out. Sign in again to continue."
+  },
+  {
+    "args": [],
+    "message": "Apple's sign-in service didn't answer. Try again in a few minutes."
   },
   {
     "args": [],
@@ -80,6 +79,10 @@
       "roots"
     ],
     "message": "Choose a folder inside one of the allowed backup folders: {roots}."
+  },
+  {
+    "args": [],
+    "message": "Choose a folder inside one of the allowed folders."
   },
   {
     "args": [
@@ -100,6 +103,18 @@
     "message": "Choose administrator or user. The super administrator role moves only by a transfer."
   },
   {
+    "args": [],
+    "message": "Choose photos, videos or Live Photos."
+  },
+  {
+    "args": [],
+    "message": "Choose who owns this iCloud account."
+  },
+  {
+    "args": [],
+    "message": "Confirm turning on mirror mode: photos deleted in iCloud will then be deleted here too."
+  },
+  {
     "args": [
       "attempts"
     ],
@@ -117,15 +132,27 @@
   },
   {
     "args": [],
+    "message": "Enter a name for this iCloud account."
+  },
+  {
+    "args": [],
     "message": "Enter a name of 1 to 100 characters."
   },
   {
     "args": [],
-    "message": "Enter the Apple ID password: it is not stored here."
+    "message": "Enter the Apple ID as an email address or a phone number."
   },
   {
     "args": [],
-    "message": "Enter the digits shown on the device."
+    "message": "Enter the Apple ID's password."
+  },
+  {
+    "args": [],
+    "message": "Enter the Apple ID."
+  },
+  {
+    "args": [],
+    "message": "Enter the code from the trusted device first."
   },
   {
     "args": [],
@@ -181,20 +208,6 @@
   },
   {
     "args": [],
-    "message": "Linking your own iCloud account is turned off. Ask an administrator to add it for you."
-  },
-  {
-    "args": [
-      "minutes"
-    ],
-    "message": "Many Apple sign-ins happened here recently. Try again in {minutes} minutes."
-  },
-  {
-    "args": [],
-    "message": "Mirror mode deletes here what is deleted in iCloud from now on; photos that already left iCloud stay. Confirm to turn it on."
-  },
-  {
-    "args": [],
     "message": "Network settings changed outside the website could not be applied. The previous settings are still in use."
   },
   {
@@ -217,10 +230,6 @@
   },
   {
     "args": [],
-    "message": "No deletions are waiting for a decision."
-  },
-  {
-    "args": [],
     "message": "No more codes can be sent for this sign-in. Cancel it and start again later."
   },
   {
@@ -239,7 +248,15 @@
   },
   {
     "args": [],
+    "message": "Nothing is waiting for a decision on this account."
+  },
+  {
+    "args": [],
     "message": "Notifications from this service reach you here."
+  },
+  {
+    "args": [],
+    "message": "Only administrators can link iCloud accounts on this site. Ask an administrator to add yours."
   },
   {
     "args": [],
@@ -310,6 +327,10 @@
     "message": "Something needs your attention"
   },
   {
+    "args": [],
+    "message": "Sync at most every 15 minutes and at least once a week."
+  },
+  {
     "args": [
       "failures"
     ],
@@ -322,14 +343,8 @@
     "message": "Test message from {instance}"
   },
   {
-    "args": [
-      "attemptsLeft"
-    ],
-    "message": "That code is not right. Check the digits on the device; {attemptsLeft} more tries before a new code is needed."
-  },
-  {
     "args": [],
-    "message": "That code is not right. Send a new code to try again."
+    "message": "That code is not right. Check the digits shown on the device and enter them again."
   },
   {
     "args": [],
@@ -401,10 +416,6 @@
     "message": "The changed certificate files cannot be used, so the previous certificate is still in use. Check the files."
   },
   {
-    "args": [],
-    "message": "The code has expired. Send a new one."
-  },
-  {
     "args": [
       "path"
     ],
@@ -415,6 +426,10 @@
       "path"
     ],
     "message": "The file {path} does not exist."
+  },
+  {
+    "args": [],
+    "message": "The first day must come before the last day."
   },
   {
     "args": [],
@@ -531,19 +546,21 @@
   },
   {
     "args": [],
-    "message": "This Apple ID belongs to the other region. Choose the other region and try again."
+    "message": "This Apple ID gets its codes only by text message, which Vault for iCloud can't use yet. Sign in to it on an iPhone, iPad or Mac first, so that device can show the code."
   },
   {
     "args": [],
-    "message": "This Apple ID gets its codes only by text message, which is not supported yet. Sign in to it on an iPhone, iPad or Mac first."
+    "message": "This Apple ID has Advanced Data Protection on, so its photos can't be read through iCloud on the web. Vault for iCloud can't back it up while that is on."
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "This Apple ID is already linked as {account}."
   },
   {
     "args": [],
-    "message": "This Apple ID has Advanced Data Protection turned on, which is not supported yet."
-  },
-  {
-    "args": [],
-    "message": "This Apple ID is already linked here."
+    "message": "This Apple ID is already linked to Vault for iCloud. Ask an administrator about it."
   },
   {
     "args": [],
@@ -551,13 +568,15 @@
   },
   {
     "args": [],
-    "message": "This Apple ID signs in with a security key, which is not supported yet."
+    "message": "This Apple ID signs in with a security key, which Vault for iCloud can't use yet, so it can't be linked."
   },
   {
-    "args": [
-      "minutes"
-    ],
-    "message": "This Apple ID was signed in to several times recently. To keep Apple from locking it, wait {minutes} minutes before trying again."
+    "args": [],
+    "message": "This Apple ID uses iCloud in China mainland. Choose China mainland as the region and sign in again."
+  },
+  {
+    "args": [],
+    "message": "This Apple ID uses iCloud outside China mainland. Choose Global as the region and sign in again."
   },
   {
     "args": [],
@@ -569,11 +588,15 @@
   },
   {
     "args": [],
-    "message": "This host is already set up. Sign in instead."
+    "message": "This file layout template can't be used. Check it against the fields listed under it."
   },
   {
     "args": [],
-    "message": "This layout cannot be used: every level needs text, and the last level needs the file name."
+    "message": "This folder overlaps another iCloud account's backup folder. Choose another."
+  },
+  {
+    "args": [],
+    "message": "This host is already set up. Sign in instead."
   },
   {
     "args": [],
@@ -582,10 +605,6 @@
   {
     "args": [],
     "message": "This request is not supported."
-  },
-  {
-    "args": [],
-    "message": "This sign-in took too long and was cancelled. Start again."
   },
   {
     "args": [],
@@ -623,11 +642,7 @@
   },
   {
     "args": [],
-    "message": "Too many wrong codes. Send a new one."
-  },
-  {
-    "args": [],
-    "message": "Turn on Access iCloud Data on the Web in this Apple ID's iCloud settings, then try again."
+    "message": "Too many wrong codes, so Apple stopped this sign-in. Wait a few minutes, then sign in again for a new code."
   },
   {
     "args": [],
@@ -647,11 +662,27 @@
   },
   {
     "args": [],
+    "message": "Use 0 to 365 days."
+  },
+  {
+    "args": [],
     "message": "Use 1 to 64 letters, digits, dashes or underscores."
   },
   {
     "args": [],
     "message": "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens."
+  },
+  {
+    "args": [],
+    "message": "Use a cron expression of five fields, such as 30 2 * * *."
+  },
+  {
+    "args": [],
+    "message": "Use a date such as 2024-01-31."
+  },
+  {
+    "args": [],
+    "message": "Use a folder name without slashes, and not only dots."
   },
   {
     "args": [],
@@ -669,20 +700,18 @@
     "message": "Use a port between 1 and 65535."
   },
   {
-    "args": [
-      "min"
-    ],
-    "message": "Use a schedule of at least every {min} minutes, a valid cron expression, and times as HH:MM."
+    "args": [],
+    "message": "Use a start and an end time such as 02:00 and 06:00, not the same time."
+  },
+  {
+    "args": [],
+    "message": "Use a whole number above 0."
   },
   {
     "args": [
       "min"
     ],
     "message": "Use at least {min} characters."
-  },
-  {
-    "args": [],
-    "message": "Use dates as YYYY-MM-DD, the earlier first, and media types photo, video or live."
   },
   {
     "args": [],
@@ -694,9 +723,9 @@
   },
   {
     "args": [
-      "retryAfterSeconds"
+      "seconds"
     ],
-    "message": "Wait a little before asking for another code: try again in {retryAfterSeconds} seconds."
+    "message": "Wait {seconds} seconds before asking for another code."
   },
   {
     "args": [],
@@ -874,13 +903,13 @@
     "args": [
       "actor"
     ],
-    "message": "{actor} kept the held deletions."
+    "message": "{actor} kept the photos held for an iCloud account."
   },
   {
     "args": [
       "actor"
     ],
-    "message": "{actor} let the held deletions go to the trash."
+    "message": "{actor} let the photos held for an iCloud account go to the trash."
   },
   {
     "args": [

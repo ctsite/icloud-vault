@@ -79,7 +79,7 @@ pub struct AppleLimits {
     /// How long the code shown on the devices is accepted (Apple's is
     /// about five minutes).
     pub code_lifetime: Duration,
-    /// Wrong codes before a new code must be sent.
+    /// Wrong codes that end the sign-in.
     pub wrong_codes: u32,
     /// The least time between two codes, and how many more may be sent.
     pub resend_after: Duration,
@@ -107,12 +107,12 @@ pub struct AppleLimits {
 impl Default for AppleLimits {
     fn default() -> Self {
         Self {
-            flow_lifetime: Duration::from_secs(15 * 60),
+            flow_lifetime: Duration::from_secs(10 * 60),
             options_lifetime: Duration::from_secs(30 * 60),
             code_lifetime: Duration::from_secs(5 * 60),
-            wrong_codes: 3,
+            wrong_codes: 5,
             resend_after: Duration::from_secs(30),
-            resends: 3,
+            resends: 5,
             flows: 32,
             flows_per_user: 2,
             per_apple_id: 5,

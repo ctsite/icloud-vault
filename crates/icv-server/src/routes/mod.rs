@@ -133,7 +133,7 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(meta::get_openapi))
         .routes(routes!(meta::whoami))
         .routes(routes!(meta::password_strength))
-        .routes(routes!(accounts::list_accounts))
+        .routes(routes!(accounts::list_accounts, link::create_account))
         .routes(routes!(
             accounts::get_account,
             accounts::update_account,
@@ -153,12 +153,13 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(accounts::keep_held))
         .routes(routes!(accounts::held_items))
         .routes(routes!(accounts::get_schedule))
-        .routes(routes!(link::start_link))
-        .routes(routes!(link::get_flow, link::cancel_flow))
-        .routes(routes!(link::submit_code))
-        .routes(routes!(link::resend_code))
-        .routes(routes!(link::complete_link))
-        .routes(routes!(link::start_reauth))
+        .routes(routes!(accounts::viewer_candidates))
+        .routes(routes!(link::link_context))
+        .routes(routes!(link::start_apple_session))
+        .routes(routes!(link::get_apple_session, link::drop_apple_session))
+        .routes(routes!(link::verify_code))
+        .routes(routes!(link::another_code))
+        .routes(routes!(link::sign_in_again))
         .routes(routes!(vault::vault_summary))
         .routes(routes!(vault::get_backup_roots, vault::set_backup_roots))
         .routes(routes!(vault::list_folders))

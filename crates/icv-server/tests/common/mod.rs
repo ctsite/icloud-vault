@@ -459,9 +459,46 @@ where
     }
 }
 
+/// The id of the user `c` is signed in as.
+pub async fn my_id(c: &Client) -> String {
+    c.get("/api/v1/me").await.body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// Starts signing in to Apple for `apple_id` and types the code from the
+/// stand-in: a verified session's id.
+pub async fn verified_session(
+    fake: &icv_testkit::Fake,
+    c: &Client,
+    apple_id: &str,
+    password: &str,
+    extra: Value,
+) -> String {
+    let mut start = json!({"appleId": apple_id, "password": password});
+    if let (Value::Object(b), Value::Object(e)) = (&mut start, extra) {
+        b.extend(e);
+    }
+    let r = c.post("/api/v1/apple/sessions", start).await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let id = r.body["id"].as_str().unwrap().to_owned();
+    if r.body["state"] == "code_sent" {
+        let code = fake.device_code(apple_id).unwrap();
+        let r = c
+            .post(
+                &format!("/api/v1/apple/sessions/{id}/verify"),
+                json!({"code": code}),
+            )
+            .await;
+        assert_eq!(r.body["state"], "verified", "{}", r.text);
+    }
+    id
+}
+
 /// Links `apple_id` (known to the stand-in with `password`) as `c`,
-/// typing the code from the stand-in; `extra` adds options. Returns the
-/// account's id.
+/// typing the code from the stand-in; `extra` adds to the new account's
+/// request (`ownerId`, `viewerIds`, `firstRun`…). Returns the account's id.
 pub async fn link_account(
     t: &TestServer,
     fake: &icv_testkit::Fake,
@@ -470,36 +507,26 @@ pub async fn link_account(
     password: &str,
     extra: Value,
 ) -> String {
-    let mut start = json!({"appleId": apple_id, "password": password});
-    if let Some(owner) = extra.get("ownerId") {
-        start["ownerId"] = owner.clone();
+    let mut start_extra = json!({});
+    if let Some(k) = extra.get("keepPassword") {
+        start_extra["keepPassword"] = k.clone();
     }
-    let r = c.post("/api/v1/accounts/link", start).await;
-    assert_eq!(r.status, 201, "{}", r.text);
-    let flow = r.body["id"].as_str().unwrap().to_owned();
-    let code = fake.device_code(apple_id).unwrap();
-    let r = c
-        .post(
-            &format!("/api/v1/accounts/link/{flow}/code"),
-            json!({"code": code}),
-        )
-        .await;
-    assert_eq!(r.body["state"], "authenticated", "{}", r.text);
+    let session = verified_session(fake, c, apple_id, password, start_extra).await;
     let folder = apple_id.split('@').next().unwrap().to_owned();
     let mut body = json!({
+        "session": session,
         "name": format!("{folder}'s iCloud"),
+        "ownerId": my_id(c).await,
         "backupFolder": t.photos().join(&folder).display().to_string(),
     });
     if let (Value::Object(b), Value::Object(e)) = (&mut body, extra) {
         for (k, v) in e {
-            if k != "ownerId" {
+            if k != "keepPassword" {
                 b.insert(k, v);
             }
         }
     }
-    let r = c
-        .post(&format!("/api/v1/accounts/link/{flow}/complete"), body)
-        .await;
+    let r = c.post("/api/v1/accounts", body).await;
     assert_eq!(r.status, 201, "{}", r.text);
     r.body["id"].as_str().unwrap().to_owned()
 }

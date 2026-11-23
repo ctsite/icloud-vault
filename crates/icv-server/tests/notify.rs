@@ -146,7 +146,7 @@ async fn account_problems_reach_their_people_in_their_language() {
         &ann,
         "ann@example.invalid",
         PW,
-        json!({"start": "none"}),
+        json!({"firstRun": "none"}),
     )
     .await;
     ann.patch(
