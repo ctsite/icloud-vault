@@ -1,0 +1,360 @@
+import type { Locator, Page } from '@playwright/test'
+
+import { expect, expectNoHorizontalScroll, open, scan, type Translate } from './fixtures'
+import { apple, heading, nextButton, trc, typeCode } from './link-steps'
+
+/**
+ * The link flow and signing in again, written once as functions of the text
+ * lookup (zhT or enT), for the desktop and phone specs in both languages.
+ */
+
+/** A name that begins with the text (a radio card's title before its description). */
+export function startsWith(text: string): RegExp {
+  return new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
+}
+
+/** Presses Tab until the target has focus: keyboard only, no clicks. */
+export async function tabTo(page: Page, target: Locator, max = 60): Promise<void> {
+  for (let i = 0; i < max; i += 1) {
+    const focused = await target
+      .evaluate((el) => el === document.activeElement, undefined, { timeout: 2000 })
+      .catch(() => false)
+    if (focused) return
+    await page.keyboard.press('Tab')
+  }
+  throw new Error(`Tab never reached ${target.toString()}`)
+}
+
+async function press(page: Page, target: Locator, key = 'Enter') {
+  await tabTo(page, target)
+  await page.keyboard.press(key)
+}
+
+async function typeInto(page: Page, target: Locator, text: string) {
+  await tabTo(page, target)
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.type(text)
+}
+
+/** Every screen of the link flow with the mouse: checks, axe and the layout at each step. */
+export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = true } = {}) {
+  const check = async () => {
+    await expectNoHorizontalScroll(page)
+    if (checkA11y) await scan(page)
+  }
+  await open(page, '/me', 'user')
+  await page.getByRole('link', { name: tr('Link another iCloud account') }).click()
+  await expect(heading(page, tr, 'Before you start')).toBeVisible()
+  await expect(page.getByText(tr('Step {n} of {total}', { n: 1, total: 6 }))).toBeVisible()
+  await check()
+  await nextButton(page, tr).click()
+
+  // Sign in: a wrong password stays on the step, under the password.
+  await expect(heading(page, tr, 'Sign in to Apple')).toBeVisible()
+  await nextSignInEmpty(page, tr)
+  await page.getByLabel(tr('Apple ID'), { exact: true }).fill(apple.id)
+  await page.getByLabel(tr('Password'), { exact: true }).fill('not the password')
+  await page.getByRole('button', { name: tr('Sign in'), exact: true }).click()
+  await expect(
+    page.getByText(
+      tr(
+        "Apple didn't accept this Apple ID and password. Check them by signing in at icloud.com, then try again.",
+      ),
+    ),
+  ).toBeVisible()
+  await expect(page.getByLabel(tr('Password'), { exact: true })).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  )
+  await check()
+  await page.getByLabel(tr('Password'), { exact: true }).fill(apple.password)
+  await page.getByRole('button', { name: tr('Sign in'), exact: true }).click()
+
+  // The code: a wrong one stays with the error, the right one goes on.
+  await expect(heading(page, tr, 'Enter the code')).toBeVisible()
+  await expect(page.getByLabel(tr('Digit {n}', { n: 1 }))).toBeFocused()
+  await expect(page.getByRole('button', { name: tr('Verify'), exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: tr('Send a new code') })).toBeDisabled()
+  await check()
+  await typeCode(page, tr, '481290')
+  await expect(
+    page.getByText(
+      tr('That code is not right. Check the digits shown on the device and enter them again.'),
+    ),
+  ).toBeVisible()
+  await expect(heading(page, tr, 'Enter the code')).toBeVisible()
+  await check()
+  // Pasting a whole code fills every box.
+  await page.getByLabel(tr('Digit {n}', { n: 1 })).focus()
+  await page.evaluate((code) => {
+    const data = new DataTransfer()
+    data.setData('text', code)
+    document.activeElement?.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    )
+  }, apple.code)
+
+  // The folder: the owner's user name, made free with -2; a small disk warns.
+  await expect(heading(page, tr, 'Choose a backup folder')).toBeVisible()
+  await expect(page.getByLabel(tr('Folder name'))).toHaveValue('hua-2')
+  await check()
+  await page.locator('input[name="link-root"][value="/photos-2"]').check()
+  await expect(
+    page.getByText(
+      tr(
+        'This disk has {free} free, but the iCloud library is about {size}. Choose another location, or free up space on the NAS first.',
+        { free: '2.1 GB', size: '26.4 GB' },
+      ),
+    ),
+  ).toBeVisible()
+  await page.locator('input[name="link-root"][value="/photos"]').check()
+  await page.getByLabel(tr('Folder name')).fill('hua-family')
+  await nextButton(page, tr).click()
+
+  // Sync settings: mirror with its warning, a template with live examples.
+  await expect(heading(page, tr, 'Sync settings')).toBeVisible()
+  await expect(page.getByText('/photos/hua-family/2026/11/23/IMG_5012.HEIC')).toBeVisible()
+  await check()
+  await page.getByRole('radio', { name: new RegExp(`^${tr('Mirror')}`) }).check()
+  await expect(
+    page.getByText(
+      tr(
+        'Mirror is not a backup: photos deleted by mistake in iCloud are deleted here too. When many are deleted at once, it stops first and waits for you.',
+      ),
+    ),
+  ).toBeVisible()
+  await page.getByRole('radio', { name: tr('At once'), exact: true }).click()
+  await check()
+  await page.getByRole('button', { name: tr('Change template') }).click()
+  const template = page.getByLabel(tr('Template'), { exact: true })
+  await template.fill('{yyyy}/{mm}')
+  await expect(
+    page.getByText(tr('The last part must contain {a} or {b}.', { a: '{filename}', b: '{name}' }), {
+      exact: true,
+    }),
+  ).toBeVisible()
+  await nextButton(page, tr).click()
+  await expect(template).toBeFocused()
+  await template.fill('{yyyy}/{album}/{filename}')
+  await expect(page.getByText('/photos/hua-family/2026/Family/IMG_5012.HEIC')).toBeVisible()
+  await check()
+  await page.getByRole('button', { name: new RegExp(tr('Versions to download')) }).click()
+  const versions = page.getByRole('dialog', { name: tr('Versions to download') })
+  await versions.getByRole('checkbox', { name: tr('RAW + JPEG') }).uncheck()
+  await check()
+  await versions.getByRole('button', { name: tr('Done') }).click()
+  await expect(page.getByText(tr('RAW + JPEG'))).toHaveCount(0)
+  await nextButton(page, tr).click()
+
+  // The summary: the suggested name, what was chosen, and the start.
+  await expect(heading(page, tr, 'Check and start')).toBeVisible()
+  // Hua has "Hua's iCloud" already; the English suggestion then gets a number.
+  const suggested = tr("{name}'s iCloud", { name: 'Hua' })
+  await expect(page.getByLabel(tr('Name'), { exact: true })).toHaveValue(
+    suggested === "Hua's iCloud" ? `${suggested} 2` : suggested,
+  )
+  await expect(page.getByText('/photos/hua-family', { exact: true })).toBeVisible()
+  await expect(page.getByText(tr('Mirror, following deletions at once'))).toBeVisible()
+  await check()
+  await page.getByLabel(tr('Name'), { exact: true }).fill('Hua family')
+  await page.getByRole('button', { name: tr('Start the first sync') }).click()
+  await expect(page).toHaveURL(/\/me\/accounts\/a_\d+$/)
+  await expect(
+    page.getByText(
+      tr('{account} is linked. Its first sync has started.', { account: 'Hua family' }),
+      { exact: true },
+    ),
+  ).toBeVisible()
+  const id = page.url().split('/').pop() ?? ''
+  const detail = await page.evaluate(async (accountId) => {
+    const response = await fetch(`/api/v1/accounts/${accountId}`)
+    return (await response.json()) as {
+      status: string
+      policy: { mode: string; mirrorAfterDays: number }
+      backupFolder: { template: string }
+      versions: { rawPairs: boolean }
+    }
+  }, id)
+  expect(detail).toMatchObject({
+    status: 'syncing',
+    policy: { mode: 'mirror', mirrorAfterDays: 0 },
+    backupFolder: { template: '{yyyy}/{album}/{filename}' },
+    versions: { rawPairs: false },
+  })
+}
+
+async function nextSignInEmpty(page: Page, tr: Translate) {
+  await page.getByRole('button', { name: tr('Sign in'), exact: true }).click()
+  await expect(page.getByText(tr('Enter the Apple ID.'))).toBeVisible()
+  await expect(page.getByLabel(tr('Apple ID'), { exact: true })).toBeFocused()
+}
+
+/** The whole link flow with the keyboard only, choosing something on every step. */
+export async function linkWithKeyboard(page: Page, tr: Translate) {
+  await open(page, '/link', 'user')
+  await expect(heading(page, tr, 'Before you start')).toBeVisible()
+  await press(page, nextButton(page, tr))
+
+  await expect(heading(page, tr, 'Sign in to Apple')).toBeFocused()
+  await typeInto(page, page.getByLabel(tr('Apple ID'), { exact: true }), apple.id)
+  await typeInto(page, page.getByLabel(tr('Password'), { exact: true }), apple.password)
+  // The region: China mainland, then back to Global, with the arrows.
+  const global = page.getByRole('radio', { name: tr('Global') })
+  const china = page.getByRole('radio', { name: tr('China mainland') })
+  await tabTo(page, global)
+  await page.keyboard.press('ArrowRight')
+  // The arrows move focus a moment later; Space then chooses.
+  await expect(china).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(china).toBeChecked()
+  await page.keyboard.press('ArrowLeft')
+  await expect(global).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(global).toBeChecked()
+  // Not keeping the password.
+  const keep = page.getByRole('switch', { name: tr('Keep the password') })
+  await press(page, keep, 'Space')
+  await expect(keep).not.toBeChecked()
+  await press(page, page.getByRole('button', { name: tr('Sign in'), exact: true }))
+
+  // The code boxes take focus; a wrong code, then clear it and type the right one.
+  await expect(page.getByLabel(tr('Digit {n}', { n: 1 }))).toBeFocused()
+  await page.keyboard.type('000000')
+  await expect(page.getByRole('alert')).toBeVisible()
+  for (let i = 0; i < 6; i += 1) await page.keyboard.press('Backspace')
+  await expect(page.getByLabel(tr('Digit {n}', { n: 1 }))).toBeFocused()
+  await page.keyboard.type(apple.code)
+
+  await expect(heading(page, tr, 'Choose a backup folder')).toBeFocused()
+  // Another location and back, with the arrows.
+  await tabTo(page, page.locator('input[name="link-root"][value="/photos"]'))
+  await page.keyboard.press('ArrowDown')
+  await expect(page.locator('input[name="link-root"][value="/photos-2"]')).toBeChecked()
+  await page.keyboard.press('ArrowUp')
+  // An existing folder, then a new one with its own name.
+  await tabTo(page, page.locator('input[name="link-folder"][value=""]'))
+  await page.keyboard.press('ArrowDown')
+  await expect(page.locator('input[name="link-folder"][value="/photos/old-iphone"]')).toBeChecked()
+  await page.keyboard.press('ArrowUp')
+  await typeInto(page, page.getByLabel(tr('Folder name')), 'hua-keys')
+  await press(page, nextButton(page, tr))
+
+  await expect(heading(page, tr, 'Sync settings')).toBeFocused()
+  await tabTo(page, page.getByRole('radio', { name: startsWith(tr('Vault (default)')) }))
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('radio', { name: new RegExp(`^${tr('Mirror')}`) })).toBeChecked()
+  // The schedule: every 6 hours, from the list.
+  await press(page, page.getByRole('combobox', { name: tr('How often') }))
+  await expect(page.getByRole('option', { name: tr('Once a day') })).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(page.getByRole('option', { name: tr('Every 6 hours') })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('combobox', { name: tr('How often') })).toHaveText(
+    tr('Every 6 hours'),
+  )
+  // Versions: leave out the Live Photo videos.
+  await press(page, page.getByRole('button', { name: new RegExp(tr('Versions to download')) }))
+  const dialog = page.getByRole('dialog', { name: tr('Versions to download') })
+  await expect(dialog).toBeVisible()
+  await press(page, dialog.getByRole('checkbox', { name: tr('Live Photo videos') }), 'Space')
+  await press(page, dialog.getByRole('button', { name: tr('Done') }))
+  await expect(dialog).toBeHidden()
+  // Filters: only photos taken from a day on; Escape leaves the dialog unchanged first.
+  await expect(
+    page.getByRole('button', { name: new RegExp(tr('Versions to download')) }),
+  ).toBeFocused()
+  const filtersRow = page.getByRole('button', { name: new RegExp(`^${tr('Filters')}`) })
+  await press(page, filtersRow)
+  const filters = page.getByRole('dialog', { name: tr('Filters') })
+  await press(page, filters.getByRole('checkbox', { name: tr('Videos') }), 'Space')
+  await page.keyboard.press('Escape')
+  await expect(filters).toBeHidden()
+  await expect(filtersRow).toBeFocused()
+  await expect(filtersRow).toContainText(tr('All photos and videos'))
+  await press(page, nextButton(page, tr))
+
+  await expect(heading(page, tr, 'Check and start')).toBeFocused()
+  await expect(page.getByText(tr('Password not stored'))).toBeVisible()
+  await typeInto(page, page.getByLabel(tr('Name'), { exact: true }), 'Hua keys')
+  // Change the folder from the summary, and come back.
+  await press(page, page.getByRole('button', { name: tr('Change the backup folder') }))
+  await expect(heading(page, tr, 'Choose a backup folder')).toBeFocused()
+  await press(page, nextButton(page, tr))
+  await press(page, nextButton(page, tr))
+  await expect(heading(page, tr, 'Check and start')).toBeFocused()
+  await expect(page.getByLabel(tr('Name'), { exact: true })).toHaveValue('Hua keys')
+  await press(page, page.getByRole('button', { name: tr('Start the first sync') }))
+  await expect(page).toHaveURL(/\/me\/accounts\/a_\d+$/)
+  const id = page.url().split('/').pop() ?? ''
+  const detail = await page.evaluate(async (accountId) => {
+    const response = await fetch(`/api/v1/accounts/${accountId}`)
+    return (await response.json()) as Record<string, unknown>
+  }, id)
+  expect(detail).toMatchObject({
+    name: 'Hua keys',
+    signIn: { passwordStored: false },
+    backupFolder: { path: '/photos/hua-keys' },
+    policy: { mode: 'mirror', mirrorAfterDays: 7 },
+    schedule: { everyMinutes: 360 },
+    versions: { liveVideos: false },
+  })
+}
+
+/** Signing in again with the keyboard only: the code, then Sync now. */
+export async function signInAgainWithKeyboard(page: Page, tr: Translate) {
+  await open(page, '/accounts/a_meiling/verify', 'admin')
+  await expect(heading(page, tr, 'Sign in to Apple again')).toBeVisible()
+  await press(page, page.getByRole('button', { name: tr('Send the code') }))
+  await expect(page.getByLabel(tr('Digit {n}', { n: 1 }))).toBeFocused()
+  await page.keyboard.type(apple.code)
+  await expect(
+    heading(page, tr, '{account} is signed in again', { account: "Meiling's iCloud" }),
+  ).toBeFocused()
+  await press(page, page.getByRole('button', { name: tr('Sync now') }))
+  await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
+}
+
+/** An administrator links an account for someone else, choosing the owner and a viewer. */
+export async function linkForSomeoneElse(page: Page, tr: Translate) {
+  await open(page, '/link?admin=1', 'admin')
+  await expect(heading(page, tr, 'Before you start')).toBeVisible()
+  await expect(page.getByText(tr('Adding an account for someone else?'))).toBeVisible()
+  await expect(page.getByText(tr('Step {n} of {total}', { n: 1, total: 7 }))).toBeVisible()
+  await scan(page)
+  await nextButton(page, tr).click()
+  await page.getByLabel(tr('Apple ID'), { exact: true }).fill('qiang.work@example.com')
+  await page.getByLabel(tr('Password'), { exact: true }).fill(apple.password)
+  await page.getByRole('button', { name: tr('Sign in'), exact: true }).click()
+  await typeCode(page, tr)
+  await expect(heading(page, tr, 'Owner and viewers')).toBeVisible()
+  await nextButton(page, tr).click()
+  await expect(page.getByText(tr('Choose who owns this iCloud account.'))).toBeVisible()
+  await scan(page)
+  await page.getByRole('combobox', { name: tr('Owner') }).click()
+  await page.getByRole('option', { name: 'Qiang Wang' }).click()
+  await page.getByRole('checkbox', { name: tr('{name} (you)', { name: 'Meiling Chen' }) }).check()
+  await expect(
+    page.getByText(tr('Adding yourself as a viewer is written to the audit log.')),
+  ).toBeVisible()
+  await scan(page)
+  await nextButton(page, tr).click()
+  await expect(page.getByLabel(tr('Folder name'))).toHaveValue('qiang')
+  await nextButton(page, tr).click()
+  await nextButton(page, tr).click()
+  await expect(page.getByLabel(tr('Name'), { exact: true })).toHaveValue(
+    tr("{name}'s iCloud", { name: 'Qiang' }),
+  )
+  await expect(page.getByText(tr('Viewers: {names}', { names: 'Meiling Chen' }))).toBeVisible()
+  await page.getByRole('button', { name: tr('Dry run first') }).click()
+  await expect(page).toHaveURL(/\/admin\/accounts\/a_\d+$/)
+  await expect(
+    page.getByText(
+      tr('{account} is linked. The dry run has started.', {
+        account: tr("{name}'s iCloud", { name: 'Qiang' }),
+      }),
+      { exact: true },
+    ),
+  ).toBeVisible()
+}
+
+export { trc }
