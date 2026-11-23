@@ -139,7 +139,7 @@ export function Conditions({
       </div>
       <div className="flex flex-col gap-1.5">
         <span id={`${ids}-kind`} className={labelClass}>
-          {t('Kind')}
+          {t('Kind', { context: 'media' })}
         </span>
         <div role="group" aria-labelledby={`${ids}-kind`} className="flex flex-wrap gap-1.5">
           {kindOptions.map((option) => (
