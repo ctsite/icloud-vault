@@ -93,6 +93,92 @@ messages! {
     SERVER_ERROR = "The server ran into an error. Try again later; if it keeps happening, check the service log.";
     UNAVAILABLE = "The service is unavailable for the moment, perhaps restarting. Try again shortly.";
 
+    // Linking an Apple ID and signing in to Apple again.
+    LINK_IN_PROGRESS = "Someone is already signing in to this Apple ID here. Finish or cancel that first.";
+    LINK_TOO_MANY = "Too many sign-ins to Apple are under way. Try again in {minutes} minutes.";
+    LINK_EXPIRED = "This sign-in took too long and was cancelled. Start again.";
+    LINK_WRONG_STEP = "This step does not fit where the sign-in is now. Reload and continue.";
+    LINK_RESEND_TOO_SOON = "Wait a little before asking for another code: try again in {retryAfterSeconds} seconds.";
+    LINK_RESEND_LIMIT = "No more codes can be sent for this sign-in. Cancel it and start again later.";
+    LINK_DISABLED = "Linking your own iCloud account is turned off. Ask an administrator to add it for you.";
+    APPLE_ID_TAKEN = "This Apple ID is already linked here.";
+    APPLE_PASSWORD_INCORRECT = "Apple did not accept this password. Check it at icloud.com before trying again: repeated failures can lock the Apple ID.";
+    APPLE_PASSWORD_REQUIRED = "Enter the Apple ID password: it is not stored here.";
+    APPLE_ACCOUNT_LOCKED = "Apple has locked this Apple ID for security reasons. Unlock it at iforgot.apple.com, then try again.";
+    APPLE_THROTTLED = "Apple is limiting sign-ins for the moment. Try again in {minutes} minutes.";
+    APPLE_SIGN_IN_LIMIT = "This Apple ID was signed in to several times recently. To keep Apple from locking it, wait {minutes} minutes before trying again.";
+    APPLE_SIGN_IN_BUSY = "Many Apple sign-ins happened here recently. Try again in {minutes} minutes.";
+    APPLE_PASSWORD_LIMIT = "Apple refused this Apple ID's password {count} times. To keep Apple from locking it, wait {minutes} minutes, and check the password at icloud.com first.";
+    APPLE_SECURITY_KEY = "This Apple ID signs in with a security key, which is not supported yet.";
+    APPLE_SMS_ONLY = "This Apple ID gets its codes only by text message, which is not supported yet. Sign in to it on an iPhone, iPad or Mac first.";
+    APPLE_CODE_LIMIT = "Apple has sent too many codes to this Apple ID for now. Try again in {minutes} minutes.";
+    APPLE_ADP = "This Apple ID has Advanced Data Protection turned on, which is not supported yet.";
+    APPLE_WEB_ACCESS_OFF = "Turn on Access iCloud Data on the Web in this Apple ID's iCloud settings, then try again.";
+    APPLE_REPAIR_NEEDED = "This Apple ID needs attention at icloud.com first, for example new terms to accept. Sign in there, then try again.";
+    APPLE_OTHER_REALM = "This Apple ID belongs to the other region. Choose the other region and try again.";
+    APPLE_UNAVAILABLE = "Apple's sign-in service could not be reached or answered unexpectedly. Try again later.";
+    APPLE_CODE_FORMAT = "Enter the digits shown on the device.";
+    APPLE_CODE_INCORRECT = "That code is not right. Check the digits on the device; {attemptsLeft} more tries before a new code is needed.";
+    APPLE_CODE_INCORRECT_LAST = "That code is not right. Send a new code to try again.";
+    APPLE_CODE_EXPIRED = "The code has expired. Send a new one.";
+    APPLE_CODE_ATTEMPTS = "Too many wrong codes. Send a new one.";
+
+    // iCloud accounts and their syncs.
+    SYNC_ALREADY_RUNNING = "A sync is already running for this account.";
+    SYNC_NOT_RUNNING = "No sync is running for this account.";
+    ACCOUNT_NEEDS_REAUTH = "Sign in to Apple again before this account can sync.";
+    ACCOUNT_TURNED_OFF = "This account is turned off. Turn it on first.";
+    ACCOUNT_NO_SESSION = "No Apple sign-in is kept for this account. Sign in to Apple again.";
+    OWNER_IS_NOT_VIEWER = "The owner sees the account already.";
+    MIRROR_CONFIRMATION = "Mirror mode deletes here what is deleted in iCloud from now on; photos that already left iCloud stay. Confirm to turn it on.";
+    REMOVE_CONFIRMATION = "Type the account's name to confirm.";
+    NOT_HELD = "No deletions are waiting for a decision.";
+    SESSION_EXPIRED = "Apple's sign-in expired on {expiredAt} and syncing is paused. The code will go to {owner}'s trusted devices.";
+    SYNC_DISK_FULL = "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed. Free up space or choose another backup folder, then retry.";
+    SYNC_THROTTLED = "Apple asked to slow down, so this sync stopped. The next one tries again.";
+    SYNC_SESSION_REJECTED = "The iCloud service kept refusing the session. Sign in to Apple again if this happens again.";
+    SYNC_PAUSED_FAILURES = "{failures} files failed in a row, so this sync stopped. See the failures, then retry.";
+    SYNC_WRITE_FAILED = "Files could not be written to the backup folder. Check the folder and its disk, then retry.";
+    SYNC_CONFIG_INVALID = "This account's settings cannot be used. Check the backup folder and the options.";
+    SYNC_ICLOUD_ERROR = "The answer from iCloud was unexpected. The next sync tries again.";
+    SYNC_FAILED = "The sync stopped because of an error. See the details, then retry.";
+    SYNC_CANCELLED = "The sync was cancelled.";
+    SYNC_INTERRUPTED = "The service stopped during this sync; the next one went on from there.";
+    SYNC_DOWNLOAD_TIMEOUT = "Download: the connection timed out, retried {attempts} times.";
+    SYNC_SIZE_MISMATCH = "Verify: the size differs from iCloud's, so the file was not written.";
+    SYNC_DOWNLOAD_FAILED = "Download: the file could not be fetched, tried {attempts} times.";
+    SYNC_VERIFY_FAILED = "Verify: the file did not match iCloud's, so it was not written.";
+    SYNC_FILE_WRITE_FAILED = "Write: the file could not be saved in the backup folder.";
+    SYNC_MEDIA_FAILED = "Previews: making the previews failed; the next sync tries again.";
+    SYNC_STEP_FAILED = "The step {stage} failed.";
+    FREE_SPACE_NOT_OWNER = "Only the owner, {owner}, can free iCloud space; the photos stay in the vault.";
+    FREE_SPACE_MIRROR = "Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.";
+    FREE_SPACE_LATER = "Freeing iCloud space is not available yet.";
+
+    // Backup folders.
+    BACKUP_PATH_INVALID = "Give the full path inside the container, starting with /, without . or .. parts.";
+    BACKUP_SYMLINK = "{path} is a symbolic link. Choose a real folder inside the allowed folders.";
+    BACKUP_NOT_A_FOLDER = "{path} is a file, not a folder.";
+    BACKUP_UNREADABLE = "{path} cannot be read.";
+    BACKUP_OUTSIDE_MOUNTS = "Choose a folder inside the photo folders mounted into the container: {roots}.";
+    BACKUP_ROOT_MISSING = "{path} does not exist or is not a folder.";
+    BACKUP_NO_ROOTS = "No backup folder is allowed yet. An administrator chooses them under System settings.";
+    BACKUP_OUTSIDE_ROOTS = "Choose a folder inside one of the allowed backup folders: {roots}.";
+    BACKUP_IN_USE = "Another iCloud account already uses this folder, or one inside or around it.";
+
+    // Account settings.
+    SCHEDULE_INVALID = "Use a schedule of at least every {min} minutes, a valid cron expression, and times as HH:MM.";
+    LAYOUT_INVALID = "This layout cannot be used: every level needs text, and the last level needs the file name.";
+    FILTERS_INVALID = "Use dates as YYYY-MM-DD, the earlier first, and media types photo, video or live.";
+    RANGE_INVALID = "Use a number from {min} to {max}.";
+
+    // Notification channels.
+    CHANNEL_URL_INVALID = "Give the address of the ntfy server, such as https://ntfy.sh.";
+    CHANNEL_TOPIC_INVALID = "Use 1 to 64 letters, digits, dashes or underscores.";
+    CHANNEL_KIND_UNSUPPORTED = "Only ntfy channels can be added for now.";
+    CHANNEL_NO_ADDRESS = "Choose a topic for this channel first.";
+    CHANNEL_SEND_FAILED = "The test message could not be sent. See the details.";
+
     // Field errors.
     FIELD_INVALID = "This value is not valid.";
     USERNAME_INVALID = "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens.";
@@ -141,6 +227,16 @@ messages! {
     NOTE_TLS_RELOAD_TITLE = "The new HTTPS certificate files cannot be used";
     NOTE_NETWORK_TITLE = "Network settings could not be applied";
     NOTE_OTHER_TITLE = "Something needs your attention";
+    NOTE_SYNC_FAILED_TITLE = "{account} stopped after repeated failures";
+    NOTE_SYNC_FAILED_BODY = "Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry.";
+    NOTE_SYNC_DISK_FULL_BODY = "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.";
+    NOTE_SYNC_STOPPED_TITLE = "{account} could not sync";
+    NOTE_SYNC_DONE_TITLE = "{account} finished syncing";
+    NOTE_SYNC_DONE_BODY = "{added} added, {updated} updated.";
+    NOTE_SYNC_STARTED_TITLE = "{account} started its first sync";
+    NOTE_SYNC_STARTED_BODY = "{owner} just linked this account. Photos will appear as they arrive.";
+    NOTE_TEST_TITLE = "Test message from {instance}";
+    NOTE_TEST_BODY = "Notifications from this service reach you here.";
 
     // Audit log entries.
     AUDIT_SIGN_IN = "{actor} signed in.";
@@ -181,6 +277,14 @@ messages! {
     AUDIT_ACCOUNT_CREATE = "{actor} added an iCloud account.";
     AUDIT_ACCOUNT_UPDATE = "{actor} changed an iCloud account.";
     AUDIT_ACCOUNT_DELETE = "{actor} removed an iCloud account.";
+    AUDIT_ACCOUNT_ENABLE = "{actor} turned on an iCloud account.";
+    AUDIT_ACCOUNT_DISABLE = "{actor} turned off an iCloud account.";
+    AUDIT_ACCOUNT_SIGN_IN = "{actor} signed in to Apple for an iCloud account.";
+    AUDIT_DELETIONS_CONFIRM = "{actor} let the held deletions go to the trash.";
+    AUDIT_DELETIONS_DISMISS = "{actor} kept the held deletions.";
+    AUDIT_CHANNEL_CREATE = "{actor} added a notification channel.";
+    AUDIT_CHANNEL_UPDATE = "{actor} changed a notification channel.";
+    AUDIT_CHANNEL_DELETE = "{actor} removed a notification channel.";
     AUDIT_OTHER = "{actor}: {action}.";
 }
 
@@ -192,7 +296,31 @@ pub const ALL_TITLES: &[Key] = &[
     NOTE_TLS_RELOAD_TITLE,
     NOTE_NETWORK_TITLE,
     NOTE_OTHER_TITLE,
+    NOTE_SYNC_FAILED_TITLE,
+    NOTE_SYNC_STOPPED_TITLE,
+    NOTE_SYNC_DONE_TITLE,
+    NOTE_SYNC_STARTED_TITLE,
+    NOTE_TEST_TITLE,
 ];
+
+/// The message of a code the engine or the catalog stores (why an
+/// account or a run is in its state).
+pub fn of_code(code: &str) -> Key {
+    match code {
+        "account.session_expired" => SESSION_EXPIRED,
+        "sync.disk_full" => SYNC_DISK_FULL,
+        "sync.throttled" => SYNC_THROTTLED,
+        "sync.session_rejected" => SYNC_SESSION_REJECTED,
+        "sync.paused_failures" => SYNC_PAUSED_FAILURES,
+        "sync.write_failed" => SYNC_WRITE_FAILED,
+        "sync.config_invalid" => SYNC_CONFIG_INVALID,
+        "sync.icloud_error" => SYNC_ICLOUD_ERROR,
+        "sync.cancelled" => SYNC_CANCELLED,
+        "sync.interrupted" => SYNC_INTERRUPTED,
+        "sync.already_running" => SYNC_ALREADY_RUNNING,
+        _ => SYNC_FAILED,
+    }
+}
 
 /// A message: its key and the values for its placeholders.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]

@@ -366,7 +366,8 @@ impl Writer<'_> {
                 "UPDATE accounts SET updated_at = ?2, status = CASE WHEN status = 'syncing' THEN
                      coalesce((SELECT CASE r.status WHEN 'succeeded' THEN 'ok' ELSE 'error' END
                                FROM sync_runs r WHERE r.account_id = ?1 AND r.kind <> 'dry_run'
-                                 AND r.status <> 'running' ORDER BY r.id DESC LIMIT 1), 'new')
+                                 AND r.status IN ('succeeded', 'failed')
+                               ORDER BY r.id DESC LIMIT 1), 'new')
                      ELSE status END
                  WHERE id = ?1",
                 params![account, now],

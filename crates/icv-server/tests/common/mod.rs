@@ -33,6 +33,12 @@ pub fn options(dir: &std::path::Path) -> ServerOptions {
     o.watch_interval = Duration::from_millis(200);
     o.grace = Duration::from_secs(2);
     o.stream_heartbeat = Duration::from_millis(200);
+    // Nothing a test does may reach Apple: without a stand-in of its own,
+    // a test talks to a loopback port where nothing listens.
+    o.use_stand_in(&format!("http://127.0.0.1:{}", free_port()))
+        .unwrap();
+    o.scheduler_recheck = Duration::from_millis(500);
+    o.notify_interval = Duration::from_millis(100);
     o
 }
 
@@ -63,6 +69,60 @@ impl TestServer {
         let mut o = options(dir.path());
         f(&mut o);
         Self::run(dir, catalog, keys, o).await
+    }
+
+    /// A server whose Apple is the stand-in `fake`, with a photo folder
+    /// (`<dir>/photos`) as the allowed backup root and an engine that
+    /// does not flush to disk.
+    pub async fn with_fake(fake: &icv_testkit::Fake, f: impl FnOnce(&mut ServerOptions)) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path().join("icloud-vault.db")).unwrap();
+        catalog
+            .writer()
+            .unwrap()
+            .set_setting(
+                &Actor::system(),
+                "network",
+                &NetworkSettings {
+                    http_port: 0,
+                    https_port: 0,
+                    ..NetworkSettings::default()
+                },
+                0,
+            )
+            .unwrap();
+        let keys = Arc::new(KeyRing::generate());
+        let mut o = options(dir.path());
+        o.use_stand_in(&fake.base()).unwrap();
+        let photos = dir.path().join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        o.photo_roots = vec![photos];
+        f(&mut o);
+        o.sync = Some(sync_parts(dir.path(), &catalog, &keys, &o));
+        Self::run(dir, catalog, keys, o).await
+    }
+
+    /// Starts again on the same catalog and data folder (as after a
+    /// restart), with `f` applied to the options.
+    pub async fn restart(
+        self,
+        fake: &icv_testkit::Fake,
+        f: impl FnOnce(&mut ServerOptions),
+    ) -> Self {
+        let dir = self.dir;
+        let catalog = Catalog::open(dir.path().join("icloud-vault.db")).unwrap();
+        let keys = self.keys.clone();
+        let mut o = options(dir.path());
+        o.use_stand_in(&fake.base()).unwrap();
+        o.photo_roots = vec![dir.path().join("photos")];
+        f(&mut o);
+        o.sync = Some(sync_parts(dir.path(), &catalog, &keys, &o));
+        Self::run(dir, catalog, keys, o).await
+    }
+
+    /// The photo folder backups go in.
+    pub fn photos(&self) -> std::path::PathBuf {
+        self.dir.path().join("photos")
     }
 
     pub async fn run(dir: TempDir, catalog: Catalog, keys: Arc<KeyRing>, o: ServerOptions) -> Self {
@@ -152,10 +212,27 @@ impl TestServer {
     }
 }
 
-impl Drop for TestServer {
-    fn drop(&mut self) {
-        // Listeners end with the runtime; nothing to do.
-    }
+/// An engine for tests: the stand-in's hosts, the photo folder, no
+/// flushing.
+pub fn sync_parts(
+    dir: &std::path::Path,
+    catalog: &Catalog,
+    keys: &Arc<KeyRing>,
+    o: &ServerOptions,
+) -> icv_server::SyncParts {
+    let sessions = Arc::new(icv_server::CatalogSessionStore::new(
+        catalog.clone(),
+        keys.clone(),
+        None,
+    ));
+    let mut config = icv_engine::EngineConfig::new(dir.join("cache"));
+    config.realm_override = o.apple_realm.clone();
+    config.allowed_roots = o.photo_roots.clone();
+    config.fsync = false;
+    config.attempts_per_run = 2;
+    config.max_throttle_wait = Duration::from_secs(2);
+    let engine = icv_engine::Engine::new(catalog.clone(), config, sessions.clone(), None);
+    icv_server::SyncParts { engine, sessions }
 }
 
 #[derive(Debug)]
@@ -379,5 +456,129 @@ where
             return false;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Links `apple_id` (known to the stand-in with `password`) as `c`,
+/// typing the code from the stand-in; `extra` adds options. Returns the
+/// account's id.
+pub async fn link_account(
+    t: &TestServer,
+    fake: &icv_testkit::Fake,
+    c: &Client,
+    apple_id: &str,
+    password: &str,
+    extra: Value,
+) -> String {
+    let mut start = json!({"appleId": apple_id, "password": password});
+    if let Some(owner) = extra.get("ownerId") {
+        start["ownerId"] = owner.clone();
+    }
+    let r = c.post("/api/v1/accounts/link", start).await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let flow = r.body["id"].as_str().unwrap().to_owned();
+    let code = fake.device_code(apple_id).unwrap();
+    let r = c
+        .post(
+            &format!("/api/v1/accounts/link/{flow}/code"),
+            json!({"code": code}),
+        )
+        .await;
+    assert_eq!(r.body["state"], "authenticated", "{}", r.text);
+    let folder = apple_id.split('@').next().unwrap().to_owned();
+    let mut body = json!({
+        "name": format!("{folder}'s iCloud"),
+        "backupFolder": t.photos().join(&folder).display().to_string(),
+    });
+    if let (Value::Object(b), Value::Object(e)) = (&mut body, extra) {
+        for (k, v) in e {
+            if k != "ownerId" {
+                b.insert(k, v);
+            }
+        }
+    }
+    let r = c
+        .post(&format!("/api/v1/accounts/link/{flow}/complete"), body)
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    r.body["id"].as_str().unwrap().to_owned()
+}
+
+/// Starts a sync, waiting for one that runs to end first.
+pub async fn sync_now(c: &Client, account: &str) {
+    for _ in 0..200 {
+        let r = c
+            .post_empty(&format!("/api/v1/accounts/{account}/sync"))
+            .await;
+        if r.status == 202 {
+            return;
+        }
+        assert_eq!(r.code(), "sync.already_running", "{}", r.text);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no sync could start");
+}
+
+/// Waits until the account has `status` and no run in progress.
+pub async fn settled(c: &Client, account: &str, status: &str) -> Value {
+    let mut last = Value::Null;
+    for _ in 0..400 {
+        let r = c.get(&format!("/api/v1/accounts/{account}")).await;
+        last = r.body;
+        if last["status"] == status && last["sync"].is_null() {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the account never settled as {status}: {last}");
+}
+
+/// An open event stream and what it delivered so far.
+pub struct Events {
+    body: std::pin::Pin<Box<dyn futures_util::Stream<Item = reqwest::Result<bytes::Bytes>> + Send>>,
+    pub seen: String,
+}
+
+impl Events {
+    pub async fn open(c: &Client, last_event_id: Option<&str>) -> Self {
+        let mut req = c.request(Method::GET, "/api/v1/events");
+        if let Some(id) = last_event_id {
+            req = req.header("last-event-id", id);
+        }
+        let res = req.send().await.unwrap();
+        assert_eq!(res.status(), 200);
+        let mut e = Self {
+            body: Box::pin(res.bytes_stream()),
+            seen: String::new(),
+        };
+        assert!(e.until("event: ready", Duration::from_secs(5)).await);
+        e
+    }
+
+    /// Reads until `what` was seen (true) or the time is up (false).
+    pub async fn until(&mut self, what: &str, within: Duration) -> bool {
+        use futures_util::StreamExt;
+        let deadline = tokio::time::Instant::now() + within;
+        while !self.seen.contains(what) {
+            match tokio::time::timeout_at(deadline, self.body.next()).await {
+                Ok(Some(Ok(chunk))) => self.seen.push_str(&String::from_utf8_lossy(&chunk)),
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Reads whatever arrives within `within`.
+    pub async fn drain(&mut self, within: Duration) {
+        let _ = self.until("\u{0}never", within).await;
+    }
+
+    /// The ids of the events seen.
+    pub fn ids(&self) -> Vec<String> {
+        self.seen
+            .lines()
+            .filter_map(|l| l.strip_prefix("id: "))
+            .map(str::to_owned)
+            .collect()
     }
 }

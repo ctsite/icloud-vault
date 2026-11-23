@@ -86,6 +86,52 @@ fn every_error_code_has_a_message() {
         "role.invalid",
         "user.same",
         "value.invalid",
+        "link.in_progress",
+        "link.too_many",
+        "link.expired",
+        "link.wrong_step",
+        "link.resend_too_soon",
+        "link.resend_limit",
+        "link.disabled",
+        "account.apple_id_taken",
+        "apple.password_incorrect",
+        "apple.password_required",
+        "apple.account_locked",
+        "apple.throttled",
+        "apple.sign_in_limit",
+        "apple.sign_in_busy",
+        "apple.password_limit",
+        "apple.security_key",
+        "apple.sms_only",
+        "apple.code_limit",
+        "apple.adp",
+        "apple.web_access_off",
+        "apple.repair_needed",
+        "apple.other_realm",
+        "apple.unavailable",
+        "apple.code_format",
+        "apple.code_incorrect",
+        "apple.code_expired",
+        "apple.code_attempts",
+        "sync.already_running",
+        "sync.not_running",
+        "account.needs_reauth",
+        "account.disabled",
+        "account.no_session",
+        "account.owner_is_not_viewer",
+        "account.mirror_confirmation_required",
+        "account.remove_confirmation",
+        "account.not_held",
+        "backup.path_invalid",
+        "backup.no_roots",
+        "backup.in_use",
+        "layout.invalid",
+        "filters.invalid",
+        "channel.url_invalid",
+        "channel.topic_invalid",
+        "channel.kind_unsupported",
+        "channel.no_address",
+        "channel.send_failed",
     ];
     for c in codes {
         assert_ne!(
@@ -95,4 +141,97 @@ fn every_error_code_has_a_message() {
         );
     }
     assert_eq!(key_of("server.error"), messages::SERVER_ERROR);
+}
+
+/// What the server words itself (notifications to external channels) has
+/// a Traditional Chinese text, and where the website's translation file
+/// has the same sentence, both say the same (spaces next to placeholders
+/// aside: the website sets values apart itself).
+#[test]
+fn the_servers_translations_are_complete_and_agree_with_the_website() {
+    use icv_server::i18n::{Lang, translate};
+    let needed = [
+        messages::NOTE_REAUTH_TITLE,
+        messages::NOTE_REAUTH_BODY,
+        messages::NOTE_HELD_TITLE,
+        messages::NOTE_HELD_BODY,
+        messages::NOTE_TLS_EXPIRING_TITLE,
+        messages::NOTE_TLS_EXPIRING_BODY,
+        messages::NOTE_TLS_RELOAD_TITLE,
+        messages::TLS_RELOAD_FAILED,
+        messages::NOTE_NETWORK_TITLE,
+        messages::NETWORK_CHANGE_FAILED,
+        messages::NOTE_OTHER_TITLE,
+        messages::NOTE_SYNC_FAILED_TITLE,
+        messages::NOTE_SYNC_FAILED_BODY,
+        messages::NOTE_SYNC_DISK_FULL_BODY,
+        messages::NOTE_SYNC_STOPPED_TITLE,
+        messages::NOTE_SYNC_DONE_TITLE,
+        messages::NOTE_SYNC_DONE_BODY,
+        messages::NOTE_SYNC_STARTED_TITLE,
+        messages::NOTE_SYNC_STARTED_BODY,
+        messages::NOTE_TEST_TITLE,
+        messages::NOTE_TEST_BODY,
+        messages::SYNC_WRITE_FAILED,
+        messages::SYNC_CONFIG_INVALID,
+        messages::SYNC_SESSION_REJECTED,
+    ];
+    for k in needed {
+        assert_ne!(
+            translate(Lang::ZhTw, k.text()),
+            k.text(),
+            "{:?} has no translation",
+            k.text()
+        );
+    }
+    // Every key of the copy is a message the server has.
+    for k in icv_server::i18n::zh_tw_keys() {
+        assert!(
+            ALL.iter().any(|m| m.text() == k),
+            "{k:?} is not a server message"
+        );
+    }
+    let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/i18n/locales/zh-TW.json");
+    let Ok(text) = std::fs::read_to_string(&web) else {
+        return;
+    };
+    let site: std::collections::HashMap<String, serde_json::Value> =
+        serde_json::from_str(&text).unwrap();
+    let norm = |s: &str| {
+        let mut out = String::new();
+        let mut chars = s.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == ' ' && (out.ends_with('}') || chars.peek() == Some(&'{')) {
+                continue;
+            }
+            out.push(c);
+        }
+        out
+    };
+    if std::env::var_os("ICV_UPDATE_MESSAGES").is_some() {
+        // Take the website's wording wherever it has the sentence.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales/zh-TW.json");
+        let mine: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let merged: std::collections::BTreeMap<String, String> = mine
+            .into_iter()
+            .map(|(k, v)| {
+                let v = site.get(&k).and_then(|t| t.as_str()).map_or(v, norm);
+                (k, v)
+            })
+            .collect();
+        let mut text = serde_json::to_string_pretty(&merged).unwrap();
+        text.push('\n');
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    for k in icv_server::i18n::zh_tw_keys() {
+        if let Some(theirs) = site.get(k).and_then(|v| v.as_str()) {
+            assert_eq!(
+                norm(translate(Lang::ZhTw, k)),
+                norm(theirs),
+                "the server and the website translate {k:?} differently"
+            );
+        }
+    }
 }

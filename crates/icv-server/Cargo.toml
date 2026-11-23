@@ -28,8 +28,10 @@ icv-engine = { path = "../icv-engine" }
 icv-icloud = { path = "../icv-icloud" }
 ipnet = "2"
 percent-encoding = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 rustls-pki-types = { version = "1", features = ["std"] }
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
@@ -48,6 +50,7 @@ zeroize = "1"
 zxcvbn = "3"
 
 [dev-dependencies]
+icv-testkit = { path = "../icv-testkit" }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "cookies", "stream"] }
 tempfile = "3"

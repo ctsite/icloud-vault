@@ -259,7 +259,17 @@ impl Writer<'_> {
         if files.is_empty() {
             return Ok(0);
         }
-        self.retry_failed_downloads(account, Some(&files), now)
+        // Files waiting out their backoff are due now too.
+        let mut waiting = 0;
+        for f in &files {
+            waiting += self.conn().execute(
+                "UPDATE asset_files SET attempts = 0, next_attempt_at = NULL, updated_at = ?3
+                 WHERE account_id = ?1 AND id = ?2 AND state = 'pending'
+                   AND next_attempt_at IS NOT NULL",
+                params![account, f, now],
+            )?;
+        }
+        Ok(waiting + self.retry_failed_downloads(account, Some(&files), now)?)
     }
 }
 

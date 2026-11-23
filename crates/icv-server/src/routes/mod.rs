@@ -1,7 +1,10 @@
 //! The `/api/v1` routes. One table ([`api`]) makes both the router and the
 //! OpenAPI description, so they cannot disagree.
 
+pub mod accounts;
 pub mod activity;
+pub mod channels;
+pub mod link;
 pub mod me;
 pub mod meta;
 pub mod network;
@@ -10,6 +13,7 @@ pub mod settings;
 pub mod setup;
 pub mod stream;
 pub mod users;
+pub mod vault;
 pub mod views;
 
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
@@ -44,6 +48,8 @@ use crate::state::AppState;
         (name = "audit", description = "The audit log"),
         (name = "notifications", description = "The notification centre"),
         (name = "events", description = "Live events"),
+        (name = "accounts", description = "iCloud accounts, their syncs and the vault"),
+        (name = "link", description = "Linking an Apple ID and signing in to Apple again"),
         (name = "meta", description = "Health, this description, the caller"),
     )
 )]
@@ -127,6 +133,43 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(meta::get_openapi))
         .routes(routes!(meta::whoami))
         .routes(routes!(meta::password_strength))
+        .routes(routes!(accounts::list_accounts))
+        .routes(routes!(
+            accounts::get_account,
+            accounts::update_account,
+            accounts::remove_account
+        ))
+        .routes(routes!(accounts::removal_preview))
+        .routes(routes!(accounts::add_viewer, accounts::remove_viewer))
+        .routes(routes!(accounts::start_sync))
+        .routes(routes!(accounts::pause_sync))
+        .routes(routes!(accounts::resume_sync))
+        .routes(routes!(accounts::cancel_sync))
+        .routes(routes!(accounts::list_runs))
+        .routes(routes!(accounts::get_run))
+        .routes(routes!(accounts::list_failures))
+        .routes(routes!(accounts::retry_failures))
+        .routes(routes!(accounts::confirm_held))
+        .routes(routes!(accounts::keep_held))
+        .routes(routes!(accounts::held_items))
+        .routes(routes!(accounts::get_schedule))
+        .routes(routes!(link::start_link))
+        .routes(routes!(link::get_flow, link::cancel_flow))
+        .routes(routes!(link::submit_code))
+        .routes(routes!(link::resend_code))
+        .routes(routes!(link::complete_link))
+        .routes(routes!(link::start_reauth))
+        .routes(routes!(vault::vault_summary))
+        .routes(routes!(vault::get_backup_roots, vault::set_backup_roots))
+        .routes(routes!(vault::list_folders))
+        .routes(routes!(vault::layout_preview))
+        .routes(routes!(channels::list_channels, channels::create_channel))
+        .routes(routes!(channels::update_channel, channels::delete_channel))
+        .routes(routes!(channels::list_deliveries))
+        .routes(routes!(channels::test_channel))
+        .routes(routes!(channels::my_channels))
+        .routes(routes!(channels::update_my_channel))
+        .routes(routes!(channels::test_my_channel))
 }
 
 /// The OpenAPI description of the API.

@@ -13,6 +13,11 @@
 //!   log and notifications ([`routes`]).
 //! * Secrets ([`secrets`]): the master key and the sealed values,
 //!   including the engine's iCloud sessions.
+//! * iCloud accounts: linking an Apple ID and signing in again
+//!   ([`link`], within the limits of [`apple_limits`]), backup folders
+//!   ([`backup`]), syncs and their progress ([`sync`]), the engine's
+//!   scheduler; notifications to the website and to external channels
+//!   ([`notify`], [`channels`]) in the reader's language ([`i18n`]).
 //! * Plumbing: problem documents ([`error`]), request ids, logs without
 //!   secrets, body limits, timeouts, compression, security headers and a
 //!   strict content security policy ([`headers`]), the website's static
@@ -21,18 +26,25 @@
 //! Catalog calls block; handlers run them on the blocking pool
 //! ([`AppState::db`]).
 
+pub mod apple_limits;
 pub mod auth;
+pub mod backup;
+pub mod channels;
 pub mod error;
 pub mod extract;
 pub mod headers;
+pub mod i18n;
 pub mod limit;
+pub mod link;
 pub mod messages;
 pub mod net;
+pub mod notify;
 pub mod password;
 pub mod routes;
 pub mod secrets;
 pub mod setup;
 pub mod state;
+pub mod sync;
 pub mod totp;
 pub mod util;
 pub mod web;
@@ -58,7 +70,8 @@ pub use crate::net::{NetworkOverrides, NetworkSettings};
 pub use crate::password::PasswordParams;
 pub use crate::secrets::{CatalogSessionStore, KeyRing, KeySource};
 pub use crate::state::{
-    AppState, Audience, ServerEvent, ServerOptions, SessionLifetimes, SignInLimits,
+    AppState, AppleLimits, Audience, ServerEvent, ServerOptions, SessionLifetimes, SignInLimits,
+    SyncParts,
 };
 
 use crate::limit::Limiter;
@@ -85,6 +98,7 @@ pub struct RunningServer {
     state: AppState,
     shutdown: watch::Sender<bool>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+    scheduler: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl RunningServer {
@@ -111,11 +125,33 @@ impl RunningServer {
     /// requests the grace period to finish.
     pub async fn shutdown(self) {
         let _ = self.shutdown.send(true);
+        // Runs stop at their next safe point.
+        self.state.inner.stop.cancel();
         self.state.network().shutdown().await;
+        if let Some(s) = self.scheduler
+            && tokio::time::timeout(Duration::from_secs(30), s)
+                .await
+                .is_err()
+        {
+            tracing::warn!("the running syncs did not stop in time");
+        }
+        self.state.stop_manual_runs(Duration::from_secs(30)).await;
         for t in self.tasks {
             t.abort();
         }
         tracing::info!("the server stopped");
+    }
+
+    /// Stops at once, as if the process were killed: nothing is waited
+    /// for (tests of what a restart finds).
+    pub fn abandon(self) {
+        let _ = self.shutdown.send(true);
+        for t in self.tasks {
+            t.abort();
+        }
+        if let Some(s) = self.scheduler {
+            s.abort();
+        }
     }
 }
 
@@ -146,8 +182,34 @@ pub async fn start(
         runtime_file: Some(options.data_dir.join("server.json")),
     })?);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let (events, _) = broadcast::channel(256);
+    let (events, _) = broadcast::channel(1024);
     let sign_in = options.sign_in;
+    let sync = match options.sync.clone() {
+        Some(s) => s,
+        None => default_sync(&catalog, &keys, &options),
+    };
+    // Whatever a stopped program left claimed or running is put back
+    // before anything runs.
+    let recovery = sync
+        .engine
+        .recover()
+        .await
+        .map_err(|e| StartError::Task(e.to_string()))?;
+    if recovery.runs_interrupted > 0 || recovery.downloads_requeued > 0 {
+        tracing::info!(
+            runs = recovery.runs_interrupted,
+            downloads = recovery.downloads_requeued,
+            "picked up after an earlier stop"
+        );
+    }
+    // Ids keep growing across restarts, so a stream that comes back with
+    // an id from before is told to reload.
+    let first_event_id = u64::try_from(util::now_ms())
+        .unwrap_or(0)
+        .saturating_mul(1000);
+    let mut scheduler = icv_engine::Scheduler::new(sync.engine.clone());
+    scheduler.recheck = options.scheduler_recheck;
+    let scheduler = Arc::new(scheduler);
     let state = AppState {
         inner: Arc::new(Shared {
             catalog,
@@ -201,24 +263,62 @@ pub async fn start(
                 .clone()
                 .unwrap_or_else(|| Arc::new(web::MemoryAssets::embedded())),
             events,
-            event_id: std::sync::atomic::AtomicU64::new(0),
+            event_id: std::sync::atomic::AtomicU64::new(first_event_id),
+            first_event_id,
+            evicted: std::sync::atomic::AtomicU64::new(0),
             setup_accepted: Mutex::new(Default::default()),
             shutdown: shutdown_rx,
             streams: Mutex::new(StreamCounts::default()),
             touching: Mutex::new(Default::default()),
             cert_warned: Mutex::new(Default::default()),
             openapi: OnceLock::new(),
+            engine: sync.engine.clone(),
+            sessions: sync.sessions.clone(),
+            scheduler: scheduler.clone(),
+            hub: sync::SyncHub::default(),
+            flows: link::Flows::default(),
+            recent: Mutex::new(Default::default()),
+            access_generation: std::sync::atomic::AtomicU64::new(0),
+            stop: icv_engine::Cancel::new(),
             options,
         }),
     };
+    apple_limits::prune(&state).await;
     network.set_app(app(&state));
     network.start(stored).await?;
     let watcher = tokio::spawn(watch_loop(state.clone(), shutdown_tx.subscribe()));
+    let forwarder = tokio::spawn(sync::forward_engine_events(state.clone()));
+    let dispatcher = tokio::spawn(notify::dispatch_loop(state.clone()));
+    let sweeper = tokio::spawn(link::sweep_loop(state.clone()));
+    let sched = {
+        let (s, stop) = (scheduler, state.inner.stop.clone());
+        tokio::spawn(async move {
+            if let Err(e) = s.run(stop).await {
+                tracing::error!(error = %e, "the scheduler stopped");
+            }
+        })
+    };
     Ok(RunningServer {
         state,
         shutdown: shutdown_tx,
-        tasks: vec![watcher],
+        tasks: vec![watcher, forwarder, dispatcher, sweeper],
+        scheduler: Some(sched),
     })
+}
+
+/// An engine over the catalog when the caller brings none: its cache in
+/// the data folder, no media processing.
+fn default_sync(catalog: &Catalog, keys: &Arc<KeyRing>, options: &ServerOptions) -> SyncParts {
+    let sessions = Arc::new(CatalogSessionStore::new(
+        catalog.clone(),
+        keys.clone(),
+        None,
+    ));
+    let mut config = icv_engine::EngineConfig::new(options.data_dir.join("cache"));
+    config.allowed_roots = options.photo_roots.clone();
+    config.realm_override = options.apple_realm.clone();
+    let engine = icv_engine::Engine::new(catalog.clone(), config, sessions.clone(), None);
+    SyncParts { engine, sessions }
 }
 
 /// The whole application: the API, the website, and the layers around
@@ -421,19 +521,10 @@ async fn notify_admins(
     );
     let now = util::now_ms();
     let payload = notice.to_value();
-    let p = payload.clone();
-    if state
-        .db(move |c| c.writer()?.notify_admins(code, severity, &p, now))
-        .await
-        .is_ok()
-    {
-        state.publish(ServerEvent {
-            audience: Audience::Administrators,
-            event: "notification".into(),
-            data: serde_json::json!({ "code": code, "severity": severity, "title": payload["title"],
-                                      "body": payload["body"], "args": payload["args"] }),
-        });
-    }
+    // The dispatcher sends it on (event stream, external channels).
+    let _ = state
+        .db(move |c| c.writer()?.notify_admins(code, severity, &payload, now))
+        .await;
 }
 
 /// The OpenAPI description, as pretty JSON (for `icloud-vault openapi`).

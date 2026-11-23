@@ -178,6 +178,160 @@ fn table() -> Vec<Route> {
             Public,
             Some(json!({"password": "x"})),
         ),
+        // iCloud accounts. Ids that do not exist keep the allowed calls
+        // harmless (404); the link body fails validation before anything
+        // could reach Apple.
+        route(Method::GET, "/api/v1/accounts", User, None),
+        route(Method::GET, "/api/v1/accounts/{id}", User, None),
+        route(
+            Method::PATCH,
+            "/api/v1/accounts/{id}",
+            User,
+            Some(json!({})),
+        ),
+        route(
+            Method::DELETE,
+            "/api/v1/accounts/{id}",
+            Admin,
+            Some(json!({"files": "keep", "confirmName": "x"})),
+        ),
+        route(Method::GET, "/api/v1/accounts/{id}/removal", Admin, None),
+        route(
+            Method::PUT,
+            "/api/v1/accounts/{id}/viewers/{userId}",
+            User,
+            None,
+        ),
+        route(
+            Method::DELETE,
+            "/api/v1/accounts/{id}/viewers/{userId}",
+            User,
+            None,
+        ),
+        route(Method::POST, "/api/v1/accounts/{id}/sync", User, None),
+        route(Method::POST, "/api/v1/accounts/{id}/sync/pause", User, None),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/sync/resume",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/sync/cancel",
+            User,
+            None,
+        ),
+        route(Method::GET, "/api/v1/accounts/{id}/runs", User, None),
+        route(
+            Method::GET,
+            "/api/v1/accounts/{id}/runs/{runId}",
+            User,
+            None,
+        ),
+        route(Method::GET, "/api/v1/accounts/{id}/failures", User, None),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/failures/retry",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/held/confirm",
+            User,
+            None,
+        ),
+        route(Method::POST, "/api/v1/accounts/{id}/held/keep", User, None),
+        route(Method::GET, "/api/v1/accounts/{id}/held/items", User, None),
+        route(Method::POST, "/api/v1/accounts/{id}/reauth", User, None),
+        route(Method::GET, "/api/v1/sync/schedule", Admin, None),
+        route(
+            Method::POST,
+            "/api/v1/accounts/link",
+            User,
+            Some(json!({"appleId": "", "password": "x"})),
+        ),
+        route(Method::GET, "/api/v1/accounts/link/{flow}", User, None),
+        route(Method::DELETE, "/api/v1/accounts/link/{flow}", User, None),
+        route(
+            Method::POST,
+            "/api/v1/accounts/link/{flow}/code",
+            User,
+            Some(json!({"code": "000000"})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/link/{flow}/resend",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/link/{flow}/complete",
+            User,
+            Some(json!({"name": "x", "backupFolder": "/x"})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/layout-preview",
+            User,
+            Some(json!({"template": "{yyyy}/{filename}"})),
+        ),
+        route(Method::GET, "/api/v1/vault/summary", User, None),
+        route(Method::GET, "/api/v1/backup-folders", User, None),
+        route(Method::GET, "/api/v1/settings/backup-roots", Admin, None),
+        route(
+            Method::PUT,
+            "/api/v1/settings/backup-roots",
+            Admin,
+            Some(json!({"roots": ["relative"]})),
+        ),
+        // External notification channels.
+        route(Method::GET, "/api/v1/notification-channels", Admin, None),
+        route(
+            Method::POST,
+            "/api/v1/notification-channels",
+            Admin,
+            Some(json!({"kind": "carrier-pigeon", "name": "x", "server": "x"})),
+        ),
+        route(
+            Method::PATCH,
+            "/api/v1/notification-channels/{id}",
+            Admin,
+            Some(json!({})),
+        ),
+        route(
+            Method::DELETE,
+            "/api/v1/notification-channels/{id}",
+            Admin,
+            None,
+        ),
+        route(
+            Method::GET,
+            "/api/v1/notification-channels/{id}/deliveries",
+            Admin,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/notification-channels/{id}/test",
+            Admin,
+            None,
+        ),
+        route(Method::GET, "/api/v1/me/notification-channels", User, None),
+        route(
+            Method::PATCH,
+            "/api/v1/me/notification-channels/{id}",
+            User,
+            Some(json!({})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/me/notification-channels/{id}/test",
+            User,
+            None,
+        ),
     ]
 }
 
@@ -218,7 +372,12 @@ fn allowed(r: &Route, as_: As) -> bool {
 }
 
 async fn call(c: &Client, r: &Route, id: i64, bearer: Option<&str>) -> (u16, String) {
-    let path = r.path.replace("{id}", &id.to_string());
+    let path = r
+        .path
+        .replace("{id}", &id.to_string())
+        .replace("{userId}", &id.to_string())
+        .replace("{runId}", &id.to_string())
+        .replace("{flow}", "no-such-flow");
     if r.method != Method::GET && c.csrf().is_none() {
         c.refresh().await;
     }

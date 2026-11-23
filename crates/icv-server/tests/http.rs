@@ -359,11 +359,25 @@ async fn the_event_stream() {
         data: json!({"kind": "test"}),
     });
     assert!(read_until(&mut seen, &mut body, "event: notification").await);
-    assert!(seen.contains("id: 2\n"), "{seen}");
     assert!(!seen.contains("not-mine"));
+    // Ids grow (from the start time on, so they also grow across
+    // restarts).
+    let ids: Vec<u64> = seen
+        .lines()
+        .filter_map(|l| l.strip_prefix("id: "))
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert!(
+        ids.len() >= 2 && ids.windows(2).all(|w| w[0] < w[1]),
+        "{seen}"
+    );
+    assert!(ids[0] > 1_700_000_000_000_000, "{seen}");
     // Reconnecting with the last id is accepted.
     let again = root
-        .request(Method::GET, "/api/v1/events?lastEventId=2")
+        .request(
+            Method::GET,
+            &format!("/api/v1/events?lastEventId={}", ids[ids.len() - 1]),
+        )
         .send()
         .await
         .unwrap();
@@ -645,4 +659,106 @@ async fn secrets_never_appear_in_logs_or_answers() {
         assert!(!text.contains(s.as_str()), "{s:?} in the log");
     }
     assert!(!text.contains("$argon2"));
+}
+
+/// Apple ID passwords, codes, sessions and channel tokens never show up
+/// in an answer or in the log either, also at the most detailed level.
+#[tokio::test]
+async fn apple_and_channel_secrets_never_appear_in_logs_or_answers() {
+    let log = log().clone();
+    let apple_password = "a distinct apple password";
+    let token = "tk_a_distinct_channel_token";
+    let fake = icv_testkit::Fake::start();
+    fake.add_photos(0, 2);
+    fake.add_apple_account(icv_testkit::AppleAccount::new(
+        "leak@example.invalid",
+        apple_password,
+    ));
+    let ntfy = icv_testkit::Capture::start();
+    let t = TestServer::with_fake(&fake, |_| {}).await;
+    let root = t.setup().await;
+    // A wrong try first, then the right one.
+    root.post(
+        "/api/v1/accounts/link",
+        json!({"appleId": "leak@example.invalid", "password": "a wrong apple password"}),
+    )
+    .await;
+    let r = root
+        .post(
+            "/api/v1/accounts/link",
+            json!({"appleId": "leak@example.invalid", "password": apple_password}),
+        )
+        .await;
+    let flow = r.body["id"].as_str().unwrap().to_owned();
+    let code = fake.device_code("leak@example.invalid").unwrap();
+    root.post(
+        &format!("/api/v1/accounts/link/{flow}/code"),
+        json!({"code": code}),
+    )
+    .await;
+    let r = root
+        .post(
+            &format!("/api/v1/accounts/link/{flow}/complete"),
+            json!({"name": "Leak", "backupFolder": t.photos().join("leak").display().to_string()}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let account = r.body["id"].as_str().unwrap().to_owned();
+    settled(&root, &account, "ok").await;
+    let r = root
+        .post(
+            "/api/v1/notification-channels",
+            json!({"kind": "ntfy", "name": "n", "server": ntfy.base(), "topic": "t", "token": token}),
+        )
+        .await;
+    let channel = r.body["id"].as_str().unwrap().to_owned();
+    root.post_empty(&format!("/api/v1/me/notification-channels/{channel}/test"))
+        .await;
+    // The session the account keeps (cookies, trust token).
+    let state = {
+        use icv_engine::SessionStore;
+        let store = icv_server::CatalogSessionStore::new(t.catalog.clone(), t.keys.clone(), None);
+        store
+            .load(icv_catalog::AccountId::new(account.parse().unwrap()))
+            .unwrap()
+            .unwrap()
+    };
+    let mut secrets: Vec<String> = vec![
+        apple_password.into(),
+        "a wrong apple password".into(),
+        token.into(),
+        format!("\"{code}\""),
+        state.trust_token.clone().unwrap(),
+        state.session_token.clone().unwrap(),
+    ];
+    secrets.extend(
+        state
+            .cookies
+            .iter()
+            .filter(|c| c.value.len() > 12)
+            .map(|c| c.value.clone()),
+    );
+    let mut answers = String::new();
+    for path in [
+        "/api/v1/accounts".to_owned(),
+        format!("/api/v1/accounts/{account}"),
+        format!("/api/v1/accounts/{account}/runs"),
+        format!("/api/v1/accounts/link/{flow}"),
+        "/api/v1/notification-channels".to_owned(),
+        "/api/v1/me/notification-channels".to_owned(),
+        format!("/api/v1/notification-channels/{channel}/deliveries"),
+        "/api/v1/audit?limit=500".to_owned(),
+        "/api/v1/notifications".to_owned(),
+    ] {
+        answers.push_str(&root.get(&path).await.text);
+    }
+    for s in &secrets {
+        assert!(!answers.contains(s.as_str()), "{s:?} in an answer");
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let text = String::from_utf8_lossy(&log.lock().unwrap()).into_owned();
+    assert!(text.contains("request"), "the log was not captured");
+    for s in &secrets {
+        assert!(!text.contains(s.as_str()), "{s:?} in the log");
+    }
 }

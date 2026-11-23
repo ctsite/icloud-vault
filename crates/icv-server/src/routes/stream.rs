@@ -1,7 +1,15 @@
 //! The event stream (server-sent events) that keeps the website current:
-//! notifications now, sync progress later. Each user may have a few open;
-//! the stream ends when the session does or the server stops.
+//! notifications, sync progress, account changes. Each user may have a
+//! few open; the stream ends when the session does or the server stops.
+//!
+//! Account events go to those who may see or manage the account (its
+//! owner and viewers, the administrators), decided again whenever access
+//! changes. Events have ids that keep growing across restarts; a stream
+//! that reconnects with `Last-Event-ID` gets the events it missed from a
+//! bounded buffer (progress excepted: the current progress of each run
+//! is sent instead), or `lagged` when they are no longer kept.
 
+use std::collections::{HashSet, VecDeque};
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -9,7 +17,7 @@ use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::Stream;
 use http::StatusCode;
-use icv_catalog::UserId;
+use icv_catalog::{AccountId, UserId};
 use tokio::sync::broadcast;
 
 use crate::auth::{SignedIn, session_hash};
@@ -83,24 +91,78 @@ struct Feed {
     events: broadcast::Receiver<(u64, ServerEvent)>,
     shutdown: tokio::sync::watch::Receiver<bool>,
     check: tokio::time::Interval,
-    hello: Option<Event>,
+    /// Sent first: `ready`, missed events, progress.
+    queued: VecDeque<Event>,
+    /// Live events up to this id were sent from the buffer already.
+    replayed_to: u64,
+    /// The accounts this user may see or manage, and the access
+    /// generation they were read at.
+    accounts: HashSet<AccountId>,
+    generation: u64,
+}
+
+/// The accounts a user may see or manage (administrators: all), and
+/// whether they are an administrator now.
+async fn reach(state: &AppState, user: UserId) -> (bool, HashSet<AccountId>) {
+    state
+        .db(move |c| {
+            let r = c.reader()?;
+            let admin = r
+                .user(user)?
+                .is_some_and(|u| u.role.is_admin() && !u.disabled);
+            let accounts = if admin {
+                r.accounts()?.into_iter().map(|a| a.id).collect()
+            } else {
+                r.user_grants(user)?
+                    .into_iter()
+                    .map(|g| g.account)
+                    .collect()
+            };
+            Ok((admin, accounts))
+        })
+        .await
+        .unwrap_or_default()
 }
 
 impl Feed {
+    fn mine(&self, audience: &Audience) -> bool {
+        match audience {
+            Audience::User(u) => *u == self.user,
+            Audience::Administrators => self.admin,
+            Audience::Everyone => true,
+            Audience::Account(a) => self.accounts.contains(a),
+        }
+    }
+
+    async fn refresh_reach(&mut self) {
+        let g = self
+            .state
+            .inner
+            .access_generation
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if g != self.generation {
+            let (admin, accounts) = reach(&self.state, self.user).await;
+            self.admin = admin;
+            self.accounts = accounts;
+            self.generation = g;
+        }
+    }
+
     async fn next(&mut self) -> Option<Event> {
-        if let Some(e) = self.hello.take() {
+        if let Some(e) = self.queued.pop_front() {
             return Some(e);
         }
         loop {
             tokio::select! {
                 ev = self.events.recv() => match ev {
                     Ok((id, ev)) => {
-                        let mine = match &ev.audience {
-                            Audience::User(u) => *u == self.user,
-                            Audience::Administrators => self.admin,
-                            Audience::Everyone => true,
-                        };
-                        if mine {
+                        if id <= self.replayed_to {
+                            continue;
+                        }
+                        if matches!(ev.audience, Audience::Account(_)) {
+                            self.refresh_reach().await;
+                        }
+                        if self.mine(&ev.audience) {
                             return Some(
                                 Event::default()
                                     .id(id.to_string())
@@ -133,11 +195,13 @@ impl Feed {
 }
 
 /// Opens the event stream (server-sent events). Events have ids and
-/// names: `ready` first, then `notification` and others as they happen,
-/// with JSON data; comments (`: ping`) keep it open. It ends when the
-/// session does. `Last-Event-ID` (or `?lastEventId=`) is accepted; events
-/// missed while disconnected are not sent again yet (`ready` tells the
-/// website to reload what it shows).
+/// names, with JSON data: `ready` first, then (after a reconnect) the
+/// events missed meanwhile, the progress of the runs in progress, and
+/// then `notification`, `sync.progress`, `sync.finished`,
+/// `account.updated` as they happen; comments (`: ping`) keep it open. It
+/// ends when the session does. With `Last-Event-ID` (or `?lastEventId=`)
+/// missed events are sent again from a bounded buffer; when they are no
+/// longer kept (or the id is unknown), `lagged` says to reload.
 #[utoipa::path(get, path = "/api/v1/events", tag = "events", params(StreamQuery),
     responses(
         (status = 200, content_type = "text/event-stream", description = "Server-sent events"),
@@ -147,32 +211,111 @@ impl Feed {
 pub async fn open_stream(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
-    ApiQuery(_q): ApiQuery<StreamQuery>,
+    headers: http::HeaderMap,
+    ApiQuery(q): ApiQuery<StreamQuery>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let guard = StreamGuard::acquire(&state, s.user.id)?;
     let heartbeat = state.options().stream_heartbeat;
     let mut check = tokio::time::interval((heartbeat * 4).max(Duration::from_millis(200)));
     check.reset();
-    let feed = Feed {
+    let sent_id: Option<String> = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .or(q.last_event_id);
+    let last: Option<u64> = sent_id.as_deref().and_then(|v| v.trim().parse().ok());
+    // An id that is not one of ours at all.
+    let foreign = sent_id.is_some() && last.is_none();
+    // Subscribe before looking at the buffer: nothing falls in between
+    // (what is in both is sent once).
+    let events = state.inner.events.subscribe();
+    let generation = state
+        .inner
+        .access_generation
+        .load(std::sync::atomic::Ordering::SeqCst);
+    let (admin, accounts) = reach(&state, s.user.id).await;
+    let (latest, evicted, buffered): (u64, u64, Vec<(u64, ServerEvent)>) = {
+        let recent = state
+            .inner
+            .recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            state
+                .inner
+                .event_id
+                .load(std::sync::atomic::Ordering::SeqCst),
+            state
+                .inner
+                .evicted
+                .load(std::sync::atomic::Ordering::SeqCst),
+            recent.iter().cloned().collect(),
+        )
+    };
+    let mut feed = Feed {
         _guard: guard,
         user: s.user.id,
-        admin: s.user.role.is_admin(),
+        admin,
         hash: session_hash(&s.token),
-        events: state.inner.events.subscribe(),
+        events,
         shutdown: state.inner.shutdown.clone(),
         check,
-        hello: Some(
-            Event::default()
-                .id(state
-                    .inner
-                    .event_id
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    .to_string())
-                .event("ready")
-                .data(serde_json::json!({ "user_id": s.user.id.get() }).to_string()),
-        ),
-        state,
+        queued: VecDeque::new(),
+        replayed_to: 0,
+        accounts,
+        generation,
+        state: state.clone(),
     };
+    feed.queued.push_back(
+        Event::default()
+            .id(latest.to_string())
+            .event("ready")
+            .data(serde_json::json!({ "user_id": s.user.id.get() }).to_string()),
+    );
+    if let Some(last) = last.filter(|l| *l < latest) {
+        // Nothing after `last` was dropped from the buffer, and `last` is
+        // from this run of the server: replay; otherwise reload.
+        if last >= evicted && last >= state.inner.first_event_id {
+            for (id, ev) in buffered.into_iter().filter(|(id, _)| *id > last) {
+                if feed.mine(&ev.audience) {
+                    feed.queued.push_back(
+                        Event::default()
+                            .id(id.to_string())
+                            .event(ev.event)
+                            .data(ev.data.to_string()),
+                    );
+                }
+            }
+        } else {
+            feed.queued.push_back(
+                Event::default()
+                    .event("lagged")
+                    .data(latest.saturating_sub(last).to_string()),
+            );
+        }
+        feed.replayed_to = latest;
+    } else if foreign || last.is_some_and(|l| l > latest) {
+        // An id this server never gave out (from before a clock change).
+        feed.queued
+            .push_back(Event::default().event("lagged").data("0"));
+    }
+    if let Some(l) = last {
+        feed.replayed_to = feed.replayed_to.max(l.min(latest));
+    }
+    // The progress of the runs going on, as of now.
+    for account in state.hub().running() {
+        if feed.accounts.contains(&account)
+            && let Some(p) = state.progress(account)
+        {
+            feed.queued
+                .push_back(
+                    Event::default().event("sync.progress").data(
+                        serde_json::json!({ "accountId": account.to_string(), "progress": p })
+                            .to_string(),
+                    ),
+                );
+        }
+    }
     let stream = futures_util::stream::unfold(feed, |mut f| async move {
         f.next().await.map(|e| (Ok::<_, Infallible>(e), f))
     });

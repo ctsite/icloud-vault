@@ -111,6 +111,14 @@ fn audit_key(action: &str) -> Key {
         "account.create" => m::AUDIT_ACCOUNT_CREATE,
         "account.update" | "account.vault_policy" => m::AUDIT_ACCOUNT_UPDATE,
         "account.delete" => m::AUDIT_ACCOUNT_DELETE,
+        "account.enable" => m::AUDIT_ACCOUNT_ENABLE,
+        "account.disable" => m::AUDIT_ACCOUNT_DISABLE,
+        "account.sign_in" => m::AUDIT_ACCOUNT_SIGN_IN,
+        "deletions.confirm" => m::AUDIT_DELETIONS_CONFIRM,
+        "deletions.dismiss" => m::AUDIT_DELETIONS_DISMISS,
+        "channel.create" => m::AUDIT_CHANNEL_CREATE,
+        "channel.update" => m::AUDIT_CHANNEL_UPDATE,
+        "channel.delete" => m::AUDIT_CHANNEL_DELETE,
         _ => m::AUDIT_OTHER,
     }
 }
@@ -294,17 +302,68 @@ fn link(code: &str, account: Option<AccountId>) -> Option<NotificationLink> {
 }
 
 /// The account a notification names: its name and its owner's name.
-struct Named {
-    name: String,
-    owner: String,
+pub(crate) struct Named {
+    pub name: String,
+    pub owner: String,
+}
+
+/// The names of the accounts some notifications are about.
+pub(crate) fn names_of(
+    r: &icv_catalog::Reader<'_>,
+    accounts: impl Iterator<Item = AccountId>,
+) -> icv_catalog::Result<HashMap<AccountId, Named>> {
+    let mut names: HashMap<AccountId, Named> = HashMap::new();
+    for a in accounts {
+        if names.contains_key(&a) {
+            continue;
+        }
+        if let Some(acc) = r.account(a)? {
+            let owner = match acc.owner {
+                Some(o) => r.user(o)?.map(|u| u.display_name).unwrap_or_default(),
+                None => String::new(),
+            };
+            names.insert(
+                a,
+                Named {
+                    name: acc.display_name,
+                    owner,
+                },
+            );
+        }
+    }
+    Ok(names)
+}
+
+/// A stored notification as the website sees it.
+pub(crate) fn view_of(
+    n: icv_catalog::Notification,
+    names: &HashMap<AccountId, Named>,
+) -> NotificationView {
+    let named = n.account.and_then(|a| names.get(&a));
+    let text = notice(&n.kind, &n.payload, named);
+    NotificationView {
+        id: n.id.to_string(),
+        needs_action: needs_action(&n.kind),
+        severity: n.severity,
+        created_at: rfc3339(n.created_at),
+        read_at: rfc3339_opt(n.read_at),
+        account: n.account.map(|a| NotificationAccount {
+            id: a.to_string(),
+            name: named.map(|x| x.name.clone()).unwrap_or_default(),
+        }),
+        link: link(&n.kind, n.account),
+        code: n.kind,
+        title: text.title,
+        body: text.body,
+        args: text.args,
+    }
 }
 
 /// The text of a stored notification: as stored, or (for kinds stored
 /// with data only) made from the data.
 fn notice(code: &str, payload: &Value, account: Option<&Named>) -> Notice {
     let mut n = Notice::from_value(payload).unwrap_or_else(|| match code {
-        "account.needs_reauth" => Notice::new(m::NOTE_REAUTH_TITLE, Some(m::NOTE_REAUTH_BODY))
-            .arg("owner", account.map_or("?", |a| a.owner.as_str())),
+        "account.needs_reauth" => Notice::new(m::NOTE_REAUTH_TITLE, Some(m::NOTE_REAUTH_BODY)),
         "account.deletions_held" => Notice::new(m::NOTE_HELD_TITLE, Some(m::NOTE_HELD_BODY)).arg(
             "count",
             payload.get("due").cloned().unwrap_or(Value::from(0)),
@@ -313,6 +372,13 @@ fn notice(code: &str, payload: &Value, account: Option<&Named>) -> Notice {
     });
     if let Some(a) = account {
         n = n.arg("account", a.name.as_str());
+        if !n.args.contains_key("owner") {
+            n = n.arg("owner", a.owner.as_str());
+        }
+    }
+    // Whatever a stored text still lacks shows as its placeholder name.
+    for p in n.missing() {
+        n = n.arg(&p, "?");
     }
     n
 }
@@ -337,51 +403,11 @@ pub async fn list_notifications(
         .db(move |c| {
             let r = c.reader()?;
             let rows = r.notifications(user, false, None, limit)?;
-            let mut names: HashMap<AccountId, Named> = HashMap::new();
-            for a in rows.iter().filter_map(|n| n.account) {
-                if names.contains_key(&a) {
-                    continue;
-                }
-                if let Some(acc) = r.account(a)? {
-                    let owner = match acc.owner {
-                        Some(o) => r.user(o)?.map(|u| u.display_name).unwrap_or_default(),
-                        None => String::new(),
-                    };
-                    names.insert(
-                        a,
-                        Named {
-                            name: acc.display_name,
-                            owner,
-                        },
-                    );
-                }
-            }
+            let names = names_of(&r, rows.iter().filter_map(|n| n.account))?;
             Ok((rows, names))
         })
         .await?;
-    let mut items: Vec<NotificationView> = rows
-        .into_iter()
-        .map(|n| {
-            let named = n.account.and_then(|a| names.get(&a));
-            let text = notice(&n.kind, &n.payload, named);
-            NotificationView {
-                id: n.id.to_string(),
-                needs_action: needs_action(&n.kind),
-                severity: n.severity,
-                created_at: rfc3339(n.created_at),
-                read_at: rfc3339_opt(n.read_at),
-                account: n.account.map(|a| NotificationAccount {
-                    id: a.to_string(),
-                    name: named.map(|x| x.name.clone()).unwrap_or_default(),
-                }),
-                link: link(&n.kind, n.account),
-                code: n.kind,
-                title: text.title,
-                body: text.body,
-                args: text.args,
-            }
-        })
-        .collect();
+    let mut items: Vec<NotificationView> = rows.into_iter().map(|n| view_of(n, &names)).collect();
     let waiting = |n: &NotificationView| n.needs_action && n.read_at.is_none();
     let unread = items.iter().filter(|n| n.read_at.is_none()).count() as u64;
     let action = items.iter().filter(|n| waiting(n)).count() as u64;
@@ -461,6 +487,13 @@ pub struct AttentionAccount {
     pub status: String,
 }
 
+/// An account in mirror mode waiting for a decision about deletions.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HeldAccount {
+    pub id: String,
+    pub name: String,
+}
+
 /// A newer release (not looked for yet).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AvailableUpdate {
@@ -479,6 +512,9 @@ pub struct Attention {
     pub system_warnings: u64,
     /// Administrators: a newer release, if any (always null for now).
     pub update: Option<AvailableUpdate>,
+    /// Accounts the user may act on whose deletions are held in mirror
+    /// mode.
+    pub held: Vec<HeldAccount>,
 }
 
 /// What needs attention, for the navigation's badges.
@@ -516,10 +552,20 @@ pub async fn get_attention(
     } else {
         0
     };
+    let held = accounts
+        .iter()
+        .filter(|a| a.deletions_held_at.is_some())
+        .map(|a| HeldAccount {
+            id: a.id.to_string(),
+            name: a.display_name.clone(),
+        })
+        .collect();
     Ok(Json(Attention {
         accounts: accounts
             .into_iter()
-            .filter(|a| matches!(a.status, AccountStatus::NeedsReauth | AccountStatus::Error))
+            .filter(|a| {
+                a.enabled && matches!(a.status, AccountStatus::NeedsReauth | AccountStatus::Error)
+            })
             .map(|a| AttentionAccount {
                 id: a.id.to_string(),
                 name: a.display_name,
@@ -528,5 +574,6 @@ pub async fn get_attention(
             .collect(),
         system_warnings,
         update: None,
+        held,
     }))
 }

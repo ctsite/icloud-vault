@@ -66,6 +66,75 @@ impl Default for SignInLimits {
     }
 }
 
+/// Limits of linking Apple IDs and signing in to Apple again. Apple limits
+/// how often an Apple ID may sign in and locks it after too many failures,
+/// so the service counts every sign-in it starts (also across restarts) and
+/// refuses rather than retries.
+#[derive(Debug, Clone, Copy)]
+pub struct AppleLimits {
+    /// How long a linking flow lives before it is signed in.
+    pub flow_lifetime: Duration,
+    /// How long a signed-in flow waits for its options.
+    pub options_lifetime: Duration,
+    /// How long the code shown on the devices is accepted (Apple's is
+    /// about five minutes).
+    pub code_lifetime: Duration,
+    /// Wrong codes before a new code must be sent.
+    pub wrong_codes: u32,
+    /// The least time between two codes, and how many more may be sent.
+    pub resend_after: Duration,
+    pub resends: u32,
+    /// Flows at a time, in all and per user.
+    pub flows: usize,
+    pub flows_per_user: usize,
+    /// Sign-ins per Apple ID within `window`.
+    pub per_apple_id: u32,
+    /// Sign-ins of the whole service within `window`.
+    pub per_instance: u32,
+    pub window: Duration,
+    /// Wrong passwords per Apple ID within `wrong_password_window`; then
+    /// none until it has passed.
+    pub wrong_passwords: u32,
+    pub wrong_password_window: Duration,
+    /// After Apple said the Apple ID is locked, or asked to slow down.
+    pub after_locked: Duration,
+    pub after_throttled: Duration,
+    /// Sign-ins the service starts by itself (a stored password and the
+    /// trust token, when the session ended) per account within this time.
+    pub unattended_every: Duration,
+}
+
+impl Default for AppleLimits {
+    fn default() -> Self {
+        Self {
+            flow_lifetime: Duration::from_secs(15 * 60),
+            options_lifetime: Duration::from_secs(30 * 60),
+            code_lifetime: Duration::from_secs(5 * 60),
+            wrong_codes: 3,
+            resend_after: Duration::from_secs(30),
+            resends: 3,
+            flows: 32,
+            flows_per_user: 2,
+            per_apple_id: 5,
+            per_instance: 20,
+            window: Duration::from_secs(3600),
+            wrong_passwords: 2,
+            wrong_password_window: Duration::from_secs(24 * 3600),
+            after_locked: Duration::from_secs(24 * 3600),
+            after_throttled: Duration::from_secs(15 * 60),
+            unattended_every: Duration::from_secs(12 * 3600),
+        }
+    }
+}
+
+/// The sync engine the server drives, with the store of its sessions
+/// (the same one the engine reads, so a new sign-in reaches it).
+#[derive(Clone)]
+pub struct SyncParts {
+    pub engine: icv_engine::Engine,
+    pub sessions: Arc<crate::secrets::CatalogSessionStore>,
+}
+
 /// How the server is run.
 #[derive(Clone)]
 pub struct ServerOptions {
@@ -108,6 +177,24 @@ pub struct ServerOptions {
     pub version: String,
     /// Warn this many days before a certificate expires.
     pub certificate_warning_days: i64,
+    /// The engine and its session store; `None`: the server makes them
+    /// (cache under the data folder, no media processing).
+    pub sync: Option<SyncParts>,
+    /// The scheduler's longest sleep between looks at the accounts.
+    pub scheduler_recheck: Duration,
+    /// Apple's services somewhere else: a stand-in for tests and
+    /// development. Set it with [`ServerOptions::use_stand_in`].
+    pub apple_realm: Option<icv_icloud::Realm>,
+    pub apple_limits: AppleLimits,
+    /// The folders backup folders must stay inside (the photo mounts of
+    /// the container). Empty: any folder the administrators allow.
+    pub photo_roots: Vec<PathBuf>,
+    /// Events kept for streams that reconnect.
+    pub event_buffer: usize,
+    /// How often the notification dispatcher looks for new notifications.
+    pub notify_interval: Duration,
+    /// How long one message to an external channel may take.
+    pub channel_timeout: Duration,
 }
 
 impl ServerOptions {
@@ -133,7 +220,23 @@ impl ServerOptions {
             assets: None,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             certificate_warning_days: 30,
+            sync: None,
+            scheduler_recheck: Duration::from_secs(60),
+            apple_realm: None,
+            apple_limits: AppleLimits::default(),
+            photo_roots: Vec::new(),
+            event_buffer: 512,
+            notify_interval: Duration::from_secs(1),
+            channel_timeout: Duration::from_secs(10),
         }
+    }
+
+    /// Sends everything meant for Apple to a stand-in at `base` instead
+    /// (only debug builds, only on loopback; see
+    /// [`icv_engine::stand_in_realm`]).
+    pub fn use_stand_in(&mut self, base: &str) -> Result<(), icv_engine::EngineError> {
+        self.apple_realm = Some(icv_engine::stand_in_realm(base)?);
+        Ok(())
     }
 }
 
@@ -152,6 +255,9 @@ pub enum Audience {
     User(icv_catalog::UserId),
     Administrators,
     Everyone,
+    /// Those who may see or manage the account: its owner and viewers,
+    /// the administrators.
+    Account(icv_catalog::AccountId),
 }
 
 pub(crate) struct Limits {
@@ -189,6 +295,23 @@ pub(crate) struct Shared {
     pub cert_warned: Mutex<HashSet<String>>,
     /// The OpenAPI description as JSON.
     pub openapi: std::sync::OnceLock<String>,
+    pub engine: icv_engine::Engine,
+    pub sessions: Arc<crate::secrets::CatalogSessionStore>,
+    pub scheduler: Arc<icv_engine::Scheduler>,
+    pub hub: crate::sync::SyncHub,
+    pub flows: crate::link::Flows,
+    /// Events kept for streams that reconnect (not the progress events,
+    /// which the next one replaces).
+    pub recent: Mutex<std::collections::VecDeque<(u64, ServerEvent)>>,
+    /// The id of the newest event dropped from `recent` (0: none).
+    pub evicted: std::sync::atomic::AtomicU64,
+    /// The id the events of this run of the server start after.
+    pub first_event_id: u64,
+    /// Grows whenever who may see which account changes; streams then
+    /// look again.
+    pub access_generation: std::sync::atomic::AtomicU64,
+    /// Stops the background work (scheduler, runs, dispatcher).
+    pub stop: icv_engine::Cancel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -234,14 +357,63 @@ impl AppState {
         &self.inner.limits
     }
 
-    /// Sends an event to the open streams it is meant for.
+    /// Sends an event to the open streams it is meant for, and keeps it
+    /// (unless it is progress) for streams that reconnect.
     pub fn publish(&self, event: ServerEvent) {
+        let mut recent = self
+            .inner
+            .recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Under the lock, so ids enter the buffer in order.
         let id = self
             .inner
             .event_id
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
+        if event.event != "sync.progress" {
+            recent.push_back((id, event.clone()));
+            while recent.len() > self.options().event_buffer.max(1) {
+                if let Some((gone, _)) = recent.pop_front() {
+                    self.inner
+                        .evicted
+                        .store(gone, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
         let _ = self.inner.events.send((id, event));
+    }
+
+    /// Linking flows under way.
+    pub fn flows_len(&self) -> usize {
+        self.inner.flows.len()
+    }
+
+    /// The sync engine.
+    pub fn engine(&self) -> &icv_engine::Engine {
+        &self.inner.engine
+    }
+
+    pub fn scheduler(&self) -> &Arc<icv_engine::Scheduler> {
+        &self.inner.scheduler
+    }
+
+    /// Who may see which account changed: streams look again.
+    pub(crate) fn access_changed(&self) {
+        self.inner
+            .access_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Apple's hosts for an account's realm (or the stand-in).
+    pub(crate) fn realm(&self, realm: icv_catalog::Realm) -> icv_icloud::Realm {
+        if let Some(r) = &self.options().apple_realm {
+            return r.clone();
+        }
+        match realm {
+            icv_catalog::Realm::China => icv_icloud::Realm::china(),
+            icv_catalog::Realm::Global => icv_icloud::Realm::global(),
+        }
     }
 
     /// Remembers that the pre-session `token` entered the setup code.

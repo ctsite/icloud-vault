@@ -1,0 +1,403 @@
+//! Notifications on their way: whatever lands in the catalog's
+//! notification table (from the server, the engine or the catalog itself)
+//! goes to its user's open event streams and to the external channels
+//! the user chose, worded in the user's language when it is sent.
+//!
+//! The dispatcher reads the table from a position it keeps in the
+//! catalog, so a restart neither repeats nor loses messages; one that
+//! fails to go out is recorded with the reason and not retried.
+//!
+//! Who is told what:
+//! * an account's problems (sign in again, held deletions, a sync that
+//!   stopped): its owner and the administrators, in the notification
+//!   centre always, outside it when they want account problems;
+//! * finished syncs and first syncs: those who want sync reports;
+//! * the system's (certificates, network): administrators, outside the
+//!   centre when they want system notices.
+
+use std::collections::HashMap;
+
+use icv_catalog::{AccountId, NotificationId, RunKind, RunStatus, SyncRunId, UserId};
+use serde_json::Value;
+
+use crate::channels::{self, Outgoing};
+use crate::i18n::{self, Lang};
+use crate::messages::{self as m, Notice};
+use crate::routes::activity::{NotificationView, names_of, view_of};
+use crate::routes::views::{NotificationPreferences, StoredPreferences};
+use crate::state::{AppState, Audience, ServerEvent};
+use crate::util::now_ms;
+
+/// Where the dispatcher is.
+const CURSOR: &str = "notify.cursor";
+
+/// What a notification is about, for people's choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    AccountProblems,
+    SyncReports,
+    System,
+}
+
+pub fn category(kind: &str) -> Category {
+    match kind {
+        "sync.completed" | "sync.started" => Category::SyncReports,
+        k if k.starts_with("tls.") || k.starts_with("network.") || k.starts_with("update.") => {
+            Category::System
+        }
+        _ => Category::AccountProblems,
+    }
+}
+
+fn wants(p: &NotificationPreferences, c: Category) -> bool {
+    match c {
+        Category::AccountProblems => p.account_problems,
+        Category::SyncReports => p.sync_reports,
+        Category::System => p.system,
+    }
+}
+
+fn prefs_of(u: &icv_catalog::User) -> NotificationPreferences {
+    serde_json::from_value::<StoredPreferences>(u.preferences.clone())
+        .unwrap_or_default()
+        .notifications
+}
+
+/// Sends what arrives in the notification table on, until shutdown.
+pub(crate) async fn dispatch_loop(state: AppState) {
+    let stop = state.inner.stop.clone();
+    let mut cursor = match state.db(|c| c.reader()?.server_state::<i64>(CURSOR)).await {
+        Ok(Some(c)) => NotificationId::new(c),
+        // The first start: what is already there is not sent again.
+        _ => {
+            let latest = state
+                .db(|c| c.reader()?.latest_notification_id())
+                .await
+                .unwrap_or(NotificationId::new(0));
+            let now = now_ms();
+            let _ = state
+                .db(move |c| c.writer()?.set_server_state(CURSOR, &latest.get(), now))
+                .await;
+            latest
+        }
+    };
+    let mut tick = tokio::time::interval(state.options().notify_interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            () = stop.cancelled() => return,
+        }
+        let after = cursor;
+        let Ok((rows, names)) = state
+            .db(move |c| {
+                let r = c.reader()?;
+                let rows = r.notifications_after(after, 100)?;
+                let names = names_of(&r, rows.iter().filter_map(|(_, n)| n.account))?;
+                Ok((rows, names))
+            })
+            .await
+        else {
+            continue;
+        };
+        if rows.is_empty() {
+            continue;
+        }
+        for (user, n) in rows {
+            let id = n.id;
+            let view = view_of(n, &names);
+            state.publish(ServerEvent {
+                audience: Audience::User(user),
+                event: "notification".into(),
+                data: serde_json::to_value(&view).unwrap_or(Value::Null),
+            });
+            deliver(&state, user, &view).await;
+            cursor = id;
+            let now = now_ms();
+            let _ = state
+                .db(move |c| c.writer()?.set_server_state(CURSOR, &id.get(), now))
+                .await;
+        }
+    }
+}
+
+/// The language messages to `user` are written in.
+async fn language_of(state: &AppState, u: &icv_catalog::User) -> Lang {
+    if let Some(l) = u.locale.as_deref() {
+        return Lang::of(Some(l));
+    }
+    let default: Option<String> = state
+        .db(|c| {
+            Ok(c.reader()?
+                .setting::<serde_json::Value>("instance")?
+                .and_then(|v| {
+                    v.get("default_locale")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                }))
+        })
+        .await
+        .ok()
+        .flatten();
+    Lang::of(default.as_deref())
+}
+
+/// Sends a notification to the user's external channels.
+async fn deliver(state: &AppState, user: UserId, view: &NotificationView) {
+    let found = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((r.user(user)?, r.channels()?, r.channel_subscriptions(user)?))
+        })
+        .await;
+    let Ok((Some(u), channels, subs)) = found else {
+        return;
+    };
+    if u.disabled || !wants(&prefs_of(&u), category(&view.code)) {
+        return;
+    }
+    let lang = language_of(state, &u).await;
+    let (title, body) = i18n::render(lang, &view.title, view.body.as_deref(), &view.args);
+    let priority = match view.severity.as_str() {
+        "error" => 4,
+        "warning" => 4,
+        _ => 3,
+    };
+    let tags = match view.severity.as_str() {
+        "error" => "rotating_light",
+        "warning" => "warning",
+        "success" => "white_check_mark",
+        _ => "information_source",
+    };
+    let notification = view.id.parse::<i64>().ok().map(NotificationId::new);
+    for ch in channels.into_iter().filter(|c| c.enabled) {
+        let Ok(cfg) = channels::open(state.keys(), &ch) else {
+            continue;
+        };
+        let sub = subs.iter().find(|s| s.channel == ch.id);
+        let Some(topic) = topic_for(&cfg, sub) else {
+            continue;
+        };
+        let msg = Outgoing {
+            title: &title,
+            body: body.as_deref().unwrap_or(""),
+            priority,
+            tags,
+        };
+        let r = channels::send(&cfg, &topic, &msg, state.options().channel_timeout).await;
+        let (sent, error) = match &r {
+            Ok(()) => (true, None),
+            Err(e) => (false, Some(e.clone())),
+        };
+        if let Err(e) = &r {
+            tracing::warn!(channel = ch.id.get(), error = %e, "a notification could not be sent");
+        }
+        let (cid, now) = (ch.id, now_ms());
+        let _ = state
+            .db(move |c| {
+                c.writer()?.record_channel_delivery(
+                    notification,
+                    cid,
+                    Some(user),
+                    false,
+                    sent,
+                    1,
+                    error.as_deref(),
+                    now,
+                )
+            })
+            .await;
+    }
+}
+
+/// The topic a person gets a channel on: their own, or the shared one
+/// unless they turned the channel off.
+pub fn topic_for(
+    cfg: &channels::NtfyConfig,
+    sub: Option<&icv_catalog::Subscription>,
+) -> Option<String> {
+    match sub {
+        Some(s) if !s.enabled => None,
+        Some(s) => s.address.clone().or_else(|| cfg.topic.clone()),
+        None => cfg.topic.clone(),
+    }
+}
+
+/// Sends a test message to one person through one channel; the error is
+/// technical English.
+pub async fn send_test(
+    state: &AppState,
+    channel: icv_catalog::ChannelId,
+    user: UserId,
+) -> Result<(), String> {
+    let found = state
+        .db(move |c| {
+            let r = c.reader()?;
+            let sub = r
+                .channel_subscriptions(user)?
+                .into_iter()
+                .find(|s| s.channel == channel);
+            Ok((r.channel(channel)?, r.user(user)?, sub))
+        })
+        .await
+        .map_err(|e| e.code.to_owned())?;
+    let (Some(ch), Some(u), sub) = found else {
+        return Err("no such channel".into());
+    };
+    let cfg = channels::open(state.keys(), &ch).map_err(|e| e.code.to_owned())?;
+    // A test goes to the person's address even when they turned the
+    // channel off, so they can try before turning it on.
+    let topic = sub
+        .as_ref()
+        .and_then(|s| s.address.clone())
+        .or_else(|| cfg.topic.clone())
+        .ok_or_else(|| "no topic".to_owned())?;
+    let lang = language_of(state, &u).await;
+    let instance = crate::routes::settings::instance_name(state)
+        .await
+        .unwrap_or_else(|_| crate::routes::settings::DEFAULT_NAME.into());
+    let n = Notice::new(m::NOTE_TEST_TITLE, Some(m::NOTE_TEST_BODY)).arg("instance", instance);
+    let (title, body) = i18n::render(lang, &n.title, n.body.as_deref(), &n.args);
+    let msg = Outgoing {
+        title: &title,
+        body: body.as_deref().unwrap_or(""),
+        priority: 3,
+        tags: "test_tube",
+    };
+    let r = channels::send(&cfg, &topic, &msg, state.options().channel_timeout).await;
+    let now = now_ms();
+    let err = r.as_ref().err().cloned();
+    let _ = state
+        .db(move |c| {
+            c.writer()?.record_channel_delivery(
+                None,
+                channel,
+                Some(user),
+                true,
+                err.is_none(),
+                1,
+                err.as_deref(),
+                now,
+            )
+        })
+        .await;
+    r
+}
+
+/// Codes of failed runs that someone has to look at (others clear by
+/// themselves, or have their own notice).
+fn alerting(code: &str) -> bool {
+    matches!(
+        code,
+        "sync.paused_failures"
+            | "sync.disk_full"
+            | "sync.write_failed"
+            | "sync.config_invalid"
+            | "sync.session_rejected"
+    )
+}
+
+/// After a run: tells those who want it that it finished, and the owner
+/// and the administrators when it stopped on a problem they must solve.
+pub(crate) async fn after_run(state: &AppState, account: AccountId, run: SyncRunId, ok: bool) {
+    let found = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((r.sync_run(run)?, r.account(account)?, r.users()?))
+        })
+        .await;
+    let Ok((Some(run), Some(acct), users)) = found else {
+        return;
+    };
+    let now = now_ms();
+    if ok && run.kind != RunKind::DryRun && run.status == RunStatus::Succeeded {
+        let apply = &run.counts["apply"];
+        let n = Notice::new(m::NOTE_SYNC_DONE_TITLE, Some(m::NOTE_SYNC_DONE_BODY))
+            .arg("added", apply["assets_new"].as_u64().unwrap_or(0))
+            .arg("updated", apply["assets_changed"].as_u64().unwrap_or(0));
+        let payload = n.to_value();
+        let recipients: Vec<UserId> = users
+            .iter()
+            .filter(|u| !u.disabled && (u.role.is_admin() || Some(u.id) == acct.owner))
+            .filter(|u| prefs_of(u).sync_reports)
+            .map(|u| u.id)
+            .collect();
+        let _ = state
+            .db(move |c| {
+                let mut w = c.writer()?;
+                for u in recipients {
+                    w.notify_user_about(u, "sync.completed", "success", account, &payload, now)?;
+                }
+                Ok(())
+            })
+            .await;
+        return;
+    }
+    let Some(code) = run.error_code.clone().filter(|c| alerting(c)) else {
+        return;
+    };
+    let failures = run.counts["downloads"]["failed"].as_u64().unwrap_or(0);
+    let n = match code.as_str() {
+        "sync.paused_failures" => {
+            Notice::new(m::NOTE_SYNC_FAILED_TITLE, Some(m::NOTE_SYNC_FAILED_BODY)).arg(
+                "failures",
+                run.error_args["failures"].as_u64().unwrap_or(failures),
+            )
+        }
+        "sync.disk_full" => {
+            Notice::new(m::NOTE_SYNC_FAILED_TITLE, Some(m::NOTE_SYNC_DISK_FULL_BODY))
+                .arg(
+                    "freeBytes",
+                    crate::backup::free_bytes(std::path::Path::new(&acct.backup_dir)).unwrap_or(0),
+                )
+                .arg("failures", failures.max(1))
+        }
+        other => Notice::new(m::NOTE_SYNC_STOPPED_TITLE, Some(m::of_code(other))),
+    };
+    let payload = n.to_value();
+    let _ = state
+        .db(move |c| {
+            c.writer()?
+                .notify_account(account, "sync.failed", "error", &payload, now)
+        })
+        .await;
+}
+
+/// The account was linked: the administrators other than the one who
+/// linked it, if they want sync reports, hear of its first sync.
+pub(crate) async fn first_sync(state: &AppState, account: AccountId, by: UserId, owner: String) {
+    let Ok(users) = state.db(|c| c.reader()?.users()).await else {
+        return;
+    };
+    let payload = Notice::new(m::NOTE_SYNC_STARTED_TITLE, Some(m::NOTE_SYNC_STARTED_BODY))
+        .arg("owner", owner)
+        .to_value();
+    let recipients: HashMap<UserId, ()> = users
+        .iter()
+        .filter(|u| !u.disabled && u.role.is_admin() && u.id != by && prefs_of(u).sync_reports)
+        .map(|u| (u.id, ()))
+        .collect();
+    let now = now_ms();
+    let _ = state
+        .db(move |c| {
+            let mut w = c.writer()?;
+            for u in recipients.keys() {
+                w.notify_user_about(*u, "sync.started", "info", account, &payload, now)?;
+            }
+            Ok(())
+        })
+        .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn categories() {
+        assert_eq!(category("account.needs_reauth"), Category::AccountProblems);
+        assert_eq!(category("sync.failed"), Category::AccountProblems);
+        assert_eq!(category("sync.completed"), Category::SyncReports);
+        assert_eq!(category("tls.expiring"), Category::System);
+    }
+}

@@ -1,0 +1,1881 @@
+//! iCloud accounts: the list, one account in full, its settings, who can
+//! see it, its syncs (now, pause, resume, cancel, history, failures),
+//! held deletions in mirror mode, turning it off and removing it.
+//!
+//! Who may do what:
+//! * see an account (list, detail, history): its owner and viewers, the
+//!   super administrator (who sees every account's photos), and the other
+//!   administrators, who manage every account without seeing its photos
+//!   (`access: none`; the names of its files are left out for them);
+//!   anyone else gets `404`, as if it did not exist;
+//! * manage it (settings, syncs, viewers, turning it off): administrators
+//!   and the owner; a viewer gets `403`;
+//! * remove it: administrators.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use axum::Json;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use http::StatusCode;
+use icv_catalog::{
+    AccessRole, Account, AccountId, AccountStatus, AccountUpdate, Grant, RunCause, SyncRunId, User,
+    UserId, VaultMode, VaultPolicy,
+};
+use icv_engine::{AccountOptions, SyncMode};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::{IntoParams, ToSchema};
+
+use crate::auth::{Admin, SessionAuth, SignedIn};
+use crate::error::{ApiError, ApiResult, Problem};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, OptionalJson, parse_id};
+use crate::messages::{self as m, Message};
+use crate::routes::views::{UserSummary, display_name};
+use crate::state::AppState;
+use crate::sync::{StartRefused, SyncProgress};
+use crate::util::{now_ms, rfc3339, rfc3339_opt};
+
+/// A message for people with a code for programs.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MessageView {
+    pub code: String,
+    /// English, with `{placeholders}` filled from `args` by the website.
+    pub message: String,
+    #[schema(value_type = Object)]
+    pub args: serde_json::Map<String, Value>,
+}
+
+impl MessageView {
+    pub fn new(code: &str, msg: Message) -> Self {
+        Self {
+            code: code.to_owned(),
+            message: msg.message,
+            args: msg.args,
+        }
+    }
+}
+
+/// When an account syncs.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleView {
+    pub enabled: bool,
+    /// Every so many minutes (1440: once a day); null with `cron`.
+    pub every_minutes: Option<u32>,
+    pub cron: Option<String>,
+    /// Local times runs must start within, `HH:MM`; empty: any time.
+    pub windows: Vec<WindowView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct WindowView {
+    pub start: String,
+    pub end: String,
+}
+
+/// Which files of each item the account keeps.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionsView {
+    pub originals: bool,
+    pub edited: bool,
+    pub live_videos: bool,
+    pub raw_pairs: bool,
+    pub renditions: bool,
+    pub recently_deleted: bool,
+}
+
+/// What to download (everything is recorded); empty means everything.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FiltersView {
+    pub albums: Vec<String>,
+    /// `YYYY-MM-DD`, inclusive.
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// `photo`, `video`, `live`.
+    pub media: Vec<String>,
+}
+
+/// What iCloud deletions do here.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyView {
+    /// `vault` (deleted in iCloud, kept here) or `mirror`.
+    pub mode: String,
+    /// Mirror mode: days after leaving iCloud before the trash.
+    pub mirror_after_days: i64,
+    pub trash_days: i64,
+}
+
+/// An account in a list.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSummary {
+    pub id: String,
+    pub name: String,
+    pub apple_id: String,
+    pub owner: Option<UserSummary>,
+    pub viewers: Vec<UserSummary>,
+    /// `owner`, `viewer`, `all` (the super administrator) or `none` (an
+    /// administrator who manages it without seeing its photos).
+    pub access: String,
+    /// `new`, `ok`, `syncing`, `needs_reauth`, `error`, `disabled`.
+    pub status: String,
+    pub status_since: Option<String>,
+    pub item_count: i64,
+    pub last_success_at: Option<String>,
+    pub next_run_at: Option<String>,
+    /// `vault` or `mirror`.
+    pub mode: String,
+    pub trust_expires_at: Option<String>,
+    pub sync: Option<SyncProgress>,
+    pub held_count: Option<i64>,
+}
+
+/// Apple's sign-in for the account.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInView {
+    /// `valid` or `expired`.
+    pub state: String,
+    pub trust_expires_at: Option<String>,
+    pub password_stored: bool,
+    /// `global` or `china`.
+    pub realm: String,
+    pub signed_in_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupFolderView {
+    pub path: String,
+    pub used_bytes: i64,
+    pub free_bytes: Option<u64>,
+    pub template: String,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultFigures {
+    /// Bytes of the photos kept here that are no longer in iCloud.
+    pub freed_bytes: i64,
+    pub only_in_vault_count: i64,
+    pub trash_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct FreeSpaceView {
+    pub allowed: bool,
+    pub reason: Option<MessageView>,
+}
+
+/// Mirror mode held a large deletion back until someone decides.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldView {
+    pub count: i64,
+    pub held_at: String,
+    /// The usual number of photos leaving iCloud per day (the last 30).
+    pub usual_per_day: i64,
+    pub notified: Vec<UserSummary>,
+}
+
+/// An account in full.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountDetail {
+    #[serde(flatten)]
+    pub summary: AccountSummary,
+    pub status_detail: Option<MessageView>,
+    pub created_at: String,
+    pub enabled: bool,
+    pub policy: PolicyView,
+    pub schedule: ScheduleView,
+    pub versions: VersionsView,
+    pub filters: FiltersView,
+    /// Requests to iCloud at a time for this account (null: the default).
+    pub concurrency: Option<u32>,
+    pub sign_in: SignInView,
+    pub backup_folder: BackupFolderView,
+    pub vault: VaultFigures,
+    pub free_space: FreeSpaceView,
+    pub held: Option<HeldView>,
+    /// Administrators and the owner.
+    pub can_manage: bool,
+}
+
+/// A list of accounts.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AccountList {
+    pub items: Vec<AccountSummary>,
+}
+
+/// How a user stands to an account.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Standing {
+    pub grant: Option<AccessRole>,
+    pub admin: bool,
+    pub super_admin: bool,
+}
+
+impl Standing {
+    pub fn of(user: &User, grants: &[Grant]) -> Self {
+        Self {
+            grant: grants.iter().find(|g| g.user == user.id).map(|g| g.role),
+            admin: user.role.is_admin(),
+            super_admin: user.role == icv_catalog::Role::SuperAdmin,
+        }
+    }
+
+    pub fn sees_photos(self) -> bool {
+        self.grant.is_some() || self.super_admin
+    }
+
+    pub fn may_open(self) -> bool {
+        self.grant.is_some() || self.admin
+    }
+
+    pub fn may_manage(self) -> bool {
+        self.admin || self.grant == Some(AccessRole::Owner)
+    }
+
+    fn word(self) -> &'static str {
+        match (self.grant, self.super_admin) {
+            (Some(AccessRole::Owner), _) => "owner",
+            (Some(AccessRole::Viewer), _) => "viewer",
+            (None, true) => "all",
+            (None, false) => "none",
+        }
+    }
+}
+
+/// An account with what is needed to show it.
+pub(crate) struct Loaded {
+    pub account: Account,
+    pub grants: Vec<Grant>,
+    pub users: HashMap<UserId, User>,
+    pub standing: Standing,
+}
+
+pub(crate) fn account_id(id: &str) -> Result<AccountId, ApiError> {
+    parse_id("id", id)
+        .map(AccountId::new)
+        .map_err(|_| ApiError::not_found())
+}
+
+/// Loads an account the user may open (404 otherwise).
+pub(crate) async fn load(state: &AppState, s: &SessionAuth, id: &str) -> ApiResult<Loaded> {
+    let id = account_id(id)?;
+    let me = s.user.id;
+    let found = state
+        .db(move |c| {
+            let r = c.reader()?;
+            let Some(account) = r.account(id)? else {
+                return Ok(None);
+            };
+            let grants = r.account_grants(id)?;
+            let users: HashMap<UserId, User> = r.users()?.into_iter().map(|u| (u.id, u)).collect();
+            Ok(Some((account, grants, users)))
+        })
+        .await?;
+    let Some((account, grants, users)) = found else {
+        return Err(ApiError::not_found());
+    };
+    let user = users.get(&me).ok_or_else(ApiError::unauthenticated)?;
+    let standing = Standing::of(user, &grants);
+    if !standing.may_open() {
+        return Err(ApiError::not_found());
+    }
+    Ok(Loaded {
+        account,
+        grants,
+        users,
+        standing,
+    })
+}
+
+/// Loads an account the user may manage (404 if they may not open it,
+/// 403 if they only view it).
+pub(crate) async fn load_managed(state: &AppState, s: &SessionAuth, id: &str) -> ApiResult<Loaded> {
+    let l = load(state, s, id).await?;
+    if !l.standing.may_manage() {
+        return Err(ApiError::forbidden());
+    }
+    Ok(l)
+}
+
+fn status_word(a: &Account) -> &'static str {
+    if !a.enabled {
+        return "disabled";
+    }
+    a.status.as_str()
+}
+
+fn summary_of(
+    state: &AppState,
+    l: &Loaded,
+    items: i64,
+    next: Option<i64>,
+    held: Option<i64>,
+) -> AccountSummary {
+    let a = &l.account;
+    let now = now_ms();
+    let owner = a.owner.and_then(|o| l.users.get(&o)).map(UserSummary::from);
+    let viewers = l
+        .grants
+        .iter()
+        .filter(|g| g.role == AccessRole::Viewer)
+        .filter_map(|g| l.users.get(&g.user))
+        .map(UserSummary::from)
+        .collect();
+    let trust = a
+        .trust_expires_at
+        .filter(|t| *t > now && a.status != AccountStatus::NeedsReauth);
+    AccountSummary {
+        id: a.id.to_string(),
+        name: a.display_name.clone(),
+        apple_id: a.apple_id.clone(),
+        owner,
+        viewers,
+        access: l.standing.word().into(),
+        status: status_word(a).into(),
+        status_since: rfc3339_opt(a.status_since),
+        item_count: items,
+        last_success_at: rfc3339_opt(a.last_success_at),
+        next_run_at: next.filter(|_| a.enabled).map(rfc3339),
+        mode: a.policy.mode.as_str().into(),
+        trust_expires_at: rfc3339_opt(trust),
+        sync: state.progress(a.id),
+        held_count: held,
+    }
+}
+
+/// The schedule as stored, for the website.
+fn schedule_view(v: &Value) -> ScheduleView {
+    let s: icv_engine::Schedule = serde_json::from_value(if v.is_object() {
+        v.clone()
+    } else {
+        serde_json::json!({})
+    })
+    .unwrap_or_default();
+    ScheduleView {
+        enabled: s.enabled,
+        every_minutes: s.every_minutes,
+        cron: s.cron,
+        windows: s
+            .windows
+            .into_iter()
+            .map(|w| WindowView {
+                start: w.start,
+                end: w.end,
+            })
+            .collect(),
+    }
+}
+
+fn options_of(v: &Value) -> AccountOptions {
+    serde_json::from_value(if v.is_object() {
+        v.clone()
+    } else {
+        serde_json::json!({})
+    })
+    .unwrap_or_default()
+}
+
+fn versions_view(o: &AccountOptions) -> VersionsView {
+    let v = o.versions;
+    VersionsView {
+        originals: v.originals,
+        edited: v.edited,
+        live_videos: v.live_videos,
+        raw_pairs: v.raw_pairs,
+        renditions: v.renditions,
+        recently_deleted: v.recently_deleted,
+    }
+}
+
+fn filters_view(v: &Value) -> FiltersView {
+    let f: icv_engine::Filters = serde_json::from_value(if v.is_object() {
+        v.clone()
+    } else {
+        serde_json::json!({})
+    })
+    .unwrap_or_default();
+    FiltersView {
+        albums: f.albums,
+        from: f.from,
+        to: f.to,
+        media: f.media,
+    }
+}
+
+/// Why an account is in its state, as a message.
+fn status_detail(a: &Account, owner: Option<&User>) -> Option<MessageView> {
+    let code = a.status_code.clone().or_else(|| match a.status {
+        AccountStatus::NeedsReauth => Some("account.session_expired".into()),
+        AccountStatus::Error => Some("sync.failed".into()),
+        _ => None,
+    })?;
+    if !matches!(a.status, AccountStatus::NeedsReauth | AccountStatus::Error) {
+        return None;
+    }
+    let mut msg = Message::new(m::of_code(&code));
+    if let Value::Object(args) = &a.status_args {
+        for (k, v) in args {
+            msg = msg.arg(k, v.clone());
+        }
+    }
+    for p in m::of_code(&code).placeholders() {
+        if msg.args.contains_key(p) && p != "expiredAt" {
+            continue;
+        }
+        let v: Value = match p {
+            "owner" => owner.map_or("?".into(), |u| u.display_name.clone()).into(),
+            "expiredAt" => {
+                let at = msg
+                    .args
+                    .get("expiredAt")
+                    .and_then(Value::as_i64)
+                    .or(a.status_since);
+                at.map_or(Value::from("?"), |t| Value::from(rfc3339(t)))
+            }
+            "freeBytes" => crate::backup::free_bytes(Path::new(&a.backup_dir))
+                .map_or(Value::from(0), Value::from),
+            "failures" => Value::from(1),
+            _ => Value::from("?"),
+        };
+        msg = msg.arg(p, v);
+    }
+    Some(MessageView::new(&code, msg))
+}
+
+fn free_space_view(l: &Loaded, me: UserId) -> FreeSpaceView {
+    let a = &l.account;
+    let owner = a.owner.and_then(|o| l.users.get(&o));
+    let reason = if a.owner != Some(me) {
+        Some(MessageView::new(
+            "free_space.not_owner",
+            Message::new(m::FREE_SPACE_NOT_OWNER).arg(
+                "owner",
+                owner.map_or("?".into(), |u| u.display_name.clone()),
+            ),
+        ))
+    } else if a.policy.mode == VaultMode::Mirror {
+        Some(MessageView::new(
+            "free_space.mirror_mode",
+            Message::new(m::FREE_SPACE_MIRROR),
+        ))
+    } else if !a.enabled {
+        Some(MessageView::new(
+            "free_space.account_disabled",
+            Message::new(m::ACCOUNT_TURNED_OFF),
+        ))
+    } else if a.status == AccountStatus::NeedsReauth {
+        Some(MessageView::new(
+            "free_space.needs_reauth",
+            Message::new(m::ACCOUNT_NEEDS_REAUTH),
+        ))
+    } else {
+        // The feature itself comes later.
+        Some(MessageView::new(
+            "free_space.not_available",
+            Message::new(m::FREE_SPACE_LATER),
+        ))
+    };
+    FreeSpaceView {
+        allowed: reason.is_none(),
+        reason,
+    }
+}
+
+/// Builds the full view of an account.
+pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResult<AccountDetail> {
+    let a = l.account.clone();
+    let id = a.id;
+    let now = now_ms();
+    let mirror_before = a.policy.mirror_before(now).unwrap_or(now);
+    let (figures, only, held, usual, password) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            let figures = r.account_figures(id)?;
+            let only = r.vault_only_of_account(id)?;
+            let held = if a.deletions_held_at.is_some() {
+                Some(r.mirror_summary(id, mirror_before)?)
+            } else {
+                None
+            };
+            let usual = if held.is_some() {
+                let month = r.left_icloud_of_account(id, now - 30 * 86_400_000, 100_000)?;
+                i64::try_from(month.len()).unwrap_or(0) / 30
+            } else {
+                0
+            };
+            let password = r
+                .account_secret(id, crate::link::PASSWORD_SECRET)?
+                .is_some();
+            Ok((figures, only, held, usual, password))
+        })
+        .await?;
+    let next = state
+        .scheduler()
+        .due()
+        .await
+        .ok()
+        .and_then(|d| d.get(&id).copied());
+    let a = &l.account;
+    let summary = summary_of(state, l, figures.items, next, held.as_ref().map(|h| h.due));
+    let owner = a.owner.and_then(|o| l.users.get(&o));
+    let options = options_of(&a.options);
+    let notified: Vec<UserSummary> = l
+        .users
+        .values()
+        .filter(|u| !u.disabled && (u.role.is_admin() || Some(u.id) == a.owner))
+        .map(UserSummary::from)
+        .collect();
+    Ok(AccountDetail {
+        status_detail: status_detail(a, owner),
+        created_at: rfc3339(a.created_at),
+        enabled: a.enabled,
+        policy: PolicyView {
+            mode: a.policy.mode.as_str().into(),
+            mirror_after_days: a.policy.mirror_after_days,
+            trash_days: a.policy.trash_days,
+        },
+        schedule: schedule_view(&a.schedule),
+        versions: versions_view(&options),
+        filters: filters_view(&a.filters),
+        concurrency: options.concurrency.and_then(|c| u32::try_from(c).ok()),
+        sign_in: SignInView {
+            state: if a.status == AccountStatus::NeedsReauth {
+                "expired"
+            } else {
+                "valid"
+            }
+            .into(),
+            trust_expires_at: summary.trust_expires_at.clone(),
+            password_stored: a.save_password && password,
+            realm: a.realm.as_str().into(),
+            signed_in_at: rfc3339_opt(a.signed_in_at),
+        },
+        backup_folder: BackupFolderView {
+            path: a.backup_dir.clone(),
+            used_bytes: figures.backup_bytes,
+            free_bytes: crate::backup::free_bytes(Path::new(&a.backup_dir)),
+            template: a.layout_template.clone(),
+        },
+        vault: VaultFigures {
+            freed_bytes: only.bytes,
+            only_in_vault_count: only.items,
+            trash_count: figures.trash,
+        },
+        free_space: free_space_view(l, me),
+        held: match (held, a.deletions_held_at) {
+            (Some(h), Some(at)) => Some(HeldView {
+                count: h.due,
+                held_at: rfc3339(at),
+                usual_per_day: usual,
+                notified,
+            }),
+            _ => None,
+        },
+        can_manage: l.standing.may_manage(),
+        summary,
+    })
+}
+
+/// Which accounts to list.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ListQuery {
+    /// `manage`: administrators get every account, also those whose
+    /// photos they cannot see.
+    pub scope: Option<String>,
+}
+
+/// The iCloud accounts the user may see: owned, shared with them, or
+/// every one for the super administrator. Administrators pass
+/// `?scope=manage` for every account (`access: none` where they cannot
+/// see its photos).
+#[utoipa::path(get, path = "/api/v1/accounts", tag = "accounts", params(ListQuery),
+    responses((status = 200, body = AccountList), (status = 401, body = Problem), (status = 403, body = Problem)),
+    security(("session" = [])))]
+pub async fn list_accounts(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiQuery(q): ApiQuery<ListQuery>,
+) -> ApiResult<Json<AccountList>> {
+    let manage = match q.scope.as_deref() {
+        None | Some("") => false,
+        Some("manage") => true,
+        Some(_) => return Err(ApiError::validation("scope", "value.invalid")),
+    };
+    if manage && !s.user.role.is_admin() {
+        return Err(ApiError::forbidden());
+    }
+    let me = s.user.id;
+    let rows = state
+        .db(move |c| {
+            let r = c.reader()?;
+            let users: HashMap<UserId, User> = r.users()?.into_iter().map(|u| (u.id, u)).collect();
+            let mut out = Vec::new();
+            for a in r.accounts()? {
+                let grants = r.account_grants(a.id)?;
+                let figures = r.account_figures(a.id)?;
+                let held = if a.deletions_held_at.is_some() {
+                    Some(
+                        r.mirror_summary(a.id, a.policy.mirror_before(now_ms()).unwrap_or(0))?
+                            .due,
+                    )
+                } else {
+                    None
+                };
+                out.push((a, grants, figures.items, held));
+            }
+            Ok((out, users))
+        })
+        .await?;
+    let (rows, users) = rows;
+    let me_user = users
+        .get(&me)
+        .cloned()
+        .ok_or_else(ApiError::unauthenticated)?;
+    let due = state.scheduler().due().await.unwrap_or_default();
+    let mut items = Vec::new();
+    for (account, grants, count, held) in rows {
+        let standing = Standing::of(&me_user, &grants);
+        let shown = if manage { true } else { standing.sees_photos() };
+        if !shown {
+            continue;
+        }
+        let next = due.get(&account.id).copied();
+        let l = Loaded {
+            account,
+            grants,
+            users: users.clone(),
+            standing,
+        };
+        items.push(summary_of(&state, &l, count, next, held));
+    }
+    Ok(Json(AccountList { items }))
+}
+
+/// One account in full.
+#[utoipa::path(get, path = "/api/v1/accounts/{id}", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 200, body = AccountDetail), (status = 404, body = Problem)),
+    security(("session" = [])))]
+pub async fn get_account(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<AccountDetail>> {
+    let l = load(&state, &s, &id).await?;
+    Ok(Json(detail(&state, &l, s.user.id).await?))
+}
+
+/// Settings of an account, as sent; missing fields stay.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SettingsInput {
+    pub schedule: Option<ScheduleView>,
+    pub versions: Option<VersionsView>,
+    pub filters: Option<FiltersView>,
+    /// The file layout, e.g. `{yyyy}/{mm}/{dd}/{filename}`.
+    pub template: Option<String>,
+    pub policy: Option<PolicyView>,
+    /// Required to turn mirror mode on: it deletes here what is deleted in
+    /// iCloud from then on (not what left iCloud before).
+    pub confirm_mirror: Option<bool>,
+    /// Requests to iCloud at a time (1 to the service's limit); null for
+    /// the default.
+    #[serde(default, deserialize_with = "crate::routes::views::double_option")]
+    #[schema(value_type = Option<u32>)]
+    pub concurrency: Option<Option<u32>>,
+}
+
+/// Checked settings, as the catalog stores them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Settings {
+    pub schedule: Option<Value>,
+    pub filters: Option<Value>,
+    pub options: Option<Value>,
+    pub template: Option<String>,
+    pub policy: Option<VaultPolicy>,
+}
+
+/// The fewest minutes between scheduled runs (Apple dislikes more).
+pub const MIN_EVERY_MINUTES: u32 = 15;
+
+fn valid_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && s[..4].parse::<u32>().is_ok()
+        && s[5..7].parse::<u32>().is_ok_and(|m| (1..=12).contains(&m))
+        && s[8..].parse::<u32>().is_ok_and(|d| (1..=31).contains(&d))
+}
+
+/// Checks settings against `current` options (and the current mode, for
+/// the mirror confirmation).
+pub(crate) fn check_settings(
+    state: &AppState,
+    input: SettingsInput,
+    current_options: &Value,
+    current_mode: Option<VaultMode>,
+) -> ApiResult<Settings> {
+    let mut out = Settings::default();
+    let mut err = ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+    let range = |min: i64, max: i64| {
+        Message::new(m::RANGE_INVALID)
+            .arg("min", min)
+            .arg("max", max)
+    };
+    if let Some(s) = input.schedule {
+        let stored = icv_engine::Schedule {
+            enabled: s.enabled,
+            every_minutes: s.every_minutes,
+            cron: s.cron.filter(|c| !c.trim().is_empty()),
+            windows: s
+                .windows
+                .into_iter()
+                .map(|w| icv_engine::Window {
+                    start: w.start,
+                    end: w.end,
+                })
+                .collect(),
+        };
+        let too_often = stored
+            .every_minutes
+            .is_some_and(|n| !(MIN_EVERY_MINUTES..=43_200).contains(&n));
+        if too_often || stored.validate().is_err() || stored.windows.len() > 8 {
+            err = err.field_message(
+                "schedule",
+                "schedule.invalid",
+                Message::new(m::SCHEDULE_INVALID).arg("min", MIN_EVERY_MINUTES),
+            );
+        } else {
+            out.schedule = Some(serde_json::to_value(&stored).map_err(ApiError::internal)?);
+        }
+    }
+    if let Some(f) = input.filters {
+        let media_ok = f
+            .media
+            .iter()
+            .all(|x| matches!(x.as_str(), "photo" | "video" | "live"));
+        let dates_ok = f.from.as_deref().is_none_or(valid_date)
+            && f.to.as_deref().is_none_or(valid_date)
+            && match (&f.from, &f.to) {
+                (Some(a), Some(b)) => a <= b,
+                _ => true,
+            };
+        let albums_ok =
+            f.albums.len() <= 100 && f.albums.iter().all(|a| !a.is_empty() && a.len() <= 200);
+        if media_ok && dates_ok && albums_ok {
+            out.filters = Some(serde_json::json!({
+                "albums": f.albums, "from": f.from, "to": f.to, "media": f.media,
+            }));
+        } else {
+            err = err.field("filters", "filters.invalid");
+        }
+    }
+    if let Some(t) = input.template {
+        if t.len() <= 300 && icv_engine::Template::parse(&t).is_ok() {
+            out.template = Some(t);
+        } else {
+            err = err.field("template", "layout.invalid");
+        }
+    }
+    let limit = state.engine().config().account_concurrency.max(1);
+    if input.versions.is_some() || input.concurrency.is_some() {
+        let mut o = options_of(current_options);
+        if let Some(v) = input.versions {
+            o.versions = icv_engine::Versions {
+                originals: v.originals,
+                edited: v.edited,
+                live_videos: v.live_videos,
+                raw_pairs: v.raw_pairs,
+                renditions: v.renditions,
+                recently_deleted: v.recently_deleted,
+            };
+        }
+        if let Some(c) = input.concurrency {
+            match c {
+                Some(n) if n == 0 || n as usize > limit => {
+                    err = err.field_message("concurrency", "range.invalid", range(1, limit as i64));
+                }
+                n => o.concurrency = n.map(|n| n as usize),
+            }
+        }
+        out.options = Some(serde_json::to_value(&o).map_err(ApiError::internal)?);
+    }
+    if let Some(p) = input.policy {
+        let mode = VaultMode::parse(&p.mode).ok();
+        if mode.is_none() {
+            err = err.field("policy", "value.invalid");
+        } else if !(0..=365).contains(&p.mirror_after_days) {
+            err = err.field_message("policy", "range.invalid", range(0, 365));
+        } else if !(1..=365).contains(&p.trash_days) {
+            err = err.field_message("policy", "range.invalid", range(1, 365));
+        } else {
+            out.policy = Some(VaultPolicy {
+                mode: mode.unwrap_or(VaultMode::Vault),
+                mirror_after_days: p.mirror_after_days,
+                trash_days: p.trash_days,
+            });
+        }
+    }
+    if !err.fields.is_empty() {
+        return Err(err);
+    }
+    if let Some(p) = &out.policy
+        && p.mode == VaultMode::Mirror
+        && current_mode != Some(VaultMode::Mirror)
+        && input.confirm_mirror != Some(true)
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "account.mirror_confirmation_required",
+        ));
+    }
+    Ok(out)
+}
+
+/// Changes to an account; missing fields stay.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AccountChange {
+    pub name: Option<String>,
+    /// Turns the account off (its syncs stop) or on.
+    pub enabled: Option<bool>,
+    /// `false` forgets the stored Apple ID password (it is then asked at
+    /// every new sign-in). To store one, sign in again with it.
+    pub save_password: Option<bool>,
+    #[serde(flatten)]
+    pub settings: SettingsInput,
+}
+
+/// Changes an account's name, settings, sync mode, or turns it off and
+/// on. Turning mirror mode on needs `confirmMirror` (`409
+/// account.mirror_confirmation_required` otherwise); it applies to photos
+/// that leave iCloud from then on only.
+#[utoipa::path(patch, path = "/api/v1/accounts/{id}", tag = "accounts",
+    params(("id" = String, Path)), request_body = AccountChange,
+    responses((status = 200, body = AccountDetail), (status = 403, body = Problem),
+              (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn update_account(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+    ApiJson(req): ApiJson<AccountChange>,
+) -> ApiResult<Json<AccountDetail>> {
+    let l = load_managed(&state, &s, &id).await?;
+    let account = l.account.id;
+    let name = match &req.name {
+        Some(n) => {
+            Some(display_name(n).ok_or_else(|| ApiError::validation("name", "name.invalid"))?)
+        }
+        None => None,
+    };
+    if req.save_password == Some(true) && !l.account.save_password {
+        return Err(ApiError::validation("savePassword", "value.invalid"));
+    }
+    let settings = check_settings(
+        &state,
+        req.settings,
+        &l.account.options,
+        Some(l.account.policy.mode),
+    )?;
+    let actor = s.actor();
+    let now = now_ms();
+    let enabled = req.enabled;
+    let forget_password = req.save_password == Some(false);
+    let a2 = actor.clone();
+    state
+        .db(move |c| {
+            let mut w = c.writer()?;
+            let update = AccountUpdate {
+                display_name: name.as_deref(),
+                layout_template: settings.template.as_deref(),
+                schedule: settings.schedule.clone(),
+                filters: settings.filters.clone(),
+                options: settings.options.clone(),
+                save_password: forget_password.then_some(false),
+                ..AccountUpdate::default()
+            };
+            let any = update.display_name.is_some()
+                || update.layout_template.is_some()
+                || update.schedule.is_some()
+                || update.filters.is_some()
+                || update.options.is_some()
+                || update.save_password.is_some();
+            if any {
+                w.update_account(&a2, account, &update, now)?;
+            }
+            if let Some(p) = &settings.policy {
+                w.set_vault_policy(&a2, account, p, now)?;
+            }
+            if let Some(e) = enabled {
+                w.set_account_enabled(&a2, account, e, now)?;
+            }
+            Ok(())
+        })
+        .await?;
+    if enabled == Some(false) {
+        state.engine().cancel(account);
+    }
+    state.account_updated(account);
+    let l = load(&state, &s, &id).await?;
+    Ok(Json(detail(&state, &l, s.user.id).await?))
+}
+
+/// Puts a user among an account's viewers (again). An administrator
+/// adding themself is written to the audit log as such.
+#[utoipa::path(put, path = "/api/v1/accounts/{id}/viewers/{userId}", tag = "accounts",
+    params(("id" = String, Path), ("userId" = String, Path)),
+    responses((status = 200, body = AccountDetail), (status = 403, body = Problem),
+              (status = 404, body = Problem), (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn add_viewer(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath((id, user)): ApiPath<(String, String)>,
+) -> ApiResult<Json<AccountDetail>> {
+    let l = load_managed(&state, &s, &id).await?;
+    let user = UserId::new(parse_id("userId", &user).map_err(|_| ApiError::not_found())?);
+    if !l.users.get(&user).is_some_and(|u| !u.disabled) {
+        return Err(ApiError::not_found());
+    }
+    if l.account.owner == Some(user) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "account.owner_is_not_viewer",
+        ));
+    }
+    if !l.grants.iter().any(|g| g.user == user) {
+        let (actor, account, now) = (s.actor(), l.account.id, now_ms());
+        state
+            .db(move |c| {
+                c.writer()?
+                    .grant_access(&actor, account, user, AccessRole::Viewer, now)
+            })
+            .await?;
+        state.access_changed();
+        state.account_updated(account);
+    }
+    let l = load(&state, &s, &id).await?;
+    Ok(Json(detail(&state, &l, s.user.id).await?))
+}
+
+/// Takes a viewer's access away.
+#[utoipa::path(delete, path = "/api/v1/accounts/{id}/viewers/{userId}", tag = "accounts",
+    params(("id" = String, Path), ("userId" = String, Path)),
+    responses((status = 200, body = AccountDetail), (status = 403, body = Problem), (status = 404, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn remove_viewer(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath((id, user)): ApiPath<(String, String)>,
+) -> ApiResult<Json<AccountDetail>> {
+    let l = load_managed(&state, &s, &id).await?;
+    let user = UserId::new(parse_id("userId", &user).map_err(|_| ApiError::not_found())?);
+    if !l
+        .grants
+        .iter()
+        .any(|g| g.user == user && g.role == AccessRole::Viewer)
+    {
+        return Err(ApiError::not_found());
+    }
+    let (actor, account, now) = (s.actor(), l.account.id, now_ms());
+    state
+        .db(move |c| c.writer()?.revoke_access(&actor, account, user, now))
+        .await?;
+    state.access_changed();
+    state.account_updated(account);
+    let l = load(&state, &s, &id).await?;
+    Ok(Json(detail(&state, &l, s.user.id).await?))
+}
+
+/// What to sync now.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SyncNow {
+    /// Only list what a sync would do; write nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+fn refused(r: StartRefused) -> ApiError {
+    match r {
+        StartRefused::AlreadyRunning => ApiError::new(StatusCode::CONFLICT, "sync.already_running"),
+        StartRefused::NoSession => ApiError::new(StatusCode::CONFLICT, "account.no_session"),
+        StartRefused::Other(why) => ApiError::new(StatusCode::CONFLICT, "conflict").detail(why),
+    }
+}
+
+fn may_sync(a: &Account) -> ApiResult<()> {
+    if !a.enabled {
+        return Err(ApiError::new(StatusCode::CONFLICT, "account.disabled"));
+    }
+    if a.status == AccountStatus::NeedsReauth {
+        return Err(ApiError::new(StatusCode::CONFLICT, "account.needs_reauth"));
+    }
+    Ok(())
+}
+
+/// A minimal progress of a run that finished as soon as it started.
+async fn progress_or_run(state: &AppState, account: AccountId, run: SyncRunId) -> SyncProgress {
+    if let Some(p) = state.progress(account) {
+        return p;
+    }
+    let row = state
+        .db(move |c| c.reader()?.sync_run(run))
+        .await
+        .ok()
+        .flatten();
+    SyncProgress {
+        run_id: run.to_string(),
+        stage: "organizing".into(),
+        state: "running".into(),
+        cause: row.as_ref().map_or("manual", |r| r.cause.as_str()).into(),
+        kind: row
+            .as_ref()
+            .map_or("incremental", |r| r.kind.as_str())
+            .into(),
+        started_at: rfc3339(row.as_ref().map_or_else(now_ms, |r| r.started_at)),
+        started_by: None,
+        done: 0,
+        total: None,
+        bytes_downloaded: 0,
+        bytes_per_second: None,
+        seconds_left: None,
+        current_file: None,
+        failed: 0,
+    }
+}
+
+/// Starts a sync now (or a dry run, which only lists what a sync would
+/// do). Answers once the run is recorded.
+#[utoipa::path(post, path = "/api/v1/accounts/{id}/sync", tag = "accounts",
+    params(("id" = String, Path)), request_body(content = Option<SyncNow>),
+    responses((status = 202, body = SyncProgress), (status = 403, body = Problem),
+              (status = 404, body = Problem), (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn start_sync(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+    OptionalJson(req): OptionalJson<SyncNow>,
+) -> ApiResult<Response> {
+    let l = load_managed(&state, &s, &id).await?;
+    may_sync(&l.account)?;
+    let mode = if req.unwrap_or_default().dry_run {
+        SyncMode::DryRun
+    } else {
+        SyncMode::Auto
+    };
+    let account = l.account.id;
+    let run = state
+        .start_sync(account, mode, RunCause::Manual, Some(s.user.id))
+        .await
+        .map_err(refused)?;
+    let p = progress_or_run(&state, account, run).await;
+    Ok((StatusCode::ACCEPTED, Json(p)).into_response())
+}
+
+async fn pause_resume(
+    state: &AppState,
+    s: &SessionAuth,
+    id: &str,
+    paused: bool,
+) -> ApiResult<Json<SyncProgress>> {
+    let l = load_managed(state, s, id).await?;
+    let account = l.account.id;
+    if !state.engine().set_paused(account, paused) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "sync.not_running"));
+    }
+    state.account_updated(account);
+    let p = state
+        .progress(account)
+        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "sync.not_running"))?;
+    state.publish(crate::state::ServerEvent {
+        audience: crate::state::Audience::Account(account),
+        event: "sync.progress".into(),
+        data: serde_json::json!({ "accountId": account.to_string(), "progress": &p }),
+    });
+    Ok(Json(p))
+}
+
+/// Pauses the running sync: requests under way finish, no new one starts.
+#[utoipa::path(post, path = "/api/v1/accounts/{id}/sync/pause", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 200, body = SyncProgress), (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn pause_sync(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<SyncProgress>> {
+    pause_resume(&state, &s, &id, true).await
+}
+
+/// Resumes a paused sync.
+#[utoipa::path(post, path = "/api/v1/accounts/{id}/sync/resume", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 200, body = SyncProgress), (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn resume_sync(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<SyncProgress>> {
+    pause_resume(&state, &s, &id, false).await
+}
+
+/// Cancels the running sync; it stops at its next safe point and ends as
+/// `cancelled`.
+#[utoipa::path(post, path = "/api/v1/accounts/{id}/sync/cancel", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 204), (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn cancel_sync(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<StatusCode> {
+    let l = load_managed(&state, &s, &id).await?;
+    if !state.engine().cancel(l.account.id) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "sync.not_running"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A finished (or running) sync.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRunView {
+    pub id: String,
+    /// `full`, `incremental`, `dry_run`.
+    pub kind: String,
+    /// `schedule`, `manual`, `startup`, `retry`.
+    pub cause: String,
+    /// `running`, `succeeded`, `failed`, `cancelled`, `interrupted`.
+    pub status: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub started_by: Option<UserSummary>,
+    pub counts: RunCounts,
+    pub error: Option<MessageView>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunCounts {
+    pub added: u64,
+    pub updated: u64,
+    /// Photos found gone from iCloud (now only in the vault).
+    pub left_icloud: u64,
+    pub failed: u64,
+    pub bytes_downloaded: u64,
+}
+
+/// A page of the sync history.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SyncRunList {
+    pub items: Vec<SyncRunView>,
+    /// Pass as `before` for the next page; null at the end.
+    pub next: Option<String>,
+}
+
+fn run_view(r: &icv_catalog::SyncRun, users: &HashMap<UserId, User>) -> SyncRunView {
+    let apply = &r.counts["apply"];
+    let n = |v: &Value| v.as_u64().unwrap_or(0);
+    let error = r.error_code.as_deref().map(|code| {
+        let mut msg = Message::new(m::of_code(code));
+        if let Value::Object(args) = &r.error_args {
+            for (k, v) in args {
+                msg = msg.arg(k, v.clone());
+            }
+        }
+        for p in m::of_code(code).placeholders() {
+            if !msg.args.contains_key(p) {
+                msg = msg.arg(p, "?");
+            }
+        }
+        MessageView::new(code, msg)
+    });
+    SyncRunView {
+        id: r.id.to_string(),
+        kind: r.kind.as_str().into(),
+        cause: r.cause.as_str().into(),
+        status: r.status.as_str().into(),
+        started_at: rfc3339(r.started_at),
+        finished_at: rfc3339_opt(r.finished_at),
+        started_by: r
+            .started_by
+            .and_then(|u| users.get(&u))
+            .map(UserSummary::from),
+        counts: RunCounts {
+            added: n(&apply["assets_new"]),
+            updated: n(&apply["assets_changed"]),
+            left_icloud: n(&apply["assets_trashed"]) + n(&apply["assets_gone"]),
+            failed: n(&r.counts["downloads"]["failed"]),
+            bytes_downloaded: n(&r.counts["downloads"]["bytes"]),
+        },
+        error: error.or_else(|| match r.status {
+            icv_catalog::RunStatus::Failed => Some(MessageView::new(
+                "sync.failed",
+                Message::new(m::SYNC_FAILED),
+            )),
+            icv_catalog::RunStatus::Interrupted => Some(MessageView::new(
+                "sync.interrupted",
+                Message::new(m::SYNC_INTERRUPTED),
+            )),
+            _ => None,
+        }),
+    }
+}
+
+/// Which runs to list.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct RunsQuery {
+    /// Runs older than this one (the `next` of the previous page).
+    pub before: Option<String>,
+    /// At most this many (1 to 100, default 20).
+    pub limit: Option<usize>,
+}
+
+/// The sync history, newest first.
+#[utoipa::path(get, path = "/api/v1/accounts/{id}/runs", tag = "accounts",
+    params(("id" = String, Path), RunsQuery),
+    responses((status = 200, body = SyncRunList), (status = 404, body = Problem)),
+    security(("session" = [])))]
+pub async fn list_runs(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+    ApiQuery(q): ApiQuery<RunsQuery>,
+) -> ApiResult<Json<SyncRunList>> {
+    let l = load(&state, &s, &id).await?;
+    let limit = q.limit.unwrap_or(20).clamp(1, 100);
+    let before = match q.before.as_deref() {
+        Some(b) => Some(SyncRunId::new(parse_id("before", b)?)),
+        None => None,
+    };
+    let account = l.account.id;
+    let rows = state
+        .db(move |c| c.reader()?.sync_runs(account, before, limit))
+        .await?;
+    let next = (rows.len() == limit)
+        .then(|| rows.last().map(|r| r.id.to_string()))
+        .flatten();
+    Ok(Json(SyncRunList {
+        items: rows.iter().map(|r| run_view(r, &l.users)).collect(),
+        next,
+    }))
+}
+
+/// One run, with what a dry run found.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRunDetail {
+    #[serde(flatten)]
+    pub run: SyncRunView,
+    /// A dry run: what a sync would do.
+    #[schema(value_type = Option<Object>)]
+    pub plan: Option<Value>,
+}
+
+/// One run of the sync history.
+#[utoipa::path(get, path = "/api/v1/accounts/{id}/runs/{runId}", tag = "accounts",
+    params(("id" = String, Path), ("runId" = String, Path)),
+    responses((status = 200, body = SyncRunDetail), (status = 404, body = Problem)),
+    security(("session" = [])))]
+pub async fn get_run(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath((id, run)): ApiPath<(String, String)>,
+) -> ApiResult<Json<SyncRunDetail>> {
+    let l = load(&state, &s, &id).await?;
+    let run = SyncRunId::new(parse_id("runId", &run).map_err(|_| ApiError::not_found())?);
+    let row = state
+        .db(move |c| c.reader()?.sync_run(run))
+        .await?
+        .filter(|r| r.account == l.account.id)
+        .ok_or_else(ApiError::not_found)?;
+    let plan = row
+        .counts
+        .get("dry_run")
+        .cloned()
+        .filter(|v| !v.is_null())
+        .map(|mut p| {
+            // Sample paths name files: only for those who see the photos.
+            if !l.standing.sees_photos()
+                && let Some(o) = p.as_object_mut()
+            {
+                o.remove("sample_paths");
+            }
+            p
+        });
+    Ok(Json(SyncRunDetail {
+        run: run_view(&row, &l.users),
+        plan,
+    }))
+}
+
+/// An item a run could not back up.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncFailureView {
+    pub id: String,
+    pub run_id: Option<String>,
+    /// The file's name; null for administrators who manage the account
+    /// without seeing its photos.
+    pub file_name: Option<String>,
+    /// `download`, `verify`, `write`, `media`…
+    pub stage: String,
+    pub reason: MessageView,
+    pub retryable: bool,
+    pub created_at: String,
+    /// Technical English (not for administrators without access).
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SyncFailureList {
+    pub items: Vec<SyncFailureView>,
+}
+
+/// The reason of a failure, from its step and its technical text.
+fn failure_reason(error: &str, stage: &str, attempts: u32) -> MessageView {
+    let (step, rest) = error.split_once(": ").unwrap_or((stage, error));
+    let low = rest.to_ascii_lowercase();
+    // The engine's steps: url, request, receive (download); check
+    // (verify); prepare, place, record (write); media.
+    let (code, key) = match step {
+        "url" | "request" | "receive" | "download"
+            if low.contains("timed out") || low.contains("timeout") =>
+        {
+            ("sync.download_timeout", m::SYNC_DOWNLOAD_TIMEOUT)
+        }
+        "url" | "request" | "receive" | "download" => {
+            ("sync.download_failed", m::SYNC_DOWNLOAD_FAILED)
+        }
+        "check" | "verify" if low.contains("size") => ("sync.size_mismatch", m::SYNC_SIZE_MISMATCH),
+        "check" | "verify" => ("sync.verify_failed", m::SYNC_VERIFY_FAILED),
+        "prepare" | "place" | "record" | "write" => {
+            ("sync.file_write_failed", m::SYNC_FILE_WRITE_FAILED)
+        }
+        "media" => ("sync.media_failed", m::SYNC_MEDIA_FAILED),
+        other => {
+            return MessageView::new(
+                "sync.step_failed",
+                Message::new(m::SYNC_STEP_FAILED).arg("stage", other.to_owned()),
+            );
+        }
+    };
+    let mut msg = Message::new(key);
+    if key.placeholders().contains(&"attempts") {
+        msg = msg.arg("attempts", attempts);
+    }
+    MessageView::new(code, msg)
+}
+
+/// The items still failing, newest first.
+#[utoipa::path(get, path = "/api/v1/accounts/{id}/failures", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 200, body = SyncFailureList), (status = 404, body = Problem)),
+    security(("session" = [])))]
+pub async fn list_failures(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<SyncFailureList>> {
+    let l = load(&state, &s, &id).await?;
+    let account = l.account.id;
+    let rows = state
+        .db(move |c| c.reader()?.sync_failure_details(account, true, 500))
+        .await?;
+    let attempts = state.engine().config().attempts_per_run;
+    let sees = l.standing.sees_photos();
+    Ok(Json(SyncFailureList {
+        items: rows
+            .into_iter()
+            .map(|d| {
+                let f = d.failure;
+                SyncFailureView {
+                    id: f.id.to_string(),
+                    run_id: f.run.map(|r| r.to_string()),
+                    file_name: d.file_name.filter(|_| sees),
+                    reason: failure_reason(&f.error, &f.stage, attempts),
+                    stage: f.stage,
+                    retryable: f.retryable,
+                    created_at: rfc3339(f.created_at),
+                    detail: sees.then_some(f.error),
+                }
+            })
+            .collect(),
+    }))
+}
+
+/// Which failures to try again (all when left out).
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RetryRequest {
+    pub ids: Option<Vec<String>>,
+}
+
+/// What a retry did.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RetryResult {
+    /// Files queued again.
+    pub queued: usize,
+    /// The run that tries them, when one could start.
+    pub sync: Option<SyncProgress>,
+}
+
+/// Tries failed items again (one, some, or all): they are queued and a
+/// sync starts when none runs.
+#[utoipa::path(post, path = "/api/v1/accounts/{id}/failures/retry", tag = "accounts",
+    params(("id" = String, Path)), request_body(content = Option<RetryRequest>),
+    responses((status = 200, body = RetryResult), (status = 403, body = Problem), (status = 404, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn retry_failures(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+    OptionalJson(req): OptionalJson<RetryRequest>,
+) -> ApiResult<Json<RetryResult>> {
+    let l = load_managed(&state, &s, &id).await?;
+    let ids = match req.and_then(|r| r.ids) {
+        Some(list) => Some(
+            list.iter()
+                .map(|i| parse_id("ids", i))
+                .collect::<Result<Vec<i64>, _>>()?,
+        ),
+        None => None,
+    };
+    let account = l.account.id;
+    let now = now_ms();
+    let queued = state
+        .db(move |c| {
+            c.writer()?
+                .retry_sync_failures(account, ids.as_deref(), now)
+        })
+        .await?;
+    let sync = if may_sync(&l.account).is_ok() && !state.engine().is_running(account) {
+        match state
+            .start_sync(account, SyncMode::Auto, RunCause::Retry, Some(s.user.id))
+            .await
+        {
+            Ok(run) => Some(progress_or_run(&state, account, run).await),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    state.account_updated(account);
+    Ok(Json(RetryResult { queued, sync }))
+}
+
+/// Mirror mode: lets the held deletions go to the vault's trash (they
+/// can still be restored from there during the trash period).
+#[utoipa::path(post, path = "/api/v1/accounts/{id}/held/confirm", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 200, body = AccountDetail), (status = 403, body = Problem), (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn confirm_held(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<AccountDetail>> {
+    resolve_held(&state, &s, &id, false).await
+}
+
+/// Mirror mode: keeps the held photos for good instead (they leave only
+/// if they come back to iCloud and leave it again).
+#[utoipa::path(post, path = "/api/v1/accounts/{id}/held/keep", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 200, body = AccountDetail), (status = 403, body = Problem), (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn keep_held(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<AccountDetail>> {
+    resolve_held(&state, &s, &id, true).await
+}
+
+async fn resolve_held(
+    state: &AppState,
+    s: &SessionAuth,
+    id: &str,
+    keep: bool,
+) -> ApiResult<Json<AccountDetail>> {
+    let l = load_managed(state, s, id).await?;
+    if l.account.deletions_held_at.is_none() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "account.not_held"));
+    }
+    let (actor, account, now) = (s.actor(), l.account.id, now_ms());
+    state
+        .db(move |c| {
+            c.writer()?
+                .resolve_held_deletions(&actor, account, keep, now)
+        })
+        .await?;
+    if !keep {
+        // The next sync moves them.
+        state.scheduler().sync_now(account);
+    }
+    state.account_updated(account);
+    let l = load(state, s, id).await?;
+    Ok(Json(detail(state, &l, s.user.id).await?))
+}
+
+/// A photo held back in mirror mode.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldItem {
+    pub asset_id: String,
+    pub taken_at: Option<String>,
+    pub left_icloud_at: String,
+    /// `photo`, `video`, `live`.
+    pub media: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HeldItems {
+    pub items: Vec<HeldItem>,
+}
+
+/// The photos held back (those who see the account's photos only: they
+/// are photos).
+#[utoipa::path(get, path = "/api/v1/accounts/{id}/held/items", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 200, body = HeldItems), (status = 403, body = Problem), (status = 404, body = Problem)),
+    security(("session" = [])))]
+pub async fn held_items(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<HeldItems>> {
+    let l = load(&state, &s, &id).await?;
+    if !l.standing.sees_photos() {
+        return Err(ApiError::forbidden());
+    }
+    let viewer = s.viewer.clone().ok_or_else(ApiError::unauthenticated)?;
+    let account = l.account.id;
+    let now = now_ms();
+    let page = state
+        .db(move |c| c.reader()?.left_icloud(&viewer, 3650, None, 1000, now))
+        .await?;
+    let since = l.account.policy.mirror_before(now).unwrap_or(now);
+    Ok(Json(HeldItems {
+        items: page
+            .items
+            .into_iter()
+            .filter(|(a, left)| a.account == account && *left <= since)
+            .map(|(a, left)| HeldItem {
+                asset_id: a.id.to_string(),
+                taken_at: rfc3339_opt(a.taken_at),
+                left_icloud_at: rfc3339(left),
+                media: format!("{:?}", a.media_kind).to_lowercase(),
+            })
+            .collect(),
+    }))
+}
+
+/// What removing an account would do.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovalPreview {
+    pub name: String,
+    pub backup_folder: String,
+    pub items: i64,
+    pub files: usize,
+    pub backup_bytes: i64,
+}
+
+/// What removing an account would do, before it is done.
+#[utoipa::path(get, path = "/api/v1/accounts/{id}/removal", tag = "accounts",
+    params(("id" = String, Path)),
+    responses((status = 200, body = RemovalPreview), (status = 403, body = Problem), (status = 404, body = Problem)),
+    security(("session" = [])))]
+pub async fn removal_preview(
+    State(state): State<AppState>,
+    Admin(s): Admin,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<RemovalPreview>> {
+    let l = load(&state, &s, &id).await?;
+    let account = l.account.id;
+    let (figures, files) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((
+                r.account_figures(account)?,
+                r.backup_file_paths(account)?.len(),
+            ))
+        })
+        .await?;
+    Ok(Json(RemovalPreview {
+        name: l.account.display_name.clone(),
+        backup_folder: l.account.backup_dir.clone(),
+        items: figures.items,
+        files,
+        backup_bytes: figures.backup_bytes,
+    }))
+}
+
+/// How to remove an account.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RemoveAccount {
+    /// `keep`: the backed-up files stay in the backup folder (the
+    /// default the website offers); `erase`: the files this service wrote
+    /// there are deleted (nothing else in the folder).
+    pub files: String,
+    /// The account's name, typed to confirm.
+    pub confirm_name: String,
+}
+
+/// What removing did.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovalResult {
+    pub files_erased: usize,
+    pub files_kept: usize,
+}
+
+/// Removes files the catalog recorded for the account, inside its backup
+/// folder only, and folders left empty below it. Returns how many went.
+fn erase_files(backup_dir: &Path, paths: &[String]) -> usize {
+    let mut erased = 0;
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for rel in paths {
+        let rel_path = Path::new(rel);
+        if rel_path.is_absolute()
+            || rel_path
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            continue;
+        }
+        let full = backup_dir.join(rel_path);
+        // Refuse links anywhere below the folder.
+        let mut here = backup_dir.to_path_buf();
+        let mut linked = false;
+        for c in rel_path.components() {
+            here.push(c);
+            if std::fs::symlink_metadata(&here).is_ok_and(|m| m.file_type().is_symlink()) {
+                linked = true;
+                break;
+            }
+        }
+        if linked {
+            continue;
+        }
+        if std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file())
+            && std::fs::remove_file(&full).is_ok()
+        {
+            erased += 1;
+            let mut d = full.parent().map(Path::to_path_buf);
+            while let Some(p) = d {
+                if p == backup_dir || !p.starts_with(backup_dir) {
+                    break;
+                }
+                dirs.push(p.clone());
+                d = p.parent().map(Path::to_path_buf);
+            }
+        }
+    }
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    dirs.dedup();
+    for d in dirs {
+        let _ = std::fs::remove_dir(d);
+    }
+    erased
+}
+
+/// Removes an account: its catalog, sessions and settings. The backed-up
+/// files stay unless `files` is `erase`, which deletes only the files this
+/// service wrote. Administrators; the name must be typed to confirm.
+#[utoipa::path(delete, path = "/api/v1/accounts/{id}", tag = "accounts",
+    params(("id" = String, Path)), request_body = RemoveAccount,
+    responses((status = 200, body = RemovalResult), (status = 403, body = Problem),
+              (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn remove_account(
+    State(state): State<AppState>,
+    Admin(s): Admin,
+    ApiPath(id): ApiPath<String>,
+    ApiJson(req): ApiJson<RemoveAccount>,
+) -> ApiResult<Json<RemovalResult>> {
+    let l = load(&state, &s, &id).await?;
+    let erase = match req.files.as_str() {
+        "keep" => false,
+        "erase" => true,
+        _ => return Err(ApiError::validation("files", "value.invalid")),
+    };
+    if req.confirm_name.trim() != l.account.display_name.trim() {
+        return Err(ApiError::validation(
+            "confirmName",
+            "account.remove_confirmation",
+        ));
+    }
+    let account = l.account.id;
+    // Stop what runs first.
+    state.engine().cancel(account);
+    for _ in 0..100 {
+        if !state.engine().is_running(account) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    if state.engine().is_running(account) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "sync.already_running"));
+    }
+    let paths = state
+        .db(move |c| c.reader()?.backup_file_paths(account))
+        .await?;
+    let total = paths.len();
+    let erased = if erase {
+        let dir = PathBuf::from(&l.account.backup_dir);
+        let cache = state
+            .engine()
+            .config()
+            .cache_dir
+            .join("icloud")
+            .join(account.to_string());
+        tokio::task::spawn_blocking(move || {
+            let n = erase_files(&dir, &paths);
+            if cache.is_dir()
+                && !std::fs::symlink_metadata(&cache).is_ok_and(|m| m.file_type().is_symlink())
+            {
+                let _ = std::fs::remove_dir_all(&cache);
+            }
+            n
+        })
+        .await?
+    } else {
+        0
+    };
+    let sessions = state.inner.sessions.clone();
+    let _ = tokio::task::spawn_blocking(move || sessions.forget(account)).await;
+    let (actor, now) = (s.actor(), now_ms());
+    state
+        .db(move |c| c.writer()?.delete_account(&actor, account, now))
+        .await?;
+    state.access_changed();
+    state.account_updated(account);
+    Ok(Json(RemovalResult {
+        files_erased: erased,
+        files_kept: total - erased,
+    }))
+}
+
+/// The scheduler's view of one account.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledAccount {
+    pub account_id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub status: String,
+    pub next_run_at: Option<String>,
+    pub running: bool,
+    pub paused: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScheduleState {
+    pub items: Vec<ScheduledAccount>,
+}
+
+/// The scheduler: when each account syncs next, what runs now.
+#[utoipa::path(get, path = "/api/v1/sync/schedule", tag = "accounts",
+    responses((status = 200, body = ScheduleState), (status = 403, body = Problem)),
+    security(("session" = [])))]
+pub async fn get_schedule(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<Json<ScheduleState>> {
+    let accounts = state.db(|c| c.reader()?.accounts()).await?;
+    let due = state.scheduler().due().await.unwrap_or_default();
+    Ok(Json(ScheduleState {
+        items: accounts
+            .into_iter()
+            .map(|a| ScheduledAccount {
+                account_id: a.id.to_string(),
+                next_run_at: due.get(&a.id).copied().filter(|_| a.enabled).map(rfc3339),
+                running: state.engine().is_running(a.id),
+                paused: state.engine().is_paused(a.id),
+                status: status_word(&a).into(),
+                enabled: a.enabled,
+                name: a.display_name,
+            })
+            .collect(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_reasons_from_steps() {
+        assert_eq!(
+            failure_reason("receive: operation timed out", "download", 3).code,
+            "sync.download_timeout"
+        );
+        assert_eq!(
+            failure_reason("check: size 10 differs from 12", "download", 3).code,
+            "sync.size_mismatch"
+        );
+        assert_eq!(
+            failure_reason("place: denied", "download", 3).code,
+            "sync.file_write_failed"
+        );
+        assert_eq!(failure_reason("odd", "media", 3).code, "sync.media_failed");
+        let r = failure_reason("odd", "lookup", 3);
+        assert_eq!(r.code, "sync.step_failed");
+        assert_eq!(r.args["stage"], "lookup");
+    }
+
+    #[test]
+    fn dates() {
+        assert!(valid_date("2024-02-29"));
+        assert!(!valid_date("2024-2-29"));
+        assert!(!valid_date("2024-13-01"));
+    }
+
+    #[test]
+    fn erasing_stays_inside_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("b");
+        std::fs::create_dir_all(backup.join("2024/01")).unwrap();
+        std::fs::write(backup.join("2024/01/a.jpg"), b"x").unwrap();
+        std::fs::write(backup.join("mine.txt"), b"keep").unwrap();
+        let outside = dir.path().join("outside.jpg");
+        std::fs::write(&outside, b"x").unwrap();
+        let n = erase_files(
+            &backup,
+            &[
+                "2024/01/a.jpg".into(),
+                "../outside.jpg".into(),
+                "/etc/passwd".into(),
+            ],
+        );
+        assert_eq!(n, 1);
+        assert!(outside.exists());
+        assert!(backup.join("mine.txt").exists());
+        assert!(!backup.join("2024").exists(), "emptied folders go");
+    }
+}

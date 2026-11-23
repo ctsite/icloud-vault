@@ -7,14 +7,13 @@
 
 use std::io::{BufRead, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Subcommand;
 use icv_catalog::{Actor, Catalog, UserId};
-use icv_engine::{Cancel, Engine, Scheduler};
-use icv_server::{NetworkOverrides, NetworkSettings, PasswordParams, ServerOptions};
+use icv_engine::Engine;
+use icv_server::{NetworkOverrides, NetworkSettings, PasswordParams, ServerOptions, SyncParts};
 
 use crate::settings::Settings;
 
@@ -92,30 +91,9 @@ pub async fn serve(settings: Settings) -> Result<u8> {
     }
     let keys = crate::master_key(&settings, &catalog)?;
     let media = settings.media.then(crate::media_processor);
-    let engine = Engine::new(
-        catalog.clone(),
-        crate::engine_config(&settings, false),
-        store,
-        media,
-    );
-    let recovery = engine.recover().await?;
-    if recovery.runs_interrupted > 0 || recovery.downloads_requeued > 0 {
-        tracing::info!(
-            runs = recovery.runs_interrupted,
-            downloads = recovery.downloads_requeued,
-            "picked up after an earlier stop"
-        );
-    }
-    let scheduler = Arc::new(Scheduler::new(engine.clone()));
-    let stop = Cancel::new();
-    let sched = {
-        let (s, c) = (scheduler.clone(), stop.clone());
-        tokio::spawn(async move {
-            if let Err(e) = s.run(c).await {
-                tracing::error!(error = %e, "the scheduler stopped");
-            }
-        })
-    };
+    let config = crate::engine_config(&settings, false);
+    let realm = config.realm_override.clone();
+    let engine = Engine::new(catalog.clone(), config, store.clone(), media);
 
     let mut options = ServerOptions::new(&settings.data_dir);
     options.overrides = NetworkOverrides::from_env().map_err(|e| anyhow!(e))?;
@@ -127,6 +105,15 @@ pub async fn serve(settings: Settings) -> Result<u8> {
             .parse::<IpAddr>()
             .map_err(|_| anyhow!("ICV_BIND={b:?} is not an address"))?;
     }
+    options.photo_roots = settings.photo_roots.clone();
+    // The stand-in for Apple of the program's own tests (debug builds).
+    options.apple_realm = realm;
+    options.sync = Some(SyncParts {
+        engine,
+        sessions: store,
+    });
+    // The server recovers what an earlier stop left and runs the
+    // scheduler.
     let server = icv_server::start(catalog, keys, options).await?;
     if let Some(a) = server.http_addr() {
         tracing::info!(address = %a, "the website is served over HTTP");
@@ -136,14 +123,7 @@ pub async fn serve(settings: Settings) -> Result<u8> {
     }
     crate::wait_for_signal().await;
     tracing::info!("stopping");
-    stop.cancel();
     server.shutdown().await;
-    if tokio::time::timeout(Duration::from_secs(30), sched)
-        .await
-        .is_err()
-    {
-        tracing::warn!("the running syncs did not stop in time");
-    }
     Ok(0)
 }
 

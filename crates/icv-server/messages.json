@@ -6,6 +6,10 @@
     "message": "A sign-in as {target} failed."
   },
   {
+    "args": [],
+    "message": "A sync is already running for this account."
+  },
+  {
     "args": [
       "target"
     ],
@@ -16,14 +20,72 @@
     "message": "API tokens cannot be used for this request. Sign in on the website instead."
   },
   {
+    "args": [],
+    "message": "Another iCloud account already uses this folder, or one inside or around it."
+  },
+  {
+    "args": [],
+    "message": "Apple asked to slow down, so this sync stopped. The next one tries again."
+  },
+  {
+    "args": [],
+    "message": "Apple did not accept this password. Check it at icloud.com before trying again: repeated failures can lock the Apple ID."
+  },
+  {
+    "args": [],
+    "message": "Apple has locked this Apple ID for security reasons. Unlock it at iforgot.apple.com, then try again."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
+    "message": "Apple has sent too many codes to this Apple ID for now. Try again in {minutes} minutes."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
+    "message": "Apple is limiting sign-ins for the moment. Try again in {minutes} minutes."
+  },
+  {
+    "args": [
+      "count",
+      "minutes"
+    ],
+    "message": "Apple refused this Apple ID's password {count} times. To keep Apple from locking it, wait {minutes} minutes, and check the password at icloud.com first."
+  },
+  {
     "args": [
       "owner"
     ],
     "message": "Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices."
   },
   {
+    "args": [
+      "expiredAt",
+      "owner"
+    ],
+    "message": "Apple's sign-in expired on {expiredAt} and syncing is paused. The code will go to {owner}'s trusted devices."
+  },
+  {
+    "args": [],
+    "message": "Apple's sign-in service could not be reached or answered unexpectedly. Try again later."
+  },
+  {
     "args": [],
     "message": "At least one administrator must remain."
+  },
+  {
+    "args": [
+      "roots"
+    ],
+    "message": "Choose a folder inside one of the allowed backup folders: {roots}."
+  },
+  {
+    "args": [
+      "roots"
+    ],
+    "message": "Choose a folder inside the photo folders mounted into the container: {roots}."
   },
   {
     "args": [],
@@ -31,7 +93,23 @@
   },
   {
     "args": [],
+    "message": "Choose a topic for this channel first."
+  },
+  {
+    "args": [],
     "message": "Choose administrator or user. The super administrator role moves only by a transfer."
+  },
+  {
+    "args": [
+      "attempts"
+    ],
+    "message": "Download: the connection timed out, retried {attempts} times."
+  },
+  {
+    "args": [
+      "attempts"
+    ],
+    "message": "Download: the file could not be fetched, tried {attempts} times."
   },
   {
     "args": [],
@@ -40,6 +118,14 @@
   {
     "args": [],
     "message": "Enter a name of 1 to 100 characters."
+  },
+  {
+    "args": [],
+    "message": "Enter the Apple ID password: it is not stored here."
+  },
+  {
+    "args": [],
+    "message": "Enter the digits shown on the device."
   },
   {
     "args": [],
@@ -54,10 +140,26 @@
     "message": "Enter your password again to see hidden photos."
   },
   {
+    "args": [],
+    "message": "Files could not be written to the backup folder. Check the folder and its disk, then retry."
+  },
+  {
     "args": [
       "target"
     ],
     "message": "First-run setup made {target} the super administrator."
+  },
+  {
+    "args": [],
+    "message": "Freeing iCloud space is not available yet."
+  },
+  {
+    "args": [],
+    "message": "Give the address of the ntfy server, such as https://ntfy.sh."
+  },
+  {
+    "args": [],
+    "message": "Give the full path inside the container, starting with /, without . or .. parts."
   },
   {
     "args": [],
@@ -79,6 +181,20 @@
   },
   {
     "args": [],
+    "message": "Linking your own iCloud account is turned off. Ask an administrator to add it for you."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
+    "message": "Many Apple sign-ins happened here recently. Try again in {minutes} minutes."
+  },
+  {
+    "args": [],
+    "message": "Mirror mode deletes here what is deleted in iCloud from now on; photos that already left iCloud stay. Confirm to turn it on."
+  },
+  {
+    "args": [],
     "message": "Network settings changed outside the website could not be applied. The previous settings are still in use."
   },
   {
@@ -86,10 +202,26 @@
     "message": "Network settings could not be applied"
   },
   {
+    "args": [],
+    "message": "No Apple sign-in is kept for this account. Sign in to Apple again."
+  },
+  {
+    "args": [],
+    "message": "No backup folder is allowed yet. An administrator chooses them under System settings."
+  },
+  {
     "args": [
       "path"
     ],
     "message": "No certificate was found in {path}. Use a PEM file."
+  },
+  {
+    "args": [],
+    "message": "No deletions are waiting for a decision."
+  },
+  {
+    "args": [],
+    "message": "No more codes can be sent for this sign-in. Cancel it and start again later."
   },
   {
     "args": [
@@ -99,7 +231,43 @@
   },
   {
     "args": [],
+    "message": "No sync is running for this account."
+  },
+  {
+    "args": [],
+    "message": "Not in mirror mode: photos taken out of iCloud would be deleted from the vault too."
+  },
+  {
+    "args": [],
+    "message": "Notifications from this service reach you here."
+  },
+  {
+    "args": [],
+    "message": "Only ntfy channels can be added for now."
+  },
+  {
+    "args": [
+      "owner"
+    ],
+    "message": "Only the owner, {owner}, can free iCloud space; the photos stay in the vault."
+  },
+  {
+    "args": [],
     "message": "Only the super administrator can do this to their own user."
+  },
+  {
+    "args": [
+      "freeBytes",
+      "failures"
+    ],
+    "message": "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed."
+  },
+  {
+    "args": [
+      "freeBytes",
+      "failures"
+    ],
+    "message": "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed. Free up space or choose another backup folder, then retry."
   },
   {
     "args": [
@@ -109,11 +277,19 @@
   },
   {
     "args": [],
+    "message": "Previews: making the previews failed; the next sync tries again."
+  },
+  {
+    "args": [],
     "message": "Set up two-step verification before you continue."
   },
   {
     "args": [],
     "message": "Setup timed out. Start again."
+  },
+  {
+    "args": [],
+    "message": "Sign in to Apple again before this account can sync."
   },
   {
     "args": [
@@ -127,7 +303,33 @@
   },
   {
     "args": [],
+    "message": "Someone is already signing in to this Apple ID here. Finish or cancel that first."
+  },
+  {
+    "args": [],
     "message": "Something needs your attention"
+  },
+  {
+    "args": [
+      "failures"
+    ],
+    "message": "Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry."
+  },
+  {
+    "args": [
+      "instance"
+    ],
+    "message": "Test message from {instance}"
+  },
+  {
+    "args": [
+      "attemptsLeft"
+    ],
+    "message": "That code is not right. Check the digits on the device; {attemptsLeft} more tries before a new code is needed."
+  },
+  {
+    "args": [],
+    "message": "That code is not right. Send a new code to try again."
   },
   {
     "args": [],
@@ -163,6 +365,10 @@
   },
   {
     "args": [],
+    "message": "The answer from iCloud was unexpected. The next sync tries again."
+  },
+  {
+    "args": [],
     "message": "The certificate cannot be used. See the fields for the reason."
   },
   {
@@ -195,6 +401,10 @@
     "message": "The changed certificate files cannot be used, so the previous certificate is still in use. Check the files."
   },
   {
+    "args": [],
+    "message": "The code has expired. Send a new one."
+  },
+  {
     "args": [
       "path"
     ],
@@ -208,6 +418,10 @@
   },
   {
     "args": [],
+    "message": "The iCloud service kept refusing the session. Sign in to Apple again if this happens again."
+  },
+  {
+    "args": [],
     "message": "The new HTTPS certificate files cannot be used"
   },
   {
@@ -217,6 +431,10 @@
   {
     "args": [],
     "message": "The new password is the same as the current one."
+  },
+  {
+    "args": [],
+    "message": "The owner sees the account already."
   },
   {
     "args": [],
@@ -274,6 +492,28 @@
   },
   {
     "args": [],
+    "message": "The service stopped during this sync; the next one went on from there."
+  },
+  {
+    "args": [
+      "stage"
+    ],
+    "message": "The step {stage} failed."
+  },
+  {
+    "args": [],
+    "message": "The sync stopped because of an error. See the details, then retry."
+  },
+  {
+    "args": [],
+    "message": "The sync was cancelled."
+  },
+  {
+    "args": [],
+    "message": "The test message could not be sent. See the details."
+  },
+  {
+    "args": [],
     "message": "The user name or password is not right."
   },
   {
@@ -291,7 +531,49 @@
   },
   {
     "args": [],
+    "message": "This Apple ID belongs to the other region. Choose the other region and try again."
+  },
+  {
+    "args": [],
+    "message": "This Apple ID gets its codes only by text message, which is not supported yet. Sign in to it on an iPhone, iPad or Mac first."
+  },
+  {
+    "args": [],
+    "message": "This Apple ID has Advanced Data Protection turned on, which is not supported yet."
+  },
+  {
+    "args": [],
+    "message": "This Apple ID is already linked here."
+  },
+  {
+    "args": [],
+    "message": "This Apple ID needs attention at icloud.com first, for example new terms to accept. Sign in there, then try again."
+  },
+  {
+    "args": [],
+    "message": "This Apple ID signs in with a security key, which is not supported yet."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
+    "message": "This Apple ID was signed in to several times recently. To keep Apple from locking it, wait {minutes} minutes before trying again."
+  },
+  {
+    "args": [],
+    "message": "This account is turned off. Turn it on first."
+  },
+  {
+    "args": [],
+    "message": "This account's settings cannot be used. Check the backup folder and the options."
+  },
+  {
+    "args": [],
     "message": "This host is already set up. Sign in instead."
+  },
+  {
+    "args": [],
+    "message": "This layout cannot be used: every level needs text, and the last level needs the file name."
   },
   {
     "args": [],
@@ -300,6 +582,14 @@
   {
     "args": [],
     "message": "This request is not supported."
+  },
+  {
+    "args": [],
+    "message": "This sign-in took too long and was cancelled. Start again."
+  },
+  {
+    "args": [],
+    "message": "This step does not fit where the sign-in is now. Reload and continue."
   },
   {
     "args": [],
@@ -323,7 +613,21 @@
     "args": [
       "minutes"
     ],
+    "message": "Too many sign-ins to Apple are under way. Try again in {minutes} minutes."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
     "message": "Too many tries. Try again in {minutes} minutes."
+  },
+  {
+    "args": [],
+    "message": "Too many wrong codes. Send a new one."
+  },
+  {
+    "args": [],
+    "message": "Turn on Access iCloud Data on the Web in this Apple ID's iCloud settings, then try again."
   },
   {
     "args": [],
@@ -339,11 +643,26 @@
   },
   {
     "args": [],
+    "message": "Type the account's name to confirm."
+  },
+  {
+    "args": [],
+    "message": "Use 1 to 64 letters, digits, dashes or underscores."
+  },
+  {
+    "args": [],
     "message": "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens."
   },
   {
     "args": [],
     "message": "Use a language tag such as en or zh-TW."
+  },
+  {
+    "args": [
+      "min",
+      "max"
+    ],
+    "message": "Use a number from {min} to {max}."
   },
   {
     "args": [],
@@ -353,7 +672,35 @@
     "args": [
       "min"
     ],
+    "message": "Use a schedule of at least every {min} minutes, a valid cron expression, and times as HH:MM."
+  },
+  {
+    "args": [
+      "min"
+    ],
     "message": "Use at least {min} characters."
+  },
+  {
+    "args": [],
+    "message": "Use dates as YYYY-MM-DD, the earlier first, and media types photo, video or live."
+  },
+  {
+    "args": [],
+    "message": "Verify: the file did not match iCloud's, so it was not written."
+  },
+  {
+    "args": [],
+    "message": "Verify: the size differs from iCloud's, so the file was not written."
+  },
+  {
+    "args": [
+      "retryAfterSeconds"
+    ],
+    "message": "Wait a little before asking for another code: try again in {retryAfterSeconds} seconds."
+  },
+  {
+    "args": [],
+    "message": "Write: the file could not be saved in the backup folder."
   },
   {
     "args": [],
@@ -375,6 +722,18 @@
     "args": [
       "account"
     ],
+    "message": "{account} could not sync"
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "{account} finished syncing"
+  },
+  {
+    "args": [
+      "account"
+    ],
     "message": "{account} is on hold"
   },
   {
@@ -382,6 +741,24 @@
       "account"
     ],
     "message": "{account} needs sign-in"
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "{account} started its first sync"
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "{account} stopped after repeated failures"
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} added a notification channel."
   },
   {
     "args": [
@@ -401,6 +778,12 @@
       "actor"
     ],
     "message": "{actor} applied new network settings."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} changed a notification channel."
   },
   {
     "args": [
@@ -491,6 +874,18 @@
     "args": [
       "actor"
     ],
+    "message": "{actor} kept the held deletions."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} let the held deletions go to the trash."
+  },
+  {
+    "args": [
+      "actor"
+    ],
     "message": "{actor} made new recovery codes."
   },
   {
@@ -499,6 +894,12 @@
       "target"
     ],
     "message": "{actor} made {target} the super administrator."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} removed a notification channel."
   },
   {
     "args": [
@@ -536,6 +937,12 @@
     "args": [
       "actor"
     ],
+    "message": "{actor} signed in to Apple for an iCloud account."
+  },
+  {
+    "args": [
+      "actor"
+    ],
     "message": "{actor} signed in."
   },
   {
@@ -565,10 +972,22 @@
   },
   {
     "args": [
+      "actor"
+    ],
+    "message": "{actor} turned off an iCloud account."
+  },
+  {
+    "args": [
       "actor",
       "target"
     ],
     "message": "{actor} turned off two-step verification for {target}."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} turned on an iCloud account."
   },
   {
     "args": [
@@ -591,9 +1010,52 @@
   },
   {
     "args": [
+      "added",
+      "updated"
+    ],
+    "message": "{added} added, {updated} updated."
+  },
+  {
+    "args": [
       "count"
     ],
     "message": "{count} photos were deleted in iCloud at once, so mirror mode paused until you decide."
+  },
+  {
+    "args": [
+      "failures"
+    ],
+    "message": "{failures} files failed in a row, so this sync stopped. See the failures, then retry."
+  },
+  {
+    "args": [
+      "owner"
+    ],
+    "message": "{owner} just linked this account. Photos will appear as they arrive."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "{path} cannot be read."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "{path} does not exist or is not a folder."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "{path} is a file, not a folder."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "{path} is a symbolic link. Choose a real folder inside the allowed folders."
   },
   {
     "args": [
