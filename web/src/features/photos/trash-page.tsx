@@ -6,7 +6,7 @@
  * the vault is affected, never iCloud.
  */
 import { useQuery } from '@tanstack/react-query'
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { errorMessage } from '@/api/errors'
@@ -72,6 +72,13 @@ export function Component() {
   const [emptying, setEmptying] = useState(false)
   const empty = useEmptyTrash()
   const reasonId = useId()
+  // Once the trash is empty, its button is gone: focus goes to the page's heading.
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (!refocus.current || emptying || buckets.isFetching) return
+    refocus.current = false
+    if (total === 0) focusHeading()
+  }, [emptying, buckets.isFetching, total])
 
   const now = new Date()
   const header = (day: string, items: readonly AssetSummary[]) => {
@@ -114,6 +121,31 @@ export function Component() {
           </Reason>
         ) : null}
       </>
+    ) : null
+
+  const kept = partly ? total - mayClear : 0
+  const emptyNotes =
+    kept > 0 || empty.isError ? (
+      <div className="flex flex-col gap-2">
+        {kept > 0 ? (
+          <p className="text-sm">
+            {t(
+              '{n} more items belong to iCloud accounts you only view; they stay in the trash for their owner to decide.',
+              {
+                count: kept,
+                n: formatNumber(kept),
+                defaultValue_one:
+                  '{n} more item belongs to an iCloud account you only view; it stays in the trash for its owner to decide.',
+              },
+            )}
+          </p>
+        ) : null}
+        {empty.isError ? (
+          <p role="alert" className="text-sm text-st-err">
+            {errorMessage(t, empty.error)}
+          </p>
+        ) : null}
+      </div>
     ) : null
 
   return (
@@ -178,10 +210,12 @@ export function Component() {
         confirmLabel={t('Empty the trash')}
         pending={empty.isPending}
         onConfirm={() => {
-          empty.mutate(partly ? mine : undefined, {
+          // Only what the page shows: the accounts it is narrowed to, and only those the user may clear.
+          empty.mutate(partly || accountId ? mine : undefined, {
             onSuccess: (result) => {
               setEmptying(false)
               selection.exit()
+              refocus.current = true
               toast({
                 title: t('Cleared {n} items', {
                   count: result.purged,
@@ -189,29 +223,11 @@ export function Component() {
                   defaultValue_one: 'Cleared {n} item',
                 }),
               })
-              focusHeading()
             },
           })
         }}
       >
-        {partly && total > mayClear ? (
-          <p className="text-sm">
-            {t(
-              '{n} more items belong to iCloud accounts you only view; they stay in the trash for their owner to decide.',
-              {
-                count: total - mayClear,
-                n: formatNumber(total - mayClear),
-                defaultValue_one:
-                  '{n} more item belongs to an iCloud account you only view; it stays in the trash for its owner to decide.',
-              },
-            )}
-          </p>
-        ) : null}
-        {empty.isError ? (
-          <p role="alert" className="text-sm text-st-err">
-            {errorMessage(t, empty.error)}
-          </p>
-        ) : null}
+        {emptyNotes}
       </ConfirmDialog>
     </PageBody>
   )
