@@ -1,4 +1,13 @@
+import { accountsShots } from './accounts'
+import { auditShots } from './audit'
 import { foundationShots } from './foundation'
+import { freeSpaceShots } from './free-space'
+import { integrationsShots } from './integrations'
+import { linkShots } from './link'
+import { overviewShots } from './overview'
+import { systemShots } from './system'
+import { updatesShots } from './updates'
+import { usersShots } from './users'
 import type { ShotList } from './types'
 
 /** Every area's screens. */
@@ -24,4 +33,13 @@ export const shotLists: ShotList[] = [
     ],
     main: ['login', 'totp', 'setup-code', 'setup-admin', 'photos', 'me', 'admin-overview'],
   },
+  overviewShots,
+  accountsShots,
+  linkShots,
+  usersShots,
+  integrationsShots,
+  auditShots,
+  systemShots,
+  updatesShots,
+  freeSpaceShots,
 ]
