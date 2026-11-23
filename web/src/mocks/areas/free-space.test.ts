@@ -43,8 +43,8 @@ describe('choosing photos', () => {
     expect(page.leftOut).toEqual({ favorites: 412, shared: 1_030 })
     expect(page.blocked).toMatchObject({ notDownloaded: 12, verifyFailed: 3, notRechecked: 22 })
     expect(page.blocked.oldestCheckAt).not.toBeNull()
-    expect(page.items).toHaveLength(48)
-    expect(page.next).toBe('48')
+    expect(page.items).toHaveLength(24)
+    expect(page.next).toBe('24')
     // Oldest first; the fourth-oldest item is a 312 MB video.
     const times = page.items.map((item) => Date.parse(item.takenAt ?? ''))
     expect(times).toEqual([...times].sort((a, b) => a - b))

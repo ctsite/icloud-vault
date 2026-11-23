@@ -66,7 +66,7 @@ export const freeSpaceApi = {
     options?: RequestOptions,
   ) => {
     const params = criteriaQuery(criteria)
-    params.set('limit', '48')
+    params.set('limit', '24')
     if (cursor) params.set('cursor', cursor)
     return apiRequest<CandidatePage>(
       'GET',
