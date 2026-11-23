@@ -3,16 +3,25 @@
  * people's own photos is `useAccounts` in queries.ts; administrators manage
  * every account through `useManagedAccounts`.
  */
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query'
 
 import { apiRequest, type RequestOptions } from './client'
 import { queryKeys } from './queries'
 import type {
   AccountDetail,
   AccountList,
+  AccountUpdate,
+  RetryFailuresResult,
   SyncFailureList,
   SyncProgress,
   SyncRunList,
+  ViewerCandidates,
 } from './types'
 
 export const accountKeys = {
@@ -21,6 +30,11 @@ export const accountKeys = {
   detail: (id: string) => ['accounts', 'detail', id] as const,
   runs: (id: string) => ['accounts', 'runs', id] as const,
   failures: (id: string) => ['accounts', 'failures', id] as const,
+  candidates: (id: string) => ['accounts', 'candidates', id] as const,
+}
+
+function path(id: string, rest = ''): string {
+  return `/accounts/${encodeURIComponent(id)}${rest}`
 }
 
 export const accountsApi = {
@@ -59,6 +73,14 @@ export const accountsApi = {
       'DELETE',
       `/accounts/${encodeURIComponent(id)}/viewers/${encodeURIComponent(userId)}`,
     ),
+  viewerCandidates: (id: string, options?: RequestOptions) =>
+    apiRequest<ViewerCandidates>('GET', path(id, '/viewer-candidates'), undefined, options),
+  update: (id: string, body: AccountUpdate) => apiRequest<AccountDetail>('PATCH', path(id), body),
+  remove: (id: string) => apiRequest<undefined>('DELETE', path(id)),
+  decideHeld: (id: string, decision: 'confirm' | 'keep') =>
+    apiRequest<AccountDetail>('POST', path(id, `/held/${decision}`)),
+  retryFailures: (id: string, ids: string[] | null) =>
+    apiRequest<RetryFailuresResult>('POST', path(id, '/failures/retry'), { ids }),
 }
 
 /** Every account, for administrators (to manage, not necessarily to see the photos). */
@@ -73,6 +95,34 @@ export function useAccountDetail(id: string) {
   return useQuery({
     queryKey: accountKeys.detail(id),
     queryFn: ({ signal }) => accountsApi.detail(id, { signal }),
+  })
+}
+
+/** The sync history, newest first, a page at a time. */
+export function useAccountRuns(id: string) {
+  return useInfiniteQuery({
+    queryKey: accountKeys.runs(id),
+    queryFn: ({ signal, pageParam }) => accountsApi.runs(id, pageParam, { signal }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next,
+  })
+}
+
+/** The items that still fail to back up. */
+export function useAccountFailures(id: string) {
+  return useQuery({
+    queryKey: accountKeys.failures(id),
+    queryFn: ({ signal }) => accountsApi.failures(id, { signal }),
+  })
+}
+
+/** Who could be added as a viewer; only asked for while the dialog is open. */
+export function useViewerCandidates(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: accountKeys.candidates(id),
+    queryFn: ({ signal }) => accountsApi.viewerCandidates(id, { signal }),
+    enabled,
+    staleTime: 0,
   })
 }
 
@@ -111,6 +161,51 @@ export function useSyncControl(id: string) {
   return useMutation({
     mutationFn: (action: 'start' | 'pause' | 'resume' | 'cancel') =>
       action === 'start' ? accountsApi.startSync(id) : accountsApi.syncAction(id, action),
+    onSuccess: () => invalidateAccounts(client, id),
+  })
+}
+
+/** Changes the account's settings (or turns it off and on). */
+export function useUpdateAccount(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: AccountUpdate) => accountsApi.update(id, body),
+    onSuccess: (detail) => {
+      client.setQueryData(accountKeys.detail(id), detail)
+      invalidateAccounts(client, id)
+    },
+  })
+}
+
+/** Removes the account (administrators); its files stay in the backup folder. */
+export function useRemoveAccount(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => accountsApi.remove(id),
+    onSuccess: () => {
+      client.removeQueries({ queryKey: accountKeys.detail(id) })
+      invalidateAccounts(client)
+    },
+  })
+}
+
+/** Mirror mode: let the held deletions go ahead, or keep those photos. */
+export function useHeldDecision(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (decision: 'confirm' | 'keep') => accountsApi.decideHeld(id, decision),
+    onSuccess: (detail) => {
+      client.setQueryData(accountKeys.detail(id), detail)
+      invalidateAccounts(client, id)
+    },
+  })
+}
+
+/** Queues failed items again (null: all of them). */
+export function useRetryFailures(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (ids: string[] | null) => accountsApi.retryFailures(id, ids),
     onSuccess: () => invalidateAccounts(client, id),
   })
 }

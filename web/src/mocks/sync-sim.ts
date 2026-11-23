@@ -42,10 +42,17 @@ export function progressBody(db: MockDb, account: MockAccount, now: number): Syn
   }
 }
 
-/** The next scheduled run after `from`: the start of the first window the next day. */
+/**
+ * The next scheduled run after `from`: the start of the first window the next
+ * day, or, without a window, one interval later.
+ */
 export function nextScheduled(account: MockAccount, from: number): number | null {
   const schedule = account.detail.schedule
   if (!schedule.enabled || account.status === 'disabled') return null
+  if (schedule.windows.length === 0) {
+    const minutes = schedule.everyMinutes ?? 1440
+    return Math.ceil((from + minutes * 60_000) / 60_000) * 60_000
+  }
   const [hours = 3, minutes = 0] = (schedule.windows[0]?.start ?? '03:00').split(':').map(Number)
   const date = new Date(from)
   const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, hours, minutes)

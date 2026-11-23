@@ -1,19 +1,33 @@
 /**
- * Mock handlers: iCloud accounts in detail, sync control, sync history and
- * failures, viewers (docs/api/accounts.md). The list (`GET /accounts`) is in
- * the core, ../handlers.ts.
+ * Mock handlers: iCloud accounts in detail, their settings, sync control,
+ * sync history and failures, held deletions, viewers and removal
+ * (docs/api/accounts.md). The list (`GET /accounts`) is in the core,
+ * ../handlers.ts.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw'
 
-import { runState } from '../accounts-seed'
+import { runState, type MockRun } from '../accounts-seed'
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { nextScheduled, progressBody } from '../sync-sim'
 import type { MockKit } from '../kit'
 
-import { accountMessages } from '@/api/model/accounts'
-import type { AccountDetail, Message, SyncFailureList, SyncRun, SyncRunList } from '@/api/types'
+import { accountFieldMessages, accountMessages } from '@/api/model/accounts'
+import type {
+  AccountDetail,
+  AccountUpdate,
+  Filters,
+  Message,
+  RetryFailuresRequest,
+  RetryFailuresResult,
+  Schedule,
+  SyncFailureList,
+  SyncRun,
+  SyncRunList,
+  ViewerCandidates,
+} from '@/api/types'
 
 const minute = 60_000
+const day = 24 * 60 * minute
 
 /** The account a user may open: administrators any, the owner and viewers theirs. */
 function findFor(kit: MockKit, db: MockDb, user: MockUser, id: string): MockAccount | null {
@@ -26,7 +40,7 @@ function findFor(kit: MockKit, db: MockDb, user: MockUser, id: string): MockAcco
 }
 
 /** Administrators manage every account; the owner manages their own. */
-function canManage(kit: MockKit, user: MockUser, account: MockAccount): boolean {
+export function canManage(kit: MockKit, user: MockUser, account: MockAccount): boolean {
   return kit.isAdmin(user) || account.ownerId === user.id
 }
 
@@ -56,7 +70,7 @@ export function detailBody(
             : null
   return {
     ...list,
-    statusDetail: d.statusDetail,
+    statusDetail: account.status === 'disabled' ? null : d.statusDetail,
     createdAt: new Date(d.createdAt).toISOString(),
     policy: d.policy,
     schedule: d.schedule,
@@ -115,6 +129,128 @@ function conflict(kit: MockKit, code: string, message: string, args = {}) {
   return kit.problem(409, code, { message, args })
 }
 
+/** Ends the run in progress as cancelled, with a history record. */
+function cancelRun(account: MockAccount, now: number) {
+  const run = account.detail.run
+  if (!run) return
+  const state = runState(run, now)
+  account.detail.runs.unshift({
+    id: run.id,
+    kind: run.kind,
+    cause: run.cause,
+    status: 'cancelled',
+    startedAt: run.startedAt,
+    finishedAt: now,
+    startedById: run.startedById,
+    added: Math.max(0, state.done - run.doneAtStart),
+    updated: 0,
+    leftIcloud: 0,
+    failed: 0,
+    error: null,
+  })
+  account.detail.run = null
+}
+
+/** A new run that downloads `total` files at a steady pace. */
+function newRun(
+  db: MockDb,
+  user: MockUser,
+  now: number,
+  cause: MockRun['cause'],
+  total: number,
+): MockRun {
+  db.nextId += 1
+  return {
+    id: `r_${db.nextId}`,
+    kind: 'incremental',
+    cause,
+    startedAt: now,
+    startedById: user.id,
+    listingMs: 4_000,
+    total,
+    doneAtStart: 0,
+    progressFrom: now + 4_000,
+    filesPerSecond: Math.max(total / 75, 0.2),
+    bytesPerFile: 10_200_000,
+    organizingMs: 3_000,
+    previewsMs: 4_000,
+    pausedAt: null,
+    pausedMs: 0,
+    fileStem: 'IMG_',
+  }
+}
+
+const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/
+const isoDay = /^\d{4}-\d{2}-\d{2}$/
+const mediaKinds = new Set(['photo', 'video', 'live'])
+
+type FieldProblems = Record<string, { code: string; message: string }>
+
+/** A request body as it may arrive: any part may be missing. */
+type UpdateBody = Omit<AccountUpdate, 'schedule' | 'filters'> & {
+  schedule?: Partial<Schedule>
+  filters?: Partial<Filters>
+}
+
+function validDay(value: string): boolean {
+  return isoDay.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+}
+
+function checkSchedule(schedule: Partial<Schedule>, fields: FieldProblems) {
+  const every = schedule.everyMinutes
+  if (
+    every !== null &&
+    every !== undefined &&
+    (!Number.isInteger(every) || every < 15 || every > 7 * 1440)
+  ) {
+    fields['schedule.everyMinutes'] = {
+      code: 'schedule.interval_invalid',
+      message: accountFieldMessages.intervalInvalid,
+    }
+  }
+  for (const window of schedule.windows ?? []) {
+    if (!hhmm.test(window.start) || !hhmm.test(window.end) || window.start === window.end) {
+      fields['schedule.windows'] = {
+        code: 'schedule.window_invalid',
+        message: accountFieldMessages.windowInvalid,
+      }
+    }
+  }
+}
+
+function checkFilters(filters: Partial<Filters>, fields: FieldProblems) {
+  for (const key of ['from', 'to'] as const) {
+    const value = filters[key]
+    if (value !== null && value !== undefined && !validDay(value)) {
+      fields[`filters.${key}`] = {
+        code: 'filters.date_invalid',
+        message: accountFieldMessages.dateInvalid,
+      }
+    }
+  }
+  if (filters.from && filters.to && !fields['filters.from'] && !fields['filters.to']) {
+    if (filters.from > filters.to) {
+      fields['filters.to'] = {
+        code: 'filters.range_invalid',
+        message: accountFieldMessages.rangeInvalid,
+      }
+    }
+  }
+  const recent = filters.recent
+  if (recent !== null && recent !== undefined && (!Number.isInteger(recent) || recent < 1)) {
+    fields['filters.recent'] = {
+      code: 'filters.recent_invalid',
+      message: accountFieldMessages.recentInvalid,
+    }
+  }
+  if ((filters.media ?? []).some((kind) => !mediaKinds.has(kind))) {
+    fields['filters.media'] = {
+      code: 'filters.media_invalid',
+      message: accountFieldMessages.mediaInvalid,
+    }
+  }
+}
+
 export function handlers(kit: MockKit): HttpHandler[] {
   const { base, route } = kit
 
@@ -128,8 +264,40 @@ export function handlers(kit: MockKit): HttpHandler[] {
     return { db, user, account }
   }
 
-  function changed(_db: MockDb, account: MockAccount) {
+  /** The same, for a change: the owner or an administrator. */
+  function loadToManage(params: Record<string, string | readonly string[] | undefined>) {
+    const found = load(params)
+    if ('error' in found) return found
+    if (!canManage(kit, found.user, found.account)) {
+      return { error: kit.problem(403, 'auth.forbidden') }
+    }
+    return found
+  }
+
+  function changed(account: MockAccount) {
     kit.publish('account.updated', { accountId: account.id }, 'everyone')
+  }
+
+  function audited(
+    db: MockDb,
+    user: MockUser,
+    account: MockAccount,
+    action: string,
+    message: string,
+    detail: Record<string, unknown> = {},
+  ) {
+    kit.audit(db, {
+      actor: user,
+      action,
+      message,
+      args: message.includes('{action}')
+        ? { actor: user.displayName, action }
+        : { actor: user.displayName },
+      accountId: account.id,
+      targetType: 'account',
+      targetId: account.id,
+      detail,
+    })
   }
 
   return [
@@ -139,6 +307,139 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const found = load(params)
         if ('error' in found) return found.error
         return HttpResponse.json(detailBody(kit, found.db, found.user, found.account))
+      }),
+    ),
+
+    // Change the settings, or turn the account off and on (administrators).
+    http.patch(
+      `${base}/accounts/:id`,
+      route(async ({ params, request }) => {
+        const found = loadToManage(params)
+        if ('error' in found) return found.error
+        const { db, user, account } = found
+        const body = await kit.readJson<UpdateBody>(request)
+        if (body.enabled !== undefined && !kit.isAdmin(user)) {
+          return kit.problem(403, 'auth.forbidden')
+        }
+        const fields: FieldProblems = {}
+        const name = typeof body.name === 'string' ? body.name.trim() : undefined
+        if (body.name !== undefined && (!name || Array.from(name).length > 100)) {
+          fields.name = { code: 'name.invalid', message: accountFieldMessages.nameInvalid }
+        }
+        if (body.schedule) checkSchedule(body.schedule, fields)
+        if (body.policy) {
+          const days = body.policy.mirrorAfterDays
+          if (!Number.isInteger(days) || days < 0 || days > 365) {
+            fields['policy.mirrorAfterDays'] = {
+              code: 'policy.days_invalid',
+              message: accountFieldMessages.daysInvalid,
+            }
+          }
+        }
+        if (body.filters) checkFilters(body.filters, fields)
+        if (Object.keys(fields).length > 0) return kit.validation(fields)
+
+        const d = account.detail
+        const now = Date.now()
+        const turningMirrorOn = body.policy?.mode === 'mirror' && d.policy.mode !== 'mirror'
+        if (turningMirrorOn && d.freeing) {
+          return conflict(kit, 'account.freeing_space', accountMessages.freeingSpace)
+        }
+        if (turningMirrorOn && body.confirmMirror !== true) {
+          return conflict(kit, 'account.mirror_unconfirmed', accountMessages.mirrorUnconfirmed)
+        }
+
+        const changedKeys: Record<string, boolean> = {}
+        if (name !== undefined && name !== account.name) {
+          account.name = name
+          changedKeys.display_name = true
+        }
+        if (body.schedule) {
+          d.schedule = {
+            enabled: body.schedule.enabled ?? d.schedule.enabled,
+            everyMinutes: body.schedule.cron ? null : (body.schedule.everyMinutes ?? null),
+            cron: body.schedule.cron ?? null,
+            windows: (body.schedule.windows ?? []).map((w) => ({ start: w.start, end: w.end })),
+          }
+          if (account.status === 'ok' || account.status === 'new') {
+            account.nextRunAt = nextScheduled(account, now)
+          }
+          changedKeys.schedule = true
+        }
+        if (body.versions) {
+          d.versions = { ...d.versions, ...body.versions }
+          changedKeys.options = true
+        }
+        if (body.filters) {
+          d.filters = {
+            albums: body.filters.albums ?? [],
+            from: body.filters.from ?? null,
+            to: body.filters.to ?? null,
+            media: body.filters.media ?? [],
+            recent: body.filters.recent ?? null,
+          }
+          changedKeys.filters = true
+        }
+        if (body.enabled === false && account.status !== 'disabled') {
+          cancelRun(account, now)
+          d.statusBeforeDisable =
+            account.status === 'needs_reauth' || account.status === 'error' ? account.status : null
+          account.status = 'disabled'
+          account.statusSince = now
+          account.nextRunAt = null
+          changedKeys.enabled = true
+        } else if (body.enabled === true && account.status === 'disabled') {
+          account.status = d.statusBeforeDisable ?? (account.lastSuccessAt ? 'ok' : 'new')
+          d.statusBeforeDisable = null
+          account.statusSince = now
+          account.nextRunAt =
+            account.status === 'ok' || account.status === 'new' ? nextScheduled(account, now) : null
+          changedKeys.enabled = true
+        }
+        if (Object.keys(changedKeys).length > 0) {
+          audited(
+            db,
+            user,
+            account,
+            'account.update',
+            '{actor} changed an iCloud account.',
+            changedKeys,
+          )
+        }
+        if (body.policy) {
+          const mode = body.policy.mode === 'mirror' ? 'mirror' : 'vault'
+          d.policy = {
+            mode,
+            mirrorAfterDays: body.policy.mirrorAfterDays,
+            trashDays: d.policy.trashDays,
+            mirrorSince:
+              mode === 'mirror' ? (d.policy.mirrorSince ?? new Date(now).toISOString()) : null,
+          }
+          // Back in vault mode nothing here follows iCloud, so a hold ends with the photos kept.
+          if (mode === 'vault') d.held = null
+          audited(db, user, account, 'account.vault_policy', '{actor} changed an iCloud account.', {
+            mode,
+            mirrorAfterDays: d.policy.mirrorAfterDays,
+          })
+        }
+        changed(account)
+        return HttpResponse.json(detailBody(kit, db, user, account))
+      }),
+    ),
+
+    // Remove the account: administrators only; the backup folder's files stay.
+    http.delete(
+      `${base}/accounts/:id`,
+      route(({ params }) => {
+        const found = load(params)
+        if ('error' in found) return found.error
+        const { db, user, account } = found
+        if (!kit.isAdmin(user)) return kit.problem(403, 'auth.forbidden')
+        db.accounts = db.accounts.filter((a) => a.id !== account.id)
+        db.notifications = db.notifications.filter((n) => n.accountId !== account.id)
+        audited(db, user, account, 'account.delete', '{actor} removed an iCloud account.')
+        changed(account)
+        return new HttpResponse(null, { status: 204 })
       }),
     ),
 
@@ -181,14 +482,44 @@ export function handlers(kit: MockKit): HttpHandler[] {
       }),
     ),
 
+    // Queue failed items again; a run with cause `retry` downloads them.
+    http.post(
+      `${base}/accounts/:id/failures/retry`,
+      route(async ({ params, request }) => {
+        const found = loadToManage(params)
+        if ('error' in found) return found.error
+        const { db, user, account } = found
+        if (account.status === 'needs_reauth') {
+          return conflict(kit, 'account.needs_reauth', accountMessages.needsReauth)
+        }
+        if (account.status === 'disabled') {
+          return conflict(kit, 'account.disabled', accountMessages.disabled)
+        }
+        const body = await kit.readJson<RetryFailuresRequest>(request)
+        const ids = Array.isArray(body.ids) ? body.ids : null
+        const chosen = account.detail.failures.filter(
+          (f) => f.retryable && (ids === null || ids.includes(f.id)),
+        )
+        account.detail.failures = account.detail.failures.filter((f) => !chosen.includes(f))
+        const now = Date.now()
+        if (chosen.length > 0 && !account.detail.run) {
+          account.detail.run = newRun(db, user, now, 'retry', chosen.length)
+          account.status = 'syncing'
+          account.statusSince = now
+          account.detail.statusDetail = null
+        }
+        changed(account)
+        return HttpResponse.json<RetryFailuresResult>({ queued: chosen.length })
+      }),
+    ),
+
     // Start a sync now.
     http.post(
       `${base}/accounts/:id/sync`,
       route(({ params }) => {
-        const found = load(params)
+        const found = loadToManage(params)
         if ('error' in found) return found.error
         const { db, user, account } = found
-        if (!canManage(kit, user, account)) return kit.problem(403, 'auth.forbidden')
         if (account.detail.run) {
           return conflict(kit, 'sync.already_running', accountMessages.alreadyRunning)
         }
@@ -199,29 +530,11 @@ export function handlers(kit: MockKit): HttpHandler[] {
           return conflict(kit, 'account.disabled', accountMessages.disabled)
         }
         const now = Date.now()
-        db.nextId += 1
-        account.detail.run = {
-          id: `r_${db.nextId}`,
-          kind: 'incremental',
-          cause: 'manual',
-          startedAt: now,
-          startedById: user.id,
-          listingMs: 4_000,
-          total: 50,
-          doneAtStart: 0,
-          progressFrom: now + 4_000,
-          filesPerSecond: 50 / 75,
-          bytesPerFile: 10_200_000,
-          organizingMs: 3_000,
-          previewsMs: 4_000,
-          pausedAt: null,
-          pausedMs: 0,
-          fileStem: 'IMG_50',
-        }
+        account.detail.run = newRun(db, user, now, 'manual', 50)
         account.status = 'syncing'
         account.statusSince = now
         account.detail.statusDetail = null
-        changed(db, account)
+        changed(account)
         return HttpResponse.json(progressBody(db, account, now), { status: 202 })
       }),
     ),
@@ -230,10 +543,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
       http.post(
         `${base}/accounts/:id/sync/${action}`,
         route(({ params }) => {
-          const found = load(params)
+          const found = loadToManage(params)
           if ('error' in found) return found.error
-          const { db, user, account } = found
-          if (!canManage(kit, user, account)) return kit.problem(403, 'auth.forbidden')
+          const { db, account } = found
           const run = account.detail.run
           if (!run) return conflict(kit, 'sync.not_running', accountMessages.notRunning)
           const now = Date.now()
@@ -243,42 +555,85 @@ export function handlers(kit: MockKit): HttpHandler[] {
             run.pausedAt = null
           }
           if (action === 'cancel') {
-            const state = runState(run, now)
-            account.detail.runs.unshift({
-              id: run.id,
-              kind: run.kind,
-              cause: run.cause,
-              status: 'cancelled',
-              startedAt: run.startedAt,
-              finishedAt: now,
-              startedById: run.startedById,
-              added: Math.max(0, state.done - run.doneAtStart),
-              updated: 0,
-              leftIcloud: 0,
-              failed: 0,
-              error: null,
-            })
-            account.detail.run = null
+            cancelRun(account, now)
             account.status = account.lastSuccessAt ? 'ok' : 'new'
             account.statusSince = now
             account.nextRunAt = nextScheduled(account, now)
-            changed(db, account)
+            changed(account)
             return new HttpResponse(null, { status: 204 })
           }
-          changed(db, account)
+          changed(account)
           return HttpResponse.json(progressBody(db, account, now))
         }),
       ),
+    ),
+
+    // Mirror mode: let the held deletions go to the vault's trash, or keep the photos.
+    http.post(
+      `${base}/accounts/:id/held/:decision`,
+      route(({ params }) => {
+        const decision = String(params.decision)
+        if (decision !== 'confirm' && decision !== 'keep') return kit.problem(404, 'not_found')
+        const found = loadToManage(params)
+        if ('error' in found) return found.error
+        const { db, user, account } = found
+        const held = account.detail.held
+        if (!held) return conflict(kit, 'account.nothing_held', accountMessages.nothingHeld)
+        if (decision === 'confirm') {
+          // They go to the vault's trash and wait out the trash period there before the purge.
+          account.itemCount = Math.max(0, account.itemCount - held.count)
+          account.detail.onlyInVaultCount = Math.max(
+            0,
+            account.detail.onlyInVaultCount - held.count,
+          )
+          const vault = db.vault[account.ownerId]
+          if (vault) {
+            vault.trashCount += held.count
+            vault.onlyInVaultCount = Math.max(0, vault.onlyInVaultCount - held.count)
+          }
+        }
+        account.detail.held = null
+        audited(
+          db,
+          user,
+          account,
+          decision === 'confirm' ? 'deletions.confirm' : 'deletions.dismiss',
+          '{actor}: {action}.',
+          { kept: decision === 'keep' ? held.count : 0 },
+        )
+        changed(account)
+        return HttpResponse.json(detailBody(kit, db, user, account))
+      }),
+    ),
+
+    // Who could be added as a viewer: users other than the owner, the viewers and the super administrator.
+    http.get(
+      `${base}/accounts/:id/viewer-candidates`,
+      route(({ params }) => {
+        const found = loadToManage(params)
+        if ('error' in found) return found.error
+        const { db, account } = found
+        const body: ViewerCandidates = {
+          items: db.users
+            .filter(
+              (u) =>
+                u.id !== account.ownerId &&
+                !account.viewerIds.includes(u.id) &&
+                u.role !== 'super_admin',
+            )
+            .map(kit.summary),
+        }
+        return HttpResponse.json(body)
+      }),
     ),
 
     // Who can see the account: add or remove a viewer.
     http.put(
       `${base}/accounts/:id/viewers/:userId`,
       route(({ params }) => {
-        const found = load(params)
+        const found = loadToManage(params)
         if ('error' in found) return found.error
         const { db, user, account } = found
-        if (!canManage(kit, user, account)) return kit.problem(403, 'auth.forbidden')
         const viewer = db.users.find((u) => u.id === params.userId)
         if (!viewer) return kit.problem(404, 'not_found')
         if (viewer.id === account.ownerId) {
@@ -286,19 +641,19 @@ export function handlers(kit: MockKit): HttpHandler[] {
         }
         if (!account.viewerIds.includes(viewer.id)) {
           account.viewerIds.push(viewer.id)
+          const self = viewer.id === user.id
           kit.audit(db, {
             actor: user,
-            action: viewer.id === user.id ? 'account.viewer_self_grant' : 'account.viewer_grant',
-            message:
-              viewer.id === user.id
-                ? '{actor} gave themself access to an iCloud account.'
-                : '{actor} gave {target} access to an iCloud account.',
+            action: self ? 'access.self_grant' : 'access.grant',
+            message: self
+              ? '{actor} gave themself access to an iCloud account.'
+              : '{actor} gave {target} access to an iCloud account.',
             args: { actor: user.displayName, target: viewer.displayName },
             accountId: account.id,
             targetType: 'user',
             targetId: viewer.id,
           })
-          changed(db, account)
+          changed(account)
         }
         return HttpResponse.json(detailBody(kit, db, user, account))
       }),
@@ -307,10 +662,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
     http.delete(
       `${base}/accounts/:id/viewers/:userId`,
       route(({ params }) => {
-        const found = load(params)
+        const found = loadToManage(params)
         if ('error' in found) return found.error
         const { db, user, account } = found
-        if (!canManage(kit, user, account)) return kit.problem(403, 'auth.forbidden')
         const viewer = db.users.find((u) => u.id === params.userId)
         if (!viewer || !account.viewerIds.includes(viewer.id)) {
           return kit.problem(404, 'not_found')
@@ -318,58 +672,110 @@ export function handlers(kit: MockKit): HttpHandler[] {
         account.viewerIds = account.viewerIds.filter((id) => id !== viewer.id)
         kit.audit(db, {
           actor: user,
-          action: 'account.viewer_revoke',
+          action: 'access.revoke',
           message: '{actor} removed the access of {target} to an iCloud account.',
           args: { actor: user.displayName, target: viewer.displayName },
           accountId: account.id,
           targetType: 'user',
           targetId: viewer.id,
         })
-        changed(db, account)
+        changed(account)
         return HttpResponse.json(detailBody(kit, db, user, account))
       }),
     ),
   ]
 }
 
+function ming(db: MockDb): MockAccount | undefined {
+  return db.accounts.find((a) => a.id === 'a_ming')
+}
+
+/** A manual sync of Ming's iCloud: 31 of 50 downloaded, about a minute to go. */
+function mingSyncing(db: MockDb) {
+  const account = ming(db)
+  if (!account) return
+  const now = Date.now()
+  account.status = 'syncing'
+  account.statusSince = now - minute
+  account.detail.run = {
+    id: 'r_m6',
+    kind: 'incremental',
+    cause: 'manual',
+    startedAt: now - 47_000,
+    startedById: 'u_ming',
+    listingMs: 0,
+    total: 50,
+    doneAtStart: 31,
+    // Holds at 31 for a few seconds, so a picture taken now shows the same numbers.
+    progressFrom: now + 15_000,
+    filesPerSecond: 19 / 70,
+    bytesPerFile: 25_000_000,
+    organizingMs: 3_000,
+    previewsMs: 4_000,
+    pausedAt: null,
+    pausedMs: 0,
+    fileStem: 'IMG_',
+  }
+}
+
 /** Named changes to a fresh state, for screenshots and tests (`?mock=admin&tweak=<name>`). */
 export const tweaks: Record<string, (db: MockDb) => void> = {
   /** Ming's iCloud in mirror mode, holding back 1,240 deletions found this morning. */
   'held-deletions': (db) => {
-    const account = db.accounts.find((a) => a.id === 'a_ming')
+    const account = ming(db)
     if (!account) return
     const today = new Date()
-    account.detail.policy = { mode: 'mirror', mirrorAfterDays: 7, trashDays: 30 }
+    account.detail.policy = {
+      mode: 'mirror',
+      mirrorAfterDays: 7,
+      trashDays: 30,
+      mirrorSince: new Date(today.getTime() - 40 * day).toISOString(),
+    }
     account.detail.held = {
       count: 1_240,
       heldAt: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 3, 8).getTime(),
       usualPerDay: 20,
     }
   },
-  /** A manual sync of Ming's iCloud, started a minute ago (31 of 50 downloaded). */
-  'ming-syncing': (db) => {
-    const account = db.accounts.find((a) => a.id === 'a_ming')
+  /** Ming's iCloud in mirror mode (7 days), nothing held. */
+  'ming-mirror': (db) => {
+    const account = ming(db)
     if (!account) return
-    const now = Date.now()
-    account.status = 'syncing'
-    account.statusSince = now - minute
-    account.detail.run = {
-      id: 'r_m6',
-      kind: 'incremental',
-      cause: 'manual',
-      startedAt: now - 47_000,
-      startedById: 'u_ming',
-      listingMs: 0,
-      total: 50,
-      doneAtStart: 31,
-      progressFrom: now,
-      filesPerSecond: 19 / 70,
-      bytesPerFile: 25_000_000,
-      organizingMs: 3_000,
-      previewsMs: 4_000,
-      pausedAt: null,
-      pausedMs: 0,
-      fileStem: 'IMG_50',
+    account.detail.policy = {
+      mode: 'mirror',
+      mirrorAfterDays: 7,
+      trashDays: 30,
+      mirrorSince: new Date(Date.now() - 40 * day).toISOString(),
     }
+  },
+  'ming-syncing': mingSyncing,
+  /** The same sync, paused by Ming. */
+  'ming-paused': (db) => {
+    mingSyncing(db)
+    const run = ming(db)?.detail.run
+    if (run) {
+      run.progressFrom = Date.now()
+      run.pausedAt = Date.now()
+    }
+  },
+  /** Apple's trust for Ming's iCloud runs out in 5 days. */
+  'trust-expiring': (db) => {
+    const account = ming(db)
+    if (account) account.detail.trustExpiresAt = Date.now() + 5 * day
+  },
+  /** Ming's iCloud is freeing up iCloud storage: mirror mode cannot be turned on meanwhile. */
+  'ming-freeing': (db) => {
+    const account = ming(db)
+    if (account) account.detail.freeing = true
+  },
+  /** Hua (a user) may view Ming's iCloud. */
+  'hua-views-ming': (db) => {
+    const account = ming(db)
+    if (account && !account.viewerIds.includes('u_hua')) account.viewerIds.push('u_hua')
+  },
+  /** No iCloud account at all. */
+  'no-accounts': (db) => {
+    db.accounts = []
+    db.notifications = db.notifications.filter((n) => n.accountId === null)
   },
 }

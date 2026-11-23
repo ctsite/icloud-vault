@@ -30,6 +30,12 @@ export interface VaultPolicy {
   mirrorAfterDays: number
   /** Days a photo stays in the vault's trash before it is purged. */
   trashDays: number
+  /**
+   * When mirror mode was turned on (the catalog's `mirror_since`); null in
+   * vault mode. Only photos that leave iCloud after this follow; those that
+   * left before stay in the vault.
+   */
+  mirrorSince: string | null
 }
 
 /** When an account syncs (the engine's `Schedule`). */
@@ -60,8 +66,10 @@ export interface Filters {
   /** `YYYY-MM-DD`, inclusive. */
   from: string | null
   to: string | null
-  /** `photo`, `video`, `live`… empty: all. */
+  /** `photo`, `video`, `live`; empty: all. */
   media: string[]
+  /** Only the most recent so many items; null: all. */
+  recent: number | null
 }
 
 /**
@@ -217,6 +225,38 @@ export interface SyncFailureList {
   items: SyncFailure[]
 }
 
+/**
+ * `PATCH /accounts/{id}`: what to change; fields left out stay as they are.
+ * `enabled` is for administrators only.
+ */
+export interface AccountUpdate {
+  name?: string
+  schedule?: Schedule
+  /** The trash period is the instance's; only the mode and its delay change here. */
+  policy?: { mode: SyncMode; mirrorAfterDays: number }
+  /** Must be true when `policy.mode` turns mirror mode on (as the command line's `--yes`). */
+  confirmMirror?: boolean
+  /** Merges with the current versions. */
+  versions?: Partial<Versions>
+  filters?: Filters
+  enabled?: boolean
+}
+
+/** `POST /accounts/{id}/failures/retry`: which failures (null: every retryable one). */
+export interface RetryFailuresRequest {
+  ids: string[] | null
+}
+
+export interface RetryFailuresResult {
+  /** Items queued again; a run with cause `retry` downloads them. */
+  queued: number
+}
+
+/** `GET /accounts/{id}/viewer-candidates`: who could be added as a viewer. */
+export interface ViewerCandidates {
+  items: UserSummary[]
+}
+
 /** A folder the backup may go in: under one of the allowed roots. */
 export interface FolderEntry {
   path: string
@@ -245,4 +285,23 @@ export const accountMessages = {
   ),
   viewerExists: msg('{name} can already see this account.'),
   ownerIsNotViewer: msg('The owner sees the account already.'),
+  mirrorUnconfirmed: msg(
+    'Confirm turning on mirror mode: photos deleted in iCloud will then be deleted here too.',
+  ),
+  freeingSpace: msg(
+    'This account is freeing up iCloud storage. Turn on mirror mode once that has finished.',
+  ),
+  nothingHeld: msg('Nothing is waiting for a decision on this account.'),
+} as const
+
+/** Messages for fields of `PATCH /accounts/{id}` (`422 validation.failed`). */
+export const accountFieldMessages = {
+  nameInvalid: msg('Enter a name of 1 to 100 characters.'),
+  intervalInvalid: msg('Sync at most every 15 minutes and at least once a week.'),
+  windowInvalid: msg('Use a start and an end time such as 02:00 and 06:00, not the same time.'),
+  daysInvalid: msg('Use 0 to 365 days.'),
+  dateInvalid: msg('Use a date such as 2024-01-31.'),
+  rangeInvalid: msg('The first day must come before the last day.'),
+  recentInvalid: msg('Use a whole number above 0.'),
+  mediaInvalid: msg('Choose photos, videos or Live Photos.'),
 } as const

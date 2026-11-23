@@ -6,6 +6,7 @@
  * reload; `tick` finishes runs that are done.
  */
 import type {
+  AccountStatus,
   Filters,
   Message,
   RunCause,
@@ -94,6 +95,10 @@ export interface MockAccountDetail {
   runs: MockRunRecord[]
   failures: MockFailure[]
   held: { count: number; heldAt: number; usualPerDay: number } | null
+  /** The status to go back to when the account is turned on again (needs sign-in, error). */
+  statusBeforeDisable: AccountStatus | null
+  /** Freeing iCloud space is running: mirror mode cannot be turned on meanwhile. */
+  freeing: boolean
 }
 
 export const defaultVersions: Versions = {
@@ -156,10 +161,10 @@ function base(partial: Partial<MockAccountDetail> & { backupPath: string }): Moc
     trustExpiresAt: null,
     usedBytes: 0,
     template: defaultTemplate,
-    policy: { mode: 'vault', mirrorAfterDays: 0, trashDays: 30 },
+    policy: { mode: 'vault', mirrorAfterDays: 7, trashDays: 30, mirrorSince: null },
     schedule: { ...defaultSchedule, windows: [...defaultSchedule.windows] },
     versions: { ...defaultVersions },
-    filters: { albums: [], from: null, to: null, media: [] },
+    filters: { albums: [], from: null, to: null, media: [], recent: null },
     freedBytes: 0,
     onlyInVaultCount: 0,
     statusDetail: null,
@@ -168,6 +173,8 @@ function base(partial: Partial<MockAccountDetail> & { backupPath: string }): Moc
     runs: [],
     failures: [],
     held: null,
+    statusBeforeDisable: null,
+    freeing: false,
     ...partial,
   }
 }
@@ -302,7 +309,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
         backupPath: '/photos/ming-old',
         usedBytes: 24_000_000_000,
         createdAt: new Date(2023, 6, 1).getTime(),
-        schedule: { ...defaultSchedule, enabled: false, windows: [] },
+        runs: [record('r_o1', new Date(2025, 2, 2, 3, 0).getTime(), 4, [3, 0, 0, 0])],
       })
     default:
       return base({ backupPath: `/photos/${id}`, createdAt: now })
