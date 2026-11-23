@@ -4,12 +4,13 @@
 //! `records/lookup` into a [`Change`]. The views read what they know and
 //! ignore the rest; the raw [`Record`] stays the complete source.
 //!
-//! Albums and folders (`CPLAlbum`), people (`CPLPerson`), face crops
-//! (`CPLFaceCrop`), the library summary (`CPLLibraryInfo`) and indexing jobs
-//! (`CPLJobStatus`) were read from a live library. The fields of
-//! `CPLAsset`, `CPLMaster` and `CPLContainerRelation` follow what other
-//! iCloud Photos clients read; they still have to be checked against a
-//! library that holds photos.
+//! Checked against a live library: albums and folders (`CPLAlbum`), people
+//! (`CPLPerson`), face crops (`CPLFaceCrop`), the library summary
+//! (`CPLLibraryInfo`), indexing jobs (`CPLJobStatus`), and assets and
+//! masters of still images, visible and in "Recently Deleted". Fields that
+//! only edited items, videos, Live Photos, locations, captions or album
+//! memberships carry (`adjustment…`, `resVid…`, `location…`, `captionEnc`,
+//! `CPLContainerRelation`) follow what other iCloud Photos clients read.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -244,10 +245,14 @@ pub struct Asset {
     pub time_zone_name: Option<String>,
     pub favorite: bool,
     pub hidden: bool,
-    /// In "Recently Deleted" (`isDeleted`).
+    /// In "Recently Deleted" (`isDeleted`; the field is absent, not 0, on
+    /// items that are not).
     pub trashed: bool,
     pub expunged: bool,
+    /// When it leaves "Recently Deleted" for good: 30 days after it went in.
     pub date_expunged: Option<i64>,
+    /// 0 on items in the library, 1 on items the user deleted. In a shared
+    /// library 0 together with `trashed` means moved to a personal library.
     pub trash_reason: Option<i64>,
     /// Shared library: who removed it.
     pub deleted_by: Option<String>,
@@ -257,6 +262,7 @@ pub struct Asset {
     /// Seconds, for videos.
     pub duration: Option<f64>,
     pub subtype: Option<i64>,
+    /// 3 on screenshots.
     pub subtype_v2: Option<i64>,
     pub hdr_type: Option<i64>,
     pub burst_id: Option<String>,
@@ -269,6 +275,10 @@ pub struct Asset {
     pub keywords: Vec<String>,
     pub location: Option<Location>,
     pub adjustment: Option<Adjustment>,
+    /// The version of face detection run on it (`facesVersion`); 0 if none.
+    pub faces_version: Option<i64>,
+    /// When it was last added to the library (`mostRecentAddedDate`).
+    pub most_recent_added_date: Option<i64>,
     /// Renditions that belong to the asset rather than the master: the
     /// edited versions and their smaller copies.
     pub resources: Vec<Resource>,
@@ -316,6 +326,8 @@ impl Asset {
                 compound_version: s("adjustmentCompoundVersion"),
                 source_type: r.int("adjustmentSourceType"),
             }),
+            faces_version: r.int("facesVersion"),
+            most_recent_added_date: r.int("mostRecentAddedDate"),
             resources: resources(r),
         }
     }
@@ -333,8 +345,24 @@ pub struct Master {
     pub item_type: Option<String>,
     pub original_orientation: Option<i64>,
     pub data_class_type: Option<i64>,
+    /// When the file was created, as the importing device saw it
+    /// (`originalCreationDate`); the asset's `assetDate` starts out equal.
+    pub original_creation_date: Option<i64>,
+    /// When it was imported into the library (`importDate`).
+    pub import_date: Option<i64>,
+    /// The importing app's bundle id (`importedByBundleIdentifierEnc`).
+    pub imported_by_bundle_id: Option<String>,
+    /// The importing app's name (`importedByDisplayNameEnc`).
+    pub imported_by_name: Option<String>,
+    /// The file's own metadata as Image I/O reads it (`mediaMetaDataEnc`, a
+    /// property list whose `mediaMetaDataType` is `CGImageProperties`):
+    /// pixel size, `{Exif}`, `{TIFF}`, `{GPS}`, … dictionaries.
+    pub media_metadata: Option<plist::Dictionary>,
+    /// In "Recently Deleted" (`isDeleted`), like its asset.
     pub trashed: bool,
     pub expunged: bool,
+    /// When it leaves "Recently Deleted" for good.
+    pub date_expunged: Option<i64>,
     pub contributors: Vec<String>,
     pub resources: Vec<Resource>,
 }
@@ -348,8 +376,17 @@ impl Master {
             item_type: r.string("itemType").map(str::to_owned),
             original_orientation: r.int("originalOrientation"),
             data_class_type: r.int("dataClassType"),
+            original_creation_date: r.int("originalCreationDate"),
+            import_date: r.int("importDate"),
+            imported_by_bundle_id: enc::text(r, "importedByBundleIdentifierEnc"),
+            imported_by_name: enc::text(r, "importedByDisplayNameEnc"),
+            media_metadata: match enc::plist(r, "mediaMetaDataEnc") {
+                Some(plist::Value::Dictionary(d)) => Some(d),
+                _ => None,
+            },
             trashed: r.flag("isDeleted").unwrap_or(false),
             expunged: r.flag("isExpunged").unwrap_or(false),
+            date_expunged: r.int("dateExpunged"),
             contributors: r
                 .references("contributors")
                 .into_iter()
@@ -895,5 +932,123 @@ mod tests {
             panic!("not an asset")
         };
         assert!(t.trashed && !t.favorite);
+    }
+
+    #[test]
+    fn reads_a_trashed_still_image() {
+        let mut meta = plist::Dictionary::new();
+        meta.insert("PixelWidth".into(), 1200.into());
+        meta.insert("PixelHeight".into(), 800.into());
+        let mut exif = plist::Dictionary::new();
+        exif.insert("PixelXDimension".into(), 1200.into());
+        meta.insert("{Exif}".into(), plist::Value::Dictionary(exif));
+        let int = |v: i64| json!({"type": "INT64", "value": v});
+        let master = record(json!({
+            "recordName": "AYanotherMadeUpMasterName2",
+            "recordType": "CPLMaster",
+            "recordChangeTag": "m2",
+            "fields": {
+                "filenameEnc": {"type": "ENCRYPTED_BYTES", "value": b64("Capture 7.png")},
+                "itemType": {"type": "STRING", "value": "public.png"},
+                "dataClassType": int(1),
+                "originalOrientation": int(1),
+                "originalCreationDate": {"type": "TIMESTAMP", "value": 1_500_000_000_000_i64},
+                "importDate": {"type": "TIMESTAMP", "value": 1_500_000_500_000_i64},
+                "importedBy": int(5),
+                "importedByBundleIdentifierEnc": {"type": "ENCRYPTED_BYTES", "value": b64("org.example.importer")},
+                "importedByDisplayNameEnc": {"type": "ENCRYPTED_BYTES", "value": b64("Importer")},
+                "mediaMetaDataEnc": {"type": "ENCRYPTED_BYTES", "value": bplist(plist::Value::Dictionary(meta))},
+                "mediaMetaDataType": {"type": "STRING", "value": "CGImageProperties"},
+                "isDeleted": int(1),
+                "dateExpunged": {"type": "TIMESTAMP", "value": 1_502_592_500_000_i64},
+                "videoFrameRate": int(0),
+                "resOriginalRes": {"type": "ASSETID", "value": asset_file(50_000)},
+                "resOriginalFileSize": int(50_000),
+                "resOriginalFileType": {"type": "STRING", "value": "public.png"},
+                "resOriginalWidth": int(1200),
+                "resOriginalHeight": int(800),
+                "resJPEGThumbRes": {"type": "ASSETID", "value": asset_file(9_000)},
+                "resJPEGThumbFileSize": int(9_000),
+                "resJPEGThumbFileType": {"type": "STRING", "value": "public.jpeg"},
+                "resJPEGThumbWidth": int(509),
+                "resJPEGThumbHeight": int(339),
+            },
+        }));
+        let Change::Master(m) = classify(&master) else {
+            panic!("not a master")
+        };
+        assert!(m.trashed && !m.expunged);
+        assert_eq!(m.date_expunged, Some(1_502_592_500_000));
+        assert_eq!(m.original_creation_date, Some(1_500_000_000_000));
+        assert_eq!(
+            m.imported_by_bundle_id.as_deref(),
+            Some("org.example.importer")
+        );
+        assert_eq!(m.imported_by_name.as_deref(), Some("Importer"));
+        let meta = m.media_metadata.as_ref().unwrap();
+        assert_eq!(
+            meta.get("PixelWidth")
+                .and_then(plist::Value::as_unsigned_integer),
+            Some(1200)
+        );
+        assert!(meta.get("{Exif}").is_some());
+        let thumb = m.resource(ResourceKind::JpegThumb).unwrap();
+        assert_eq!(
+            (thumb.width, thumb.height, thumb.size()),
+            (Some(509), Some(339), Some(9_000))
+        );
+
+        let asset = record(json!({
+            "recordName": "13579BDF-2468-4ACE-8BDF-0123456789AB",
+            "recordType": "CPLAsset",
+            "fields": {
+                "masterRef": {"type": "REFERENCE", "value": {
+                    "recordName": "AYanotherMadeUpMasterName2", "action": "DELETE_SELF",
+                    "zoneID": {"zoneName": "PrimarySync"}}},
+                "assetDate": {"type": "TIMESTAMP", "value": 1_500_000_000_000_i64},
+                "addedDate": {"type": "TIMESTAMP", "value": 1_500_000_500_000_i64},
+                "mostRecentAddedDate": {"type": "TIMESTAMP", "value": 1_500_000_600_000_i64},
+                "timeZoneOffset": int(0),
+                "timeZoneNameEnc": {"type": "ENCRYPTED_BYTES", "value": b64("Europe/Lisbon")},
+                "keywordsEnc": {"type": "ENCRYPTED_BYTES", "value": bplist(plist::Value::Array(vec![]))},
+                "isFavorite": int(0),
+                "isHidden": int(0),
+                "isDeleted": int(1),
+                "isExpunged": int(0),
+                "trashReason": int(1),
+                "dateExpunged": {"type": "TIMESTAMP", "value": 1_502_592_500_000_i64},
+                "duration": int(0),
+                "assetSubtype": int(0),
+                "assetSubtypeV2": int(3),
+                "adjustmentRenderType": int(0),
+                "adjustmentSourceType": int(0),
+                "facesVersion": int(0),
+                "people": {"type": "UNKNOWN_LIST", "value": []},
+            },
+        }));
+        let Change::Asset(a) = classify(&asset) else {
+            panic!("not an asset")
+        };
+        assert!(a.trashed && !a.expunged && !a.hidden && !a.favorite);
+        assert_eq!(a.trash_reason, Some(1));
+        assert_eq!(a.time_zone_name.as_deref(), Some("Europe/Lisbon"));
+        assert!(a.keywords.is_empty());
+        assert_eq!(
+            a.duration,
+            Some(0.0),
+            "an INT64 duration reads as seconds too"
+        );
+        assert_eq!(a.subtype_v2, Some(3));
+        assert_eq!(
+            a.adjustment, None,
+            "render and source types alone are no edit"
+        );
+        assert_eq!(a.faces_version, Some(0));
+        assert_eq!(a.most_recent_added_date, Some(1_500_000_600_000));
+        assert!(a.resources.is_empty());
+
+        // A record deleted for good carries nothing but its name.
+        let gone = record(json!({"recordName": "AYanotherMadeUpMasterName2", "deleted": true}));
+        assert!(matches!(classify(&gone), Change::Purged { .. }));
     }
 }

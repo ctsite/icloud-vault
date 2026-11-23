@@ -15,6 +15,7 @@ pub mod checksum;
 mod client;
 pub mod enc;
 mod error;
+pub mod index;
 pub mod records;
 pub mod sync;
 pub mod wire;
