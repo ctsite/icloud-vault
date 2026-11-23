@@ -139,7 +139,9 @@ test('Back returns to the list, and the grid learns the last item shown', async 
   const items = await listItems(page, '', 4)
   await page.goto(viewerUrl(items[0]?.id ?? ''))
   await expect(page.getByRole('button', { name: zhT('Next item') })).toBeEnabled()
+  // One step at a time: this test is about Back, not about quick presses.
   await page.keyboard.press('ArrowRight')
+  await expect(page).toHaveURL(at(items[1]?.id ?? ''))
   await page.keyboard.press('ArrowRight')
   await expect(page).toHaveURL(at(items[2]?.id ?? ''))
   const remembered = await page.evaluate(() =>
