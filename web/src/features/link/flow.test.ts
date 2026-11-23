@@ -95,11 +95,11 @@ describe('the link flow', () => {
     )
     expect(versionsText(zh, versions)).not.toContain(', ')
     expect(listItems(en, ['A', 'B', 'C'])).toBe('A, B, C')
-    expect(filtersText(en, { albums: [], from: null, to: null, media: [] })).toBe(
+    expect(filtersText(en, { albums: [], from: null, to: null, media: [], recent: null })).toBe(
       'All photos and videos',
     )
-    expect(filtersText(en, { albums: [], from: '2020-01-01', to: null, media: ['video'] })).toBe(
-      'Videos, taken from 2020-01-01 on',
-    )
+    expect(
+      filtersText(en, { albums: [], from: '2020-01-01', to: null, media: ['video'], recent: null }),
+    ).toBe('Videos, taken from 2020-01-01 on')
   })
 })

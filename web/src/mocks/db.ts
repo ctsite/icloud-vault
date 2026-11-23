@@ -423,7 +423,7 @@ export function createDb(scenario: Scenario, now = new Date()): MockDb {
               at: new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 21, 15).getTime(),
               actorUserId: 'u_ming',
               actorName: 'Ming Wang',
-              action: 'account.viewer_grant',
+              action: 'access.grant',
               message: '{actor} gave {target} access to an iCloud account.',
               args: { actor: 'Ming Wang', target: 'Meiling Chen' },
               accountId: 'a_ming',

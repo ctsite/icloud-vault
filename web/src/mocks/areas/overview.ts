@@ -59,7 +59,7 @@ function activity(db: MockDb): ActivityItem[] {
     }
   }
   for (const entry of db.audit) {
-    if (entry.action !== 'account.viewer_grant' && entry.action !== 'account.viewer_self_grant') {
+    if (entry.action !== 'access.grant' && entry.action !== 'access.self_grant') {
       continue
     }
     const account = db.accounts.find((a) => a.id === entry.accountId)

@@ -229,8 +229,8 @@ NewAccountRequest = {
   (`kind: 'dry_run'`); the account is then `new` until its first real sync, at
   the next scheduled time or when someone starts one.
 - The audit log gets `account.create`, "{actor} added an iCloud account."
-  (args `actor`), and a grant per viewer (`account.viewer_grant`, or
-  `account.viewer_self_grant` when an administrator adds themself).
+  (args `actor`), and a grant per viewer (`access.grant`, or
+  `access.self_grant` when an administrator adds themself).
 - A first sync notifies the owner and the administrators (except whoever
   linked it) with `sync.started` ("{account} started its first sync").
 - The stream sends `account.updated` for the new account.

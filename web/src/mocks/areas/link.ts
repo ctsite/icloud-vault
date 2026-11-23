@@ -626,10 +626,11 @@ export function handlers(kit: MockKit): HttpHandler[] {
             mode: body.policy?.mode === 'mirror' ? 'mirror' : 'vault',
             mirrorAfterDays: Math.max(0, body.policy?.mirrorAfterDays ?? 7),
             trashDays: 30,
+            mirrorSince: body.policy?.mode === 'mirror' ? new Date(now).toISOString() : null,
           },
           schedule: body.schedule ?? { ...defaultSchedule },
           versions: { ...defaultVersions, ...body.versions },
-          filters: body.filters ?? { albums: [], from: null, to: null, media: [] },
+          filters: { albums: [], from: null, to: null, media: [], recent: null, ...body.filters },
           createdAt: now,
           run: {
             id: `r_${db.nextId}`,
@@ -684,7 +685,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
           const self = viewer.id === user.id
           kit.audit(db, {
             actor: user,
-            action: self ? 'account.viewer_self_grant' : 'account.viewer_grant',
+            action: self ? 'access.self_grant' : 'access.grant',
             message: self
               ? '{actor} gave themself access to an iCloud account.'
               : '{actor} gave {target} access to an iCloud account.',

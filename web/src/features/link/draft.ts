@@ -59,7 +59,7 @@ export function initialDraft(context: LinkContext, ownerId: string | null): Link
     mirrorAfterDays: context.defaults.policy.mirrorAfterDays || 7,
     schedule: context.defaults.schedule,
     versions: context.defaults.versions,
-    filters: { albums: [], from: null, to: null, media: [] },
+    filters: { albums: [], from: null, to: null, media: [], recent: null },
     template: context.defaults.template,
     name: null,
   }

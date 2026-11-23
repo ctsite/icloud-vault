@@ -47,7 +47,7 @@ function request(session: string, extra: Partial<NewAccountRequest> = {}): NewAc
       renditions: true,
       recentlyDeleted: true,
     },
-    filters: { albums: [], from: null, to: null, media: [] },
+    filters: { albums: [], from: null, to: null, media: [], recent: null },
     firstRun: 'sync',
     ...extra,
   }
@@ -260,10 +260,11 @@ describe('the link mock', () => {
     )
     expect(detail.owner.id).toBe('u_qiang')
     expect(detail.viewers.map((v) => v.id)).toEqual(['u_meiling', 'u_hua'])
-    expect(mock.db.audit.map((a) => a.action)).toEqual([
+    // The household's history comes first; then what this request did.
+    expect(mock.db.audit.slice(-3).map((a) => a.action)).toEqual([
       'account.create',
-      'account.viewer_self_grant',
-      'account.viewer_grant',
+      'access.self_grant',
+      'access.grant',
     ])
     vi.setSystemTime(Date.now() + 60_000)
     const after = await failure(

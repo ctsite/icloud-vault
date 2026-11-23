@@ -173,6 +173,7 @@ function FiltersDialog({
                   media.length === allMedia.length ? [] : allMedia.filter((m) => media.includes(m)),
                 from: from || null,
                 to: to || null,
+                recent: filters.recent,
               })
               onOpenChange(false)
             }}
