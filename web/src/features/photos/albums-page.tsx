@@ -8,11 +8,7 @@ import { errorMessage } from '@/api/errors'
 import { libraryApi, libraryKeys } from '@/api/library'
 import type { SharedLibrarySummary } from '@/api/types'
 import { AlbumIcon, HeartIcon, HistoryIcon, LockIcon, TrashIcon } from '@/components/icons/icons'
-import {
-  AccountFilterButton,
-  AccountFilterMenu,
-  useAccountFilter,
-} from '@/components/shell/account-filter'
+import { AccountFilterButton, AccountFilterMenu } from '@/components/shell/account-filter'
 import { PageBody, PageHeader, TopBar } from '@/components/shell/page'
 import { AvatarStack } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -27,7 +23,7 @@ import { AlbumGrid, AlbumsAndFolders, tileGrid } from './album-grid'
 import { AccountMark, CoverImage } from './album-parts'
 import { albumTree, childrenOf, topCounts, type AlbumTree } from './album-tree'
 import { mediaTypeAlbums, smartCount, smartIcon, smartName } from './smart-albums'
-import { useAccountMap } from './use-account-map'
+import { useAccountMap, useChosenAccount } from './use-account-map'
 
 /** How many days the vault's trash keeps what is removed (the default). */
 const trashDays = 30
@@ -41,7 +37,7 @@ const trashDays = 30
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
-  const [account] = useAccountFilter()
+  const account = useChosenAccount()
   const accounts = account ? [account] : undefined
   const albums = useAlbums(accounts)
   const tree = albums.data ? albumTree(albums.data.albums) : null

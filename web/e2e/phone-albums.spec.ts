@@ -115,6 +115,23 @@ for (const [language, tr, locale] of [
   })
 }
 
+test('choosing in a smart album starts again when the account changes', async ({ page }) => {
+  await open(page, '/albums/smart/videos', 'super-admin')
+  await expect(page.getByRole('heading', { level: 1, name: zhT('Videos') })).toBeVisible()
+  await page.getByRole('button', { name: zhT('Select'), exact: true }).click()
+  await expect(page.getByRole('button', { name: zhT('Leave selection') })).toBeVisible()
+  // The account filter, from the keyboard (the selection bar lies over the header).
+  const filter = page.getByRole('button', {
+    name: zhT('Filter by iCloud account: {selection}', { selection: zhT('All accounts') }),
+  })
+  await filter.focus()
+  await page.keyboard.press('Enter')
+  await page.getByRole('menuitemradio', { name: "Hua's iCloud" }).click()
+  await expect(page).toHaveURL('/albums/smart/videos?account=a_hua')
+  await expect(page.getByRole('button', { name: zhT('Leave selection') })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: zhT('Select'), exact: true })).toBeVisible()
+})
+
 test.describe('phones in the dark', () => {
   test.use({ colorScheme: 'dark' })
   test('the album list, an album, search and the hidden photos pass axe', async ({ page }) => {

@@ -198,6 +198,11 @@ test.describe('who sees which albums', () => {
     const hers = await get<AlbumList>(page, '/albums')
     expect(new Set(hers.albums.map((a) => a.accountId))).toEqual(new Set(['a_ming', 'a_meiling']))
     await expect(page.getByRole('link', { name: new RegExp(hua.name ?? '') })).toHaveCount(0)
+    // An account she does not see, named in the address, shows all of hers, as the timeline does.
+    await open(page, '/albums?account=a_hua', 'admin')
+    await expect(
+      page.getByRole('region', { name: zhT('My albums') }).getByRole('link'),
+    ).toHaveCount(hers.albums.filter((a) => a.parentId === null).length)
     // Not by the address either, and not from the API.
     await open(page, `/albums/${hua.id}`, 'admin')
     await expect(page.getByRole('heading', { name: zhT("This album wasn't found") })).toBeVisible()

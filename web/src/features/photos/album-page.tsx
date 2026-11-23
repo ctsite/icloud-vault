@@ -9,11 +9,7 @@ import { errorMessage } from '@/api/errors'
 import { libraryApi } from '@/api/library'
 import type { AlbumSummary, SharedLibrarySummary, SmartAlbumKind } from '@/api/types'
 import { AlbumIcon, ChevronLeftIcon, DownloadIcon, FolderIcon } from '@/components/icons/icons'
-import {
-  AccountFilterButton,
-  AccountFilterMenu,
-  useAccountFilter,
-} from '@/components/shell/account-filter'
+import { AccountFilterButton, AccountFilterMenu } from '@/components/shell/account-filter'
 import { PageBody, PageHeader } from '@/components/shell/page'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Alert } from '@/components/ui/alert'
@@ -31,7 +27,7 @@ import { AccountMark, Breadcrumb, CoverImage } from './album-parts'
 import { albumTree, ancestorsOf, childrenOf, type AlbumTree } from './album-tree'
 import { GridTop, ListLayout, ListTop, SelectButton } from './list-chrome'
 import { isSmartKind, smartCount, smartName, smartParams } from './smart-albums'
-import { useAccountMap } from './use-account-map'
+import { useAccountMap, useChosenAccount } from './use-account-map'
 
 /** The most items one download archive takes (docs/api/viewer.md). */
 const archiveLimit = 5000
@@ -161,7 +157,8 @@ function AlbumPage({ id }: { id: string }) {
   return album.kind === 'folder' ? (
     <FolderView tree={tree} folder={album} />
   ) : (
-    <AlbumView tree={tree} album={album} />
+    // A new album starts choosing again: nothing chosen in another list stays chosen.
+    <AlbumView key={album.id} tree={tree} album={album} />
   )
 }
 
@@ -384,12 +381,18 @@ function AlbumView({ tree, album }: { tree: AlbumTree; album: AlbumSummary }) {
 
 function SmartAlbumPage({ kind }: { kind: string }) {
   if (!isSmartKind(kind)) return <NotFound />
-  return <SmartAlbum kind={kind} />
+  return <SmartAlbumForAccount kind={kind} />
+}
+
+/** A smart album per kind and account: choosing starts again when either changes. */
+function SmartAlbumForAccount({ kind }: { kind: SmartAlbumKind }) {
+  const account = useChosenAccount()
+  return <SmartAlbum key={`${kind}:${account ?? ''}`} kind={kind} />
 }
 
 function SmartAlbum({ kind }: { kind: SmartAlbumKind }) {
   const { t } = useTranslation()
-  const [account] = useAccountFilter()
+  const account = useChosenAccount()
   const accounts = account ? [account] : undefined
   const counts = useLibraryCounts(accounts)
   const selection = useGridSelection()
@@ -436,7 +439,7 @@ function SharedLibraryPage({ id }: { id: string }) {
   if (!albums.data) return <Loading />
   const library = albums.data.sharedLibraries.find((l) => l.id === id)
   if (!library) return <NotFound />
-  return <SharedLibrary library={library} />
+  return <SharedLibrary key={library.id} library={library} />
 }
 
 function SharedLibrary({ library }: { library: SharedLibrarySummary }) {
