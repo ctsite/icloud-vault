@@ -54,13 +54,18 @@ recovery codes are listed in `src/mocks/db.ts`. Names and addresses are made up.
 | `npm run icons`     | Renders the PWA icons in `public/icons/` from the mark                                     |
 
 `ICV_SHOTS_DIR=/some/dir npm run test:e2e` also saves screenshots of every
-screen, light and dark, at 1440 and 390 px wide.
+screen (with the user menu and the account filter open), light and dark, at
+1440 and 390 px wide, in Traditional Chinese (`1440-light/`…) and, for the
+screens with the most text, in English (`en-1440-light/`…).
 
 The end-to-end tests use `channel: 'chrome'`, the Google Chrome already on the
 machine; Playwright does not download browsers. They run against `vite
 preview`, which sends the same Content-Security-Policy the server must send
 (`csp.ts`), and every test fails on a console error or warning or a policy
-violation. `e2e/a11y.spec.ts` scans the screens with axe in light and dark.
+violation. `e2e/a11y.spec.ts` and `phone-a11y.spec.ts` scan the screens with
+axe in light and dark in a Traditional Chinese browser; `e2e/english.ts` runs
+the same scan, the layout check and the text checks in an English browser at
+1440, 1024, 768 and 390 px.
 
 ## Stack
 
@@ -106,7 +111,9 @@ src/
 ```
 
 `@/dev/extras` resolves to `src/dev/none.ts` in production builds, so neither
-the mock nor the design-system page reaches `dist/`.
+the mock nor the design-system page's code reaches `dist/`. The page's
+translations do: they share the one translation file, about a third of its
+entries (12 of 33 kB), and a new language translates them too.
 
 ## Conventions
 

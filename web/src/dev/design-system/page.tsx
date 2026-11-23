@@ -604,10 +604,9 @@ function TabBarDemo() {
             {k === 'me' ? (
               <Count
                 aria-hidden="true"
-                className="absolute top-1 left-[calc(50%+6px)] h-[18px] min-w-[18px] text-[11px]"
-              >
-                2
-              </Count>
+                data-count="2"
+                className="absolute top-1 left-[calc(50%+6px)] h-[18px] min-w-[18px] text-[11px] before:content-[attr(data-count)]"
+              />
             ) : null}
           </a>
         )

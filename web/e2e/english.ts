@@ -122,6 +122,61 @@ export const englishScreens: [string, string, Scenario, (page: Page) => Promise<
     },
   ],
   [
+    'albums',
+    '/albums',
+    'admin',
+    async (page) => {
+      await expect(page.getByRole('heading', { name: enT('Albums') }).first()).toBeVisible()
+    },
+  ],
+  [
+    'search',
+    '/search',
+    'user',
+    async (page) => {
+      await expect(page.getByRole('heading', { name: enT('Search') }).first()).toBeVisible()
+    },
+  ],
+  [
+    'account filter, open',
+    '/',
+    'admin',
+    async (page) => {
+      const phone = (page.viewportSize()?.width ?? 0) < 768
+      await page
+        .getByRole('button', {
+          name: enT('Filter by iCloud account: {selection}', {
+            selection: phone ? enT('All accounts') : enT('All iCloud accounts'),
+          }),
+        })
+        .click()
+      await expect(page.getByRole('menuitemradio', { name: "Ming's iCloud" })).toBeVisible()
+    },
+  ],
+  [
+    'user menu, open',
+    '/',
+    'user',
+    async (page) => {
+      // Phones have no sidebar; the same choices are on Me.
+      if ((page.viewportSize()?.width ?? 0) < 768) {
+        await page.getByRole('link', { name: enT('Me') }).click()
+        await expect(page.getByRole('heading', { name: enT('Me'), level: 1 })).toBeVisible()
+        return
+      }
+      await page.getByRole('button', { name: /Hua Wang/ }).click()
+      await expect(page.getByRole('menuitemradio', { name: enT('Dark') })).toBeVisible()
+    },
+  ],
+  [
+    'design system',
+    '/design-system',
+    'signed-out',
+    async (page) => {
+      await expect(page.locator('#components')).toBeVisible()
+    },
+  ],
+  [
     'notifications',
     '/me',
     'admin',

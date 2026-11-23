@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import { ApiError, errorMessage, fieldMessage, serverText } from './errors'
+import type { MessageArgs } from './types'
 
 import i18n from '@/i18n'
-import { errorMessages } from '@/i18n/server-messages'
+import { errorMessages, notificationMessages } from '@/i18n/server-messages'
 
 const en = i18n.getFixedT('en')
 const zh = i18n.getFixedT('zh-TW')
@@ -35,6 +36,27 @@ describe('serverText', () => {
     expect(serverText(zh, 'A new kind of problem with {thing}.', { thing: 'the disk' })).toBe(
       'A new kind of problem with the disk.',
     )
+  })
+})
+
+describe('every message the website knows from the server', () => {
+  const sample = (text: string): MessageArgs =>
+    Object.fromEntries([...text.matchAll(/\{(\w+)\}/g)].map((match) => [match[1] ?? '', 2]))
+  const messages = [
+    ...Object.values(errorMessages),
+    ...Object.values(notificationMessages).flatMap((message) => [message.title, message.body]),
+  ]
+
+  it('is translated by its bare English text, with its arguments filled', () => {
+    const untranslated = messages.filter(
+      (message) =>
+        serverText(zh, message, sample(message)) === serverText(en, message, sample(message)),
+    )
+    expect(untranslated).toEqual([])
+    const unfilled = messages.filter((message) =>
+      /\{\w+\}/.test(serverText(zh, message, sample(message))),
+    )
+    expect(unfilled).toEqual([])
   })
 })
 
