@@ -1,0 +1,27 @@
+[package]
+name = "icv-media"
+description = "Media handling of icloud-vault: file probing, metadata extraction, thumbnails, previews and web video, using libvips and ffmpeg as separate programs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+getrandom = { version = "0.3", features = ["std"] }
+imagesize = { version = "0.15", default-features = false, features = ["gif", "heif", "jpeg", "png", "tiff", "webp"] }
+nom-exif = "3.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+
+[dev-dependencies]
+icv-catalog = { path = "../icv-catalog" }
+kamadak-exif = "0.6"
+tempfile = "3"
+
+[lints]
+workspace = true
