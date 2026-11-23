@@ -1,0 +1,418 @@
+import type { Page } from '@playwright/test'
+
+import {
+  enT,
+  expect,
+  expectNoHorizontalScroll,
+  open,
+  scan,
+  test,
+  zhT,
+  type Translate,
+} from './fixtures'
+
+/** "1 change not applied yet." (English has its singular). */
+function pending(tr: Translate, count: number) {
+  return tr === enT && count === 1
+    ? '1 change not applied yet.'
+    : tr('{count} changes not applied yet.', { count })
+}
+
+/** The network form's port inputs (their names gain "Changed" once edited). */
+function port(page: Page, tr: Translate, which: 'HTTP port' | 'HTTPS port') {
+  return page.getByRole('textbox', { name: new RegExp(`^${tr(which)}`) })
+}
+
+async function openNetwork(page: Page, tr: Translate, ...tweaks: string[]) {
+  await open(page, '/admin/system/network', 'super-admin', ...tweaks)
+  await expect(page.getByRole('heading', { name: tr('In effect') })).toBeVisible()
+}
+
+/** A taken port: the old settings stay and the reason shows; another port applies. */
+async function applyFlow(page: Page, tr: Translate) {
+  await openNetwork(page, tr, 'port-9443-in-use')
+  const live = page.getByRole('region', { name: tr('In effect') })
+  await expect(live).toContainText(tr('Port {port}', { port: 8443 }))
+  await expect(live).toContainText(tr('Expires in {days} days', { days: 12 }))
+  await port(page, tr, 'HTTPS port').fill('9443')
+  await expect(page.getByText(pending(tr, 1))).toBeVisible()
+  await expect(page.getByText(tr('Was {port}', { port: 8443 }))).toBeVisible()
+  await page.getByRole('button', { name: tr('Apply') }).click()
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText(
+    tr('The new network settings could not be applied. The previous settings are still in use.'),
+  )
+  await expect(alert).toContainText(
+    tr('Port {port} is already in use. Choose another port or stop what uses it.', {
+      port: '9443',
+    }),
+  )
+  await expect(port(page, tr, 'HTTPS port')).toHaveAttribute('aria-invalid', 'true')
+  await expect(live).toContainText(tr('Port {port}', { port: 8443 }))
+
+  await port(page, tr, 'HTTPS port').fill('9444')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.getByRole('button', { name: tr('Apply') }).click()
+  const done = page
+    .getByRole('status')
+    .filter({ hasText: tr('Applied; the service did not restart') })
+  await expect(done).toBeVisible()
+  await expect(done.getByRole('link', { name: 'https://127.0.0.1:9444/' })).toHaveAttribute(
+    'href',
+    'https://127.0.0.1:9444/admin/system/network',
+  )
+  await expect(live).toContainText(tr('Port {port}', { port: 9444 }))
+  await expect(page.getByText(pending(tr, 1))).toHaveCount(0)
+  await expect(page.getByRole('button', { name: tr('Apply') })).toBeDisabled()
+}
+
+test.describe('network and HTTPS', () => {
+  test('a port in use keeps the old settings; another one applies', async ({ page }) => {
+    await applyFlow(page, zhT)
+    await scan(page)
+  })
+
+  test('checks ports before sending, and discards changes', async ({ page }) => {
+    await openNetwork(page, zhT)
+    await port(page, zhT, 'HTTPS port').fill('8080')
+    await page.getByRole('button', { name: zhT('Apply') }).click()
+    await expect(page.getByText(zhT('HTTP and HTTPS need different ports.'))).toBeVisible()
+    await port(page, zhT, 'HTTP port').fill('70000')
+    await page.getByRole('button', { name: zhT('Apply') }).click()
+    await expect(page.getByText(zhT('Use a port between 1 and 65535.'))).toBeVisible()
+    await page.getByRole('button', { name: zhT('Discard changes') }).click()
+    await expect(port(page, zhT, 'HTTP port')).toHaveValue('8080')
+    await expect(port(page, zhT, 'HTTPS port')).toHaveValue('8443')
+    await expect(page.getByRole('button', { name: zhT('Discard changes') })).toBeDisabled()
+  })
+
+  test('shows the certificate in use, and why other files cannot be used', async ({ page }) => {
+    await openNetwork(page, zhT, 'private-key-unreadable')
+    const result = page.getByRole('status').filter({
+      hasText: zhT('The certificate and private key match and can be read'),
+    })
+    await expect(result).toContainText('photos.example.com')
+    await expect(result).toContainText('Example CA')
+    await page.getByRole('button', { name: zhT('Verify') }).click()
+    const alert = page.getByRole('status').getByText(
+      zhT("The service may not read {path}. Check the file's owner and permissions.", {
+        path: '/data/tls/privkey.pem',
+      }),
+    )
+    await expect(alert).toBeVisible()
+    await expect(
+      page.getByText(
+        zhT("Check that the path is right and that the container's user may read the file."),
+      ),
+    ).toBeVisible()
+    await expect(page.getByRole('textbox', { name: zhT('Private key file') })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
+    await scan(page)
+  })
+
+  test('a key of another pair marks the key file', async ({ page }) => {
+    await openNetwork(page, zhT, 'private-key-mismatch')
+    await page.getByRole('button', { name: zhT('Verify') }).click()
+    await expect(
+      page.getByText(
+        zhT(
+          'The private key does not belong to the certificate. Use the two files of the same pair.',
+        ),
+      ),
+    ).toBeVisible()
+    await expect(page.getByRole('textbox', { name: zhT('Private key file') })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
+  })
+
+  test('chooses renewed files with the file chooser, only from the allowed folders', async ({
+    page,
+  }) => {
+    await openNetwork(page, zhT)
+    await page.getByRole('button', { name: zhT('Choose file for the certificate') }).click()
+    const dialog = page.getByRole('dialog', { name: zhT('Choose the certificate file') })
+    await expect(dialog.getByRole('button', { name: /^fullchain\.pem/ })).toBeVisible()
+    await dialog.getByRole('button', { name: zhT('Up one folder') }).click()
+    await dialog.getByRole('button', { name: zhT('Up one folder') }).click()
+    await expect(dialog.getByText(zhT('Allowed folders'))).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'data', exact: true })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'certs', exact: true })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'etc', exact: true })).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'certs' }).click()
+    await dialog.getByRole('button', { name: 'photos.example.com' }).click()
+    await dialog.getByRole('button', { name: /^fullchain\.pem/ }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('textbox', { name: zhT('Certificate file') })).toHaveValue(
+      '/certs/photos.example.com/fullchain.pem',
+    )
+    await page
+      .getByRole('textbox', { name: zhT('Private key file') })
+      .fill('/certs/photos.example.com/privkey.pem')
+    await expect(page.getByText(pending(zhT, 2))).toBeVisible()
+    await page.getByRole('button', { name: zhT('Verify') }).click()
+    const ok = page.getByRole('status').filter({
+      hasText: zhT('The certificate and private key match and can be read'),
+    })
+    await expect(ok).toBeVisible()
+    await expect(ok.getByText(zhT('Expires in {days} days', { days: 12 }))).toHaveCount(0)
+    await page.getByRole('button', { name: zhT('Apply') }).click()
+    await expect(
+      page.getByRole('status').filter({ hasText: zhT('Applied; the service did not restart') }),
+    ).toBeVisible()
+    // The certificate no longer needs attention.
+    await expect(
+      page
+        .getByRole('navigation', { name: zhT('Sections of system settings') })
+        .getByText(zhT('Needs attention')),
+    ).toHaveCount(0)
+  })
+
+  test('moves to the new address when the listener this page uses closes', async ({ page }) => {
+    await page.route('http://127.0.0.1:8090/**', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<title>moved</title>' }),
+    )
+    await openNetwork(page, zhT, 'https-off')
+    await port(page, zhT, 'HTTP port').fill('8090')
+    await page.getByRole('button', { name: zhT('Apply') }).click()
+    await expect(
+      page.getByText(zhT('This page moves to the new address in a moment.')),
+    ).toBeVisible()
+    await page.waitForURL('http://127.0.0.1:8090/admin/system/network')
+  })
+
+  test('shows fields fixed by the environment, problems, and the way back in', async ({ page }) => {
+    await openNetwork(page, zhT, 'network-env-override', 'certificate-reload-failed')
+    await expect(port(page, zhT, 'HTTP port')).toBeDisabled()
+    await expect(page.getByText('ICV_HTTP_PORT')).toBeVisible()
+    await expect(
+      page.getByRole('alert').filter({
+        hasText: zhT(
+          'The changed certificate files cannot be used, so the previous certificate is still in use. Check the files.',
+        ),
+      }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: zhT('Recovery') }).click()
+    const dialog = page.getByRole('dialog', { name: zhT('Recovery') })
+    await expect(dialog).toContainText('icloud-vault network reset')
+    await expect(dialog).toContainText('ICV_HTTPS=off')
+    await scan(page)
+  })
+
+  test('works with the keyboard alone', async ({ page }) => {
+    await openNetwork(page, zhT)
+    await port(page, zhT, 'HTTPS port').focus()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.type('9445')
+    // Through the form to Apply.
+    let found = false
+    for (let i = 0; i < 20 && !found; i += 1) {
+      await page.keyboard.press('Tab')
+      found = await page
+        .getByRole('button', { name: zhT('Apply') })
+        .evaluate((el) => el === document.activeElement)
+    }
+    expect(found).toBe(true)
+    await page.keyboard.press('Enter')
+    await expect(
+      page.getByRole('status').filter({ hasText: zhT('Applied; the service did not restart') }),
+    ).toBeVisible()
+  })
+})
+
+test.describe('the other sections', () => {
+  test('requiring two-step verification says whom it affects, the actor included', async ({
+    page,
+  }) => {
+    await open(page, '/admin/system/security', 'super-admin')
+    const status = page.locator('#sec-totp-status')
+    for (const name of ['Ming Wang', 'Hua Wang', 'Qiang Wang'])
+      await expect(status).toContainText(name)
+    await expect(status).not.toContainText('Meiling Chen')
+    await page
+      .getByRole('switch', { name: zhT('Require two-step verification for everyone') })
+      .click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText('Hua Wang')
+    await expect(dialog).toContainText(
+      zhT(
+        'You have not set it up either: the website asks you to right away, before anything else.',
+      ),
+    )
+    await scan(page)
+    await dialog.getByRole('button', { name: zhT('Require it') }).click()
+    await expect(page).toHaveURL(/\/required/)
+  })
+
+  test('an administrator with two-step verification stays where she is', async ({ page }) => {
+    await open(page, '/admin/system/security', 'admin')
+    const require = page.getByRole('switch', {
+      name: zhT('Require two-step verification for everyone'),
+    })
+    await require.click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: zhT('Require it') })
+      .click()
+    await expect(require).toBeChecked()
+    await expect(page).toHaveURL(/\/admin\/system\/security$/)
+    const link = page.getByRole('switch', { name: zhT('Users may link their own iCloud accounts') })
+    await link.click()
+    await expect(link).not.toBeChecked()
+    await page.reload()
+    await expect(link).not.toBeChecked()
+    await expect(require).toBeChecked()
+  })
+
+  test('backup roots: adding, refusing, and not removing one in use', async ({ page }) => {
+    await open(page, '/admin/system/storage', 'admin')
+    await expect(page.getByText(zhT('Low on space'))).toBeVisible()
+    const input = page.getByRole('textbox', { name: zhT('Folder in the container') })
+    await input.fill('/etc/backups')
+    await page.getByRole('button', { name: zhT('Add', {}, 'root') }).click()
+    await expect(
+      page.getByText(
+        zhT('{path} is a system folder; backups cannot go there.', { path: '/etc/backups' }),
+      ),
+    ).toBeVisible()
+    await expect(input).toHaveAttribute('aria-invalid', 'true')
+    await input.fill('/backup')
+    await page.getByRole('button', { name: zhT('Add', {}, 'root') }).click()
+    await expect(page.getByText('/backup', { exact: true })).toBeVisible()
+    await expect(input).toHaveValue('')
+
+    await page.getByRole('button', { name: zhT('Remove {path}', { path: '/photos-2' }) }).click()
+    const blocked = page.getByRole('dialog', {
+      name: zhT("{path} can't be removed yet", { path: '/photos-2' }),
+    })
+    await expect(blocked.getByRole('link', { name: "Dad's iCloud" })).toHaveAttribute(
+      'href',
+      '/admin/accounts/a_dad',
+    )
+    await scan(page)
+    await blocked
+      .getByRole('button', { name: zhT('Close') })
+      .first()
+      .click()
+
+    await page.getByRole('button', { name: zhT('Remove {path}', { path: '/backup' }) }).click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: zhT('Remove') })
+      .click()
+    await expect(page.getByText('/backup', { exact: true })).toHaveCount(0)
+  })
+
+  test('notification channels: add, test, switch off, remove; Me follows', async ({ page }) => {
+    await open(page, '/admin/system/notifications', 'admin')
+    await page.getByRole('button', { name: zhT('Add a channel') }).click()
+    const dialog = page.getByRole('dialog', { name: zhT('Add a channel') })
+    await dialog.getByRole('combobox', { name: zhT('Kind') }).click()
+    await page.getByRole('option', { name: zhT('Webhook') }).click()
+    await dialog.getByRole('textbox', { name: zhT('Name') }).fill('Photo robot')
+    await dialog.getByRole('textbox', { name: zhT('Address') }).fill('not a url')
+    await dialog.getByRole('button', { name: zhT('Add', {}, 'channel') }).click()
+    await expect(
+      dialog.getByText(zhT('Enter a full address starting with https:// or http://.')),
+    ).toBeVisible()
+    await scan(page)
+    await dialog
+      .getByRole('textbox', { name: zhT('Address') })
+      .fill('http://192.168.1.20:9000/hook')
+    await dialog.getByRole('button', { name: zhT('Add', {}, 'channel') }).click()
+    await expect(dialog).toHaveCount(0)
+    const row = page.getByRole('listitem').filter({ hasText: 'Photo robot' })
+    await expect(row).toContainText('http://192.168.1.20:9000/hook')
+    await row.getByRole('button', { name: zhT('Send a test') }).click()
+    await expect(page.getByText(zhT('Test message sent')).first()).toBeVisible()
+    await page.getByRole('listitem').filter({ hasText: 'ntfy' }).getByRole('switch').click()
+    await page.goto('/me')
+    const me = page.getByRole('region', { name: zhT('Notifications') })
+    await expect(me.getByText('Photo robot')).toBeVisible()
+    await expect(me.getByText('ntfy')).toHaveCount(0)
+  })
+
+  test('general: the name and the default language', async ({ page }) => {
+    await open(page, '/admin/system/general', 'admin')
+    const name = page.getByRole('textbox', { name: zhT('Name') })
+    await expect(name).toHaveValue('Vault for iCloud')
+    await expect(page.getByRole('button', { name: zhT('Save') })).toBeDisabled()
+    await name.fill('Wang family photos')
+    await page.getByRole('combobox', { name: zhT('Default language') }).click()
+    await page.getByRole('option', { name: 'English' }).click()
+    await page.getByRole('button', { name: zhT('Save') }).click()
+    await expect(page.getByText(zhT('Saved'))).toBeVisible()
+    await page.reload()
+    await expect(name).toHaveValue('Wang family photos')
+    await expect(page.getByRole('combobox', { name: zhT('Default language') })).toHaveText(
+      /English/,
+    )
+  })
+
+  test('the bare address opens network and HTTPS on desktop; unknown sections go back', async ({
+    page,
+  }) => {
+    await open(page, '/admin/system', 'admin')
+    const sections = page.getByRole('navigation', { name: zhT('Sections of system settings') })
+    await expect(sections.getByRole('link', { name: zhT('Network and HTTPS') })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    await expect(
+      sections.getByRole('link', { name: new RegExp(zhT('Needs attention')) }),
+    ).toBeVisible()
+    await sections.getByRole('link', { name: zhT('General', {}, 'settings') }).click()
+    await expect(page).toHaveURL(/\/admin\/system\/general$/)
+    await open(page, '/admin/system/nonsense', 'admin')
+    await expect(page).toHaveURL(/\/admin\/system$/)
+  })
+})
+
+test.describe('who may', () => {
+  test('users get no system settings, from the page or the API', async ({ page }) => {
+    await open(page, '/admin/system/network', 'user')
+    await expect(
+      page.getByRole('heading', { name: zhT('Only administrators can see this page') }),
+    ).toBeVisible()
+    const status = await page.evaluate(async () => (await fetch('/api/v1/settings/network')).status)
+    expect(status).toBe(403)
+  })
+})
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`system settings, ${scheme}`, () => {
+    test.use({ colorScheme: scheme })
+    for (const section of ['network', 'security', 'storage', 'notifications', 'general']) {
+      test(`${section} passes the accessibility scan`, async ({ page }) => {
+        await open(page, `/admin/system/${section}`, 'admin')
+        await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible()
+        await page.waitForLoadState('networkidle')
+        await expectNoHorizontalScroll(page)
+        await scan(page)
+      })
+    }
+  })
+}
+
+test.describe('in English', () => {
+  test.use({ locale: 'en-US' })
+
+  test('a port in use keeps the old settings; another one applies', async ({ page }) => {
+    await applyFlow(page, enT)
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+    await scan(page)
+  })
+
+  for (const width of [1024, 768]) {
+    test(`no horizontal scrolling at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      for (const section of ['network', 'security', 'storage', 'notifications', 'general']) {
+        await open(page, `/admin/system/${section}`, 'admin')
+        await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible()
+        await expectNoHorizontalScroll(page)
+      }
+    })
+  }
+})

@@ -1,6 +1,160 @@
+import type { Page } from '@playwright/test'
+
+import { expect, type Translate } from '../fixtures'
+
 import type { ShotList } from './types'
+
+const net = '/admin/system/network'
+
+function httpsPort(page: Page, tr: Translate) {
+  return page.getByRole('textbox', { name: new RegExp(`^${tr('HTTPS port')}`) })
+}
+
+/**
+ * With changes pending the apply bar sticks to the bottom of the window. For
+ * the full-page picture on wider screens, make the window as tall as the
+ * page so the bar sits in place; phones show it as the screen does.
+ */
+async function toBottom(page: Page) {
+  const width = page.viewportSize()?.width ?? 0
+  if (width <= 400) return
+  const height = await page.evaluate(() => document.documentElement.scrollHeight)
+  await page.setViewportSize({ width, height })
+}
 
 /** Screenshots: system settings. */
 export const systemShots: ShotList = {
-  shots: () => [],
+  shots: (tr) => [
+    ['system-network', net, 'super-admin'],
+    [
+      'system-network-failed',
+      `${net}?tweak=port-9443-in-use`,
+      'super-admin',
+      async (page) => {
+        await httpsPort(page, tr).fill('9443')
+        await page.getByRole('button', { name: tr('Apply') }).click()
+        await expect(page.getByRole('alert')).toBeVisible()
+        await toBottom(page)
+      },
+    ],
+    [
+      'system-network-applied',
+      net,
+      'super-admin',
+      async (page) => {
+        await httpsPort(page, tr).fill('9443')
+        await page.getByRole('button', { name: tr('Apply') }).click()
+        await expect(
+          page.getByRole('status').filter({ hasText: tr('Applied; the service did not restart') }),
+        ).toBeVisible()
+      },
+    ],
+    [
+      'system-network-unreadable',
+      `${net}?tweak=private-key-unreadable`,
+      'super-admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Verify') }).click()
+        await expect(
+          page.getByText(
+            tr("Check that the path is right and that the container's user may read the file."),
+          ),
+        ).toBeVisible()
+      },
+    ],
+    [
+      'system-network-mismatch',
+      `${net}?tweak=private-key-mismatch`,
+      'super-admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Verify') }).click()
+        await expect(
+          page.getByText(
+            tr(
+              'Make sure the private key is the one made when this certificate was issued; each certificate needs its own private key.',
+            ),
+          ),
+        ).toBeVisible()
+      },
+    ],
+    ['system-network-http', `${net}?tweak=https-off`, 'admin'],
+    [
+      'system-network-fixed',
+      `${net}?tweak=network-env-override&tweak=certificate-reload-failed`,
+      'admin',
+    ],
+    [
+      'system-file-chooser',
+      net,
+      'admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Choose file for the certificate') }).click()
+        await expect(page.getByRole('dialog')).toBeVisible()
+      },
+    ],
+    [
+      'system-recovery',
+      net,
+      'admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Recovery') }).click()
+        await expect(page.getByRole('dialog')).toBeVisible()
+      },
+    ],
+    ['system-sections', '/admin/system', 'admin'],
+    ['system-security', '/admin/system/security', 'super-admin'],
+    [
+      'system-security-confirm',
+      '/admin/system/security',
+      'super-admin',
+      async (page) => {
+        await page
+          .getByRole('switch', { name: tr('Require two-step verification for everyone') })
+          .click()
+        await expect(page.getByRole('alertdialog')).toBeVisible()
+      },
+    ],
+    ['system-storage', '/admin/system/storage', 'admin'],
+    [
+      'system-storage-in-use',
+      '/admin/system/storage',
+      'admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Remove {path}', { path: '/photos-2' }) }).click()
+        await expect(page.getByRole('dialog')).toBeVisible()
+      },
+    ],
+    ['system-notifications', '/admin/system/notifications', 'admin'],
+    [
+      'system-channel',
+      '/admin/system/notifications',
+      'admin',
+      async (page) => {
+        await page
+          .getByRole('button', { name: tr('Edit') })
+          .last()
+          .click()
+        await expect(page.getByRole('dialog')).toBeVisible()
+      },
+    ],
+    ['system-general', '/admin/system/general', 'admin'],
+  ],
+  overlays: [
+    'system-file-chooser',
+    'system-recovery',
+    'system-security-confirm',
+    'system-storage-in-use',
+    'system-channel',
+  ],
+  english: [
+    'system-network',
+    'system-network-failed',
+    'system-network-unreadable',
+    'system-security-confirm',
+    'system-storage',
+    'system-notifications',
+    'system-channel',
+    'system-general',
+  ],
+  main: ['system-network', 'system-security', 'system-storage', 'system-notifications'],
 }
