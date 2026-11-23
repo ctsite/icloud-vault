@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 
 import { NotificationBell } from './notification-center'
 import { usePageTitle } from './page-title'
@@ -16,12 +16,19 @@ import { cn } from '@/lib/utils'
  */
 export function TopBar({ children }: { children?: ReactNode }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   return (
     <header className="flex flex-wrap items-center gap-3 border-b border-border px-8 py-3.5">
       <form
         role="search"
         className="relative flex max-w-[520px] flex-[1_1_280px] items-center"
-        onSubmit={(e) => e.preventDefault()}
+        onSubmit={(e) => {
+          e.preventDefault()
+          // Searching goes to the search page with the words.
+          const field = e.currentTarget.elements.namedItem('q')
+          const q = field instanceof HTMLInputElement ? field.value.trim() : ''
+          void navigate(q ? `/search?${new URLSearchParams({ q }).toString()}` : '/search')
+        }}
       >
         <label htmlFor="top-search" className="sr-only">
           {t('Search')}
@@ -29,6 +36,7 @@ export function TopBar({ children }: { children?: ReactNode }) {
         <SearchIcon className="pointer-events-none absolute left-3 text-faint-foreground" />
         <input
           id="top-search"
+          name="q"
           type="search"
           placeholder={t('Search photos, albums, places, cameras')}
           className="h-10 w-full min-w-0 rounded-lg border border-input bg-card pr-3 pl-[42px] text-[15px] text-foreground"

@@ -1,0 +1,126 @@
+import type { Page } from '@playwright/test'
+
+import { firstIds, ready, tiles, viewerPath, type Tr } from './albums-flows'
+import { enT, expect, expectNoHorizontalScroll, mock, open, scan, test, zhT } from './fixtures'
+
+/** A 44 px touch target at least. */
+async function expectTouchTarget(locator: import('@playwright/test').Locator) {
+  const box = await locator.boundingBox()
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(44)
+}
+
+async function albumList(page: Page, tr: Tr) {
+  await open(page, '/albums', 'super-admin')
+  const mine = page.getByRole('region', { name: tr('My albums') })
+  await expect(mine.getByRole('link').nth(1)).toBeVisible()
+  // Two columns of covers.
+  const [a, b] = await Promise.all([
+    mine.getByRole('link').nth(0).boundingBox(),
+    mine.getByRole('link').nth(1).boundingBox(),
+  ])
+  expect(a?.y).toBe(b?.y)
+  expect((b?.x ?? 0) - (a?.x ?? 0)).toBeGreaterThan(150)
+  await expectTouchTarget(page.getByRole('button', { name: new RegExp(tr('All accounts')) }))
+  await expectNoHorizontalScroll(page)
+  await scan(page)
+}
+
+async function albumPage(page: Page, tr: Tr) {
+  await open(page, '/albums', 'admin')
+  await page
+    .getByRole('region', { name: tr('My albums') })
+    .getByRole('link', { name: /Family/ })
+    .click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Family' })).toBeVisible()
+  const back = page.getByRole('main').getByRole('link', { name: tr('Albums'), exact: true })
+  await expect(back).toHaveAttribute('href', '/albums')
+  await expectTouchTarget(back)
+  await expectTouchTarget(page.getByRole('button', { name: tr('Download the album') }))
+  const album = new URL(page.url()).pathname.split('/').pop() ?? ''
+  const [first] = await firstIds(page, `album=${album}`, 1)
+  await expect(tiles(page.getByRole('region', { name: 'Family' })).first()).toHaveAttribute(
+    'href',
+    viewerPath(first ?? '', { album }),
+  )
+  await expectNoHorizontalScroll(page)
+  await scan(page)
+}
+
+async function searchSheet(page: Page, tr: Tr) {
+  await open(page, '/search?q=taipei', 'super-admin')
+  await ready(page)
+  await expect(page.getByRole('form', { name: tr('Filters') })).toHaveCount(0)
+  await page.getByRole('button', { name: tr('Filters'), exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: tr('Filters') })
+  await expect(sheet).toBeVisible()
+  await sheet.getByRole('switch', { name: tr('Only favourites') }).click()
+  await expect(page).toHaveURL(/favorite=true/)
+  await scan(page)
+  await sheet.getByRole('button', { name: tr('Show results') }).click()
+  await expect(sheet).toBeHidden()
+  await expect(page.getByRole('button', { name: tr('Filters ({n})', { n: 1 }) })).toBeFocused()
+  const chip = page.getByRole('button', {
+    name: tr('Remove filter: {filter}', { filter: tr('Only favourites') }),
+  })
+  await expect(chip).toBeVisible()
+  const box = await chip.boundingBox()
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+  await expect(
+    tiles(page.getByRole('region', { name: tr('Search results') })).first(),
+  ).toBeVisible()
+  await expectNoHorizontalScroll(page)
+  await scan(page)
+}
+
+async function hiddenGate(page: Page, tr: Tr) {
+  await open(page, '/albums', 'user')
+  await page
+    .getByRole('region', { name: tr('Other') })
+    .getByRole('link', { name: new RegExp(tr('Hidden')) })
+    .click()
+  const button = page.getByRole('button', { name: tr('Show hidden photos') })
+  await expect(button).toBeVisible()
+  // At the bottom of the screen, above the tab bar, as the design has it.
+  const box = await button.boundingBox()
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(680)
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(48)
+  await expectNoHorizontalScroll(page)
+  await scan(page)
+  await page.getByLabel(tr('Vault for iCloud password')).fill(mock.password)
+  await button.click()
+  await expect(tiles(page.getByRole('region', { name: tr('Hidden') })).first()).toBeVisible()
+  await expectNoHorizontalScroll(page)
+  await scan(page)
+}
+
+for (const [language, tr, locale] of [
+  ['Traditional Chinese', zhT, 'zh-TW'],
+  ['English', enT, 'en-US'],
+] as const) {
+  test.describe(`phones, ${language}`, () => {
+    test.use({ locale })
+    test('the album list in two columns', async ({ page }) => {
+      await albumList(page, tr)
+    })
+    test("an album under its cover, with a way back and the album's download", async ({ page }) => {
+      await albumPage(page, tr)
+    })
+    test('search filters in a sheet', async ({ page }) => {
+      await searchSheet(page, tr)
+    })
+    test('the hidden photos behind the password, the button at the bottom', async ({ page }) => {
+      await hiddenGate(page, tr)
+    })
+  })
+}
+
+test.describe('phones in the dark', () => {
+  test.use({ colorScheme: 'dark' })
+  test('the album list, an album, search and the hidden photos pass axe', async ({ page }) => {
+    await albumList(page, zhT)
+    await albumPage(page, zhT)
+    await searchSheet(page, zhT)
+    await hiddenGate(page, zhT)
+  })
+})

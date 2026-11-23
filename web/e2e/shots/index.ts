@@ -1,4 +1,5 @@
 import { accountsShots } from './accounts'
+import { albumsShots } from './albums'
 import { auditShots } from './audit'
 import { foundationShots } from './foundation'
 import { freeSpaceShots } from './free-space'
@@ -58,4 +59,5 @@ export const shotLists: ShotList[] = [
   viewerShots,
   trashShots,
   timelineShots,
+  albumsShots,
 ]

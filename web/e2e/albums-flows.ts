@@ -1,0 +1,477 @@
+import type { Locator, Page } from '@playwright/test'
+
+import { callApi } from './admin-api'
+import { expect, expectNoHorizontalScroll, mock, open, scan } from './fixtures'
+
+/** The parts of the API's answers these tests read (docs/api/albums.md). */
+interface AlbumList {
+  albums: {
+    id: string
+    name: string | null
+    kind: string
+    parentId: string | null
+    position: number
+    count: number
+  }[]
+  sharedLibraries: { id: string; name: string | null; count: number }[]
+}
+interface LibraryCounts {
+  trash: number
+  smart: Record<'favorites' | 'videos' | 'bursts', number>
+}
+interface AssetPage {
+  items: { id: string }[]
+}
+interface BucketList {
+  total: number
+}
+
+/** The text lookup of a language, with the `context` of a key (zhT; enT ignores it). */
+export type Tr = (
+  english: string,
+  vars?: Record<string, string | number>,
+  context?: string,
+) => string
+
+/** A number as the page's language writes it. */
+export function num(n: number, locale: string): string {
+  return new Intl.NumberFormat(locale).format(n)
+}
+
+/** Waits for the website, and with it the mock API in the page, to be up. */
+export async function ready(page: Page): Promise<void> {
+  await page.locator('#main').waitFor()
+}
+
+/** A GET from the page to the mock API, which must answer 200. */
+export async function get<T>(page: Page, path: string): Promise<T> {
+  await ready(page)
+  const response = await callApi(page, 'GET', path)
+  expect(response.status, path).toBe(200)
+  return response.body as T
+}
+
+/** How many items a list holds (its buckets' total). */
+export async function total(page: Page, params: string): Promise<number> {
+  return (await get<BucketList>(page, `/library/buckets?granularity=none&${params}`)).total
+}
+
+/** The links of a grid that open the viewer, in the grid's order. */
+export function tiles(region: Locator): Locator {
+  return region.locator('a[href^="/photo/"]')
+}
+
+/** The viewer's address of an item in a list named by its parameters (sorted). */
+export function viewerPath(id: string, params: Record<string, string>): string {
+  const key = new URLSearchParams(
+    Object.entries(params).sort(([a], [b]) => (a < b ? -1 : 1)),
+  ).toString()
+  return `/photo/${encodeURIComponent(id)}?in=${encodeURIComponent(key)}`
+}
+
+/** The first items of a list, from the API. */
+export async function firstIds(page: Page, params: string, n: number): Promise<string[]> {
+  const page1 = await get<AssetPage>(page, `/library/assets?limit=${n}&${params}`)
+  return page1.items.map((item) => item.id)
+}
+
+/**
+ * The album list as the super administrator: albums and folders in iCloud's
+ * order, the shared library, media types with their counts, and the other
+ * views (no count on what left iCloud).
+ */
+export async function albumListFlow(page: Page, tr: Tr, locale: string) {
+  await open(page, '/albums', 'super-admin')
+  await expect(page.getByRole('heading', { level: 1, name: tr('Albums') })).toBeVisible()
+  const list = await get<AlbumList>(page, '/albums')
+  const counts = await get<LibraryCounts>(page, '/library/counts')
+
+  const mine = page.getByRole('region', { name: tr('My albums') })
+  const top = list.albums.filter((a) => a.parentId === null)
+  await expect(mine.getByRole('link')).toHaveCount(top.length)
+  const hrefs = await mine
+    .getByRole('link')
+    .evaluateAll((links) => links.map((link) => link.getAttribute('href')))
+  expect(hrefs).toEqual(top.map((a) => `/albums/${encodeURIComponent(a.id)}`))
+  const albums = top.filter((a) => a.kind === 'album').length
+  const folders = top.filter((a) => a.kind === 'folder').length
+  await expect(
+    mine.getByText(
+      tr('{albums} albums, {folders} folders', {
+        albums: num(albums, locale),
+        folders: num(folders, locale),
+      }),
+    ),
+  ).toBeVisible()
+  const first = top.find((a) => a.kind === 'album')
+  if (!first) throw new Error('an album at the top')
+  await expect(mine.getByRole('link').first()).toContainText(
+    tr('{n} items', { n: num(first.count, locale) }),
+  )
+
+  const shared = list.sharedLibraries[0]
+  if (!shared) throw new Error('a shared library')
+  const library = page.getByRole('region', { name: tr('Shared library') })
+  await expect(library.getByRole('link')).toHaveAttribute(
+    'href',
+    `/albums/shared/${encodeURIComponent(shared.id)}`,
+  )
+  await expect(library).toContainText(shared.name ?? '')
+  await expect(library).toContainText(num(shared.count, locale))
+
+  const types = page.getByRole('region', { name: tr('Media types') })
+  await expect(types.getByRole('link', { name: new RegExp(`^${tr('Videos')}`) })).toContainText(
+    tr('{n} videos', { n: num(counts.smart.videos, locale) }),
+  )
+  await expect(types.getByRole('link', { name: new RegExp(tr('Bursts')) })).toContainText(
+    tr('{n} bursts', { n: num(counts.smart.bursts, locale) }),
+  )
+  await expect(types.getByRole('link')).toHaveCount(9)
+
+  const other = page.getByRole('region', { name: tr('Other') })
+  await expect(other.getByRole('link', { name: new RegExp(tr('Favourites')) })).toContainText(
+    tr('{n} items, in step with the marks in iCloud', {
+      n: num(counts.smart.favorites, locale),
+    }),
+  )
+  await expect(other.getByRole('link', { name: new RegExp(tr('Hidden')) })).toHaveAttribute(
+    'href',
+    '/hidden',
+  )
+  await expect(other.getByRole('link', { name: new RegExp(tr('Trash')) })).toContainText(
+    tr('{n} items, kept {days} days after removal from the vault; they can be restored', {
+      n: num(counts.trash, locale),
+      days: 30,
+    }),
+  )
+  // What left iCloud is there to tidy up when there is time: no count, ever.
+  const left = other.getByRole('link', { name: new RegExp(tr('Recently deleted in iCloud')) })
+  await expect(left).toHaveAttribute('href', '/left-icloud')
+  await expect(left).toHaveText(
+    tr('Recently deleted in iCloud') +
+      tr(
+        'Photos deleted in iCloud in the last 30 days that are still in the vault, to look at when you want to tidy up',
+      ),
+  )
+  await expectNoHorizontalScroll(page)
+  await scan(page)
+}
+
+/**
+ * A folder, the folder inside it, then the album deleted in iCloud: the
+ * album lists in its own order and opens the viewer within itself.
+ */
+export async function folderAndAlbumFlow(page: Page, tr: Tr, locale: string) {
+  await open(page, '/albums', 'super-admin')
+  const list = await get<AlbumList>(page, '/albums')
+  const byName = (name: string) => {
+    const found = list.albums.find((a) => a.name === name)
+    if (!found) throw new Error(name)
+    return found
+  }
+  const trips = byName('Trips')
+  const inTrips = list.albums
+    .filter((a) => a.parentId === trips.id)
+    .sort((a, b) => a.position - b.position)
+
+  await page
+    .getByRole('region', { name: tr('My albums') })
+    .getByRole('link', { name: /Trips/ })
+    .click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Trips' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: tr('Breadcrumb') })).toContainText(tr('Albums'))
+  const links = page.locator('main ul a[href^="/albums/"]')
+  expect(await links.evaluateAll((all) => all.map((a) => a.getAttribute('href')))).toEqual(
+    inTrips.map((a) => `/albums/${encodeURIComponent(a.id)}`),
+  )
+  await scan(page)
+
+  await page.getByRole('link', { name: /Earlier trips/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Earlier trips' })).toBeVisible()
+  const breadcrumb = page.getByRole('navigation', { name: tr('Breadcrumb') })
+  await expect(breadcrumb.getByRole('link', { name: 'Trips' })).toHaveAttribute(
+    'href',
+    `/albums/${encodeURIComponent(trips.id)}`,
+  )
+
+  // Deleted in iCloud, kept for the items only in the vault: it looks like any album.
+  const kenting = byName('Kenting 2021')
+  await page.getByRole('link', { name: /Kenting 2021/ }).click()
+  await expect(page).toHaveURL(`/albums/${encodeURIComponent(kenting.id)}`)
+  await expect(page.getByRole('heading', { level: 1, name: 'Kenting 2021' })).toBeVisible()
+  await expect(
+    page.getByText(new RegExp(tr('{n} items', { n: num(kenting.count, locale) }))),
+  ).toBeVisible()
+  await expect(
+    page.getByText(
+      tr('From {account}, in the same order as in iCloud', { account: "Ming's iCloud" }),
+    ),
+  ).toBeVisible()
+  const grid = page.getByRole('region', { name: 'Kenting 2021' })
+  const ids = await firstIds(page, `album=${kenting.id}`, 6)
+  await expect(tiles(grid).first()).toBeVisible()
+  const shown = await tiles(grid).evaluateAll((all) =>
+    all.slice(0, 6).map((a) => a.getAttribute('href')),
+  )
+  expect(shown).toEqual(ids.map((id) => viewerPath(id, { album: kenting.id })))
+  await scan(page)
+
+  await tiles(grid).first().click()
+  await expect(page).toHaveURL(viewerPath(ids[0] ?? '', { album: kenting.id }))
+}
+
+/** A smart album from the list: its count and its items, opening the viewer in the list. */
+export async function smartAlbumFlow(page: Page, tr: Tr, locale: string) {
+  await open(page, '/albums', 'admin')
+  const counts = await get<LibraryCounts>(page, '/library/counts')
+  await page
+    .getByRole('region', { name: tr('Media types') })
+    .getByRole('link', { name: new RegExp(`^${tr('Videos')}`) })
+    .click()
+  await expect(page).toHaveURL('/albums/smart/videos')
+  await expect(page.getByRole('heading', { level: 1, name: tr('Videos') })).toBeVisible()
+  await expect(
+    page.getByText(tr('{n} videos', { n: num(counts.smart.videos, locale) })),
+  ).toBeVisible()
+  const [first] = await firstIds(page, 'kind=video', 1)
+  const grid = page.getByRole('region', { name: tr('Videos') })
+  await expect(tiles(grid).first()).toHaveAttribute(
+    'href',
+    viewerPath(first ?? '', { kind: 'video' }),
+  )
+  await scan(page)
+}
+
+/** The password step of the hidden photos: a wrong password, then the right one. */
+export async function hiddenFlow(page: Page, tr: Tr) {
+  await open(page, '/albums', 'user')
+  await ready(page)
+  // Closed: the list refuses, and nothing of it shows behind the password.
+  const refused = await callApi(page, 'GET', '/library/assets?area=hidden')
+  expect(refused.status).toBe(403)
+  expect(refused.body?.code).toBe('auth.reauth_required')
+  await page
+    .getByRole('region', { name: tr('Other') })
+    .getByRole('link', { name: new RegExp(tr('Hidden')) })
+    .click()
+  await expect(page).toHaveURL('/hidden')
+  await expect(page.getByRole('heading', { level: 1, name: tr('Hidden') })).toBeVisible()
+  await expect(page.locator('a[href^="/photo/"]')).toHaveCount(0)
+  await scan(page)
+
+  const field = page.getByLabel(tr('Vault for iCloud password'))
+  await field.fill('not the password!')
+  await page.getByRole('button', { name: tr('Show hidden photos') }).click()
+  await expect(page.getByText(tr('That password is not right.'))).toBeVisible()
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await scan(page)
+
+  await field.fill(mock.password)
+  await page.getByRole('button', { name: tr('Show hidden photos') }).click()
+  const grid = page.getByRole('region', { name: tr('Hidden') })
+  await expect(tiles(grid).first()).toBeVisible()
+  const [first] = await firstIds(page, 'area=hidden', 1)
+  await expect(tiles(grid).first()).toHaveAttribute(
+    'href',
+    viewerPath(first ?? '', { area: 'hidden' }),
+  )
+  await expect(page.getByRole('heading', { level: 1, name: tr('Hidden') })).toBeFocused()
+  await scan(page)
+}
+
+/** The results' heading for a search, as the page writes it. */
+async function expectResults(page: Page, tr: Tr, locale: string, params: string, q = '') {
+  const n = await total(page, params)
+  const one = n === 1 && locale.startsWith('en')
+  const text = q
+    ? tr(one ? '“{q}”: {n} item' : '“{q}”: {n} items', { q, n: num(n, locale) })
+    : tr(one ? '{n} item' : '{n} items', { n: num(n, locale) })
+  await expect(page.locator('#search-results')).toHaveText(text)
+  return n
+}
+
+/** The search field's suggestions, the words, the results and the viewer within them. */
+export async function searchFlow(page: Page, tr: Tr, locale: string) {
+  await open(page, '/search', 'super-admin')
+  await expect(page.getByRole('heading', { name: tr('Search your photos') })).toBeVisible()
+  const box = page.getByRole('combobox', { name: tr('Search photos') })
+  const suggestions = page.getByRole('listbox', { name: tr('Search suggestions') })
+
+  // Suggestions as one types: albums, places…, each with its size.
+  await box.fill('kyo')
+  await expect(suggestions.getByRole('option', { name: /Kyoto 2023/ })).toBeVisible()
+  await expect(
+    suggestions
+      .getByRole('group', { name: tr('Places') })
+      .getByRole('option', { name: /Higashiyama, Kyoto/ }),
+  ).toBeVisible()
+  await expect(box).toHaveAttribute('aria-expanded', 'true')
+  await scan(page)
+
+  // Enter searches for the words.
+  await box.fill('kyoto')
+  await box.press('Enter')
+  await expect(page).toHaveURL(/\/search\?q=kyoto$/)
+  await expect(suggestions).toBeHidden()
+  await expectResults(page, tr, locale, 'q=kyoto', 'kyoto')
+  await expect(
+    page.getByText(
+      tr(
+        'Matches titles, descriptions, keywords, file names, album names, places and labels written back by integrations',
+      ),
+    ),
+  ).toBeVisible()
+  const grid = page.getByRole('region', { name: tr('Search results') })
+  const [first] = await firstIds(page, 'q=kyoto', 1)
+  await expect(tiles(grid).first()).toHaveAttribute('href', viewerPath(first ?? '', { q: 'kyoto' }))
+  await scan(page)
+
+  // A suggested album becomes the album filter, chosen with the keyboard.
+  const list = await get<AlbumList>(page, '/albums')
+  const japan = list.albums.find((a) => a.name === 'Japan 2024')
+  await box.fill('japan')
+  await expect(suggestions.getByRole('option', { name: /Japan 2024/ })).toBeVisible()
+  await box.press('ArrowDown')
+  await expect(suggestions.getByRole('option').first()).toHaveAttribute('aria-selected', 'true')
+  await box.press('Enter')
+  await expect(page).toHaveURL(new RegExp(`album=${japan?.id}`))
+  await expect(box).toHaveValue('')
+  await expectResults(page, tr, locale, `album=${japan?.id}&order=taken`)
+  const chip = page.getByRole('button', {
+    name: tr('Remove filter: {filter}', { filter: tr('Album: {name}', { name: 'Japan 2024' }) }),
+  })
+  await expect(chip).toBeVisible()
+  await chip.click()
+  await expect(page).toHaveURL('/search')
+  await expect(page.getByRole('heading', { name: tr('Search your photos') })).toBeVisible()
+
+  // Nothing found.
+  await box.fill('zzqx')
+  await box.press('Enter')
+  await expect(page.getByRole('heading', { name: tr('No results') })).toBeVisible()
+  await scan(page)
+
+  // Recent searches, newest first, in the field and on the empty page; then forgotten.
+  await page.getByRole('button', { name: tr('Clear the search text') }).click()
+  await expect(page).toHaveURL('/search')
+  await box.focus()
+  await expect(suggestions.getByRole('group', { name: tr('Recent searches') })).toBeVisible()
+  await expect(suggestions.getByRole('option').first()).toContainText('zzqx')
+  await box.press('Escape')
+  const recent = page.getByRole('region', { name: tr('Recent searches') })
+  await expect(recent.getByRole('link')).toHaveCount(3)
+  await expect(recent.getByRole('link').nth(1)).toContainText(tr('Filters only'))
+  await recent.getByRole('link', { name: /kyoto/ }).click()
+  await expect(page).toHaveURL('/search?q=kyoto')
+  await expect(box).toHaveValue('kyoto')
+  await page.getByRole('button', { name: tr('Clear the search text') }).click()
+  await page.getByRole('button', { name: tr('Clear recent searches') }).click()
+  await expect(recent).toBeHidden()
+}
+
+/** Each filter, one after another, against the list it names. */
+export async function filtersFlow(page: Page, tr: Tr, locale: string) {
+  await open(page, '/search?q=taipei', 'super-admin')
+  const filters = page.getByRole('form', { name: tr('Filters') })
+  let params = 'q=taipei'
+  /** Does something, then checks the address shows it and the results count the list it names. */
+  const step = async (action: () => Promise<void>, add: string, shown = add) => {
+    await action()
+    params = `${params}&${add}`
+    for (const part of shown.split('&')) {
+      const [name = '', value = ''] = part.split('=')
+      await expect(page).toHaveURL(new RegExp(`[?&]${name}=${value}(&|$)`))
+    }
+    await expectResults(page, tr, locale, params, 'taipei')
+  }
+  await step(
+    () => filters.getByRole('switch', { name: tr('Only favourites') }).click(),
+    'favorite=true',
+  )
+  await step(
+    () => filters.getByRole('radio', { name: tr('With a location'), exact: true }).click(),
+    'hasLocation=true',
+  )
+  await step(
+    () => filters.getByRole('radio', { name: tr('Only in the vault') }).click(),
+    'inIcloud=false',
+  )
+  await step(
+    async () => {
+      await filters.getByLabel(tr('From', {}, 'date'), { exact: true }).fill('2021-01-01')
+      await filters.getByLabel(tr('To', {}, 'date'), { exact: true }).fill('2025-12-31')
+    },
+    'from=2021-01-01&until=2026-01-01',
+    'from=2021-01-01&to=2025-12-31',
+  )
+  await step(
+    () => filters.getByRole('checkbox', { name: new RegExp(`^${tr('Photos')}`) }).click(),
+    'media=photo',
+  )
+  await step(
+    () => filters.getByRole('checkbox', { name: "Ming's iCloud" }).click(),
+    'accounts=a_ming',
+  )
+  // The media types count over the search without its own media filter.
+  const facets = await get<{ media: { video: number } }>(page, `/library/facets?${params}`)
+  await expect(
+    filters.getByRole('checkbox', { name: new RegExp(`^${tr('Videos')}`) }),
+  ).toHaveAccessibleName(new RegExp(num(facets.media.video, locale)))
+  await scan(page)
+  // The chips take filters off one by one; "Clear all" the rest.
+  await page
+    .getByRole('button', { name: tr('Remove filter: {filter}', { filter: tr('Only favourites') }) })
+    .click()
+  await expect(page).not.toHaveURL(/favorite=/)
+  await filters.getByRole('button', { name: tr('Clear all') }).click()
+  await expect(page).toHaveURL('/search?q=taipei')
+
+  // Camera, place, album, source and no location: the filters the list adds.
+  const one = async (action: () => Promise<void>, expected: string, url: RegExp) => {
+    await open(page, '/search', 'super-admin')
+    await action()
+    await expect(page).toHaveURL(url)
+    await expectResults(page, tr, locale, expected)
+  }
+  await one(
+    async () => {
+      await filters.getByRole('combobox', { name: tr('Camera') }).click()
+      await page.getByRole('option', { name: 'EOS R6' }).click()
+    },
+    'camera=EOS%20R6',
+    /camera=EOS(\+|%20)R6/,
+  )
+  await one(
+    async () => {
+      const place = filters.getByRole('searchbox', { name: tr('Place') })
+      await place.fill('Kyoto')
+      await place.press('Enter')
+    },
+    'place=Kyoto',
+    /place=Kyoto/,
+  )
+  const list = await get<AlbumList>(page, '/albums')
+  const dunes = list.albums.find((a) => a.name === 'Dunes')
+  await one(
+    async () => {
+      await filters.getByRole('combobox', { name: tr('Album') }).click()
+      await page.getByRole('option', { name: 'Dunes' }).click()
+    },
+    `album=${dunes?.id}&order=taken`,
+    new RegExp(`album=${dunes?.id}`),
+  )
+  await one(
+    async () => {
+      await filters.getByRole('combobox', { name: tr('Source from integrations') }).click()
+      await page.getByRole('option', { name: 'Scene tags' }).click()
+    },
+    'annotationSource=scene-tags',
+    /annotationSource=scene-tags/,
+  )
+  await one(
+    () => filters.getByRole('radio', { name: tr('Without a location'), exact: true }).click(),
+    'hasLocation=false',
+    /hasLocation=false/,
+  )
+  await expectNoHorizontalScroll(page)
+}

@@ -16,7 +16,7 @@ import { EmptyState } from '@/components/ui/states'
 import { PhotoGrid } from '@/features/library/photo-grid'
 import { joinNames } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
-import { useIsDesktop } from '@/lib/hooks'
+import { useIsDesktop, useMediaQuery } from '@/lib/hooks'
 
 import { forgetSearches, recentSearches, rememberSearch } from './recent-searches'
 import { SearchBox } from './search-box'
@@ -40,6 +40,8 @@ import {
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
+  // The filters sit beside the results where both fit; narrower screens open them in a sheet.
+  const wide = useMediaQuery('(min-width: 1024px)')
   const user = useCurrentUser()
   const accounts = useAccounts().data?.items.filter((a) => a.status !== 'disabled') ?? []
   const [params, setParams] = useSearchParams()
@@ -67,7 +69,7 @@ export function Component() {
         </div>
       </div>
       <div className="flex flex-wrap items-start">
-        {desktop ? (
+        {wide ? (
           <SearchFilters
             state={state}
             accounts={accounts}
@@ -76,7 +78,7 @@ export function Component() {
           />
         ) : null}
         <div className="flex min-w-0 flex-[999_1_480px] flex-col gap-4 px-4 pt-5 pb-8 md:pt-6 md:pr-8 md:pb-12 md:pl-6">
-          {desktop ? null : (
+          {wide ? null : (
             <div className="flex items-center gap-2">
               <Button onClick={() => setSheet(true)} className="h-11">
                 {filters ? t('Filters ({n})', { n: formatNumber(filters) }) : t('Filters')}
@@ -100,7 +102,7 @@ export function Component() {
           )}
         </div>
       </div>
-      {desktop ? null : (
+      {wide ? null : (
         <Sheet open={sheet} onOpenChange={setSheet}>
           <SheetContent aria-describedby={undefined}>
             <SheetTitle className="sr-only">{t('Filters')}</SheetTitle>
@@ -308,6 +310,7 @@ function Results({
             {chips.map((chip) => (
               <li key={chip.key}>
                 <Chip
+                  className="max-md:h-11"
                   aria-label={t('Remove filter: {filter}', { filter: chip.text })}
                   onClick={() => onChange({ ...state, ...chip.clear })}
                 >

@@ -1,0 +1,150 @@
+import { callApi } from './admin-api'
+import { filtersFlow, get, ready, searchFlow, tiles, type Tr } from './albums-flows'
+import { enT, expect, open, scan, test, zhT } from './fixtures'
+
+const zh: Tr = zhT
+
+interface AlbumList {
+  albums: { id: string; name: string | null; accountId: string }[]
+}
+
+test.describe('search', () => {
+  test('suggests as one types, searches the words, opens the viewer in the results, remembers searches', async ({
+    page,
+  }) => {
+    await searchFlow(page, zh, 'zh-TW')
+  })
+
+  test('filters by date, media type, account, favourites, location, place, storage, camera, album and source', async ({
+    page,
+  }) => {
+    await filtersFlow(page, zh, 'zh-TW')
+  })
+
+  test('opens the viewer within the results and comes back to them', async ({ page }) => {
+    await open(page, '/search?q=taipei&favorite=true', 'user')
+    const grid = page.getByRole('region', { name: zhT('Search results') })
+    await tiles(grid).first().click()
+    await expect(page).toHaveURL(/\/photo\/.+\?in=favorite%3Dtrue%26q%3Dtaipei$/)
+    await page.goBack()
+    await expect(page).toHaveURL('/search?q=taipei&favorite=true')
+    await expect(page.getByRole('combobox', { name: zhT('Search photos') })).toHaveValue('taipei')
+  })
+
+  test('keeps recent searches per user in this browser', async ({ page }) => {
+    await open(page, '/search', 'user')
+    const box = page.getByRole('combobox', { name: zhT('Search photos') })
+    await box.fill('garden')
+    await box.press('Enter')
+    await expect(page).toHaveURL('/search?q=garden')
+    await open(page, '/search', 'admin')
+    await expect(page.getByRole('heading', { name: zhT('Search your photos') })).toBeVisible()
+    await expect(page.getByRole('region', { name: zhT('Recent searches') })).toHaveCount(0)
+    await open(page, '/search', 'user')
+    await expect(
+      page.getByRole('region', { name: zhT('Recent searches') }).getByRole('link'),
+    ).toHaveText([/garden/])
+  })
+
+  test('keyboard only: words, a suggestion and a filter', async ({ page }) => {
+    await open(page, '/search', 'super-admin')
+    const box = page.getByRole('combobox', { name: zhT('Search photos') })
+    await box.focus()
+    await page.keyboard.type('seoul')
+    const suggestions = page.getByRole('listbox', { name: zhT('Search suggestions') })
+    await expect(suggestions.getByRole('option').first()).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('ArrowUp')
+    await expect(suggestions.getByRole('option').first()).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('Escape')
+    await expect(suggestions).toBeHidden()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL('/search?q=seoul')
+    // Tab into the filters and tick a box with the space bar.
+    const favourites = page.getByRole('switch', { name: zhT('Only favourites') })
+    await favourites.focus()
+    await page.keyboard.press('Space')
+    await expect(page).toHaveURL(/favorite=true/)
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Space')
+    await expect(page).toHaveURL(/accounts=/)
+  })
+})
+
+test.describe('who is searched', () => {
+  test('an administrator filters and is suggested only the accounts given to her', async ({
+    page,
+  }) => {
+    await open(page, '/albums', 'super-admin')
+    const all = await get<AlbumList>(page, '/albums')
+    const dad = all.albums.find((a) => a.accountId === 'a_dad')
+    if (!dad) throw new Error("Dad's album")
+
+    await open(page, '/search', 'admin')
+    const accounts = page.getByRole('group', { name: zhT('iCloud account') })
+    await expect(accounts.getByRole('checkbox')).toHaveCount(2)
+    await expect(accounts).toContainText("Ming's iCloud")
+    await expect(accounts).toContainText("Meiling's iCloud")
+    await expect(accounts).not.toContainText("Dad's iCloud")
+    await expect(accounts).not.toContainText("Hua's iCloud")
+
+    const box = page.getByRole('combobox', { name: zhT('Search photos') })
+    await box.fill(dad.name ?? '')
+    await expect(page.getByRole('option', { name: new RegExp(dad.name ?? '') })).toHaveCount(0)
+    // Nor by the address or the API.
+    const refused = await callApi(page, 'GET', `/library/assets?album=${dad.id}&order=taken`)
+    expect(refused.status).toBe(404)
+    const narrowed = await get<{ total: number }>(
+      page,
+      '/library/buckets?granularity=none&q=a&accounts=a_dad',
+    )
+    expect(narrowed.total).toBe(0)
+    await scan(page)
+  })
+
+  test('a user with one account gets no account filter', async ({ page }) => {
+    await open(page, '/search', 'user')
+    await ready(page)
+    await expect(page.getByRole('form', { name: zhT('Filters') })).toBeVisible()
+    await expect(page.getByRole('group', { name: zhT('iCloud account') })).toHaveCount(0)
+    // No source of labels writes to her account.
+    await expect(page.getByRole('combobox', { name: zhT('Source from integrations') })).toHaveCount(
+      0,
+    )
+  })
+})
+
+test.describe('light and dark', () => {
+  for (const scheme of ['light', 'dark'] as const) {
+    test.describe(scheme, () => {
+      test.use({ colorScheme: scheme })
+      test('search, its suggestions, results and no results pass axe', async ({ page }) => {
+        await open(page, '/search', 'super-admin')
+        await expect(page.getByRole('heading', { name: zhT('Search your photos') })).toBeVisible()
+        await scan(page)
+        await page.getByRole('combobox', { name: zhT('Search photos') }).fill('ta')
+        await expect(page.getByRole('listbox', { name: zhT('Search suggestions') })).toBeVisible()
+        await scan(page)
+        await open(page, '/search?q=taipei&media=photo&inIcloud=false', 'super-admin')
+        await expect(
+          tiles(page.getByRole('region', { name: zhT('Search results') })).first(),
+        ).toBeVisible()
+        await scan(page)
+        await open(page, '/search?q=zzqx', 'super-admin')
+        await expect(page.getByRole('heading', { name: zhT('No results') })).toBeVisible()
+        await scan(page)
+      })
+    })
+  }
+})
+
+test.describe('in English', () => {
+  test.use({ locale: 'en-US' })
+  test('suggestions, words, results and recent searches', async ({ page }) => {
+    await searchFlow(page, enT, 'en-US')
+  })
+  test('every filter', async ({ page }) => {
+    await filtersFlow(page, enT, 'en-US')
+  })
+})
