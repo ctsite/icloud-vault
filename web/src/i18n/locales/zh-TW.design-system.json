@@ -182,5 +182,22 @@
     "pillDone": "已啟用"
   },
   "navIconTable": "圖示的三個狀態",
-  "icon": "圖示"
+  "icon": "圖示",
+  "motion": [
+    "太陽 circle.k-sun 升起再落下：translateY 0 → −2.5（45%）→ 0",
+    "後面那頁 .k-back 掀起：translateY 0 → −2.5（45%）→ 0；封面 .k-front 0 → −1 → 0，晚 40 ms",
+    "鏡片 .k-lens 往前探再回來：translate 0 → (−1.6, −1.6)（40%）→ (0.5, 0.5)（70%）→ 0；把手不動",
+    "頭 circle.k-head 點一下：translateY 0 → −1.8（40%）→ 0.4（70%）→ 0",
+    "鈴身 .k-bell 以 (12, 4.5) 為支點搖：rotate 0 → 14° → −11° → 6° → −2° → 0（20／45／70／85%）；鈴舌 .k-clap translateX 0 → 1.4 → −1.2 → 0.5 → 0（25／50／75%）",
+    "指針 .k-needle 以 (12, 16.5) 為圓心掃過：rotate 0 → −95°（40%）→ 10°（75%）→ 0",
+    "卡片上的兩行字 .k-l1、.k-l2 寫出來：stroke-dasharray 14，stroke-dashoffset 14 → 0；第二行晚 70 ms",
+    "後面那個人 .k-second 走出來再站回去：translateX 0 → 2（45%）→ −0.4（75%）→ 0",
+    "插頭與兩支腳 g.k-plug 往上插：translateY 0 → −2.5（40%）→ 0.4（70%）→ 0；電線不動",
+    "外圈與 8 個齒 g.k-gear 以 (12, 12) 為圓心轉一齒：rotate 0 → 45°；停下時和靜止一樣，中心圓不動",
+    "三行 .k-l1～.k-l3 依序寫出來：stroke-dasharray 14，stroke-dashoffset 14 → 0，晚 0／70／140 ms；圓點不動",
+    "標誌的轉盤：刻度 .k-dial 以 (12, 12) 為圓心轉一圈：rotate 0 → 380°（70%）→ 360°",
+    "箭頭 .k-exit 往門外走一步：translateX 0 → −2.2（45%）→ 0"
+  ],
+  "motionHead": "動的零件與變化",
+  "timeHead": "時間"
 }

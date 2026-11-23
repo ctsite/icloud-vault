@@ -121,13 +121,26 @@ for (const size of sizes) {
           const out = join(dir ?? '', `${size.name}-${scheme}`)
           mkdirSync(out, { recursive: true })
           // Full page on desktop; the phone view as the screen shows it, plus the full scroll.
-          await page.screenshot({ path: join(out, `${name}.png`), fullPage: size.width > 400 })
-          if (size.width <= 400) {
+          // Open panels and dialogs are captured as the screen shows them.
+          const overlay = name === 'notifications' || name === 'change-password'
+          await page.screenshot({
+            path: join(out, `${name}.png`),
+            fullPage: size.width > 400 && !overlay,
+          })
+          if (size.width <= 400 && !overlay) {
             // A viewport as tall as the page, so the fixed tab bar sits at the bottom.
+            // Very tall pages (the design-system page) exceed what Chrome can capture at once.
             const height = await page.evaluate(() => document.documentElement.scrollHeight)
-            await page.setViewportSize({ width: size.width, height: Math.max(size.height, height) })
-            await page.waitForTimeout(100)
-            await page.screenshot({ path: join(out, `${name}-full.png`) })
+            if (height > 12_000) {
+              await page.screenshot({ path: join(out, `${name}-full.png`), fullPage: true })
+            } else {
+              await page.setViewportSize({
+                width: size.width,
+                height: Math.max(size.height, height),
+              })
+              await page.waitForTimeout(100)
+              await page.screenshot({ path: join(out, `${name}-full.png`) })
+            }
           }
         })
       }

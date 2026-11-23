@@ -194,5 +194,22 @@
     "pillDone": "On"
   },
   "navIconTable": "The three states of each icon",
-  "icon": "Icon"
+  "icon": "Icon",
+  "motion": [
+    "Sun circle.k-sun rises and sets: translateY 0 → −2.5 (45%) → 0",
+    "Back page .k-back lifts: translateY 0 → −2.5 (45%) → 0; cover .k-front 0 → −1 → 0, 40 ms later",
+    "Lens .k-lens leans in and back: translate 0 → (−1.6, −1.6) (40%) → (0.5, 0.5) (70%) → 0; the handle stays",
+    "Head circle.k-head nods: translateY 0 → −1.8 (40%) → 0.4 (70%) → 0",
+    "Bell .k-bell swings about (12, 4.5): rotate 0 → 14° → −11° → 6° → −2° → 0 (20/45/70/85%); clapper .k-clap translateX 0 → 1.4 → −1.2 → 0.5 → 0 (25/50/75%)",
+    "Needle .k-needle sweeps about (12, 16.5): rotate 0 → −95° (40%) → 10° (75%) → 0",
+    "The card's two lines .k-l1, .k-l2 write themselves: stroke-dasharray 14, stroke-dashoffset 14 → 0; the second 70 ms later",
+    "The person behind .k-second steps out and back: translateX 0 → 2 (45%) → −0.4 (75%) → 0",
+    "Plug and pins g.k-plug push up: translateY 0 → −2.5 (40%) → 0.4 (70%) → 0; the cord stays",
+    "Rim and 8 teeth g.k-gear turn one tooth about (12, 12): rotate 0 → 45°; the centre stays",
+    "Three lines .k-l1 to .k-l3 write in turn: stroke-dasharray 14, stroke-dashoffset 14 → 0, 0/70/140 ms late; the dots stay",
+    "The mark's dial: tick .k-dial turns once about (12, 12): rotate 0 → 380° (70%) → 360°",
+    "Arrow .k-exit steps out of the door: translateX 0 → −2.2 (45%) → 0"
+  ],
+  "motionHead": "Moving parts and motion",
+  "timeHead": "Time"
 }

@@ -361,7 +361,7 @@ function NavDemo({ dark, current }: { dark: boolean; current: string }) {
 }
 
 function NavIconTable() {
-  const { t, d } = useDs()
+  const { t, d, bundle } = useDs()
   const [playing, setPlaying] = useState(0)
   const label = (key: string) =>
     key.startsWith('ds:') ? d(key.slice(3)) : (t as unknown as (k: string) => string)(key)
@@ -371,17 +371,19 @@ function NavIconTable() {
         <Button onClick={() => setPlaying((n) => n + 1)}>{d('playAll')}</Button>
       </div>
       <TableScroll label={d('navIconTable')} className="rounded-xl border border-border bg-card">
-        <Table className="min-w-[560px]">
+        <Table className="min-w-[880px]">
           <thead>
             <tr>
               <Th>{d('icon')}</Th>
               <Th>{d('rest')}</Th>
               <Th>{d('mid')}</Th>
               <Th>{d('active')}</Th>
+              <Th>{d('motionHead')}</Th>
+              <Th numeric>{d('timeHead')}</Th>
             </tr>
           </thead>
           <tbody>
-            {navIconList.map(([key, Icon, canBeActive]) => (
+            {navIconList.map(([key, Icon, canBeActive], index) => (
               <Tr key={key}>
                 <Td className="font-semibold">{label(key)}</Td>
                 <Td>
@@ -405,6 +407,10 @@ function NavIconTable() {
                   >
                     {canBeActive ? <Icon size={32} active /> : <span className="text-cap">—</span>}
                   </span>
+                </Td>
+                <Td className="min-w-[280px] text-sm">{bundle.motion[index]}</Td>
+                <Td numeric>
+                  {key === 'nav.about' || key === 'ds:notificationsDemo' ? '520 ms' : '420 ms'}
                 </Td>
               </Tr>
             ))}

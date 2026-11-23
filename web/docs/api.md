@@ -187,7 +187,7 @@ The channels an administrator set up, and whether this user receives them.
 
 ```ts
 {
-  items: Notification[],      // unread items that need action first, then the rest; newest first in each
+  items: Notification[],      // unread items that need action first, oldest first; then the rest, newest first
   unreadCount: number,
   needsActionCount: number    // the number on the bell and on Me in the tab bar
 }

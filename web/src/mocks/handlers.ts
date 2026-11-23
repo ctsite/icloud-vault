@@ -517,12 +517,17 @@ export function createHandlers(store: MockStore) {
         const user = signedIn(db)
         if (!user) return problem(401, 'auth.unauthenticated')
         const filter = new URL(request.url).searchParams.get('filter') ?? 'all'
-        // Unread notifications that need action first, then the rest; newest first in each.
+        // Unread notifications that need action first, the longest waiting on top;
+        // then the rest, newest first.
         const rank = (n: MockDb['notifications'][number]) =>
           n.needsAction && n.readAt === null ? 0 : 1
         const mine = db.notifications
           .filter((n) => n.userId === user.id)
-          .sort((a, b) => rank(a) - rank(b) || b.createdAt - a.createdAt)
+          .sort(
+            (a, b) =>
+              rank(a) - rank(b) ||
+              (rank(a) === 0 ? a.createdAt - b.createdAt : b.createdAt - a.createdAt),
+          )
         const items = filter === 'needs_action' ? mine.filter((n) => n.needsAction) : mine
         return HttpResponse.json<NotificationList>({
           items: items.map((n) => notificationBody(db, n)),
