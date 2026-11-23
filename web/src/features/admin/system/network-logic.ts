@@ -121,7 +121,12 @@ export function environmentVariable(field: DraftField): string {
 }
 
 export interface AfterApply {
-  /** The address to show: the first of the new `urls`, when the addresses changed. */
+  /**
+   * The address to show, when the addresses changed: a new one with this
+   * page's scheme if there is one (the sign-in cookie is not shared between
+   * HTTP and HTTPS, so another scheme means signing in again), else the first
+   * new one.
+   */
   newAddress: string | null
   /** The connection this page uses closes: move to `newAddress`. */
   move: boolean
@@ -136,7 +141,9 @@ export interface AfterApply {
  */
 export function afterApply(before: NetworkView, after: NetworkView, protocol: string): AfterApply {
   const changed = before.urls.join(' ') !== after.urls.join(' ')
-  const newAddress = changed ? (after.urls[0] ?? null) : null
+  const fresh = after.urls.filter((url) => !before.urls.includes(url))
+  const sameScheme = fresh.find((url) => url.startsWith(`${protocol}//`))
+  const newAddress = changed ? (sameScheme ?? fresh[0] ?? after.urls[0] ?? null) : null
   let closed: boolean
   if (protocol === 'https:') {
     closed = !after.effective.https || after.effective.https.port !== before.effective.https?.port

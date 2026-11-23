@@ -182,7 +182,7 @@ function VerifyResult({ result, warnDays }: { result: Verification; warnDays: nu
             { label: t('Names'), value: joinNames(i18n.language, info.names) },
             { label: t('Issuer'), value: commonName(info.issuer) },
             {
-              label: t('Valid'),
+              label: t('Valid', { context: 'period' }),
               value: (
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="tabular-nums">

@@ -151,6 +151,16 @@ describe('after applying', () => {
     expect(afterApply(http, view({ ...stored }), 'http:').move).toBe(true)
   })
 
+  it('moves within the same scheme when it can, keeping the sign-in', () => {
+    const both = { ...stored, redirectHttpToHttps: false }
+    const https = view({ ...both, httpsPort: 9443 })
+    const moved = view({ ...both, httpsPort: 9443, httpPort: 8090 })
+    expect(afterApply(https, moved, 'http:')).toEqual({
+      newAddress: 'http://nas.local:8090/',
+      move: true,
+    })
+  })
+
   it('keeps the page and its query at the new address', () => {
     expect(
       movedLocation('https://nas.local:9443/', {

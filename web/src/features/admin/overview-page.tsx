@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { useManagedAccounts, useSyncControl } from '@/api/accounts'
 import { errorMessage, serverText } from '@/api/errors'
 import { useActivity, useStorage } from '@/api/overview'
+import { useRemindLater, useUpdateStatus } from '@/api/updates'
 import { useAttention, useCurrentUser, useNotifications, useVaultSummary } from '@/api/queries'
 import type { AccountSummary, ActivityTone, Notification, StorageRoot } from '@/api/types'
 import {
@@ -449,8 +450,10 @@ function VaultCard() {
 /** A new version, for administrators; not something that needs attention. */
 function UpdateCard() {
   const { t } = useTranslation()
-  const update = useAttention().data?.update
-  if (!update) return null
+  const status = useUpdateStatus().data
+  const remindLater = useRemindLater()
+  const available = status?.available
+  if (!status?.remind || !available) return null
   return (
     <Card className="flex flex-col gap-3.5 p-5">
       <div className="flex items-start gap-3">
@@ -460,13 +463,30 @@ function UpdateCard() {
         >
           <UpgradeIcon size={18} />
         </span>
-        <h2 className="text-md font-semibold">
-          {t('Version {version} is available', { version: update.version })}
-        </h2>
+        <div className="flex flex-col gap-0.5">
+          <h2 className="text-md font-semibold">
+            {t('Version {version} is available', { version: available.version })}
+          </h2>
+          <p className="text-cap text-muted-foreground">
+            {t('Current {current}; the new version came out {date}', {
+              current: status.current.version,
+              date: formatDay(available.publishedAt),
+            })}
+          </p>
+        </div>
       </div>
+      {available.summary ? <p className="text-sm">{available.summary}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild size="sm">
           <Link to="/admin/about">{t("See what's new")}</Link>
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={remindLater.isPending}
+          onClick={() => remindLater.mutate()}
+        >
+          {t('Remind me later')}
         </Button>
       </div>
     </Card>

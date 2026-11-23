@@ -32,7 +32,9 @@ export const test = base.extend<{ problems: string[]; serverMayGoAway: boolean }
         }
         if (
           serverMayGoAway &&
-          /^Failed to load resource: net::ERR_FAILED|EventSource/.test(message.text())
+          /^Failed to load resource: net::ERR_(FAILED|CONNECTION_REFUSED)|EventSource/.test(
+            message.text(),
+          )
         ) {
           return
         }

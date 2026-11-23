@@ -44,7 +44,7 @@ test('first-run setup with the code from the log creates the super administrator
   ).toBeVisible()
   await page.getByRole('button', { name: zhT('Skip for now, set it up later under Me') }).click()
   await expect(page).toHaveURL(/\/setup\/icloud$/)
-  await page.getByRole('button', { name: zhT('Finish setup and go to Photos') }).click()
+  await page.getByRole('button', { name: zhT('Skip for now and go to Photos') }).click()
   await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
   // The super administrator, by name, on Me.
   await page.goto('/me')

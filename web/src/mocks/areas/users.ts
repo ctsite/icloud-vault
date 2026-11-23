@@ -623,25 +623,6 @@ export function handlers(kit: MockKit): HttpHandler[] {
         return HttpResponse.json(kit.sessionBody(db))
       }),
     ),
-
-    // The instance settings, read-only, for the users page. System settings owns
-    // this endpoint (GET and PATCH /settings): when its mock answers it, remove
-    // this handler (the areas' handlers run in order, users before system).
-    http.get(
-      `${base}/settings`,
-      route(() => {
-        const db = kit.store.get()
-        const found = administrator(db)
-        if ('error' in found) return found.error
-        return HttpResponse.json({
-          name: 'Vault for iCloud',
-          defaultLanguage: null,
-          usersMayLinkAccounts: db.settings.usersMayLinkAccounts,
-          requireTotp: db.settings.requireTotp,
-          updateCheck: { automatic: true, includePrereleases: false },
-        })
-      }),
-    ),
   ]
 }
 
