@@ -161,6 +161,18 @@ export interface RemoveResult {
   vaultOnly: number
 }
 
+/** Which files an archive of several items holds: the originals, or the web versions. */
+export type ArchiveVariant = 'original' | 'web'
+
+/** `POST /library/downloads/estimate`: the bytes of each kind of archive. */
+export interface DownloadEstimate {
+  count: number
+  web: number
+  original: number
+  /** What including the Live Photo videos adds. */
+  liveVideos: number
+}
+
 /** `POST /library/downloads`: where to fetch the archive (a short-lived URL). */
 export interface DownloadTicket {
   url: string

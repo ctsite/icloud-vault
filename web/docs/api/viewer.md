@@ -216,10 +216,22 @@ mock runs (`saveFrom` in `src/api/downloads.ts`).
 
 ### Archives of several items
 
-`POST /library/downloads` body `{ ids: string[] }` (1 to 5,000)
+The selection bar's Download offers two kinds of archive (as in the
+TimelineSelect design): the web versions (JPEG and MP4, which any device
+opens) or the originals (as in iCloud: HEIC, RAW, MOV), each with or
+without the Live Photo videos, and the size of each before choosing.
+
+`POST /library/downloads/estimate` body `{ ids: string[] }` (1 to 5,000)
+→ `200 { count, web, original, liveVideos }`: the bytes of each kind (an
+estimate for the web versions, which are made as the archive is written;
+`liveVideos` is what including the Live Photo videos adds). Errors as below.
+Addition.
+
+`POST /library/downloads` body `{ ids: string[], variant?: 'original' | 'web',
+liveVideos?: boolean }` (1 to 5,000 ids; `original` and `true` by default)
 → `201 { url, filename, expiresAt }`: a short-lived URL of a ZIP archive of
-the originals; the website then navigates to it so the browser saves the
-archive as it arrives. `GET {url}` → `200 application/zip` as an attachment;
+the chosen kind (a RAW original comes with its paired JPEG); the website
+then navigates to it so the browser saves the archive as it arrives. `GET {url}` → `200 application/zip` as an attachment;
 `404 not_found` once expired. `404 not_found` when an id is unknown or not
 visible; `422 validation.failed` for an empty or too long list.
 

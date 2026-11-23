@@ -416,10 +416,27 @@ export async function download(page: Page, tr: Translate) {
   await open(page, '/', 'user')
   await settled(page, tr)
   await selectFrom(page, tr, null, 3)
-  const saved = page.waitForEvent('download')
+  // A menu, as designed: the web versions or the originals, each with its size.
   await page.getByRole('button', { name: tr('Download') }).click()
+  const menu = page.getByRole('menu', { name: tr('Download') })
+  await expect(menu).toBeVisible()
+  await expect(menu.getByText(tr('{count} items go into one ZIP file', { count: 3 }))).toBeVisible()
+  const web = menu.getByRole('menuitem', { name: new RegExp(tr('Web version')) })
+  const originals = menu.getByRole('menuitem', { name: new RegExp(tr('Originals')) })
+  await expect(web).toContainText(/\d/)
+  await expect(originals).toContainText(/\d/)
+  await scan(page)
+  const saved = page.waitForEvent('download')
+  await originals.click()
   const file = await saved
   expect(file.suggestedFilename()).toMatch(/\.zip$/)
+  // By keyboard: the web versions this time.
+  await page.getByRole('button', { name: tr('Download') }).focus()
+  await page.keyboard.press('Enter')
+  await expect(menu).toBeVisible()
+  const again = page.waitForEvent('download')
+  await page.keyboard.press('Enter')
+  expect((await again).suggestedFilename()).toMatch(/\.zip$/)
 }
 
 export async function emptyStates(page: Page, tr: Translate) {

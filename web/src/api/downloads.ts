@@ -3,8 +3,10 @@
  * its files in one archive, and an archive of several items. Files are sent
  * as attachments, so the browser saves them as they arrive.
  */
+import { useQuery } from '@tanstack/react-query'
+
 import { apiRequest } from './client'
-import type { DownloadOption, DownloadTicket } from './types'
+import type { DownloadEstimate, DownloadOption, DownloadTicket, ArchiveVariant } from './types'
 
 /** The original file of an item (sent as an attachment). */
 export function originalUrl(id: string): string {
@@ -64,8 +66,25 @@ export function saveDownload(option: Pick<DownloadOption, 'url'>): void {
   saveFrom(option.url)
 }
 
-/** Asks for an archive of the items and saves it. */
-export async function downloadArchive(ids: readonly string[]): Promise<void> {
-  const ticket = await apiRequest<DownloadTicket>('POST', '/library/downloads', { ids })
+/** Asks for an archive of the items (the originals with their Live Photo videos by default) and saves it. */
+export async function downloadArchive(
+  ids: readonly string[],
+  options: { variant?: ArchiveVariant; liveVideos?: boolean } = {},
+): Promise<void> {
+  const ticket = await apiRequest<DownloadTicket>('POST', '/library/downloads', {
+    ids,
+    ...options,
+  })
   saveFrom(ticket.url, ticket.filename)
+}
+
+/** The size of each kind of archive of these items, asked for while `enabled` (the menu is open). */
+export function useDownloadEstimate(ids: readonly string[], enabled: boolean) {
+  return useQuery({
+    queryKey: ['library', 'download-estimate', [...ids].sort().join(',')],
+    queryFn: ({ signal }) =>
+      apiRequest<DownloadEstimate>('POST', '/library/downloads/estimate', { ids }, { signal }),
+    enabled: enabled && ids.length > 0,
+    staleTime: 60_000,
+  })
 }

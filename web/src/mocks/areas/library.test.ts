@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import { api, apiRequest } from '@/api/client'
 import { ApiError } from '@/api/errors'
-import type { AssetPage, BucketList, DownloadTicket, RemoveResult } from '@/api/types'
+import type {
+  AssetPage,
+  BucketList,
+  DownloadEstimate,
+  DownloadTicket,
+  RemoveResult,
+} from '@/api/types'
 import { orderDay } from '@/features/library/list-source'
 import { setupMockApi } from '@/test/server'
 
@@ -232,5 +238,41 @@ describe('downloads', () => {
     expect(response.headers.get('content-type')).toBe('application/zip')
     const bytes = new Uint8Array(await response.arrayBuffer())
     expect([...bytes.slice(0, 4)]).toEqual([0x50, 0x4b, 0x03, 0x04])
+  })
+
+  it('sizes each kind of archive, and holds the kind asked for', async () => {
+    await as('user')
+    const photos = (await get<AssetPage>('/library/assets?kind=photo&limit=40')).items
+      .filter((i) => !i.flags.includes('raw'))
+      .slice(0, 3)
+    const ids = photos.map((i) => i.id)
+    const estimate = await apiRequest<DownloadEstimate>('POST', '/library/downloads/estimate', {
+      ids,
+    })
+    expect(estimate.count).toBe(3)
+    expect(estimate.web).toBeGreaterThan(0)
+    expect(estimate.original).toBeGreaterThan(estimate.web)
+    const names = async (variant: string) => {
+      const ticket = await apiRequest<DownloadTicket>('POST', '/library/downloads', {
+        ids,
+        variant,
+        liveVideos: false,
+      })
+      const bytes = new Uint8Array(
+        await (await fetch(new URL(ticket.url, window.location.href))).arrayBuffer(),
+      )
+      // The names after each local file header (stored entries, so they are readable).
+      return [...new TextDecoder().decode(bytes).matchAll(/IMG_\d+\.(\w+)\.(svg|webm)/g)].map(
+        (m) => m[1],
+      )
+    }
+    const web = await names('web')
+    expect(new Set(web)).toEqual(new Set(['jpg']))
+    const originals = await names('original')
+    expect(originals.every((ext) => ext !== 'jpg')).toBe(true)
+    const refused = await apiRequest('POST', '/library/downloads', { ids, variant: 'raw' }).catch(
+      (error: unknown) => error,
+    )
+    expect(refused).toMatchObject({ status: 422 })
   })
 })

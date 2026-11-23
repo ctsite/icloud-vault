@@ -57,6 +57,30 @@ export function DropdownMenuRadioItem({
   )
 }
 
+/** An on/off choice inside a menu: a check box drawn before the label. */
+export function DropdownMenuCheckboxItem({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof MenuPrimitive.CheckboxItem>) {
+  return (
+    <MenuPrimitive.CheckboxItem
+      className={cn(menuItemClass, 'group/check font-normal', className)}
+      {...props}
+    >
+      <span
+        aria-hidden="true"
+        className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border border-input bg-card text-primary-foreground group-data-[state=checked]/check:border-primary group-data-[state=checked]/check:bg-primary"
+      >
+        <MenuPrimitive.ItemIndicator className="inline-flex">
+          <CheckIcon size={14} />
+        </MenuPrimitive.ItemIndicator>
+      </span>
+      {children}
+    </MenuPrimitive.CheckboxItem>
+  )
+}
+
 export function DropdownMenuLabel({
   className,
   ...props

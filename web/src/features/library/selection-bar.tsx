@@ -9,17 +9,32 @@ import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 
-import { downloadArchive } from '@/api/downloads'
+import { downloadArchive, useDownloadEstimate } from '@/api/downloads'
 import { errorMessage } from '@/api/errors'
 import { useAccounts, useCurrentUser } from '@/api/queries'
 import { canRemove } from '@/api/trash'
-import type { AssetSummary } from '@/api/types'
-import { CloseIcon, DownloadIcon, TrashIcon } from '@/components/icons/icons'
+import type { ArchiveVariant, AssetSummary } from '@/api/types'
+import {
+  ChevronDownIcon,
+  CloseIcon,
+  DownloadIcon,
+  FileIcon,
+  PhotoIcon,
+  TrashIcon,
+} from '@/components/icons/icons'
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
 import { joinNames } from '@/i18n/labels'
-import { formatNumber } from '@/lib/format'
+import { formatBytes, formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
@@ -129,6 +144,119 @@ export function SelectionBar({ selection, actions }: SelectionBarProps) {
 }
 
 /**
+ * Download, as a menu (the TimelineSelect design): one ZIP of the web
+ * versions or of the originals, each with its size, and whether the Live
+ * Photo videos go in too. Only a copy: nothing changes in the vault or iCloud.
+ */
+function DownloadChoice({
+  count,
+  ids,
+  lives,
+  withLive,
+  onWithLive,
+  disabled,
+  busy,
+  describedBy,
+  className,
+  onChoose,
+}: {
+  count: number
+  ids: readonly string[]
+  lives: number
+  withLive: boolean
+  onWithLive: (on: boolean) => void
+  disabled: boolean
+  busy: boolean
+  describedBy: string | undefined
+  className: string | undefined
+  onChoose: (variant: ArchiveVariant) => void
+}) {
+  const { t, i18n } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const estimate = useDownloadEstimate(ids, open).data
+  const size = (bytes: number | undefined) =>
+    bytes === undefined
+      ? null
+      : t('About {size}', {
+          size: formatBytes(
+            bytes + (lives > 0 && withLive ? (estimate?.liveVideos ?? 0) : 0),
+            i18n.language,
+          ),
+        })
+  const choice = (
+    variant: ArchiveVariant,
+    icon: ReactNode,
+    title: string,
+    description: string,
+    bytes: number | undefined,
+  ) => (
+    <DropdownMenuItem className="max-md:min-h-11" onSelect={() => onChoose(variant)}>
+      {icon}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="font-semibold">{title}</span>
+        <span className="text-cap text-muted-foreground">{description}</span>
+      </span>
+      <span className="text-cap text-muted-foreground tabular-nums">{size(bytes)}</span>
+    </DropdownMenuItem>
+  )
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="primary"
+          className={className}
+          disabled={disabled}
+          aria-describedby={describedBy}
+        >
+          <DownloadIcon />
+          {busy ? t('Preparing the download…') : t('Download')}
+          <ChevronDownIcon size={16} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-[340px] max-w-[calc(100vw-32px)]">
+        <p className="px-2.5 pt-1 pb-1.5 text-cap text-muted-foreground">
+          {t('{count} items go into one ZIP file', {
+            count,
+            defaultValue_one: '{count} item goes into one ZIP file',
+          })}
+        </p>
+        {choice(
+          'web',
+          <PhotoIcon />,
+          t('Web version'),
+          t('JPEG and MP4, which any device opens'),
+          estimate?.web,
+        )}
+        {choice(
+          'original',
+          <FileIcon />,
+          t('Originals'),
+          t('As in iCloud: HEIC, RAW, MOV'),
+          estimate?.original,
+        )}
+        {lives > 0 ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              className="max-md:min-h-11"
+              checked={withLive}
+              onCheckedChange={onWithLive}
+              // Keep the menu open: this changes what the two choices download.
+              onSelect={(event) => event.preventDefault()}
+            >
+              {t('Include the Live Photo videos')}
+            </DropdownMenuCheckboxItem>
+          </>
+        ) : null}
+        <p className="px-2.5 pt-1.5 pb-1 text-cap text-muted-foreground">
+          {t('Only a copy is downloaded; nothing changes in the vault or in iCloud.')}
+        </p>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/**
  * Remove from the vault (secondary, before Download, never in the danger
  * colour) and Download. Removing needs every chosen item's account to be the
  * user's own, or the user the super administrator; otherwise the button
@@ -142,10 +270,12 @@ export function LibraryActions({ selection }: { selection: GridSelection }) {
   const accounts = useAccounts().data?.items ?? []
   const [confirm, setConfirm] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [withLive, setWithLive] = useState(true)
   const [failure, setFailure] = useState<string | null>(null)
   const reasonId = useId()
   const items = [...selection.items.values()]
   const count = items.length
+  const lives = items.filter((item) => item.flags.includes('live')).length
 
   const readOnly = new Set<string>()
   for (const item of items) {
@@ -183,23 +313,29 @@ export function LibraryActions({ selection }: { selection: GridSelection }) {
       {t('Remove from the vault')}
     </Button>
   )
+  const start = (variant: ArchiveVariant) => {
+    setFailure(null)
+    setDownloading(true)
+    downloadArchive(
+      items.map((item) => item.id),
+      { variant, liveVideos: lives > 0 && withLive },
+    )
+      .catch((error: unknown) => setFailure(errorMessage(t, error)))
+      .finally(() => setDownloading(false))
+  }
   const download = (
-    <Button
-      variant="primary"
-      className={cn(!desktop && 'h-11 flex-1')}
+    <DownloadChoice
+      count={count}
+      ids={items.map((item) => item.id)}
+      lives={lives}
+      withLive={withLive}
+      onWithLive={setWithLive}
       disabled={count === 0 || downloadReason !== null || downloading}
-      aria-describedby={downloadReason ? reasonId : undefined}
-      onClick={() => {
-        setFailure(null)
-        setDownloading(true)
-        downloadArchive(items.map((item) => item.id))
-          .catch((error: unknown) => setFailure(errorMessage(t, error)))
-          .finally(() => setDownloading(false))
-      }}
-    >
-      <DownloadIcon />
-      {downloading ? t('Preparing the download…') : t('Download')}
-    </Button>
+      busy={downloading}
+      describedBy={downloadReason ? reasonId : undefined}
+      className={cn(!desktop && 'h-11 flex-1')}
+      onChoose={start}
+    />
   )
   const note = failure ?? reason
   return (

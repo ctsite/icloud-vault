@@ -18,7 +18,7 @@ import { zip } from '../library/zip'
 import { findItem, thumbnailSvg } from './library'
 import { clipOf, filesOf, type MockFile } from './viewer'
 
-import type { DownloadTicket } from '@/api/types'
+import type { DownloadEstimate, DownloadTicket, ArchiveVariant } from '@/api/types'
 
 export interface StandIn {
   name: string
@@ -68,7 +68,28 @@ function uniqueName(names: Set<string>, name: string): string {
   return out
 }
 
-const tickets = new Map<string, { ids: string[]; expires: number; filename: string }>()
+interface Ticket {
+  ids: string[]
+  expires: number
+  filename: string
+  variant: ArchiveVariant
+  liveVideos: boolean
+}
+
+const tickets = new Map<string, Ticket>()
+
+/** The web version: the still or the video the browser shows (JPEG, MP4). */
+function webFile(item: GeneratedItem): StandIn | Promise<StandIn> {
+  const stem = metadataOf(item).fileName.replace(/\.\w+$/, '')
+  return item.kind === 'video' ? moving(item, `${stem}.mp4`, false) : still(item, `${stem}.jpg`)
+}
+
+/** About how big an item's web version is (a long-side-2048 JPEG; a smaller MP4). */
+function webSize(item: GeneratedItem): number {
+  if (item.kind === 'video') return Math.round(metadataOf(item).fileSize * 0.35)
+  const scale = Math.min(1, 2048 / Math.max(item.width, item.height))
+  return Math.round(item.width * scale * item.height * scale * 0.18)
+}
 
 export function handlers(kit: MockKit): HttpHandler[] {
   const { base, route } = kit
@@ -100,13 +121,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
     http.get(`${base}/assets/:id/web`, async ({ params }) => {
       const found = visible(params.id)
       if ('error' in found) return found.error
-      const item = found.item
-      const stem = metadataOf(item).fileName.replace(/\.\w+$/, '')
-      const file =
-        item.kind === 'video'
-          ? await moving(item, `${stem}.mp4`, false)
-          : still(item, `${stem}.jpg`)
-      return attachment(file, forever)
+      return attachment(await webFile(found.item), forever)
     }),
 
     // Every file of the item in one archive.
@@ -129,8 +144,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
       return attachment({ name, type: 'application/zip', data: zip(entries) }, 'private, no-store')
     }),
 
+    // The size of each kind of archive, before choosing.
     http.post(
-      `${base}/library/downloads`,
+      `${base}/library/downloads/estimate`,
       route(async ({ request }) => {
         const db = kit.store.get()
         const user = kit.signedIn(db)
@@ -138,11 +154,49 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const body = await kit.readJson<{ ids: string[] }>(request)
         const ids = Array.isArray(body.ids) ? body.ids.map(String) : []
         if (ids.length === 0 || ids.length > 5_000) return kit.problem(422, 'validation.failed')
+        const items = ids.map((id) => findItem(kit, db, user, id))
+        if (items.some((item) => !item)) return kit.problem(404, 'not_found')
+        const estimate: DownloadEstimate = { count: ids.length, web: 0, original: 0, liveVideos: 0 }
+        for (const item of items) {
+          if (!item) continue
+          for (const file of filesOf(db, item)) {
+            if (file.kind === 'original' || file.kind === 'original_alt') {
+              estimate.original += file.size
+            } else if (file.kind === 'live_video') estimate.liveVideos += file.size
+          }
+          estimate.web += webSize(item)
+        }
+        return HttpResponse.json(estimate)
+      }),
+    ),
+
+    http.post(
+      `${base}/library/downloads`,
+      route(async ({ request }) => {
+        const db = kit.store.get()
+        const user = kit.signedIn(db)
+        if (!user) return kit.problem(401, 'auth.unauthenticated')
+        const body = await kit.readJson<{
+          ids: string[]
+          variant: ArchiveVariant
+          liveVideos: boolean
+        }>(request)
+        const ids = Array.isArray(body.ids) ? body.ids.map(String) : []
+        const variant = body.variant ?? 'original'
+        if (ids.length === 0 || ids.length > 5_000 || !['original', 'web'].includes(variant)) {
+          return kit.problem(422, 'validation.failed')
+        }
         if (ids.some((id) => !findItem(kit, db, user, id))) return kit.problem(404, 'not_found')
         const token = Math.random().toString(36).slice(2)
         const expires = Date.now() + 10 * 60_000
         const filename = `Vault for iCloud ${new Date().toISOString().slice(0, 10)}.zip`
-        tickets.set(token, { ids, expires, filename })
+        tickets.set(token, {
+          ids,
+          expires,
+          filename,
+          variant,
+          liveVideos: body.liveVideos !== false,
+        })
         const ticket: DownloadTicket = {
           url: `${base}/downloads/${token}`,
           filename,
@@ -152,21 +206,35 @@ export function handlers(kit: MockKit): HttpHandler[] {
       }),
     ),
 
-    http.get(`${base}/downloads/:token`, ({ params }) => {
+    http.get(`${base}/downloads/:token`, async ({ params }) => {
       const db = kit.store.get()
       const user = kit.signedIn(db)
       if (!user) return kit.problem(401, 'auth.unauthenticated')
       const ticket = tickets.get(String(params.token))
       if (!ticket || ticket.expires < Date.now()) return kit.problem(404, 'not_found')
       const names = new Set<string>()
-      const entries = ticket.ids.flatMap((id) => {
+      const entries = []
+      for (const id of ticket.ids) {
         const item = findItem(kit, db, user, id)
-        if (!item) return []
-        const file = originalFile(item)
-        return [
-          { name: uniqueName(names, file.name), data: file.data, date: new Date(item.localMs) },
-        ]
-      })
+        if (!item) continue
+        const date = new Date(item.localMs)
+        const files: (StandIn | Promise<StandIn>)[] =
+          ticket.variant === 'web' ? [webFile(item)] : []
+        for (const file of filesOf(db, item)) {
+          if (file.downloadedAt === null) continue
+          const original = file.kind === 'original' || file.kind === 'original_alt'
+          if (
+            (original && ticket.variant === 'original') ||
+            (file.kind === 'live_video' && ticket.liveVideos)
+          ) {
+            files.push(fileStandIn(item, file))
+          }
+        }
+        for (const file of files) {
+          const standIn = await file
+          entries.push({ name: uniqueName(names, standIn.name), data: standIn.data, date })
+        }
+      }
       return attachment(
         { name: ticket.filename, type: 'application/zip', data: zip(entries) },
         'private, no-store',
