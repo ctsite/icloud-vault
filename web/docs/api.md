@@ -248,7 +248,10 @@ judging it.
 default, not its saved value. So the website always sends all three kinds,
 as they are shown, even the ones the user did not change (and `system` for a
 user, who is never sent system notices). Errors: `422 validation.failed`
-(`fields.language`, or a body that is not this shape).
+with `fields.language.code` `language.invalid` (not a language tag), or
+without fields for a body of the wrong shape (an unknown field, a value of
+the wrong type; `detail` says which); `400 request.invalid_json` for a body
+that is not JSON.
 
 **Notification choices** (`preferences.notifications`). Who is told what is
 the server's (crates/icv-server `src/notify.rs`); the choices only narrow it:
