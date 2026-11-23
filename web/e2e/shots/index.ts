@@ -9,6 +9,7 @@ import { personalShots } from './personal'
 import { systemShots } from './system'
 import { updatesShots } from './updates'
 import { usersShots } from './users'
+import { viewerShots } from './viewer'
 import type { ShotList } from './types'
 
 /** Every area's screens. */
@@ -44,4 +45,5 @@ export const shotLists: ShotList[] = [
   updatesShots,
   freeSpaceShots,
   personalShots,
+  viewerShots,
 ]
