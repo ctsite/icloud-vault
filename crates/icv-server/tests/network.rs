@@ -393,7 +393,7 @@ async fn changed_certificate_files_are_picked_up_and_bad_ones_are_not() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|x| x["kind"] == "tls.reload_failed" && x["needsAction"] == true)
+            .any(|x| x["code"] == "tls.reload_failed" && x["needsAction"] == true)
     );
 }
 
@@ -416,7 +416,7 @@ async fn administrators_hear_of_certificates_about_to_expire() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|x| x["kind"] == "tls.expiring" && x["args"]["days"].as_i64() <= Some(10))
+            .any(|x| x["code"] == "tls.expiring" && x["args"]["days"].as_i64() <= Some(10))
     })
     .await;
     assert!(warned);
@@ -425,18 +425,19 @@ async fn administrators_hear_of_certificates_about_to_expire() {
     let n = admin.get("/api/v1/notifications").await;
     let items = n.body["items"].as_array().unwrap();
     assert_eq!(
-        items.iter().filter(|x| x["kind"] == "tls.expiring").count(),
+        items.iter().filter(|x| x["code"] == "tls.expiring").count(),
         1
     );
     assert!(n.body["unreadCount"].as_i64().unwrap() >= 1);
     assert!(n.body["needsActionCount"].as_i64().unwrap() >= 1);
-    let item = items.iter().find(|x| x["kind"] == "tls.expiring").unwrap();
+    let item = items.iter().find(|x| x["code"] == "tls.expiring").unwrap();
     assert_eq!(
         item["link"],
         json!({"kind": "system", "section": "network"})
     );
     assert_eq!(item["args"]["domain"], "localhost");
-    assert!(item["message"].as_str().unwrap().contains("{expiresAt}"));
+    assert_eq!(item["title"], "HTTPS certificate expires in {days} days");
+    assert!(item["body"].as_str().unwrap().contains("{expiresAt}"));
     assert!(item["args"]["expiresAt"].is_string());
     // The badges count it.
     let a = admin.get("/api/v1/attention").await;

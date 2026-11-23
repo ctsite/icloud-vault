@@ -53,29 +53,31 @@ macro_rules! messages {
 
 messages! {
     // Errors.
-    UNAUTHENTICATED = "Sign in to continue.";
-    FORBIDDEN = "You do not have permission to do this.";
-    INVALID_CREDENTIALS = "The user name or password is not right. Attempts left before a {lockMinutes}-minute lock: {remainingAttempts}.";
-    LOCKED = "Signing in is locked after too many failed attempts. Try again in {retryAfterSeconds} seconds.";
-    RATE_LIMITED = "Too many attempts. Try again in {retryAfterSeconds} seconds.";
+    UNAUTHENTICATED = "Your sign-in has expired. Please sign in again.";
+    FORBIDDEN = "You don't have permission to do that.";
+    INVALID_CREDENTIALS = "The user name or password is not right.";
+    INVALID_CREDENTIALS_ONE_LEFT = "The user name or password is not right. One more failed try locks sign-in for {lockMinutes} minutes.";
+    INVALID_CREDENTIALS_SOME_LEFT = "The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes.";
+    LOCKED = "Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator.";
+    RATE_LIMITED = "Too many tries. Try again in {minutes} minutes.";
     ACCOUNT_DISABLED = "This user is disabled. Ask an administrator to enable it.";
-    TOTP_INVALID = "The code is not right or was already used. Enter the current code from your authenticator app.";
-    RECOVERY_CODE_INVALID = "The recovery code is not right or was already used.";
-    PASSWORD_INCORRECT = "The password is not right.";
+    TOTP_INVALID = "That code is wrong or has expired. Check the current digits in the app and try again.";
+    RECOVERY_CODE_INVALID = "That recovery code is wrong or has been used.";
+    PASSWORD_INCORRECT = "That password is not right.";
     REAUTH_REQUIRED = "Enter your password again to continue.";
     ELEVATION_REQUIRED = "Enter your password again to see hidden photos.";
     PASSWORD_CHANGE_REQUIRED = "Choose a new password before you continue.";
     TOTP_ENROLLMENT_REQUIRED = "Set up two-step verification before you continue.";
     TOKEN_NOT_ACCEPTED = "API tokens cannot be used for this request. Sign in on the website instead.";
     TOKEN_INVALID = "The API token is not valid. It may have expired or been revoked.";
-    CSRF_INVALID = "The request could not be verified. Reload the page and try again.";
-    SETUP_CODE_INVALID = "The setup code is not right. Check the code in the service's log and try again.";
+    CSRF_INVALID = "This page has expired. Reload it and try again.";
+    SETUP_CODE_INVALID = "That setup code is not right. Copy it again from the container log or the QTS page.";
     SETUP_CODE_REQUIRED = "Enter the setup code first.";
-    SETUP_ALREADY_COMPLETE = "Setup is already complete. Sign in instead.";
-    VALIDATION_FAILED = "Some fields need attention.";
-    TOTP_NOT_ENABLED = "Two-step verification is not set up.";
-    TOTP_ALREADY_ENABLED = "Two-step verification is already set up. Turn it off first to set it up again.";
-    TOTP_SETUP_EXPIRED = "Two-step verification setup has not started or has ended. Start again.";
+    SETUP_ALREADY_COMPLETE = "This host is already set up. Sign in instead.";
+    VALIDATION_FAILED = "Some fields need fixing.";
+    TOTP_NOT_ENABLED = "Two-step verification is off.";
+    TOTP_ALREADY_ENABLED = "Two-step verification is already on.";
+    TOTP_SETUP_EXPIRED = "Setup timed out. Start again.";
     SUPER_ADMIN_PROTECTED = "Only the super administrator can do this to their own user.";
     LAST_ADMIN = "At least one administrator must remain.";
     CANNOT_CHANGE_SELF = "You cannot do this to your own user. Ask another administrator.";
@@ -86,20 +88,20 @@ messages! {
     INVALID_JSON = "The request could not be read.";
     UNSUPPORTED_MEDIA_TYPE = "The request must be sent as JSON.";
     TOO_LARGE = "The request is too large.";
-    NOT_FOUND = "The item was not found.";
+    NOT_FOUND = "That item wasn't found.";
     CONFLICT = "The request conflicts with the current state. Reload and try again.";
-    SERVER_ERROR = "Something went wrong on the server. Try again later.";
-    UNAVAILABLE = "The service is not available right now. Try again in a moment.";
+    SERVER_ERROR = "The server ran into an error. Try again later; if it keeps happening, check the service log.";
+    UNAVAILABLE = "The service is unavailable for the moment, perhaps restarting. Try again shortly.";
 
     // Field errors.
     FIELD_INVALID = "This value is not valid.";
-    USERNAME_INVALID = "Use 2 to 32 characters: lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit.";
-    USERNAME_TAKEN = "This user name is already taken.";
-    DISPLAY_NAME_REQUIRED = "Enter a name of 1 to 100 characters.";
+    USERNAME_INVALID = "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens.";
+    USERNAME_TAKEN = "That user name is taken.";
+    DISPLAY_NAME_REQUIRED = "Enter a display name.";
     PASSWORD_TOO_SHORT = "Use at least {min} characters.";
-    PASSWORD_TOO_LONG = "The password is too long.";
-    PASSWORD_SAME = "Choose a password different from the current one.";
-    LANGUAGE_INVALID = "Choose a supported language.";
+    PASSWORD_TOO_LONG = "That password is too long.";
+    PASSWORD_SAME = "The new password is the same as the current one.";
+    LANGUAGE_INVALID = "Use a language tag such as en or zh-TW.";
     INSTANCE_NAME_INVALID = "Enter a name of 1 to 100 characters.";
     ROLE_INVALID = "Choose administrator or user. The super administrator role moves only by a transfer.";
     SAME_USER = "You already hold this role.";
@@ -124,14 +126,21 @@ messages! {
     CERTIFICATE_EXPIRED = "The certificate expired on {date}.";
     CERTIFICATE_NOT_YET_VALID = "The certificate is valid only from {date}.";
 
-    // Notifications and problems on the settings pages.
-    TLS_EXPIRING = "The HTTPS certificate for {domain} expires in {days} days, on {expiresAt}. Replace it before then.";
+    // Problems on the settings pages.
     TLS_RELOAD_FAILED = "The changed certificate files cannot be used, so the previous certificate is still in use. Check the files.";
     NETWORK_CHANGE_FAILED = "Network settings changed outside the website could not be applied. The previous settings are still in use.";
     NETWORK_STARTUP_FAILED = "The saved network settings could not start, so a fallback is in use. Check the network settings.";
-    ACCOUNT_NEEDS_REAUTH = "Sign in to the iCloud account {account} again. Its session has ended.";
-    ACCOUNT_DELETIONS_HELD = "{count} photos in {account} left iCloud at once. Removing them here waits for your decision.";
-    NOTIFICATION_OTHER = "Something needs your attention: {kind}.";
+
+    // Notifications: titles and bodies.
+    NOTE_REAUTH_TITLE = "{account} needs sign-in";
+    NOTE_REAUTH_BODY = "Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.";
+    NOTE_HELD_TITLE = "{account} is on hold";
+    NOTE_HELD_BODY = "{count} photos were deleted in iCloud at once, so mirror mode paused until you decide.";
+    NOTE_TLS_EXPIRING_TITLE = "HTTPS certificate expires in {days} days";
+    NOTE_TLS_EXPIRING_BODY = "The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.";
+    NOTE_TLS_RELOAD_TITLE = "The new HTTPS certificate files cannot be used";
+    NOTE_NETWORK_TITLE = "Network settings could not be applied";
+    NOTE_OTHER_TITLE = "Something needs your attention";
 
     // Audit log entries.
     AUDIT_SIGN_IN = "{actor} signed in.";
@@ -174,6 +183,16 @@ messages! {
     AUDIT_ACCOUNT_DELETE = "{actor} removed an iCloud account.";
     AUDIT_OTHER = "{actor}: {action}.";
 }
+
+/// The keys used as notification titles (short, without a full stop).
+pub const ALL_TITLES: &[Key] = &[
+    NOTE_REAUTH_TITLE,
+    NOTE_HELD_TITLE,
+    NOTE_TLS_EXPIRING_TITLE,
+    NOTE_TLS_RELOAD_TITLE,
+    NOTE_NETWORK_TITLE,
+    NOTE_OTHER_TITLE,
+];
 
 /// A message: its key and the values for its placeholders.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -239,6 +258,58 @@ impl Message {
     }
 }
 
+/// A notification's text: a title and an optional body, both message keys,
+/// sharing one set of arguments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notice {
+    pub title: String,
+    pub body: Option<String>,
+    pub args: Map<String, Value>,
+}
+
+impl Notice {
+    pub fn new(title: Key, body: Option<Key>) -> Self {
+        Self {
+            title: title.text().to_owned(),
+            body: body.map(|b| b.text().to_owned()),
+            args: Map::new(),
+        }
+    }
+
+    pub fn arg(mut self, name: &str, value: impl Into<Value>) -> Self {
+        self.args.insert(name.to_owned(), value.into());
+        self
+    }
+
+    /// The placeholders of the title and body without a value.
+    pub fn missing(&self) -> Vec<String> {
+        let mut out = placeholders(&self.title);
+        if let Some(b) = &self.body {
+            out.extend(placeholders(b));
+        }
+        out.retain(|p| !self.args.contains_key(p));
+        out
+    }
+
+    /// As stored with the notification.
+    pub fn to_value(&self) -> Value {
+        serde_json::json!({ "title": self.title, "body": self.body, "args": self.args })
+    }
+
+    /// From a stored notification, if it was stored this way.
+    pub fn from_value(v: &Value) -> Option<Self> {
+        Some(Self {
+            title: v.get("title")?.as_str()?.to_owned(),
+            body: v.get("body").and_then(Value::as_str).map(str::to_owned),
+            args: v
+                .get("args")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
+        })
+    }
+}
+
 /// Looks up the key of a message text (keys are `'static`).
 fn leak_free(text: &str) -> &'static str {
     ALL.iter().find(|k| k.0 == text).map_or("", |k| k.0)
@@ -288,9 +359,12 @@ mod tests {
     fn placeholders_and_filling_in() {
         assert_eq!(PORT_IN_USE.placeholders(), vec!["port"]);
         assert_eq!(
-            INVALID_CREDENTIALS.placeholders(),
-            vec!["lockMinutes", "remainingAttempts"]
+            INVALID_CREDENTIALS_SOME_LEFT.placeholders(),
+            vec!["remainingAttempts", "lockMinutes"]
         );
+        let n = Notice::new(NOTE_TLS_EXPIRING_TITLE, Some(NOTE_TLS_EXPIRING_BODY)).arg("days", 3);
+        assert_eq!(n.missing(), vec!["domain", "expiresAt"]);
+        assert_eq!(Notice::from_value(&n.to_value()).unwrap(), n);
         let m = Message::new(PORT_IN_USE).arg("port", 8443);
         assert!(m.missing().is_empty());
         assert_eq!(
@@ -306,8 +380,9 @@ mod tests {
     fn keys_are_well_formed() {
         for k in ALL {
             let t = k.text();
+            // Sentences end with a full stop; only titles may not.
             assert!(
-                t.ends_with('.') || t.ends_with('?'),
+                t.ends_with('.') || ALL_TITLES.contains(k),
                 "{t:?} is not a sentence"
             );
             assert!(

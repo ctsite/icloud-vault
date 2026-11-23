@@ -15,6 +15,24 @@ async fn the_first_user_becomes_super_administrator_once() {
     assert!(r.body["csrfToken"].as_str().is_some_and(|t| !t.is_empty()));
     assert!(r.header("set-cookie").unwrap().starts_with("icv_anon="));
     assert_eq!(c.get("/api/v1/setup").await.body["step"], "code");
+    // Before setup only the session, setup and a few public routes answer.
+    for path in [
+        "/api/v1/me",
+        "/api/v1/users",
+        "/api/v1/notifications",
+        "/api/v1/attention",
+    ] {
+        let r = c.get(path).await;
+        assert_eq!((r.status, r.code()), (403, "setup.code_required"), "{path}");
+    }
+    for path in [
+        "/api/v1/health",
+        "/api/v1/instance",
+        "/api/v1/openapi.json",
+        "/",
+    ] {
+        assert_eq!(c.get(path).await.status, 200, "{path}");
+    }
     // Signing in before setup says what to do.
     let r = c
         .post(

@@ -16,6 +16,12 @@
     "message": "API tokens cannot be used for this request. Sign in on the website instead."
   },
   {
+    "args": [
+      "owner"
+    ],
+    "message": "Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices."
+  },
+  {
     "args": [],
     "message": "At least one administrator must remain."
   },
@@ -25,15 +31,11 @@
   },
   {
     "args": [],
-    "message": "Choose a password different from the current one."
-  },
-  {
-    "args": [],
-    "message": "Choose a supported language."
-  },
-  {
-    "args": [],
     "message": "Choose administrator or user. The super administrator role moves only by a transfer."
+  },
+  {
+    "args": [],
+    "message": "Enter a display name."
   },
   {
     "args": [],
@@ -66,12 +68,22 @@
     "message": "HTTP and HTTPS need different ports."
   },
   {
+    "args": [
+      "days"
+    ],
+    "message": "HTTPS certificate expires in {days} days"
+  },
+  {
     "args": [],
     "message": "HTTPS needs a certificate file and a private key file."
   },
   {
     "args": [],
     "message": "Network settings changed outside the website could not be applied. The previous settings are still in use."
+  },
+  {
+    "args": [],
+    "message": "Network settings could not be applied"
   },
   {
     "args": [
@@ -101,17 +113,7 @@
   },
   {
     "args": [],
-    "message": "Setup is already complete. Sign in instead."
-  },
-  {
-    "args": [],
-    "message": "Sign in to continue."
-  },
-  {
-    "args": [
-      "account"
-    ],
-    "message": "Sign in to the iCloud account {account} again. Its session has ended."
+    "message": "Setup timed out. Start again."
   },
   {
     "args": [
@@ -120,36 +122,44 @@
     "message": "Signing in as {target} was locked after too many failed attempts."
   },
   {
-    "args": [
-      "retryAfterSeconds"
-    ],
-    "message": "Signing in is locked after too many failed attempts. Try again in {retryAfterSeconds} seconds."
+    "args": [],
+    "message": "Some fields need fixing."
   },
   {
     "args": [],
-    "message": "Some fields need attention."
-  },
-  {
-    "args": [
-      "kind"
-    ],
-    "message": "Something needs your attention: {kind}."
+    "message": "Something needs your attention"
   },
   {
     "args": [],
-    "message": "Something went wrong on the server. Try again later."
+    "message": "That code is wrong or has expired. Check the current digits in the app and try again."
+  },
+  {
+    "args": [],
+    "message": "That item wasn't found."
+  },
+  {
+    "args": [],
+    "message": "That password is not right."
+  },
+  {
+    "args": [],
+    "message": "That password is too long."
+  },
+  {
+    "args": [],
+    "message": "That recovery code is wrong or has been used."
+  },
+  {
+    "args": [],
+    "message": "That setup code is not right. Copy it again from the container log or the QTS page."
+  },
+  {
+    "args": [],
+    "message": "That user name is taken."
   },
   {
     "args": [],
     "message": "The API token is not valid. It may have expired or been revoked."
-  },
-  {
-    "args": [
-      "domain",
-      "days",
-      "expiresAt"
-    ],
-    "message": "The HTTPS certificate for {domain} expires in {days} days, on {expiresAt}. Replace it before then."
   },
   {
     "args": [],
@@ -160,6 +170,13 @@
       "date"
     ],
     "message": "The certificate expired on {date}."
+  },
+  {
+    "args": [
+      "domain",
+      "expiresAt"
+    ],
+    "message": "The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself."
   },
   {
     "args": [
@@ -178,10 +195,6 @@
     "message": "The changed certificate files cannot be used, so the previous certificate is still in use. Check the files."
   },
   {
-    "args": [],
-    "message": "The code is not right or was already used. Enter the current code from your authenticator app."
-  },
-  {
     "args": [
       "path"
     ],
@@ -195,7 +208,7 @@
   },
   {
     "args": [],
-    "message": "The item was not found."
+    "message": "The new HTTPS certificate files cannot be used"
   },
   {
     "args": [],
@@ -203,11 +216,7 @@
   },
   {
     "args": [],
-    "message": "The password is not right."
-  },
-  {
-    "args": [],
-    "message": "The password is too long."
+    "message": "The new password is the same as the current one."
   },
   {
     "args": [],
@@ -221,19 +230,11 @@
   },
   {
     "args": [],
-    "message": "The recovery code is not right or was already used."
-  },
-  {
-    "args": [],
     "message": "The request conflicts with the current state. Reload and try again."
   },
   {
     "args": [],
     "message": "The request could not be read."
-  },
-  {
-    "args": [],
-    "message": "The request could not be verified. Reload the page and try again."
   },
   {
     "args": [],
@@ -248,6 +249,10 @@
     "message": "The saved network settings could not start, so a fallback is in use. Check the network settings."
   },
   {
+    "args": [],
+    "message": "The server ran into an error. Try again later; if it keeps happening, check the service log."
+  },
+  {
     "args": [
       "port"
     ],
@@ -255,7 +260,7 @@
   },
   {
     "args": [],
-    "message": "The service is not available right now. Try again in a moment."
+    "message": "The service is unavailable for the moment, perhaps restarting. Try again shortly."
   },
   {
     "args": [],
@@ -269,14 +274,28 @@
   },
   {
     "args": [],
-    "message": "The setup code is not right. Check the code in the service's log and try again."
+    "message": "The user name or password is not right."
   },
   {
     "args": [
-      "lockMinutes",
-      "remainingAttempts"
+      "lockMinutes"
     ],
-    "message": "The user name or password is not right. Attempts left before a {lockMinutes}-minute lock: {remainingAttempts}."
+    "message": "The user name or password is not right. One more failed try locks sign-in for {lockMinutes} minutes."
+  },
+  {
+    "args": [
+      "remainingAttempts",
+      "lockMinutes"
+    ],
+    "message": "The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes."
+  },
+  {
+    "args": [],
+    "message": "This host is already set up. Sign in instead."
+  },
+  {
+    "args": [],
+    "message": "This page has expired. Reload it and try again."
   },
   {
     "args": [],
@@ -288,21 +307,23 @@
   },
   {
     "args": [],
-    "message": "This user name is already taken."
-  },
-  {
-    "args": [],
     "message": "This value is not valid."
   },
   {
     "args": [
-      "retryAfterSeconds"
+      "minutes"
     ],
-    "message": "Too many attempts. Try again in {retryAfterSeconds} seconds."
+    "message": "Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator."
   },
   {
     "args": [],
     "message": "Too many live connections are open. Close some browser tabs and try again."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
+    "message": "Too many tries. Try again in {minutes} minutes."
   },
   {
     "args": [],
@@ -310,19 +331,19 @@
   },
   {
     "args": [],
-    "message": "Two-step verification is already set up. Turn it off first to set it up again."
+    "message": "Two-step verification is already on."
   },
   {
     "args": [],
-    "message": "Two-step verification is not set up."
+    "message": "Two-step verification is off."
   },
   {
     "args": [],
-    "message": "Two-step verification setup has not started or has ended. Start again."
+    "message": "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens."
   },
   {
     "args": [],
-    "message": "Use 2 to 32 characters: lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit."
+    "message": "Use a language tag such as en or zh-TW."
   },
   {
     "args": [],
@@ -344,7 +365,23 @@
   },
   {
     "args": [],
-    "message": "You do not have permission to do this."
+    "message": "You don't have permission to do that."
+  },
+  {
+    "args": [],
+    "message": "Your sign-in has expired. Please sign in again."
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "{account} is on hold"
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "{account} needs sign-in"
   },
   {
     "args": [
@@ -554,10 +591,9 @@
   },
   {
     "args": [
-      "count",
-      "account"
+      "count"
     ],
-    "message": "{count} photos in {account} left iCloud at once. Removing them here waits for your decision."
+    "message": "{count} photos were deleted in iCloud at once, so mirror mode paused until you decide."
   },
   {
     "args": [

@@ -165,9 +165,12 @@ impl ApiError {
         self
     }
 
-    /// `args.retryAfterSeconds` (and the `Retry-After` header).
+    /// `args.minutes` (for the message), `args.retryAfterSeconds` and the
+    /// `Retry-After` header.
     pub fn retry_after(self, seconds: u64) -> Self {
-        self.arg("retryAfterSeconds", seconds.max(1))
+        let seconds = seconds.max(1);
+        self.arg("minutes", seconds.div_ceil(60))
+            .arg("retryAfterSeconds", seconds)
     }
 
     /// A field with the message of its code.

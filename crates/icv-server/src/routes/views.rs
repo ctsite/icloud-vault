@@ -237,15 +237,20 @@ pub struct PasswordConfirmation {
     pub password: String,
 }
 
-/// The languages of the website.
-pub const LANGUAGES: &[&str] = &["zh-TW", "en"];
-
-/// Errors unless `language` is one of [`LANGUAGES`].
+/// Errors unless `language` looks like a language tag (`en`, `zh-TW`):
+/// the website decides which it has translations for; the server keeps
+/// what it is given.
 pub fn check_language(field: &str, language: Option<&str>) -> Result<(), ApiError> {
-    match language {
-        None => Ok(()),
-        Some(l) if LANGUAGES.contains(&l) => Ok(()),
-        Some(_) => Err(ApiError::validation(field, "language.invalid")),
+    let Some(l) = language else {
+        return Ok(());
+    };
+    let ok = (2..=35).contains(&l.len())
+        && l.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::validation(field, "language.invalid"))
     }
 }
 

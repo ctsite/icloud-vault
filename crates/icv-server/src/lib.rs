@@ -232,6 +232,7 @@ fn app(state: &AppState) -> Router {
     let opts = state.options();
     api.method_not_allowed_fallback(method_not_allowed)
         .fallback(fallback)
+        .layer(middleware::from_fn_with_state(state.clone(), setup_gate))
         .layer(middleware::from_fn_with_state(state.clone(), timeout))
         .layer(DefaultBodyLimit::max(opts.max_body))
         .layer(middleware::from_fn_with_state(state.clone(), net::client::client_meta))
@@ -269,6 +270,28 @@ async fn fallback(state: State<AppState>, req: Request) -> Response {
     }
     let (parts, _) = req.into_parts();
     web::serve(state, parts.method, parts.uri, parts.headers).await
+}
+
+/// Before first-run setup only the session, setup, health, the API
+/// description, the instance's name and the password estimate answer;
+/// everything else says `setup.code_required`.
+async fn setup_gate(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let open = !path.starts_with("/api/")
+        || matches!(
+            path,
+            "/api/v1/session"
+                | "/api/v1/setup"
+                | "/api/v1/health"
+                | "/api/v1/openapi.json"
+                | "/api/v1/instance"
+                | "/api/v1/password/strength"
+        )
+        || path.starts_with("/api/v1/setup/");
+    if open || state.inner.setup.current().is_none() {
+        return next.run(req).await;
+    }
+    ApiError::new(StatusCode::FORBIDDEN, "setup.code_required").into_response()
 }
 
 /// Answers 503 when a request takes too long. The event stream is not
@@ -310,7 +333,10 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
                         &state,
                         "tls.reload_failed",
                         "error",
-                        messages::Message::new(messages::TLS_RELOAD_FAILED),
+                        messages::Notice::new(
+                            messages::NOTE_TLS_RELOAD_TITLE,
+                            Some(messages::TLS_RELOAD_FAILED),
+                        ),
                         Some(e.to_string()),
                     )
                     .await;
@@ -327,7 +353,10 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
                 &state,
                 "network.change_failed",
                 "error",
-                messages::Message::new(messages::NETWORK_CHANGE_FAILED),
+                messages::Notice::new(
+                    messages::NOTE_NETWORK_TITLE,
+                    Some(messages::NETWORK_CHANGE_FAILED),
+                ),
                 Some(e.to_string()),
             )
             .await;
@@ -340,10 +369,13 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
                 &state,
                 "tls.expiring",
                 "warning",
-                messages::Message::new(messages::TLS_EXPIRING)
-                    .arg("domain", domain)
-                    .arg("days", cert.days_left)
-                    .arg("expiresAt", cert.not_after.clone()),
+                messages::Notice::new(
+                    messages::NOTE_TLS_EXPIRING_TITLE,
+                    Some(messages::NOTE_TLS_EXPIRING_BODY),
+                )
+                .arg("domain", domain)
+                .arg("days", cert.days_left)
+                .arg("expiresAt", cert.not_after.clone()),
                 Some(cert.fingerprint_sha256.clone()),
             )
             .await;
@@ -364,12 +396,12 @@ async fn record(state: &AppState, entry: AuditEntry<'static>) {
 }
 
 /// Notifies the administrators, once per `dedupe` key per run. The
-/// notification is stored as its message key and arguments.
+/// notification is stored as its message keys and arguments.
 async fn notify_admins(
     state: &AppState,
-    kind: &'static str,
+    code: &'static str,
     severity: &'static str,
-    message: messages::Message,
+    notice: messages::Notice,
     dedupe: Option<String>,
 ) {
     if let Some(key) = dedupe {
@@ -378,23 +410,28 @@ async fn notify_admins(
             .cert_warned
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !warned.insert(format!("{kind}:{key}")) {
+        if !warned.insert(format!("{code}:{key}")) {
             return;
         }
     }
+    debug_assert!(
+        notice.missing().is_empty(),
+        "{code}: {:?}",
+        notice.missing()
+    );
     let now = util::now_ms();
-    let payload = message.to_value();
+    let payload = notice.to_value();
     let p = payload.clone();
     if state
-        .db(move |c| c.writer()?.notify_admins(kind, severity, &p, now))
+        .db(move |c| c.writer()?.notify_admins(code, severity, &p, now))
         .await
         .is_ok()
     {
         state.publish(ServerEvent {
             audience: Audience::Administrators,
             event: "notification".into(),
-            data: serde_json::json!({ "kind": kind, "severity": severity,
-                                      "message": payload["message"], "args": payload["args"] }),
+            data: serde_json::json!({ "code": code, "severity": severity, "title": payload["title"],
+                                      "body": payload["body"], "args": payload["args"] }),
         });
     }
 }

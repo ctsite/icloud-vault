@@ -20,6 +20,7 @@ const WEBSITE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'sel
 #[tokio::test]
 async fn errors_are_problem_documents_with_stable_codes() {
     let t = TestServer::start_with(|o| o.max_body = 4096).await;
+    let root = t.setup().await;
     let c = t.client();
     c.refresh().await;
     let r = c.get("/api/v1/nothing-here").await;
@@ -28,7 +29,7 @@ async fn errors_are_problem_documents_with_stable_codes() {
     assert_eq!(r.body["type"], "about:blank");
     assert_eq!(r.body["code"], "not_found");
     assert_eq!(r.body["status"], 404);
-    assert_eq!(r.body["message"], "The item was not found.");
+    assert_eq!(r.body["message"], "That item wasn't found.");
     assert_eq!(r.body["title"], r.body["message"]);
     assert!(r.body["args"].is_object());
     let id = r.body["requestId"].as_str().unwrap().to_owned();
@@ -62,7 +63,6 @@ async fn errors_are_problem_documents_with_stable_codes() {
         .await;
     assert_eq!((r.status, r.code()), (413, "request.too_large"));
     // Ids that do not parse name nothing.
-    let root = t.setup().await;
     assert_eq!(root.get("/api/v1/users/abc").await.code(), "not_found");
     assert_eq!(
         root.get("/api/v1/audit?limit=x").await.code(),
@@ -133,6 +133,7 @@ async fn the_website_files_and_its_routes() {
         ("manifest.webmanifest", b"{}".to_vec()),
     ]);
     let t = TestServer::start_with(|o| o.assets = Some(Arc::new(assets))).await;
+    t.setup().await;
     let c = t.client();
     let r = c.get("/").await;
     assert_eq!(r.status, 200);
@@ -430,7 +431,7 @@ async fn settings_and_preferences() {
     assert_eq!(r.body["usersMayLinkAccounts"], false);
     assert_eq!(r.body["updateCheck"]["includePrereleases"], true);
     let r = root
-        .patch("/api/v1/settings", json!({"defaultLanguage": "fr"}))
+        .patch("/api/v1/settings", json!({"defaultLanguage": "not a tag"}))
         .await;
     assert_eq!(
         r.body["fields"]["defaultLanguage"]["code"],
@@ -485,9 +486,14 @@ async fn settings_and_preferences() {
         .await;
     assert_eq!(r.status, 422);
     let r = root
-        .patch("/api/v1/me/preferences", json!({"language": "fr"}))
+        .patch("/api/v1/me/preferences", json!({"language": "x!"}))
         .await;
     assert_eq!(r.body["fields"]["language"]["code"], "language.invalid");
+    // Any language tag is kept: the website knows which it can show.
+    let r = root
+        .patch("/api/v1/me/preferences", json!({"language": "fr"}))
+        .await;
+    assert_eq!(r.body["language"], "fr");
     let r = root
         .patch("/api/v1/me", json!({"displayName": "The Root"}))
         .await;

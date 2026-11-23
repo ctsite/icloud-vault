@@ -17,6 +17,7 @@ use crate::auth::{self, Auth, MaybeAuth, SessionAuth, SignedIn};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::ApiJson;
 use crate::limit::ip_key;
+use crate::messages;
 use crate::net::client::ClientMeta;
 use crate::routes::views::{CurrentUser, PasswordConfirmation, current_user};
 use crate::state::AppState;
@@ -404,9 +405,18 @@ pub async fn sign_in(
     // The same answer for every name, known or not.
     let invalid = |name_key: &str| match limits.sign_in_name.hit(name_key) {
         Err(s) => locked(s),
-        Ok(remaining) => ApiError::new(StatusCode::UNAUTHORIZED, "auth.invalid_credentials")
-            .arg("remainingAttempts", remaining)
-            .arg("lockMinutes", lock_minutes),
+        Ok(remaining) => {
+            let key = match remaining {
+                0 => messages::INVALID_CREDENTIALS,
+                1 => messages::INVALID_CREDENTIALS_ONE_LEFT,
+                _ => messages::INVALID_CREDENTIALS_SOME_LEFT,
+            };
+            ApiError::new(StatusCode::UNAUTHORIZED, "auth.invalid_credentials").with_message(
+                messages::Message::new(key)
+                    .arg("remainingAttempts", remaining)
+                    .arg("lockMinutes", lock_minutes),
+            )
+        }
     };
     let password = Zeroizing::new(req.password);
     let lookup = name_key.clone();

@@ -16,7 +16,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::auth::{Admin, SignedIn};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiPath, ApiQuery, parse_id};
-use crate::messages::{self as m, Key, Message};
+use crate::messages::{self as m, Key, Message, Notice};
 use crate::state::AppState;
 use crate::util::{now_ms, rfc3339, rfc3339_opt};
 
@@ -232,13 +232,19 @@ pub enum NotificationLink {
     About,
 }
 
-/// A notification. `message` is an English message key with `args`.
+/// A notification. `title` and `body` are English message keys whose
+/// placeholders `args` fills (it includes `account`, the account's name,
+/// when there is one); `code` is for program logic.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationView {
     pub id: String,
     /// `account.needs_reauth`, `tls.expiring`, `network.change_failed`, …
-    pub kind: String,
+    pub code: String,
+    pub title: String,
+    pub body: Option<String>,
+    #[schema(value_type = Object)]
+    pub args: serde_json::Map<String, Value>,
     /// `info`, `success`, `warning` or `error`.
     pub severity: String,
     /// Needs a person to do something (counted on the bell).
@@ -246,9 +252,6 @@ pub struct NotificationView {
     pub created_at: String,
     pub read_at: Option<String>,
     pub account: Option<NotificationAccount>,
-    pub message: String,
-    #[schema(value_type = Object)]
-    pub args: serde_json::Map<String, Value>,
     pub link: Option<NotificationLink>,
 }
 
@@ -256,17 +259,17 @@ pub struct NotificationView {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationList {
-    /// Unread items that need action first, then the rest; newest first in
-    /// each.
+    /// Unread items that need action first, oldest first; then the rest,
+    /// newest first.
     pub items: Vec<NotificationView>,
     pub unread_count: u64,
     /// Unread items that need action (the number on the bell).
     pub needs_action_count: u64,
 }
 
-fn needs_action(kind: &str) -> bool {
+fn needs_action(code: &str) -> bool {
     matches!(
-        kind,
+        code,
         "account.needs_reauth"
             | "account.deletions_held"
             | "sync.failed"
@@ -276,13 +279,13 @@ fn needs_action(kind: &str) -> bool {
     )
 }
 
-fn link(kind: &str, account: Option<AccountId>) -> Option<NotificationLink> {
-    if kind.starts_with("tls.") || kind.starts_with("network.") {
+fn link(code: &str, account: Option<AccountId>) -> Option<NotificationLink> {
+    if code.starts_with("tls.") || code.starts_with("network.") {
         return Some(NotificationLink::System {
             section: "network".into(),
         });
     }
-    if kind == "update.available" {
+    if code == "update.available" {
         return Some(NotificationLink::About);
     }
     account.map(|a| NotificationLink::Account {
@@ -290,23 +293,28 @@ fn link(kind: &str, account: Option<AccountId>) -> Option<NotificationLink> {
     })
 }
 
-/// The message of a stored notification: as stored, or (for kinds that
-/// store only data) made from the data.
-fn notification_message(kind: &str, payload: &Value, account: Option<&str>) -> Message {
-    if let Some(m) = Message::from_value(payload) {
-        return m;
+/// The account a notification names: its name and its owner's name.
+struct Named {
+    name: String,
+    owner: String,
+}
+
+/// The text of a stored notification: as stored, or (for kinds stored
+/// with data only) made from the data.
+fn notice(code: &str, payload: &Value, account: Option<&Named>) -> Notice {
+    let mut n = Notice::from_value(payload).unwrap_or_else(|| match code {
+        "account.needs_reauth" => Notice::new(m::NOTE_REAUTH_TITLE, Some(m::NOTE_REAUTH_BODY))
+            .arg("owner", account.map_or("?", |a| a.owner.as_str())),
+        "account.deletions_held" => Notice::new(m::NOTE_HELD_TITLE, Some(m::NOTE_HELD_BODY)).arg(
+            "count",
+            payload.get("due").cloned().unwrap_or(Value::from(0)),
+        ),
+        _ => Notice::new(m::NOTE_OTHER_TITLE, None),
+    });
+    if let Some(a) = account {
+        n = n.arg("account", a.name.as_str());
     }
-    let name = account.unwrap_or("?");
-    match kind {
-        "account.needs_reauth" => Message::new(m::ACCOUNT_NEEDS_REAUTH).arg("account", name),
-        "account.deletions_held" => Message::new(m::ACCOUNT_DELETIONS_HELD)
-            .arg(
-                "count",
-                payload.get("due").cloned().unwrap_or(Value::from(0)),
-            )
-            .arg("account", name),
-        other => Message::new(m::NOTIFICATION_OTHER).arg("kind", other),
-    }
+    n
 }
 
 /// The own notifications.
@@ -329,12 +337,23 @@ pub async fn list_notifications(
         .db(move |c| {
             let r = c.reader()?;
             let rows = r.notifications(user, false, None, limit)?;
-            let mut names = HashMap::new();
+            let mut names: HashMap<AccountId, Named> = HashMap::new();
             for a in rows.iter().filter_map(|n| n.account) {
-                if let std::collections::hash_map::Entry::Vacant(e) = names.entry(a)
-                    && let Some(acc) = r.account(a)?
-                {
-                    e.insert(acc.display_name);
+                if names.contains_key(&a) {
+                    continue;
+                }
+                if let Some(acc) = r.account(a)? {
+                    let owner = match acc.owner {
+                        Some(o) => r.user(o)?.map(|u| u.display_name).unwrap_or_default(),
+                        None => String::new(),
+                    };
+                    names.insert(
+                        a,
+                        Named {
+                            name: acc.display_name,
+                            owner,
+                        },
+                    );
                 }
             }
             Ok((rows, names))
@@ -343,8 +362,8 @@ pub async fn list_notifications(
     let mut items: Vec<NotificationView> = rows
         .into_iter()
         .map(|n| {
-            let name = n.account.and_then(|a| names.get(&a).cloned());
-            let msg = notification_message(&n.kind, &n.payload, name.as_deref());
+            let named = n.account.and_then(|a| names.get(&a));
+            let text = notice(&n.kind, &n.payload, named);
             NotificationView {
                 id: n.id.to_string(),
                 needs_action: needs_action(&n.kind),
@@ -353,22 +372,23 @@ pub async fn list_notifications(
                 read_at: rfc3339_opt(n.read_at),
                 account: n.account.map(|a| NotificationAccount {
                     id: a.to_string(),
-                    name: name.unwrap_or_default(),
+                    name: named.map(|x| x.name.clone()).unwrap_or_default(),
                 }),
                 link: link(&n.kind, n.account),
-                kind: n.kind,
-                message: msg.message,
-                args: msg.args,
+                code: n.kind,
+                title: text.title,
+                body: text.body,
+                args: text.args,
             }
         })
         .collect();
+    let waiting = |n: &NotificationView| n.needs_action && n.read_at.is_none();
     let unread = items.iter().filter(|n| n.read_at.is_none()).count() as u64;
-    let action = items
-        .iter()
-        .filter(|n| n.needs_action && n.read_at.is_none())
-        .count() as u64;
-    // Stable: newest first within each group.
-    items.sort_by_key(|n| u8::from(!(n.needs_action && n.read_at.is_none())));
+    let action = items.iter().filter(|n| waiting(n)).count() as u64;
+    // Items come newest first; waiting ones go first, oldest first.
+    let (mut first, rest): (Vec<_>, Vec<_>) = items.drain(..).partition(waiting);
+    first.reverse();
+    items = first.into_iter().chain(rest).collect();
     if only_action {
         items.retain(|n| n.needs_action);
     }

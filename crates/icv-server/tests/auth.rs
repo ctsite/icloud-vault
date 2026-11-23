@@ -76,11 +76,9 @@ async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
     );
     assert_eq!(known.body["args"]["remainingAttempts"], 2);
     assert_eq!(known.body["args"]["lockMinutes"], 1);
-    assert!(
-        known.body["message"]
-            .as_str()
-            .unwrap()
-            .contains("{remainingAttempts}")
+    assert_eq!(
+        known.body["message"],
+        "The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes."
     );
     // An unknown name gets exactly the same answer.
     let unknown = wrong("nobody").await;
@@ -88,11 +86,18 @@ async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
         comparable(known.body.clone()),
         comparable(unknown.body.clone())
     );
-    assert_eq!(wrong("ann").await.body["args"]["remainingAttempts"], 1);
+    let last = wrong("ann").await;
+    assert_eq!(last.body["args"]["remainingAttempts"], 1);
+    assert_eq!(
+        last.body["message"],
+        "The user name or password is not right. One more failed try locks sign-in for {lockMinutes} minutes."
+    );
     let r = wrong("ann").await;
     assert_eq!((r.status, r.code()), (429, "auth.locked"));
     assert!(r.header("retry-after").is_some());
     assert!(r.body["args"]["retryAfterSeconds"].as_u64().unwrap() >= 1);
+    assert_eq!(r.body["args"]["minutes"], 1);
+    assert!(r.body["message"].as_str().unwrap().contains("{minutes}"));
     // Locked: even the right password waits.
     let r = c
         .post(
@@ -161,7 +166,7 @@ async fn csrf_tokens_and_cross_site_requests() {
     assert_eq!((r.status, r.code()), (403, "csrf.invalid"));
     assert_eq!(
         r.body["message"],
-        "The request could not be verified. Reload the page and try again."
+        "This page has expired. Reload it and try again."
     );
     let root = t.setup().await;
     let token = root.csrf().unwrap();

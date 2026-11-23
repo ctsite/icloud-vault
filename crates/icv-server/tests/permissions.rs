@@ -527,14 +527,16 @@ async fn principals_see_only_their_own_accounts_and_notifications() {
     let items = anns["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);
     let n = &items[0];
-    assert_eq!(n["kind"], "account.needs_reauth");
+    assert_eq!(n["code"], "account.needs_reauth");
     assert_eq!(n["needsAction"], true);
     assert_eq!(n["account"]["name"], "ann-photos");
+    assert_eq!(n["title"], "{account} needs sign-in");
     assert_eq!(
-        n["message"],
-        "Sign in to the iCloud account {account} again. Its session has ended."
+        n["body"],
+        "Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices."
     );
     assert_eq!(n["args"]["account"], "ann-photos");
+    assert_eq!(n["args"]["owner"], "ann");
     assert_eq!(
         n["link"],
         json!({"kind": "account", "accountId": a.to_string()})
