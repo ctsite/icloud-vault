@@ -22,6 +22,7 @@ export * from './model/library'
 export * from './model/personal'
 export * from './model/viewer'
 export * from './model/trash'
+export * from './model/albums'
 
 /** A user's role on the website (the catalog's `role` column). */
 export type Role = 'super_admin' | 'admin' | 'user'

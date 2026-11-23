@@ -8,6 +8,7 @@ import type { MockDb } from '../db'
 import type { MockKit } from '../kit'
 
 import * as accounts from './accounts'
+import * as albums from './albums'
 import * as downloads from './downloads'
 import * as library from './library'
 import * as link from './link'
@@ -23,6 +24,8 @@ import * as overview from './overview'
 import * as personal from './personal'
 
 const areas = [
+  // Before the library: its list handlers answer albums and searches, and pass the rest on.
+  albums,
   library,
   trash,
   downloads,

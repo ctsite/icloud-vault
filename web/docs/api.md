@@ -468,6 +468,7 @@ documents too.
 | Freeing iCloud space                                      | [api/free-space.md](api/free-space.md)     |
 | Administration overview                                   | [api/overview.md](api/overview.md)         |
 | Photo lists (every grid), thumbnails                      | [api/library.md](api/library.md)           |
+| Albums, smart albums, search, the hidden photos           | [api/albums.md](api/albums.md)             |
 | The viewer: detail, files, downloads                      | [api/viewer.md](api/viewer.md)             |
 | Removing from the vault, the trash, what left iCloud      | [api/trash.md](api/trash.md)               |
 
