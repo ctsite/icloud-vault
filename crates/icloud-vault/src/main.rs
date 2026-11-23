@@ -309,8 +309,8 @@ fn main() -> ExitCode {
 fn init_logging(verbose: u8, format: &str) {
     use tracing_subscriber::EnvFilter;
     let default = match verbose {
-        0 => "warn,icv_engine=info,icloud_vault=info",
-        1 => "info",
+        0 => "warn,icv_engine=info,icloud_vault=info,nom_exif=error",
+        1 => "info,nom_exif=error",
         _ => "debug,hyper=info,reqwest=info,rustls=info",
     };
     let filter = std::env::var("ICV_LOG")
