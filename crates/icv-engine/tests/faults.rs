@@ -194,3 +194,27 @@ fn unknown_checksum_types_are_not_failures() {
     assert_eq!(r.downloads.checksum_verified, 0);
     h.check_invariants();
 }
+
+#[test]
+fn a_run_that_stops_itself_does_not_stop_others() {
+    let h = Harness::new();
+    h.fake.add_photos(0, 2);
+    h.fake
+        .fail_next(Endpoint::ZoneChanges, Fault::ThrottledInBody(1));
+    let rt = runtime();
+    let mut c = h.config();
+    c.stop_on_throttle = true;
+    let engine = h.engine_with(c, &rt);
+    let shared = icv_engine::Cancel::new();
+    let mut req = SyncRequest::new(SyncMode::Auto);
+    req.cancel = Some(shared.clone());
+    let r = rt.block_on(engine.sync_account(h.account, req)).unwrap();
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(!shared.is_cancelled(), "the caller's token is untouched");
+    // And the caller's token still stops a run.
+    shared.cancel();
+    let mut req = SyncRequest::new(SyncMode::Auto);
+    req.cancel = Some(shared);
+    let r = rt.block_on(engine.sync_account(h.account, req)).unwrap();
+    assert_eq!(r.status, RunStatus::Cancelled, "{:?}", r.error);
+}

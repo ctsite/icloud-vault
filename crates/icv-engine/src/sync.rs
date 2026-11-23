@@ -207,7 +207,17 @@ impl Engine {
     /// Runs one sync of an account. Only one runs per account at a time
     /// (in this process, and across processes through the catalog).
     pub async fn sync_account(&self, account: AccountId, req: SyncRequest) -> Result<SyncReport> {
-        let cancel = req.cancel.clone().unwrap_or_default();
+        // The run's own token: the caller's request reaches it, but a run
+        // that stops itself (an error in its downloads) stops only itself,
+        // not the other runs sharing the caller's token.
+        let cancel = Cancel::new();
+        let _forward = req.cancel.clone().map(|outer| {
+            let inner = cancel.clone();
+            AbortOnDrop(tokio::spawn(async move {
+                outer.cancelled().await;
+                inner.cancel();
+            }))
+        });
         let _active = self.activate(account, cancel.clone())?;
         let started = Instant::now();
         let inner = self.inner.clone();
@@ -1103,6 +1113,15 @@ impl Engine {
             phase,
             counters,
         });
+    }
+}
+
+/// Aborts a task when dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
