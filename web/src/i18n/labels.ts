@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { markValue, resolveValueMarks, spacesBesideLatin } from './spacing'
 
 import type { AccountStatus, Role } from '@/api/types'
 import type { NavKey } from '@/components/shell/nav-config'
@@ -136,5 +137,12 @@ export function joinClauses(t: TFunction, clauses: string[]): string {
 
 /** Names in a list ("Ming Wang, Hua"), as the reader's language lists them. */
 export function joinNames(language: string, names: string[]): string {
-  return new Intl.ListFormat(language, { type: 'conjunction', style: 'narrow' }).format(names)
+  const parts = new Intl.ListFormat(language, {
+    type: 'conjunction',
+    style: 'narrow',
+  }).formatToParts(names)
+  const marked = parts
+    .map((part) => (part.type === 'element' ? markValue(part.value) : part.value))
+    .join('')
+  return resolveValueMarks(marked, spacesBesideLatin(language))
 }

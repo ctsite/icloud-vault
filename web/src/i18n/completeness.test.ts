@@ -60,6 +60,14 @@ describe('translations', () => {
     expect(different).toEqual([])
   })
 
+  it('leaves the space beside a placeholder to the spacing rule', () => {
+    // A value may be Latin or Chinese, so spacing.ts decides at run time.
+    const hardSpaced = Object.entries(catalog).filter(([, text]) =>
+      /\} \p{Script=Han}|\p{Script=Han} \{/u.test(text),
+    )
+    expect(hardSpaced).toEqual([])
+  })
+
   it('has no empty translations', () => {
     expect(Object.entries(catalog).filter(([, text]) => text.trim() === '')).toEqual([])
   })

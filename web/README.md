@@ -154,6 +154,14 @@ through `<Trans>` with named tags; lists of names use `joinNames`
 (`Intl.ListFormat`).
 
 - English needs no file: a missing translation shows the key itself.
+- Chinese puts a space between Chinese characters and a Latin word or number,
+  but none between Chinese characters, and a filled-in value may be either
+  ("Ming Wang" or a Chinese name). So a translation has no space beside a
+  placeholder, and `src/i18n/spacing.ts` adds one at run time where the
+  characters on the two sides call for it. Every way a value gets into a
+  sentence (`t`, `<Trans values>`, server arguments, plurals, `joinNames`)
+  goes through it, and the end-to-end tests fill placeholders with the same
+  function.
 - Each other language is one file, `src/i18n/locales/<language tag>.json`,
   mapping the English text to the translation. A key with a context is
   `<English>_<context>`; where a language has plural forms, add

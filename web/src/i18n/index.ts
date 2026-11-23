@@ -13,6 +13,8 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 
+import { markValue, resolveValueMarks, spacesBesideLatin } from './spacing'
+
 export const productName = 'Vault for iCloud'
 export const sourceLanguage = 'en'
 
@@ -109,19 +111,41 @@ const resources = Object.fromEntries(
   Object.entries(catalogs).map(([language, catalog]) => [language, { translation: catalog }]),
 )
 
-void i18n.use(initReactI18next).init({
-  resources,
-  lng: typeof window === 'undefined' ? sourceLanguage : initialLanguage(),
-  // A missing translation shows the English key itself.
-  fallbackLng: false,
-  supportedLngs: [...languages],
-  keySeparator: false,
-  nsSeparator: false,
-  returnEmptyString: false,
-  returnNull: false,
-  interpolation: { prefix: '{', suffix: '}', escapeValue: false },
-  react: { useSuspense: false },
-})
+const valueSpacing = {
+  type: 'postProcessor',
+  name: 'valueSpacing',
+  process(
+    value: string,
+    _key: string | string[],
+    options: { lng?: string },
+    translator: { language?: string },
+  ) {
+    return resolveValueMarks(
+      value,
+      spacesBesideLatin(options.lng ?? translator.language ?? sourceLanguage),
+    )
+  },
+} as const
+
+void i18n
+  .use(initReactI18next)
+  .use(valueSpacing)
+  .init({
+    resources,
+    lng: typeof window === 'undefined' ? sourceLanguage : initialLanguage(),
+    // A missing translation shows the English key itself.
+    fallbackLng: false,
+    supportedLngs: [...languages],
+    keySeparator: false,
+    nsSeparator: false,
+    returnEmptyString: false,
+    returnNull: false,
+    // Every filled-in value is marked, and the marks become a space or nothing
+    // by the characters around them (spacing.ts). React escapes the text itself.
+    interpolation: { prefix: '{', suffix: '}', escapeValue: true, escape: markValue },
+    postProcess: [valueSpacing.name],
+    react: { useSuspense: false },
+  })
 
 function applyDocumentLanguage(language: string): void {
   if (typeof document !== 'undefined') document.documentElement.lang = language

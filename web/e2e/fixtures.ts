@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { test as base, expect, type Page } from '@playwright/test'
 
 import zh from '../src/i18n/locales/zh-TW.json' with { type: 'json' }
+import { fillPlaceholders, valueEnd, valueStart } from '../src/i18n/spacing'
 
 /**
  * Every test fails on a console error or warning, an uncaught exception, or
@@ -33,6 +34,13 @@ export const test = base.extend<{ problems: string[] }>({
         })
       })
       await use(problems)
+      // A value mark that escaped the spacing step would show as a box.
+      if (!page.isClosed() && page.url().startsWith('http')) {
+        const html = await page.content().catch(() => '')
+        if (html.includes(valueStart) || html.includes(valueEnd)) {
+          problems.push('a value mark reached the page')
+        }
+      }
       expect(problems, 'console errors, warnings or policy violations').toEqual([])
     },
     { auto: true },
@@ -56,10 +64,12 @@ export async function fontsReady(page: Page): Promise<void> {
 
 const catalog = zh as Record<string, string>
 
-function fill(text: string, vars: Record<string, string | number>): string {
-  return text.replace(/\{(\w+)\}/g, (whole, name: string) =>
-    name in vars ? String(vars[name]) : whole,
-  )
+function fill(
+  text: string,
+  vars: Record<string, string | number>,
+  language: 'zh-TW' | 'en',
+): string {
+  return fillPlaceholders(text, vars, language)
 }
 
 /**
@@ -75,12 +85,12 @@ export function zhT(
   const key = context ? `${english}_${context}` : english
   const text = catalog[key] ?? catalog[`${key}_other`]
   if (text === undefined) throw new Error(`no Traditional Chinese for ${JSON.stringify(key)}`)
-  return fill(text, vars)
+  return fill(text, vars, 'zh-TW')
 }
 
 /** The English text with its placeholders filled. */
 export function enT(english: string, vars: Record<string, string | number> = {}): string {
-  return fill(english, vars)
+  return fill(english, vars, 'en')
 }
 
 export const mock = {
