@@ -13,7 +13,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
-use crate::auth::{self, Auth, MaybeAuth, SessionAuth, SignedIn};
+use crate::auth::{self, AnyUser, Auth, MaybeAuth, SessionAuth};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::ApiJson;
 use crate::limit::ip_key;
@@ -257,23 +257,24 @@ fn locked(seconds: u64) -> ApiError {
     ApiError::new(StatusCode::TOO_MANY_REQUESTS, "auth.locked").retry_after(seconds)
 }
 
-/// Records a failed proof of who a user is (password or second factor):
-/// counts towards the user's lock. Returns the error to answer.
-pub(crate) async fn failed_proof(
+/// Counts a failed proof of who a user is (password or second factor)
+/// towards the user's lock, with an audit entry. Returns the failures in a
+/// row and the lock's end, if now locked.
+async fn count_failure(
     state: &AppState,
     user: UserId,
     meta: &ClientMeta,
     action: &'static str,
-    error: ApiError,
-) -> ApiError {
+) -> ApiResult<(i64, Option<i64>)> {
     let limits = state.options().sign_in;
     let now = now_ms();
     let lock_ms = i64::try_from(limits.lock_for.as_millis()).unwrap_or(i64::MAX);
     let ip = meta.ip.to_string();
-    let locked_until = state
+    state
         .db(move |c| {
             let mut w = c.writer()?;
-            let until = w.record_login_failure(user, i64::from(limits.lock_after), lock_ms, now)?;
+            let (count, until) =
+                w.count_login_failure(user, i64::from(limits.lock_after), lock_ms, now)?;
             w.record_audit(
                 &Actor::system().with_ip(ip.clone()),
                 &AuditEntry::new(action).target("user", user.get()),
@@ -286,14 +287,45 @@ pub(crate) async fn failed_proof(
                     now,
                 )?;
             }
-            Ok(until)
+            Ok((count, until))
         })
-        .await;
-    match locked_until {
-        Ok(Some(until)) => locked(u64::try_from((until - now) / 1000).unwrap_or(1)),
-        Ok(None) => error,
+        .await
+}
+
+/// Records a failed proof (see [`count_failure`]). Returns the error to
+/// answer: `auth.locked` when this failure locked the user.
+pub(crate) async fn failed_proof(
+    state: &AppState,
+    user: UserId,
+    meta: &ClientMeta,
+    action: &'static str,
+    error: ApiError,
+) -> ApiError {
+    match count_failure(state, user, meta, action).await {
+        Ok((_, Some(until))) => locked(seconds_until(until)),
+        Ok((_, None)) => error,
         Err(e) => e,
     }
+}
+
+fn seconds_until(t: i64) -> u64 {
+    u64::try_from((t - now_ms()) / 1000).unwrap_or(1)
+}
+
+/// The answer to a wrong user name or password, with the tries left
+/// before the lock (the same wording for names that exist and those that
+/// do not).
+fn invalid_credentials(remaining: u32, lock_minutes: u64) -> ApiError {
+    let key = match remaining {
+        0 => messages::INVALID_CREDENTIALS,
+        1 => messages::INVALID_CREDENTIALS_ONE_LEFT,
+        _ => messages::INVALID_CREDENTIALS_SOME_LEFT,
+    };
+    ApiError::new(StatusCode::UNAUTHORIZED, "auth.invalid_credentials").with_message(
+        messages::Message::new(key)
+            .arg("remainingAttempts", remaining)
+            .arg("lockMinutes", lock_minutes),
+    )
 }
 
 /// Errors when the user is locked after failed sign-ins.
@@ -400,31 +432,18 @@ pub async fn sign_in(
         .hit(&ip_key(meta.ip))
         .map_err(ApiError::rate_limited)?;
     let name_key = req.username.trim().to_lowercase();
-    limits.sign_in_name.check(&name_key).map_err(locked)?;
-    let lock_minutes = state.options().sign_in.lock_for.as_secs().div_ceil(60);
-    // The same answer for every name, known or not.
-    let invalid = |name_key: &str| match limits.sign_in_name.hit(name_key) {
-        Err(s) => locked(s),
-        Ok(remaining) => {
-            let key = match remaining {
-                0 => messages::INVALID_CREDENTIALS,
-                1 => messages::INVALID_CREDENTIALS_ONE_LEFT,
-                _ => messages::INVALID_CREDENTIALS_SOME_LEFT,
-            };
-            ApiError::new(StatusCode::UNAUTHORIZED, "auth.invalid_credentials").with_message(
-                messages::Message::new(key)
-                    .arg("remainingAttempts", remaining)
-                    .arg("lockMinutes", lock_minutes),
-            )
-        }
-    };
+    let sign_in = state.options().sign_in;
+    let lock_minutes = sign_in.lock_for.as_secs().div_ceil(60);
     let password = Zeroizing::new(req.password);
     let lookup = name_key.clone();
     let creds = state
         .db(move |c| c.reader()?.user_credentials(&lookup))
         .await?;
     let ip = meta.ip.to_string();
+    // Names that do not exist are counted here, like users are in the
+    // catalog, so both are answered alike.
     let Some(creds) = creds.filter(|_| password.len() <= crate::password::MAX_BYTES) else {
+        limits.sign_in_name.check(&name_key).map_err(locked)?;
         state.passwords().verify_nobody(password).await?;
         let shown: String = name_key.chars().take(64).collect();
         audit(
@@ -433,11 +452,14 @@ pub async fn sign_in(
             AuditEntry::new("auth.sign_in_failed").detail(json!({ "username": shown })),
         )
         .await;
-        return Err(invalid(&name_key));
+        return Err(match limits.sign_in_name.hit(&name_key) {
+            Err(s) => locked(s),
+            Ok(remaining) => invalid_credentials(remaining, lock_minutes),
+        });
     };
     let now = now_ms();
     if let Some(until) = creds.locked_until.filter(|t| *t > now) {
-        return Err(locked(u64::try_from((until - now) / 1000).unwrap_or(1)));
+        return Err(locked(seconds_until(until)));
     }
     let ok = match creds.password_hash.clone() {
         Some(h) => state.passwords().verify(password, h).await?,
@@ -447,8 +469,14 @@ pub async fn sign_in(
         }
     };
     if !ok {
-        let answer = invalid(&name_key);
-        return Err(failed_proof(&state, creds.id, &meta, "auth.sign_in_failed", answer).await);
+        let (count, until) = count_failure(&state, creds.id, &meta, "auth.sign_in_failed").await?;
+        return Err(match until {
+            Some(t) => locked(seconds_until(t)),
+            None => {
+                let left = i64::from(sign_in.lock_after).saturating_sub(count).max(0);
+                invalid_credentials(u32::try_from(left).unwrap_or(0), lock_minutes)
+            }
+        });
     }
     if creds.disabled {
         audit(
@@ -462,7 +490,6 @@ pub async fn sign_in(
             "auth.account_disabled",
         ));
     }
-    limits.sign_in_name.clear(&name_key);
     // A browser that signs in again leaves its old session.
     if let Auth::User(s) | Auth::Pending(s) = &auth {
         let old: SessionId = s.session.id;
@@ -602,7 +629,7 @@ pub async fn complete_totp(
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn elevate_session(
     State(state): State<AppState>,
-    SignedIn(s): SignedIn,
+    AnyUser(s): AnyUser,
     ApiJson(req): ApiJson<PasswordConfirmation>,
 ) -> ApiResult<Response> {
     confirm_password(&state, &s, "password", req.password).await?;

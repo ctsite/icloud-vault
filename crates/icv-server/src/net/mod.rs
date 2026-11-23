@@ -743,6 +743,7 @@ impl NetworkManager {
         let body = serde_json::json!({
             "pid": std::process::id(),
             "http_port": s.http_addr.map(|a| a.port()),
+            "http_address": s.http_addr.map(|a| a.ip().to_string()),
             "https_port": s.https_addr.map(|a| a.port()),
             "updated_at": crate::util::rfc3339(crate::util::now_ms()),
         });

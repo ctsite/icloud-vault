@@ -369,11 +369,17 @@ pub fn server_health(settings: &Settings) -> Option<Result<()>> {
     let port = info["http_port"]
         .as_u64()
         .and_then(|p| u16::try_from(p).ok())?;
-    Some(get_health(port))
+    // The address the server listens on; loopback when it listens on all.
+    let ip = info["http_address"]
+        .as_str()
+        .and_then(|a| a.parse::<IpAddr>().ok())
+        .filter(|ip| !ip.is_unspecified())
+        .unwrap_or(IpAddr::from([127, 0, 0, 1]));
+    Some(get_health(ip, port))
 }
 
-fn get_health(port: u16) -> Result<()> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+fn get_health(ip: IpAddr, port: u16) -> Result<()> {
+    let addr = SocketAddr::new(ip, port);
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
         .with_context(|| format!("nothing answers on port {port}"))?;
     s.set_read_timeout(Some(Duration::from_secs(10)))?;

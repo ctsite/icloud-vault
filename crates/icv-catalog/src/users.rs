@@ -390,21 +390,40 @@ impl Writer<'_> {
         lock_ms: i64,
         now: i64,
     ) -> Result<Option<i64>> {
+        self.count_login_failure(user, lock_after, lock_ms, now)
+            .map(|(_, until)| until)
+    }
+
+    /// Counts a failed sign-in and returns the failures in a row and the
+    /// lock's end, if locked. A lock that has run out starts the count
+    /// again.
+    pub fn count_login_failure(
+        &mut self,
+        user: UserId,
+        lock_after: i64,
+        lock_ms: i64,
+        now: i64,
+    ) -> Result<(i64, Option<i64>)> {
         let tx = self.tx()?;
-        let locked: Option<Option<i64>> = tx
+        // SET expressions see the row as it was.
+        let row: Option<(i64, Option<i64>)> = tx
             .query_row(
-                "UPDATE users SET failed_logins = failed_logins + 1,
-                     locked_until = CASE WHEN failed_logins + 1 >= ?2 THEN ?3 + ?4
-                                         ELSE locked_until END
-                 WHERE id = ?1 RETURNING locked_until",
+                "UPDATE users SET
+                     failed_logins = CASE WHEN locked_until IS NOT NULL AND locked_until <= ?3
+                                          THEN 1 ELSE failed_logins + 1 END,
+                     locked_until = CASE
+                         WHEN locked_until IS NOT NULL AND locked_until <= ?3
+                             THEN CASE WHEN 1 >= ?2 THEN ?3 + ?4 END
+                         WHEN failed_logins + 1 >= ?2 THEN ?3 + ?4
+                         ELSE locked_until END
+                 WHERE id = ?1 RETURNING failed_logins, locked_until",
                 params![user, lock_after, now, lock_ms],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
         tx.commit()?;
-        locked
-            .ok_or(Error::NotFound("user"))
-            .map(|l| l.filter(|t| *t > now))
+        let (count, until) = row.ok_or(Error::NotFound("user"))?;
+        Ok((count, until.filter(|t| *t > now)))
     }
 
     /// Clears the failure count and stamps the sign-in.

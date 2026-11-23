@@ -77,7 +77,7 @@ fn table() -> Vec<Route> {
             Pending,
             Some(json!({"code": "000000"})),
         ),
-        route(Method::POST, "/api/v1/session/elevate", User, pw()),
+        way_out(route(Method::POST, "/api/v1/session/elevate", User, pw())),
         route(Method::GET, "/api/v1/setup", Public, None),
         route(
             Method::POST,

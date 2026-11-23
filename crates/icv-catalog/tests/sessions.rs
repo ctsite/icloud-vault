@@ -96,6 +96,55 @@ fn users_sign_out_only_their_own_sessions_and_the_oldest_go_first() {
 }
 
 #[test]
+fn a_lock_that_ran_out_starts_the_count_again() {
+    let w = world();
+    let mut wr = w.cat.writer().unwrap();
+    assert_eq!(
+        wr.count_login_failure(w.bob, 3, 1000, T0).unwrap(),
+        (1, None)
+    );
+    assert_eq!(
+        wr.count_login_failure(w.bob, 3, 1000, T0).unwrap(),
+        (2, None)
+    );
+    assert_eq!(
+        wr.count_login_failure(w.bob, 3, 1000, T0).unwrap(),
+        (3, Some(T0 + 1000))
+    );
+    // After the lock: one more failure is the first of a new count.
+    assert_eq!(
+        wr.count_login_failure(w.bob, 3, 1000, T0 + 1001).unwrap(),
+        (1, None)
+    );
+    // A new password clears the count and the lock.
+    wr.count_login_failure(w.bob, 3, 1000, T0 + 1002).unwrap();
+    wr.count_login_failure(w.bob, 3, 1000, T0 + 1003).unwrap();
+    drop(wr);
+    let r = w.cat.reader().unwrap();
+    assert!(
+        r.user_credentials("bob")
+            .unwrap()
+            .unwrap()
+            .locked_until
+            .is_some()
+    );
+    drop(r);
+    w.cat
+        .writer()
+        .unwrap()
+        .set_password_hash(&Actor::system(), w.bob, "$argon2id$x", true, T0 + 1004)
+        .unwrap();
+    let c = w
+        .cat
+        .reader()
+        .unwrap()
+        .user_credentials("bob")
+        .unwrap()
+        .unwrap();
+    assert_eq!((c.failed_logins, c.locked_until), (0, None));
+}
+
+#[test]
 fn a_confirmed_second_factor_is_not_replaced_by_starting_over() {
     let w = world();
     let mut wr = w.cat.writer().unwrap();

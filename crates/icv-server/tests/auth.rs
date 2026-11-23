@@ -121,6 +121,57 @@ async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
 }
 
 #[tokio::test]
+async fn a_new_password_unlocks_and_a_lock_that_ran_out_starts_again() {
+    let t = TestServer::start_with(|o| {
+        o.sign_in.lock_after = 3;
+        o.sign_in.lock_for = Duration::from_secs(2);
+    })
+    .await;
+    let root = t.setup().await;
+    let (_, ann_id) = t.user(&root, "ann", "user").await;
+    t.user(&root, "bob", "user").await;
+    let c = t.client();
+    let wrong = |name: &'static str| {
+        let c = c.clone();
+        async move {
+            c.post(
+                "/api/v1/session",
+                json!({"username": name, "password": "not the password"}),
+            )
+            .await
+        }
+    };
+    for _ in 0..3 {
+        wrong("ann").await;
+    }
+    assert_eq!(wrong("ann").await.code(), "auth.locked");
+    // An administrator sets a new password: the lock is gone at once.
+    let r = root
+        .post(
+            &format!("/api/v1/users/{ann_id}/password"),
+            json!({"password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(t.client().sign_in("ann", PASSWORD).await.status, 200);
+
+    // A known and an unknown name, both locked; after the lock, one more
+    // failure is the first of a new count, answered alike.
+    for _ in 0..3 {
+        wrong("bob").await;
+        wrong("ghost").await;
+    }
+    assert_eq!(wrong("bob").await.code(), "auth.locked");
+    assert_eq!(wrong("ghost").await.code(), "auth.locked");
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let known = wrong("bob").await;
+    let unknown = wrong("ghost").await;
+    assert_eq!(known.code(), "auth.invalid_credentials");
+    assert_eq!(known.body["args"]["remainingAttempts"], 2);
+    assert_eq!(comparable(known.body), comparable(unknown.body));
+}
+
+#[tokio::test]
 async fn too_many_attempts_from_one_address_are_refused() {
     let t = TestServer::start_with(|o| {
         o.sign_in.per_ip = 4;
