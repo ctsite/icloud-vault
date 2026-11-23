@@ -12,6 +12,7 @@ import { nextScheduled, progressBody } from '../sync-sim'
 import type { MockKit } from '../kit'
 
 import { activeRunFor } from './free-space'
+import { trashHeld } from './trash'
 
 import { accountFieldMessages, accountMessages } from '@/api/model/accounts'
 import type {
@@ -583,17 +584,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const held = account.detail.held
         if (!held) return conflict(kit, 'account.nothing_held', accountMessages.nothingHeld)
         if (decision === 'confirm') {
-          // They go to the vault's trash and wait out the trash period there before the purge.
-          account.itemCount = Math.max(0, account.itemCount - held.count)
-          account.detail.onlyInVaultCount = Math.max(
-            0,
-            account.detail.onlyInVaultCount - held.count,
-          )
-          const vault = db.vault[account.ownerId]
-          if (vault) {
-            vault.trashCount += held.count
-            vault.onlyInVaultCount = Math.max(0, vault.onlyInVaultCount - held.count)
-          }
+          // They go to the vault's trash and wait out the trash period there before the
+          // purge; the account's item and vault-only counts drop with them (./trash.ts).
+          trashHeld(db, account, held.count)
         }
         account.detail.held = null
         audited(

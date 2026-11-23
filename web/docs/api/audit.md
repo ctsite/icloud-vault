@@ -81,7 +81,9 @@ page has its own sentences, which the server could adopt as message keys:
 Who writes which entries: [users.md](users.md) (users, passwords, two-step
 verification, the super administrator), [accounts.md](accounts.md) (access:
 `access.grant`, `access.self_grant`, `access.revoke`),
-[integrations.md](integrations.md) (tokens and webhooks), the session
+[integrations.md](integrations.md) (tokens and webhooks),
+[trash.md](trash.md) (`assets.trash`, `assets.restore`, `assets.purge`:
+removing photos from the vault, restoring and clearing them), the session
 endpoints (`auth.sign_in`, `auth.sign_in_failed`, `auth.locked`, …) and
 settings (`settings.update`, `network.apply`, …).
 

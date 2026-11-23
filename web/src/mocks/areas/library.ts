@@ -25,6 +25,7 @@ import {
   dayNumber,
   dayString,
   hash,
+  localEpoch,
   parseAssetId,
   parseDay,
   random,
@@ -51,15 +52,23 @@ export const thumbWidths = [160, 320, 640]
 export interface TrashEntry {
   /** When it went to the trash (ms). */
   at: number
-  /** Who put it there (user id). */
-  by: string
+  /** Who put it there (user id); null when the account's mirror mode did. */
+  by: string | null
+  /** Why it is there (the catalog's `TrashReason`); `removed` when absent. */
+  reason?: 'removed' | 'mirror'
 }
 
 export interface LibraryState {
   /** The day the library was made: what "today" is for leaving iCloud. */
   today: number
-  /** Items per account (defaults to the account's item count). */
+  /**
+   * The generator's inputs per account, as they were when the library was
+   * made: items, and how many of them are no longer in iCloud. The
+   * account's figures change with removals and restores; the library must
+   * not be planned again from them (ids would name other items).
+   */
   totals: Record<string, number>
+  vaultOnly?: Record<string, number>
   /** Items people put in the trash. */
   trashed: Record<string, TrashEntry>
   /** Items removed for good (purged from the trash). */
@@ -74,7 +83,8 @@ export function libraryState(db: MockDb): LibraryState {
   return areaState(db, 'library', () => {
     const state: LibraryState = {
       today: dayNumber(new Date()),
-      totals: {},
+      totals: Object.fromEntries(db.accounts.map((a) => [a.id, a.itemCount])),
+      vaultOnly: Object.fromEntries(db.accounts.map((a) => [a.id, a.detail.onlyInVaultCount])),
       trashed: {},
       purged: {},
       version: 0,
@@ -84,28 +94,37 @@ export function libraryState(db: MockDb): LibraryState {
   })
 }
 
-/** The trash the vault summary counts: Meiling's nine, removed over the last weeks. */
+/**
+ * The trash the vault summary counts: Meiling's nine, removed over the last
+ * weeks. Photos still in iCloud, so the vault-only figures stay as seeded.
+ */
 export function seedTrash(db: MockDb, state: LibraryState): void {
   state.trashed = {}
-  state.version += 1
+  touch(state)
   const meiling = db.accounts.find((a) => a.id === 'a_meiling')
   if (!meiling) return
   const spec = specOf(state, meiling)
   let found = 0
   for (let i = 0; i < spec.days.length && found < 9; i += 7) {
-    const item = cachedDay(spec, spec.days[i] ?? 0, state.today).find((it) => !it.hidden)
+    const item = cachedDay(spec, spec.days[i] ?? 0, state.today).find(
+      (it) => !it.hidden && it.inIcloud,
+    )
     if (!item) continue
     state.trashed[item.id] = {
-      at: (state.today - 2 - found * 3) * dayMs + 20 * 3_600_000,
+      at: localEpoch(state.today - 2 - found * 3, 20),
       by: meiling.ownerId,
     }
     found += 1
   }
 }
 
+/** The last version given out, so a new state (a reset) never reuses one a cached list holds. */
+let lastVersion = 0
+
 /** Marks a change: cached lists collect again. */
 export function touch(state: LibraryState): void {
-  state.version += 1
+  lastVersion = Math.max(lastVersion, state.version) + 1
+  state.version = lastVersion
 }
 
 const specCache = new Map<string, LibrarySpec>()
@@ -114,7 +133,7 @@ const specCache = new Map<string, LibrarySpec>()
 export function specOf(state: LibraryState, account: MockAccount): LibrarySpec {
   const total = state.totals[account.id] ?? account.itemCount
   const firstDay = dayNumber(new Date(account.detail.createdAt)) - 365 * 9
-  const vaultOnly = account.detail.onlyInVaultCount
+  const vaultOnly = state.vaultOnly?.[account.id] ?? account.detail.onlyInVaultCount
   const key = `${account.id}:${total}:${firstDay}:${state.today}:${vaultOnly}`
   let spec = specCache.get(key)
   if (!spec) {
@@ -204,6 +223,8 @@ export interface ListQuery {
   flag?: MediaFlag
   favorite?: boolean
   inIcloud?: boolean
+  /** The trash lists hidden items only with the password confirmed (as the hidden area). */
+  hiddenOk?: boolean
   /** Days of the order's date, inclusive and exclusive. */
   from?: number
   until?: number
@@ -234,6 +255,7 @@ export function areaOf(state: LibraryState, item: GeneratedItem): LibraryArea | 
 
 function matches(state: LibraryState, item: GeneratedItem, query: ListQuery): boolean {
   if (areaOf(state, item) !== query.area) return false
+  if (item.hidden && query.area === 'trash' && !query.hiddenOk) return false
   if (query.kind && item.kind !== query.kind) return false
   if (query.flag && !item.flags.includes(query.flag)) return false
   if (query.favorite !== undefined && item.favorite !== query.favorite) return false
@@ -722,7 +744,8 @@ export function findItem(
   if (!account || !kit.canSee(user, account)) return null
   const area = areaOf(state, item)
   if (area === null) return null
-  if (area === 'hidden' && !elevated(db)) return null
+  // Hidden items, also in the trash, only with the password confirmed.
+  if (item.hidden && area !== 'library' && !elevated(db)) return null
   return item
 }
 
@@ -763,6 +786,7 @@ export function listFromRequest(
     inIcloud: bool('inIcloud'),
     from: params.get('from') ? parseDay(params.get('from') ?? '') : undefined,
     until: params.get('until') ? parseDay(params.get('until') ?? '') : undefined,
+    hiddenOk: area === 'trash' ? elevated(db) : undefined,
     extra,
   }
   const list =
@@ -779,6 +803,32 @@ export function answerBuckets(list: LibraryList, request: Request): Response {
   return HttpResponse.json(list.buckets(granularity))
 }
 
+/**
+ * Items in the trash say who put them there and when they will be purged
+ * (`trashedBy`, `purgeAt`: server additions; the catalog has `trashed_by`
+ * and each account's `trash_days`).
+ */
+function withTrashDetails(kit: MockKit, page: AssetPage): AssetPage {
+  if (!page.items.some((item) => item.trashedAt)) return page
+  const db = kit.store.get()
+  const state = libraryState(db)
+  return {
+    ...page,
+    items: page.items.map((item) => {
+      const entry = state.trashed[item.id]
+      if (!entry) return item
+      const by = entry.by ? db.users.find((u) => u.id === entry.by) : undefined
+      const account = db.accounts.find((a) => a.id === item.accountId)
+      const days = account?.detail.policy.trashDays ?? 30
+      return {
+        ...item,
+        trashedBy: by ? kit.summary(by) : null,
+        purgeAt: iso(entry.at + days * dayMs),
+      }
+    }),
+  }
+}
+
 /** Answers `GET …/assets` for a list: `after`, `before` or `around`, and `limit`. */
 export function answerPage(kit: MockKit, list: LibraryList, request: Request): Response {
   const params = new URL(request.url).searchParams
@@ -786,11 +836,13 @@ export function answerPage(kit: MockKit, list: LibraryList, request: Request): R
   const around = params.get('around')
   if (around) {
     const found = list.around(around, limit)
-    return found ? HttpResponse.json(found) : kit.problem(404, 'not_found')
+    return found ? HttpResponse.json(withTrashDetails(kit, found)) : kit.problem(404, 'not_found')
   }
   const before = parseCursor(params.get('before'))
-  if (before) return HttpResponse.json(list.pageBefore(before, limit))
-  return HttpResponse.json(list.pageAfter(parseCursor(params.get('after')), limit))
+  if (before) return HttpResponse.json(withTrashDetails(kit, list.pageBefore(before, limit)))
+  return HttpResponse.json(
+    withTrashDetails(kit, list.pageAfter(parseCursor(params.get('after')), limit)),
+  )
 }
 
 /** A drawn stand-in for a photo: a sky, a sun and hills in the item's colours. */

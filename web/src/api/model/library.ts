@@ -6,6 +6,8 @@
  * `AssetFilter`); ids and cursors are opaque strings.
  */
 
+import type { UserSummary } from '../types'
+
 import { msg } from '@/i18n/server-messages'
 
 /** Messages the server sends about the library (codes in docs/api/library.md and trash.md). */
@@ -68,6 +70,17 @@ export interface AssetSummary {
   color: string
   /** When it went to the trash (ISO), in the trash only. Server addition (the catalog has it on the detail). */
   trashedAt?: string
+  /**
+   * In the trash only: who removed it from the vault; null when the
+   * account's mirror mode put it there. Server addition (the catalog's
+   * `trashed_by`).
+   */
+  trashedBy?: UserSummary | null
+  /**
+   * In the trash only: when it will be deleted from the NAS (`trashedAt`
+   * plus the account's trash days). Server addition.
+   */
+  purgeAt?: string
   /** When it left iCloud's library (ISO), when it did. Server addition (the catalog has it on the detail). */
   leftIcloudAt?: string
 }

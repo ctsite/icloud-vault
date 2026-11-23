@@ -7,6 +7,7 @@ import { http, HttpResponse, sse, type HttpResponseResolver } from 'msw'
 
 import { areaHandlers } from './areas'
 import { preferencesRefusal } from './areas/personal'
+import { expireTrash, vaultSummary } from './areas/trash'
 
 import {
   lockMinutes,
@@ -278,6 +279,7 @@ export function createHandlers(store: MockStore) {
       if (latency > 0) await new Promise((resolve) => setTimeout(resolve, latency))
       const db = store.get()
       tick(db, Date.now())
+      expireTrash(db, Date.now(), audit)
       if (
         unsafeMethods.has(info.request.method) &&
         info.request.headers.get('X-CSRF-Token') !== db.session.csrfToken
@@ -881,9 +883,7 @@ export function createHandlers(store: MockStore) {
         const db = store.get()
         const user = signedIn(db)
         if (!user) return problem(401, 'auth.unauthenticated')
-        return HttpResponse.json(
-          db.vault[user.id] ?? { freedBytes: 0, onlyInVaultCount: 0, trashCount: 0 },
-        )
+        return HttpResponse.json(vaultSummary(db, user))
       }),
     ),
 

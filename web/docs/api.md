@@ -412,8 +412,11 @@ those whose photos they cannot see (`access: 'none'`); for anyone else that is
 One account in full, its sync, history, settings and viewers:
 [docs/api/accounts.md](api/accounts.md).
 
-`GET /vault/summary` → `200 { freedBytes, onlyInVaultCount, trashCount }` for
-the accounts the user owns.
+`GET /vault/summary` → `200 { freedBytes, onlyInVaultCount, trashCount, trashDays }`
+for the accounts the user owns. `trashDays` (addition) is the instance's
+trash period: how long removed photos wait in the vault's trash before they
+are deleted from the NAS ([api/trash.md](api/trash.md), which also says how
+the figures follow the trash).
 
 `GET /attention` → `200`
 

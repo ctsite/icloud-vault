@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import type { AccountDetail, SyncFailureList, SyncRunList, ViewerCandidates } from '@/api/types'
+import type {
+  AccountDetail,
+  BucketList,
+  SyncFailureList,
+  SyncRunList,
+  ViewerCandidates,
+} from '@/api/types'
+import { mockPassword } from '@/mocks/db'
 import { setupMockApi } from '@/test/server'
 
 const mock = setupMockApi()
@@ -212,7 +219,10 @@ describe('held deletions', () => {
     const confirmed = await call<AccountDetail>('POST', '/accounts/a_ming/held/confirm')
     expect(confirmed.body.held).toBeNull()
     expect(confirmed.body.itemCount).toBe(18_432 - 1_240)
-    expect(mock.db.vault.u_ming?.trashCount).toBe(1_240)
+    // Real items went to the trash: the account's trash lists them (hidden ones after the password).
+    await call('POST', '/session/elevate', { password: mockPassword })
+    const trash = await call<BucketList>('GET', '/library/buckets?area=trash&accounts=a_ming')
+    expect(trash.body.total).toBe(1_240)
     expect(lastAudit()?.action).toBe('deletions.confirm')
   })
 })

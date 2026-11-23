@@ -21,6 +21,7 @@ export * from './model/overview'
 export * from './model/library'
 export * from './model/personal'
 export * from './model/viewer'
+export * from './model/trash'
 
 /** A user's role on the website (the catalog's `role` column). */
 export type Role = 'super_admin' | 'admin' | 'user'
@@ -261,6 +262,11 @@ export interface VaultSummary {
   onlyInVaultCount: number
   /** Items in the vault's trash. */
   trashCount: number
+  /**
+   * Days an item stays in the vault's trash before it is deleted from the
+   * NAS: the instance's trash period (addition).
+   */
+  trashDays: number
 }
 
 /** What needs the signed-in user's attention, for badges in the navigation. */

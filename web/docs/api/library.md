@@ -143,6 +143,8 @@ AssetSummary = {
   thumb: { url: string, widths: number[] } | null,
   color: string,                      // the thumbnail's dominant colour (addition)
   trashedAt?: string,                 // in the trash (addition)
+  trashedBy?: UserSummary | null,     // in the trash: who removed it; null for mirror mode (addition, trash.md)
+  purgeAt?: string,                   // in the trash: when it is deleted from the NAS (addition, trash.md)
   leftIcloudAt?: string               // when it left iCloud (addition)
 }
 ```
@@ -155,7 +157,7 @@ are added or removed elsewhere in the list.
 Server additions: `before` and `around` (the catalog pages forward only),
 `order=removed|left` (the catalog sorts by capture time), `color`,
 `trashedAt` and `leftIcloudAt` on the summary (the catalog has the last two
-on the detail).
+on the detail), and `trashedBy` and `purgeAt` on items in the trash.
 
 ## Thumbnails
 
@@ -174,4 +176,5 @@ ratio (`srcset`). The mock draws each one as an SVG from the item's id.
 ## Events
 
 `library.changed` (`{ reason }`): items were removed, restored, purged, or
-a sync changed the library. Lists reload (`useLibraryEvents`).
+a sync changed the library (`reason`: `removed`, `restored`, `purged`, …;
+see [trash.md](trash.md)). Lists reload (`useLibraryEvents`).

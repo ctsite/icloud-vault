@@ -39,6 +39,16 @@ export function dayNumber(date: Date): number {
   return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / dayMs)
 }
 
+/**
+ * A moment in the browser's time zone: `hours` o'clock on a day number. For
+ * times that are real moments (leaving iCloud, going to the trash), so the
+ * local day they fall on is the day number.
+ */
+export function localEpoch(day: number, hours: number): number {
+  const date = new Date(day * dayMs)
+  return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), hours).getTime()
+}
+
 export function dayString(day: number): string {
   return new Date(day * dayMs).toISOString().slice(0, 10)
 }
@@ -269,10 +279,11 @@ export function dayItems(spec: LibrarySpec, day: number, today: number): Generat
     const leftIcloud = leaving.has(index)
     const since = Math.max(0, today - day - 1)
     const leftIcloudAt = leftIcloud
-      ? (today -
-          (r() < 0.16 ? Math.floor(r() * Math.min(30, since + 1)) : Math.floor(r() * since))) *
-          dayMs +
-        Math.floor(8 + r() * 14) * 3_600_000
+      ? localEpoch(
+          today -
+            (r() < 0.16 ? Math.floor(r() * Math.min(30, since + 1)) : Math.floor(r() * since)),
+          Math.floor(8 + r() * 14),
+        )
       : null
     const hue = Math.floor(r() * 360)
     const sat = 25 + Math.floor(r() * 35)
