@@ -457,8 +457,13 @@ impl Engine {
                     db_tokens.push((db, ch.sync_token.map(|t| t.as_str().to_owned())));
                 }
                 Err(EngineError::Photos(PhotosError::InvalidSyncToken { .. })) => {
+                    // Refused: every zone counts as changed, and a fresh
+                    // token is taken for the next run.
                     changed.insert(db, None);
-                    db_tokens.push((db, None));
+                    let fresh = api
+                        .call(|c| Box::pin(async move { c.database_changes(database, None).await }))
+                        .await?;
+                    db_tokens.push((db, fresh.sync_token.map(|t| t.as_str().to_owned())));
                 }
                 Err(e) => return Err(e),
             }

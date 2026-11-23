@@ -233,6 +233,9 @@ pub(crate) struct Downloader {
     pub filter: Option<FilterState>,
     reserved: Mutex<HashSet<String>>,
     held: Mutex<HashSet<FileId>>,
+    /// Files that failed in this run: not tried again before the run ends,
+    /// whatever their retry time says.
+    failed_here: Mutex<HashSet<FileId>>,
     failures_in_row: AtomicU32,
     stats: Stats,
     /// Wakes the coordinator when the listing added work.
@@ -259,6 +262,7 @@ impl Downloader {
             filter,
             reserved: Mutex::new(HashSet::new()),
             held: Mutex::new(HashSet::new()),
+            failed_here: Mutex::new(HashSet::new()),
             failures_in_row: AtomicU32::new(0),
             stats: Stats::default(),
             wake: Arc::new(Notify::new()),
@@ -383,16 +387,37 @@ impl Downloader {
             .db(move |c| c.writer()?.claim_downloads(account, limit, lease, now))
             .await?;
         let mut out = Vec::new();
+        let mut again = Vec::new();
         {
             let mut held = self
                 .held
                 .lock()
                 .map_err(|_| EngineError::Task("poisoned".into()))?;
+            let failed = self
+                .failed_here
+                .lock()
+                .map_err(|_| EngineError::Task("poisoned".into()))?;
             for t in tasks {
-                if held.insert(t.file) {
+                if failed.contains(&t.file) {
+                    again.push(t);
+                } else if held.insert(t.file) {
                     out.push(t);
                 }
             }
+        }
+        for t in again {
+            // Back to its retry time, for a later run.
+            let due = now
+                + self
+                    .inner
+                    .config
+                    .retry
+                    .delay((t.attempt - 1).max(1))
+                    .max(1000);
+            let file = t.file;
+            self.inner
+                .db(move |c| c.writer()?.release_download(file, Some(due), now))
+                .await?;
         }
         // The filter decides what is downloaded; the rest is skipped.
         let Some(filter) = &self.filter else {
@@ -499,8 +524,9 @@ impl Downloader {
         let max_tries = cfg.attempts_per_run.max(1);
         let mut tries = 0;
         let mut url_refreshes = 0;
+        let mut partial = task.partial.clone();
         let last_error: String = loop {
-            match self.try_once(task).await {
+            match self.try_once(task, &mut partial).await {
                 Ok(()) => {
                     self.failures_in_row.store(0, Ordering::SeqCst);
                     return Ok(());
@@ -540,6 +566,9 @@ impl Downloader {
             }
         };
         // Out of tries for this run: the catalog schedules the next.
+        if let Ok(mut f) = self.failed_here.lock() {
+            f.insert(task.file);
+        }
         tracing::warn!(file = task.file.get(), kind = task.kind.as_str(), error = %last_error, "download failed");
         self.stats.failed.fetch_add(1, Ordering::Relaxed);
         let file = task.file;
@@ -605,7 +634,11 @@ impl Downloader {
         }
     }
 
-    async fn try_once(&self, task: &DownloadTask) -> Result<(), Fail> {
+    async fn try_once(
+        &self,
+        task: &DownloadTask,
+        resume: &mut Option<(String, i64)>,
+    ) -> Result<(), Fail> {
         let cfg = &self.inner.config;
         let (root, rel) = self.target(task);
         let item = task
@@ -623,9 +656,11 @@ impl Downloader {
             return Ok(());
         }
 
+        // Any URL that still works for a few seconds will do now; the
+        // longer validity only decides when to look URLs up ahead.
         let url = match self
             .urls
-            .get(&task.record_name, task.kind, cfg.url_min_validity)
+            .get(&task.record_name, task.kind, Duration::from_secs(5))
         {
             Some(u) => u,
             None => return Err(Fail::UrlExpired),
@@ -649,9 +684,9 @@ impl Downloader {
         // Resume what an earlier try recorded (only the recorded length:
         // bytes after it may not have reached the disk).
         let mut offset: u64 = 0;
-        if let Some((p, bytes)) = &task.partial
-            && *p == partial_rel
-            && let Ok(bytes) = u64::try_from(*bytes)
+        if let Some((p, bytes)) = resume.clone()
+            && let Ok(bytes) = u64::try_from(bytes)
+            && p == partial_rel
             && out.metadata().map(|m| m.len()).unwrap_or(0) >= bytes
             && bytes > 0
         {
@@ -746,6 +781,7 @@ impl Downloader {
                 || last_checkpoint.elapsed() >= cfg.checkpoint_interval
             {
                 self.checkpoint(task, &out, &partial_rel, written).await?;
+                *resume = Some((partial_rel.clone(), i64::try_from(written).unwrap_or(0)));
                 since_checkpoint = 0;
                 last_checkpoint = Instant::now();
                 reach(
@@ -761,8 +797,17 @@ impl Downloader {
         drop(permit);
         if let Err(f) = stream_result {
             // Keep what arrived for a resume, unless it is wrong.
-            if !matches!(f, Fail::Bad(_)) && written > offset {
-                let _ = self.checkpoint(task, &out, &partial_rel, written).await;
+            if !matches!(f, Fail::Bad(_))
+                && written > offset
+                && self
+                    .checkpoint(task, &out, &partial_rel, written)
+                    .await
+                    .is_ok()
+            {
+                *resume = Some((partial_rel.clone(), i64::try_from(written).unwrap_or(0)));
+            }
+            if matches!(f, Fail::Bad(_)) {
+                *resume = None;
             }
             if matches!(f, Fail::Bad(_)) {
                 drop(out);
@@ -782,7 +827,13 @@ impl Downloader {
             // Short: resume from what arrived; long: start over.
             if written < e {
                 let f = File::open(&partial).map_err(|e| Fail::Local(e.to_string()))?;
-                let _ = self.checkpoint(task, &f, &partial_rel, written).await;
+                if self
+                    .checkpoint(task, &f, &partial_rel, written)
+                    .await
+                    .is_ok()
+                {
+                    *resume = Some((partial_rel.clone(), i64::try_from(written).unwrap_or(0)));
+                }
                 return Err(Fail::Transient(format!("got {written} of {e} bytes")));
             }
             let _ = fsx::remove_if_exists(&partial);

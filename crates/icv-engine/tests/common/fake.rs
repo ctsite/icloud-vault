@@ -29,6 +29,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::convert::Infallible;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1059,10 +1060,12 @@ async fn handle(
     }
 }
 
-/// A response body that is either whole or breaks off after some bytes.
+/// A response body that is either whole or breaks off after some bytes
+/// (after a moment, so that the bytes before reach the client).
 pub struct Body {
     data: Option<Bytes>,
     broken: bool,
+    delay: Option<Pin<Box<tokio::time::Sleep>>>,
 }
 
 impl Body {
@@ -1070,6 +1073,7 @@ impl Body {
         Self {
             data: Some(Bytes::from(v)),
             broken: false,
+            delay: None,
         }
     }
 
@@ -1077,6 +1081,7 @@ impl Body {
         Self {
             data: Some(Bytes::from(v)),
             broken: true,
+            delay: Some(Box::pin(tokio::time::sleep(Duration::from_millis(100)))),
         }
     }
 }
@@ -1095,6 +1100,11 @@ impl hyper::body::Body for Body {
             return Poll::Ready(Some(Ok(Frame::data(d))));
         }
         if self.broken {
+            if let Some(d) = self.delay.as_mut()
+                && d.as_mut().poll(_cx).is_pending()
+            {
+                return Poll::Pending;
+            }
             self.broken = false;
             return Poll::Ready(Some(Err(std::io::Error::other("connection broken"))));
         }
