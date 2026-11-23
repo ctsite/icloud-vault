@@ -104,6 +104,28 @@ test.describe('albums', () => {
     expect((await download).suggestedFilename()).toMatch(/\.zip$/)
   })
 
+  test('chooses photos in an album, removes or downloads them as on the timeline', async ({
+    page,
+  }) => {
+    await open(page, '/albums', 'super-admin')
+    await page.getByRole('link', { name: /Tainan Weekend/ }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Tainan Weekend' })).toBeVisible()
+    const grid = page.getByRole('region', { name: 'Tainan Weekend' })
+    await expect(tiles(grid).first()).toBeVisible()
+    await page.getByRole('button', { name: zhT('Select'), exact: true }).click()
+    await expect(page.getByText(zhT('{n} selected', { n: 0 }))).toBeVisible()
+    // While choosing, a tile is a toggle rather than a link.
+    await grid.locator('button[aria-pressed]').first().click()
+    await expect(grid.locator('button[aria-pressed="true"]')).toHaveCount(1)
+    await expect(page.getByText(zhT('{n} selected', { n: 1 }))).toBeVisible()
+    await expect(page).toHaveURL(/\/albums\//)
+    await expect(page.getByRole('button', { name: zhT('Remove from the vault') })).toBeEnabled()
+    await expect(page.getByRole('button', { name: zhT('Download'), exact: true })).toBeEnabled()
+    await scan(page)
+    await page.getByRole('button', { name: zhT('Leave selection') }).click()
+    await expect(page.getByRole('button', { name: zhT('Select'), exact: true })).toBeVisible()
+  })
+
   test("the top bar's search field leads to search with the words", async ({ page }) => {
     await open(page, '/albums', 'user')
     const field = page.getByRole('search').getByRole('searchbox', { name: zhT('Search') })

@@ -8,19 +8,21 @@ import { errorMessage, fieldMessage, hasCode } from '@/api/errors'
 import { libraryApi, libraryKeys } from '@/api/library'
 import { useSession } from '@/api/queries'
 import { ChevronLeftIcon, EyeOffIcon } from '@/components/icons/icons'
-import { PageBody, TopBar } from '@/components/shell/page'
+import { TopBar } from '@/components/shell/page'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { PasswordInput } from '@/components/ui/password-input'
 import { EmptyState } from '@/components/ui/states'
+import { useGridSelection } from '@/features/library/grid/selection'
 import { PhotoGrid } from '@/features/library/photo-grid'
 import { listSource, sourceKey } from '@/features/library/list-source'
 import { formatTime } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 
 import { Breadcrumb } from './album-parts'
+import { GridTop, ListLayout, SelectButton } from './list-chrome'
 
 const hidden = listSource({ area: 'hidden' })
 
@@ -147,6 +149,7 @@ function HiddenPhotos({ until, onRefused }: { until: number; onRefused: () => vo
   const { t, i18n } = useTranslation()
   const desktop = useIsDesktop()
   const heading = useRef<HTMLHeadingElement>(null)
+  const selection = useGridSelection()
   // The list's size; a refusal here means the area closed on the server.
   const size = useQuery({
     queryKey: libraryKeys.buckets(hidden, 'none'),
@@ -165,40 +168,49 @@ function HiddenPhotos({ until, onRefused }: { until: number; onRefused: () => vo
   const description = t('Open until {time}. After that, enter your password again to see them.', {
     time: formatTime(until, i18n.language),
   })
+  const total = size.data?.total
   return (
-    <>
-      {desktop ? <TopBar /> : null}
-      <PageBody className="md:pt-6">
-        <div className="flex flex-col gap-3">
-          {desktop ? (
-            <Breadcrumb trail={[{ to: '/albums', label: t('Albums') }]} current={title} />
-          ) : (
-            <div className="-mx-3 -mt-1.5 flex items-center">
-              <Button variant="ghost" asChild className="h-11 gap-0.5 pr-3 pl-1.5">
-                <Link to="/albums">
-                  <ChevronLeftIcon size={24} />
-                  {t('Albums')}
-                </Link>
-              </Button>
+    <ListLayout selection={selection}>
+      <PhotoGrid
+        source={hidden}
+        label={title}
+        selection={selection}
+        top={
+          <GridTop>
+            {desktop ? (
+              <Breadcrumb trail={[{ to: '/albums', label: t('Albums') }]} current={title} />
+            ) : (
+              <div className="-mx-3 -mt-1.5 -mb-3 flex items-center">
+                <Button variant="ghost" asChild className="h-11 gap-0.5 pr-3 pl-1.5">
+                  <Link to="/albums">
+                    <ChevronLeftIcon size={24} />
+                    {t('Albums')}
+                  </Link>
+                </Button>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-[1_1_240px]">
+                <h1 ref={heading} tabIndex={-1} className="text-xl outline-none">
+                  {title}
+                </h1>
+                <p className="text-sm text-muted-foreground">{description}</p>
+              </div>
+              <SelectButton selection={selection} disabled={!total} />
             </div>
-          )}
-          <div>
-            <h1 ref={heading} tabIndex={-1} className="text-xl outline-none">
-              {title}
-            </h1>
-            <p className="text-sm text-muted-foreground">{description}</p>
-          </div>
-        </div>
-        <PhotoGrid
-          source={hidden}
-          label={title}
-          empty={
-            <EmptyState icon={<EyeOffIcon />} title={t('No hidden photos')} as="h2">
-              {t('Photos you hide in iCloud show up here, behind your password.')}
-            </EmptyState>
-          }
-        />
-      </PageBody>
-    </>
+          </GridTop>
+        }
+        empty={
+          <EmptyState
+            icon={<EyeOffIcon />}
+            title={t('No hidden photos')}
+            as="h2"
+            className="max-md:mx-4"
+          >
+            {t('Photos you hide in iCloud show up here, behind your password.')}
+          </EmptyState>
+        }
+      />
+    </ListLayout>
   )
 }

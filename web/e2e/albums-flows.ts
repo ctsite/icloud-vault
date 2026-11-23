@@ -121,10 +121,10 @@ export async function albumListFlow(page: Page, tr: Tr, locale: string) {
 
   const types = page.getByRole('region', { name: tr('Media types') })
   await expect(types.getByRole('link', { name: new RegExp(`^${tr('Videos')}`) })).toContainText(
-    tr('{n} videos', { n: num(counts.smart.videos, locale) }),
+    tr('{n} videos', { n: num(counts.smart.videos, locale) }, 'album'),
   )
   await expect(types.getByRole('link', { name: new RegExp(tr('Bursts')) })).toContainText(
-    tr('{n} bursts', { n: num(counts.smart.bursts, locale) }),
+    tr('{n} bursts', { n: num(counts.smart.bursts, locale) }, 'album'),
   )
   await expect(types.getByRole('link')).toHaveCount(9)
 
@@ -231,7 +231,7 @@ export async function smartAlbumFlow(page: Page, tr: Tr, locale: string) {
   await expect(page).toHaveURL('/albums/smart/videos')
   await expect(page.getByRole('heading', { level: 1, name: tr('Videos') })).toBeVisible()
   await expect(
-    page.getByText(tr('{n} videos', { n: num(counts.smart.videos, locale) })),
+    page.getByText(tr('{n} videos', { n: num(counts.smart.videos, locale) }, 'album')),
   ).toBeVisible()
   const [first] = await firstIds(page, 'kind=video', 1)
   const grid = page.getByRole('region', { name: tr('Videos') })

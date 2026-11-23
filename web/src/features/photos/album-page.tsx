@@ -14,11 +14,12 @@ import {
   AccountFilterMenu,
   useAccountFilter,
 } from '@/components/shell/account-filter'
-import { PageBody, PageHeader, TopBar } from '@/components/shell/page'
+import { PageBody, PageHeader } from '@/components/shell/page'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
+import { useGridSelection } from '@/features/library/grid/selection'
 import { PhotoGrid } from '@/features/library/photo-grid'
 import { listSource, type ListSource } from '@/features/library/list-source'
 import { joinNames } from '@/i18n/labels'
@@ -28,6 +29,7 @@ import { useIsDesktop } from '@/lib/hooks'
 import { AlbumGrid, AlbumsAndFolders } from './album-grid'
 import { AccountMark, Breadcrumb, CoverImage } from './album-parts'
 import { albumTree, ancestorsOf, childrenOf, type AlbumTree } from './album-tree'
+import { GridTop, ListLayout, ListTop, SelectButton } from './list-chrome'
 import { isSmartKind, smartCount, smartName, smartParams } from './smart-albums'
 import { useAccountMap } from './use-account-map'
 
@@ -47,7 +49,7 @@ export function Component() {
 }
 
 function DesktopTop({ filter = false }: { filter?: boolean }) {
-  return useIsDesktop() ? <TopBar>{filter ? <AccountFilterMenu /> : null}</TopBar> : null
+  return <ListTop>{filter ? <AccountFilterMenu /> : null}</ListTop>
 }
 
 /** The page's title and the lines under it (desktop), or the phone's header with its back link. */
@@ -72,7 +74,12 @@ function ListHeader({
         title={title}
         bell={false}
         back={back}
-        actions={filter ? <AccountFilterButton /> : actions}
+        actions={
+          <>
+            {filter ? <AccountFilterButton /> : null}
+            {actions}
+          </>
+        }
         description={lines ? <span className="flex flex-col gap-1">{lines}</span> : undefined}
       />
     )
@@ -251,6 +258,7 @@ function AlbumView({ tree, album }: { tree: AlbumTree; album: AlbumSummary }) {
   const line = useAlbumLine(album)
   const source = listSource({ album: album.id })
   const download = useDownloadAll(source)
+  const selection = useGridSelection()
   usePageTitle(name)
   const from = account ? (
     <span className="flex min-w-0 items-center gap-2">
@@ -270,13 +278,23 @@ function AlbumView({ tree, album }: { tree: AlbumTree; album: AlbumSummary }) {
       </p>
     </Alert>
   ) : null
-  const grid = (
+  const empty = album.count === 0
+  const grid = (top: ReactNode) => (
     <PhotoGrid
       source={source}
       label={name}
       grouping="none"
+      selection={selection}
+      // The design's three columns of an album on phones.
+      size={desktop ? undefined : 'large'}
+      top={top}
       empty={
-        <EmptyState icon={<AlbumIcon />} title={t('This album is empty')} as="h2">
+        <EmptyState
+          icon={<AlbumIcon />}
+          title={t('This album is empty')}
+          as="h2"
+          className="max-md:mx-4"
+        >
           {t('Photos added to it in iCloud show up here after the next sync.')}
         </EmptyState>
       }
@@ -285,70 +303,82 @@ function AlbumView({ tree, album }: { tree: AlbumTree; album: AlbumSummary }) {
   if (!desktop) {
     const back = trail.at(-1) ?? { to: '/albums', label: t('Albums') }
     return (
-      <div className="flex flex-col">
-        <div className="relative h-[248px] shrink-0 overflow-hidden">
-          <CoverImage cover={album.covers[0]} sizes="100vw" className="absolute inset-0" />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-linear-to-b from-photo-badge/50 via-transparent via-40% to-photo-badge"
-          />
-          <div className="absolute inset-x-2 top-2 flex justify-between">
-            <Button variant="glass" asChild className="h-11 gap-1 rounded-full pr-3.5 pl-2">
-              <Link to={back.to}>
-                <ChevronLeftIcon />
-                {back.label}
-              </Link>
-            </Button>
-          </div>
-          <div className="absolute inset-x-4 bottom-3.5 text-white">
-            <h1 className="text-xl [text-shadow:0_1px_8px_var(--photo-badge)]">{name}</h1>
-            <p className="text-sm">{line}</p>
-          </div>
+      <>
+        <ListTop selection={selection} />
+        <div className={selection.active ? 'pb-[132px]' : 'pb-4'}>
+          {grid(
+            <>
+              <div className="relative h-[248px] shrink-0 overflow-hidden">
+                <CoverImage cover={album.covers[0]} sizes="100vw" className="absolute inset-0" />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-linear-to-b from-photo-badge/50 via-transparent via-40% to-photo-badge"
+                />
+                <div className="absolute inset-x-2 top-2 flex justify-between">
+                  <Button variant="glass" asChild className="h-11 gap-1 rounded-full pr-3.5 pl-2">
+                    <Link to={back.to}>
+                      <ChevronLeftIcon />
+                      {back.label}
+                    </Link>
+                  </Button>
+                  <SelectButton
+                    selection={selection}
+                    variant="glass"
+                    className="h-11 rounded-full px-4"
+                    disabled={empty}
+                  />
+                </div>
+                <div className="absolute inset-x-4 bottom-3.5 text-white">
+                  <h1 className="text-xl [text-shadow:0_1px_8px_var(--photo-badge)]">{name}</h1>
+                  <p className="text-sm">{line}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2.5 px-4 py-1.5 text-cap text-muted-foreground">
+                <span className="min-w-0 flex-1">{from}</span>
+                <Button
+                  variant="ghost"
+                  size="touch"
+                  aria-label={t('Download the album')}
+                  disabled={download.isPending || empty}
+                  onClick={() => download.mutate()}
+                >
+                  <DownloadIcon />
+                </Button>
+              </div>
+              {failure ? <div className="px-4 pb-3">{failure}</div> : null}
+            </>,
+          )}
         </div>
-        <div className="flex items-center gap-2.5 px-4 py-1.5 text-cap text-muted-foreground">
-          <span className="min-w-0 flex-1">{from}</span>
-          <Button
-            variant="ghost"
-            size="touch"
-            aria-label={t('Download the album')}
-            disabled={download.isPending || album.count === 0}
-            onClick={() => download.mutate()}
-          >
-            <DownloadIcon />
-          </Button>
-        </div>
-        {failure ? <div className="px-4 pb-3">{failure}</div> : null}
-        {grid}
-      </div>
+      </>
     )
   }
   return (
-    <>
-      <DesktopTop />
-      <PageBody className="md:pt-6">
-        <ListHeader
-          title={name}
-          trail={trail}
-          lines={
-            <>
-              <span>{line}</span>
-              {from ? <span className="text-cap">{from}</span> : null}
-            </>
-          }
-          actions={
-            <Button
-              disabled={download.isPending || album.count === 0}
-              onClick={() => download.mutate()}
-            >
-              <DownloadIcon />
-              {download.isPending ? t('Preparing the download…') : t('Download the album')}
-            </Button>
-          }
-        />
-        {failure}
-        {grid}
-      </PageBody>
-    </>
+    <ListLayout selection={selection} rail={false}>
+      {grid(
+        <GridTop>
+          <ListHeader
+            title={name}
+            trail={trail}
+            lines={
+              <>
+                <span>{line}</span>
+                {from ? <span className="text-cap">{from}</span> : null}
+              </>
+            }
+            actions={
+              <div className="flex flex-wrap gap-2">
+                <SelectButton selection={selection} disabled={empty} />
+                <Button disabled={download.isPending || empty} onClick={() => download.mutate()}>
+                  <DownloadIcon />
+                  {download.isPending ? t('Preparing the download…') : t('Download the album')}
+                </Button>
+              </div>
+            }
+          />
+          {failure}
+        </GridTop>,
+      )}
+    </ListLayout>
   )
 }
 
@@ -362,31 +392,41 @@ function SmartAlbum({ kind }: { kind: SmartAlbumKind }) {
   const [account] = useAccountFilter()
   const accounts = account ? [account] : undefined
   const counts = useLibraryCounts(accounts)
+  const selection = useGridSelection()
   const name = smartName(t, kind)
   const count = counts.data?.smart[kind]
   const source = listSource({ ...smartParams(kind), accounts })
   const back = account ? `/albums?account=${encodeURIComponent(account)}` : '/albums'
+  usePageTitle(name)
   return (
-    <>
-      <DesktopTop filter />
-      <PageBody className="md:pt-6">
-        <ListHeader
-          title={name}
-          trail={[{ to: back, label: t('Albums') }]}
-          lines={count === undefined ? undefined : smartCount(t, kind, count)}
-          filter
-        />
-        <PhotoGrid
-          source={source}
-          label={name}
-          empty={
-            <EmptyState icon={<AlbumIcon />} title={t('Nothing here yet')} as="h2">
-              {t('This fills up by itself as matching photos and videos arrive from iCloud.')}
-            </EmptyState>
-          }
-        />
-      </PageBody>
-    </>
+    <ListLayout selection={selection} filter>
+      <PhotoGrid
+        source={source}
+        label={name}
+        selection={selection}
+        top={
+          <GridTop>
+            <ListHeader
+              title={name}
+              trail={[{ to: back, label: t('Albums') }]}
+              lines={count === undefined ? undefined : smartCount(t, kind, count)}
+              filter
+              actions={<SelectButton selection={selection} disabled={!count} />}
+            />
+          </GridTop>
+        }
+        empty={
+          <EmptyState
+            icon={<AlbumIcon />}
+            title={t('Nothing here yet')}
+            as="h2"
+            className="max-md:mx-4"
+          >
+            {t('This fills up by itself as matching photos and videos arrive from iCloud.')}
+          </EmptyState>
+        }
+      />
+    </ListLayout>
   )
 }
 
@@ -402,55 +442,65 @@ function SharedLibraryPage({ id }: { id: string }) {
 function SharedLibrary({ library }: { library: SharedLibrarySummary }) {
   const { t, i18n } = useTranslation()
   const accounts = useAccountMap()
+  const selection = useGridSelection()
   const name = library.name ?? t('iCloud Shared Library')
   const from = library.accountIds.map((id) => accounts.get(id)).filter((a) => a !== undefined)
   const source = listSource({ library: library.id })
+  usePageTitle(name)
   return (
-    <>
-      <DesktopTop />
-      <PageBody className="md:pt-6">
-        <ListHeader
-          title={name}
-          trail={[{ to: '/albums', label: t('Albums') }]}
-          lines={
-            <>
-              <span>
-                {library.lastAddedAt
-                  ? t('{n} items, last added {date}', {
-                      count: library.count,
-                      n: formatNumber(library.count),
-                      date: formatDay(library.lastAddedAt, i18n.language),
-                      defaultValue_one: '{n} item, last added {date}',
-                    })
-                  : t('{n} items', {
-                      count: library.count,
-                      n: formatNumber(library.count),
-                      defaultValue_one: '{n} item',
-                    })}
-              </span>
-              {from.length ? (
-                <span className="text-cap">
-                  {t('From {accounts}', {
-                    accounts: joinNames(
-                      i18n.language,
-                      from.map((a) => a.name),
-                    ),
-                  })}
-                </span>
-              ) : null}
-            </>
-          }
-        />
-        <PhotoGrid
-          source={source}
-          label={name}
-          empty={
-            <EmptyState icon={<AlbumIcon />} title={t('Nothing here yet')} as="h2">
-              {t('Photos added to the shared library in iCloud show up here after the next sync.')}
-            </EmptyState>
-          }
-        />
-      </PageBody>
-    </>
+    <ListLayout selection={selection}>
+      <PhotoGrid
+        source={source}
+        label={name}
+        selection={selection}
+        top={
+          <GridTop>
+            <ListHeader
+              title={name}
+              trail={[{ to: '/albums', label: t('Albums') }]}
+              actions={<SelectButton selection={selection} disabled={library.count === 0} />}
+              lines={
+                <>
+                  <span>
+                    {library.lastAddedAt
+                      ? t('{n} items, last added {date}', {
+                          count: library.count,
+                          n: formatNumber(library.count),
+                          date: formatDay(library.lastAddedAt, i18n.language),
+                          defaultValue_one: '{n} item, last added {date}',
+                        })
+                      : t('{n} items', {
+                          count: library.count,
+                          n: formatNumber(library.count),
+                          defaultValue_one: '{n} item',
+                        })}
+                  </span>
+                  {from.length ? (
+                    <span className="text-cap">
+                      {t('From {accounts}', {
+                        accounts: joinNames(
+                          i18n.language,
+                          from.map((a) => a.name),
+                        ),
+                      })}
+                    </span>
+                  ) : null}
+                </>
+              }
+            />
+          </GridTop>
+        }
+        empty={
+          <EmptyState
+            icon={<AlbumIcon />}
+            title={t('Nothing here yet')}
+            as="h2"
+            className="max-md:mx-4"
+          >
+            {t('Photos added to the shared library in iCloud show up here after the next sync.')}
+          </EmptyState>
+        }
+      />
+    </ListLayout>
   )
 }

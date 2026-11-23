@@ -13,11 +13,15 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { EmptyState } from '@/components/ui/states'
+import { useGridSelection, type GridSelection } from '@/features/library/grid/selection'
 import { PhotoGrid } from '@/features/library/photo-grid'
+import { LibraryActions, SelectionBar } from '@/features/library/selection-bar'
 import { joinNames } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
 import { useIsDesktop, useMediaQuery } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
 
+import { SelectButton } from './list-chrome'
 import { forgetSearches, recentSearches, rememberSearch } from './recent-searches'
 import { SearchBox } from './search-box'
 import { SearchFilters } from './search-filters'
@@ -48,7 +52,15 @@ export function Component() {
   const state = useMemo(() => readSearch(params), [params])
   const [recent, setRecent] = useState(() => recentSearches(user.id))
   const [sheet, setSheet] = useState(false)
+  const selection = useGridSelection()
   usePageTitle(t('Search'))
+  // Another search: start choosing again.
+  const key = writeSearch(state).toString()
+  const [selectionFor, setSelectionFor] = useState(key)
+  if (selectionFor !== key) {
+    setSelectionFor(key)
+    selection.exit()
+  }
 
   /** Filters change the search in place; a new search is a new step in the history. */
   const update = (next: SearchState) => setParams(writeSearch(next), { replace: true })
@@ -61,6 +73,9 @@ export function Component() {
 
   return (
     <>
+      {selection.active ? (
+        <SelectionBar selection={selection} actions={<LibraryActions selection={selection} />} />
+      ) : null}
       <div className="flex flex-col gap-2.5 border-b border-border px-4 pt-4 pb-5 md:px-8 md:pt-6">
         <h1 className="text-xl md:sr-only">{t('Search')}</h1>
         <div className="flex items-center gap-3">
@@ -77,7 +92,12 @@ export function Component() {
             className="max-w-full flex-[1_1_260px] border-r border-border pt-6 pr-6 pb-10 pl-8"
           />
         ) : null}
-        <div className="flex min-w-0 flex-[999_1_480px] flex-col gap-4 px-4 pt-5 pb-8 md:pt-6 md:pr-8 md:pb-12 md:pl-6">
+        <div
+          className={cn(
+            'flex min-w-0 flex-[999_1_480px] flex-col gap-4 px-4 pt-5 pb-8 md:pt-6 md:pr-8 md:pb-12 md:pl-6',
+            selection.active && 'max-md:pb-[132px]',
+          )}
+        >
           {wide ? null : (
             <div className="flex items-center gap-2">
               <Button onClick={() => setSheet(true)} className="h-11">
@@ -86,7 +106,7 @@ export function Component() {
             </div>
           )}
           {isSearching(state) ? (
-            <Results state={state} accounts={accounts} onChange={update} />
+            <Results state={state} accounts={accounts} onChange={update} selection={selection} />
           ) : (
             <Start
               recent={recent}
@@ -285,10 +305,12 @@ function Results({
   state,
   accounts,
   onChange,
+  selection,
 }: {
   state: SearchState
   accounts: readonly AccountSummary[]
   onChange: (next: SearchState) => void
+  selection: GridSelection
 }) {
   const { t } = useTranslation()
   const source = searchSource(state)
@@ -321,6 +343,7 @@ function Results({
             ))}
           </ul>
         ) : null}
+        <SelectButton selection={selection} disabled={!total} />
       </div>
       {state.q ? (
         <p className="text-cap text-muted-foreground">
@@ -329,34 +352,38 @@ function Results({
           )}
         </p>
       ) : null}
-      <PhotoGrid
-        source={source}
-        label={t('Search results')}
-        grouping="none"
-        empty={
-          <EmptyState
-            icon={<SearchIcon />}
-            title={t('No results')}
-            as="h3"
-            action={
-              filterCount(state) ? (
-                <Button onClick={() => onChange({ ...emptySearch, q: state.q })}>
-                  {t('Clear the filters')}
-                </Button>
-              ) : undefined
-            }
-          >
-            {state.q
-              ? t(
-                  'Nothing matches “{q}” with these filters. Try other words, or clear the filters.',
-                  {
-                    q: state.q,
-                  },
-                )
-              : t('No photos match these filters. Try others, or clear them.')}
-          </EmptyState>
-        }
-      />
+      <div className="max-md:-mx-4">
+        <PhotoGrid
+          source={source}
+          label={t('Search results')}
+          grouping="none"
+          selection={selection}
+          empty={
+            <EmptyState
+              icon={<SearchIcon />}
+              title={t('No results')}
+              as="h3"
+              className="max-md:mx-4"
+              action={
+                filterCount(state) ? (
+                  <Button onClick={() => onChange({ ...emptySearch, q: state.q })}>
+                    {t('Clear the filters')}
+                  </Button>
+                ) : undefined
+              }
+            >
+              {state.q
+                ? t(
+                    'Nothing matches “{q}” with these filters. Try other words, or clear the filters.',
+                    {
+                      q: state.q,
+                    },
+                  )
+                : t('No photos match these filters. Try others, or clear them.')}
+            </EmptyState>
+          }
+        />
+      </div>
     </section>
   )
 }
