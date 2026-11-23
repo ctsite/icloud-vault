@@ -365,4 +365,78 @@ fn hundred_thousand_assets() {
         let (f, m, _) = timed(runs, || r.asset(v, id).unwrap().unwrap());
         println!("single asset with everything: {} / {}", ms(f), ms(m));
     }
+    drop(r);
+
+    // The vault: 30% of account A's photos leave iCloud (a third of them
+    // with an album relation Apple drops), and stay.
+    let leave = Instant::now();
+    let mut changes = Vec::new();
+    let mut left = 0usize;
+    for i in (0..ASSETS_PER_ACCOUNT).filter(|i| (2..5).contains(&(i % 10))) {
+        changes.push(RecordChange::Gone {
+            record_name: format!("a{i:06}"),
+        });
+        if i % 10 == 2 {
+            let album = i % ALBUMS_PER_ACCOUNT;
+            changes.push(RecordChange::Gone {
+                record_name: format!("a{i:06}-IN-a-album-{album}"),
+            });
+        }
+        left += 1;
+        if changes.len() >= BATCH * 2 {
+            apply(&w.cat, w.lib_a, &changes);
+            changes.clear();
+        }
+    }
+    apply(&w.cat, w.lib_a, &changes);
+    let leave = leave.elapsed();
+    println!(
+        "{left} photos leave iCloud: {:.1} s = {:.0} photos/s",
+        leave.as_secs_f64(),
+        per_sec(left, leave)
+    );
+    let settle = Instant::now();
+    let (relations, albums) = w
+        .cat
+        .writer()
+        .unwrap()
+        .settle_relations(w.lib_a, T0)
+        .unwrap();
+    println!(
+        "end of run, dropped relations judged: {relations} removed, {albums} albums in {} ms",
+        settle.elapsed().as_millis()
+    );
+    assert_eq!(relations, 0, "the photos left iCloud: their relations stay");
+    let r = w.cat.reader().unwrap();
+    for (label, v) in [("2 accounts", &both), ("super administrator", &root)] {
+        println!("-- vault views, viewer sees {label}");
+        let (f, m, page) = timed(runs, || r.timeline(v, &all, None, 100).unwrap());
+        assert_eq!(page.items.len(), 100);
+        println!("timeline first page (100): {} / {}", ms(f), ms(m));
+        let only = AssetFilter {
+            in_icloud: Some(false),
+            ..AssetFilter::default()
+        };
+        let (f, m, p) = timed(runs, || r.timeline(v, &only, None, 100).unwrap());
+        assert_eq!(p.items.len(), 100);
+        println!("only in the vault, first page (100): {} / {}", ms(f), ms(m));
+        let now = T0 + 86_400_000;
+        let (f, m, p) = timed(runs, || r.left_icloud(v, 30, None, 100, now).unwrap());
+        assert_eq!(p.items.len(), 100);
+        println!(
+            "left iCloud in 30 days, first page (100): {} / {}",
+            ms(f),
+            ms(m)
+        );
+        let (f, m, figures) = timed(runs, || r.vault_only(v).unwrap());
+        let items: i64 = figures.iter().map(|o| o.items).sum();
+        assert_eq!(items, i64::try_from(left).unwrap());
+        println!(
+            "photos only in the vault, per account ({items}): {} / {}",
+            ms(f),
+            ms(m)
+        );
+        let (f, m, _) = timed(runs, || r.counts(v, &Narrowing::default()).unwrap());
+        println!("area counts: {} / {}", ms(f), ms(m));
+    }
 }
