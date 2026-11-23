@@ -479,6 +479,64 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Gives a session a new cookie (its hash), in one step with what
+    /// changed its privileges: the second factor was given
+    /// (`complete_mfa`), or the password was confirmed again (`elevate_until`
+    /// opens the hidden area until then). The old cookie stops working at
+    /// once, so a cookie seen before the change is worth nothing after it.
+    pub fn rotate_session(
+        &mut self,
+        session: SessionId,
+        new_token_hash: &[u8],
+        complete_mfa: bool,
+        elevate_until: Option<i64>,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        let n = tx
+            .execute(
+                "UPDATE user_sessions SET token_hash = ?2,
+                     mfa_pending = CASE WHEN ?3 THEN 0 ELSE mfa_pending END,
+                     elevated_until = coalesce(?4, elevated_until),
+                     last_seen_at = ?5
+                 WHERE id = ?1 AND (?4 IS NULL OR mfa_pending = 0 OR ?3)",
+                params![session, new_token_hash, complete_mfa, elevate_until, now],
+            )
+            .map_err(|e| conflict_on_unique(e, "session token already in use"))?;
+        if n == 0 {
+            return Err(Error::NotFound("session"));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Signs out one of `user`'s own sessions. Returns false when the
+    /// session does not exist or belongs to someone else.
+    pub fn delete_user_session(&mut self, user: UserId, session: SessionId) -> Result<bool> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "DELETE FROM user_sessions WHERE id = ?1 AND user_id = ?2",
+            params![session, user],
+        )?;
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
+    /// Keeps at most `keep` of a user's sessions, the most recently used;
+    /// signs out the rest. Returns how many were removed.
+    pub fn trim_user_sessions(&mut self, user: UserId, keep: usize) -> Result<usize> {
+        let keep = i64::try_from(keep).unwrap_or(i64::MAX);
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "DELETE FROM user_sessions WHERE user_id = ?1 AND id NOT IN (
+                 SELECT id FROM user_sessions WHERE user_id = ?1
+                 ORDER BY last_seen_at DESC, id DESC LIMIT ?2)",
+            params![user, keep],
+        )?;
+        tx.commit()?;
+        Ok(n)
+    }
+
     /// Extends a session that is being used.
     pub fn touch_session(&mut self, session: SessionId, expires_at: i64, now: i64) -> Result<()> {
         let tx = self.tx()?;
@@ -528,7 +586,10 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Stores a new, unconfirmed TOTP secret (ciphertext), replacing any.
+    /// Stores a new, unconfirmed TOTP secret (ciphertext), replacing an
+    /// unconfirmed one. A confirmed second factor is never replaced here:
+    /// it has to be removed first ([`Writer::remove_totp`], which checks who
+    /// asks), so a stolen session cannot switch it off by starting over.
     pub fn set_totp_secret(
         &mut self,
         user: UserId,
@@ -538,6 +599,18 @@ impl Writer<'_> {
     ) -> Result<()> {
         let tx = self.tx()?;
         user_exists(&tx, user)?;
+        let confirmed: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM user_totp WHERE user_id = ?1 AND confirmed_at IS NOT NULL",
+                [user],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if confirmed.is_some() {
+            return Err(Error::Conflict(
+                "the second factor is already set up; remove it first".into(),
+            ));
+        }
         tx.execute(
             "INSERT INTO user_totp (user_id, secret, key_id, created_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret,

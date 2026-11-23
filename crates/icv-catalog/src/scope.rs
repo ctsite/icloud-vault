@@ -78,6 +78,9 @@ pub struct Session {
     pub created_at: i64,
     pub last_seen_at: i64,
     pub expires_at: i64,
+    /// The client's address when the session was made.
+    pub ip: Option<String>,
+    pub user_agent: Option<String>,
 }
 
 /// What a viewer may see right now. Internal: resolved per read.
@@ -271,8 +274,7 @@ pub(crate) fn accounts_of(conn: &Connection, user: UserId, role: Role) -> Result
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub(crate) const SESSION_COLUMNS: &str =
-    "id, user_id, mfa_pending, elevated_until, created_at, last_seen_at, expires_at";
+pub(crate) const SESSION_COLUMNS: &str = "id, user_id, mfa_pending, elevated_until, created_at, last_seen_at, expires_at, ip, user_agent";
 
 pub(crate) fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
     Ok(Session {
@@ -283,6 +285,8 @@ pub(crate) fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Sessio
         created_at: r.get(4)?,
         last_seen_at: r.get(5)?,
         expires_at: r.get(6)?,
+        ip: r.get(7)?,
+        user_agent: r.get(8)?,
     })
 }
 

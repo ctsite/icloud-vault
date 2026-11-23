@@ -278,7 +278,15 @@ impl Engine {
         );
 
         let counter = Arc::new(RequestCounter::default());
-        let (body, state) = match inner.sessions.load(account) {
+        // The store may read files or the catalog: off the runtime.
+        let loaded = {
+            let sessions = inner.sessions.clone();
+            tokio::task::spawn_blocking(move || sessions.load(account))
+                .await
+                .map_err(|e| EngineError::Task(e.to_string()))
+                .and_then(|r| r)
+        };
+        let (body, state) = match loaded {
             Ok(Some(state)) => {
                 self.run_account(&acct, &settings, run, &req, cancel, state, counter.clone())
                     .await
@@ -287,10 +295,15 @@ impl Engine {
             Err(e) => (Err(e), None),
         };
         // The session is saved whatever happened: Apple renews cookies.
-        if let Some(state) = state
-            && let Err(e) = inner.sessions.save(account, &state)
-        {
-            tracing::error!(error = %e, "cannot save the session");
+        if let Some(state) = state {
+            let sessions = inner.sessions.clone();
+            let saved = tokio::task::spawn_blocking(move || sessions.save(account, &state))
+                .await
+                .map_err(|e| EngineError::Task(e.to_string()))
+                .and_then(|r| r);
+            if let Err(e) = saved {
+                tracing::error!(error = %e, "cannot save the session");
+            }
         }
         let requests = counter.snapshot();
         let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);

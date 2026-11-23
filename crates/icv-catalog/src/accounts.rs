@@ -834,6 +834,21 @@ impl Reader<'_> {
         })
     }
 
+    /// How many sealed secrets the catalog holds (second factors, account
+    /// credentials, webhook keys, channel settings). While there are any,
+    /// the master key that sealed them must not be replaced by a new one.
+    pub fn sealed_secret_count(&self) -> Result<i64> {
+        self.snapshot(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT count(*) FROM user_totp) + (SELECT count(*) FROM account_secrets)
+                      + (SELECT count(*) FROM integrations)
+                      + (SELECT count(*) FROM notification_channels)",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+    }
+
     /// Who may see an account.
     pub fn account_grants(&self, account: AccountId) -> Result<Vec<Grant>> {
         self.grants("account_id", account.get())
