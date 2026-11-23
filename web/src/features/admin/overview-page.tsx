@@ -326,7 +326,7 @@ function nextRunText(t: T, account: AccountSummary): string {
     case 'new':
       return account.lastSuccessAt && account.nextRunAt
         ? formatWhen(account.nextRunAt)
-        : t('After this sync')
+        : t('After this sync', { context: 'card' })
     case 'ok':
       return account.nextRunAt ? formatWhen(account.nextRunAt) : t('Not scheduled')
   }
@@ -377,7 +377,9 @@ function BackupCard({ account }: { account: AccountSummary }) {
       ) : null}
       <span className="mt-auto grid grid-cols-2 gap-3 border-t border-border pt-3.5">
         <span className="flex flex-col gap-0.5">
-          <span className="text-cap text-muted-foreground">{t('Last success')}</span>
+          <span className="text-cap text-muted-foreground">
+            {t('Last success', { context: 'card' })}
+          </span>
           <span
             className={cn(
               'text-sm font-semibold tabular-nums',
