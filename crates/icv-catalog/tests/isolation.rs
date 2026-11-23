@@ -545,6 +545,25 @@ fn photos_that_left_icloud_stay_in_the_library() {
             .items
             .is_empty()
     );
+    // Search finds it like any photo; photos in the trash it does not.
+    let hits = r
+        .search(
+            &v,
+            &SearchQuery {
+                text: Some("lighthouse"),
+                ..SearchQuery::default()
+            },
+            None,
+            10,
+        )
+        .unwrap();
+    let mut found: Vec<String> = hits
+        .items
+        .iter()
+        .map(|s| r.asset(&v, s.id).unwrap().unwrap().record_name)
+        .collect();
+    found.sort();
+    assert_eq!(found, ["g", "n"]);
     drop(r);
     // Back in iCloud: still where it was, no longer "only in the vault".
     let mut back = asset("g", T0 + 5 * HOUR);

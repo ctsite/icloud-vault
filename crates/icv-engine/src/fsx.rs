@@ -232,9 +232,22 @@ pub fn check_no_links(root: &Path, relative: &str) -> io::Result<PathBuf> {
     Ok(full)
 }
 
-/// Flushes a folder's entries (a rename in it) to disk.
+/// Flushes a folder's entries (a rename in it) to disk; odd answers are
+/// tried again a few times.
 pub fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
+    let mut last = None;
+    for attempt in 0..TRIES {
+        match File::open(dir).and_then(|f| f.sync_all()) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound || is_final(&e) => return Err(e),
+            Err(e) => {
+                note_retry("fsync", dir, &e);
+                last = Some(e);
+                pause(attempt);
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::other("cannot flush the folder")))
 }
 
 /// The outcome of [`place`].
@@ -278,7 +291,11 @@ fn place_once(tmp: &Path, target: &Path, replace: bool) -> io::Result<Placed> {
     }
     match fs::hard_link(tmp, target) {
         Ok(()) => {
-            fs::remove_file(tmp)?;
+            // In place. A temporary name left behind is swept later; trying
+            // again would find the target taken and pick a second name.
+            if let Err(e) = fs::remove_file(tmp) {
+                tracing::warn!(path = %tmp.display(), error = %e, "cannot remove a temporary file");
+            }
             Ok(Placed::Done)
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Placed::Exists),

@@ -1156,8 +1156,12 @@ impl Downloader {
                     return Err(Fail::Local(format!("cannot move the file into place: {e}")));
                 }
             }
-            if self.inner.config.fsync {
-                let _ = fsx::sync_dir(&dir);
+            if self.inner.config.fsync
+                && let Err(e) = fsx::sync_dir(&dir)
+            {
+                // The file is in place and verified; only its folder entry
+                // may not be on disk yet.
+                tracing::warn!(dir = %dir.display(), error = %e, "cannot flush a folder");
             }
             return Ok(candidate);
         }

@@ -161,8 +161,8 @@ fn text(out: &Output) -> String {
 }
 
 fn signal(child: &Child, sig: &str) {
-    let status = Command::new("kill")
-        .args([sig, &child.id().to_string()])
+    let status = Command::new("sh")
+        .args(["-c", &format!("kill {sig} {}", child.id())])
         .status()
         .unwrap();
     assert!(status.success());
@@ -315,8 +315,10 @@ fn commands_and_exit_codes() {
 #[test]
 fn a_second_process_finds_the_data_folder_busy() {
     let cli = Cli::new(Fake::start());
-    cli.h.fake.add_photos(0, 30);
-    cli.h.fake.state.lock().unwrap().download_delay_ms = 100;
+    cli.h.fake.add_photos(0, 40);
+    // Slow enough that the first sync is still busy when the second
+    // starts, also on a loaded machine.
+    cli.h.fake.state.lock().unwrap().download_delay_ms = 300;
     let mut first = cli.spawn(&["sync", "Family"]);
     wait_for(60, "the first sync to download", || cli.written() >= 2);
     let out = cli.run(&["sync", "Family"]);
@@ -333,7 +335,7 @@ fn a_second_process_finds_the_data_folder_busy() {
 fn sigterm_stops_at_a_safe_point() {
     let cli = Cli::new(Fake::start());
     cli.h.fake.add_photos(0, 40);
-    cli.h.fake.state.lock().unwrap().download_delay_ms = 50;
+    cli.h.fake.state.lock().unwrap().download_delay_ms = 250;
     let mut child = cli.spawn(&["sync", "Family"]);
     wait_for(60, "some downloads", || cli.written() >= 6);
     signal(&child, "-TERM");
