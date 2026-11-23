@@ -1,0 +1,128 @@
+//! The `/api/v1` routes. One table ([`api`]) makes both the router and the
+//! OpenAPI description, so they cannot disagree.
+
+pub mod activity;
+pub mod me;
+pub mod meta;
+pub mod network;
+pub mod session;
+pub mod settings;
+pub mod setup;
+pub mod stream;
+pub mod users;
+pub mod views;
+
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{Modify, OpenApi};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use crate::state::AppState;
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Vault for iCloud",
+        description = "The HTTP API of Vault for iCloud. Errors are problem documents \
+            (application/problem+json) with a stable `code`. Web sessions use a cookie \
+            (`icv_session`, or `__Host-icv_session` over HTTPS); requests that change \
+            something also send `X-CSRF-Token` (the `csrf_token` of the session). Third \
+            parties use API tokens: `Authorization: Bearer icv_...`. Times are RFC 3339 in UTC.",
+        license(name = "MIT OR Apache-2.0"),
+    ),
+    modifiers(&Security),
+    components(schemas(crate::error::Problem, crate::error::FieldProblem)),
+    tags(
+        (name = "session", description = "Signing in and out"),
+        (name = "setup", description = "First-run setup"),
+        (name = "me", description = "The signed-in user's own settings"),
+        (name = "users", description = "Users and roles"),
+        (name = "settings", description = "Instance and network settings"),
+        (name = "audit", description = "The audit log"),
+        (name = "notifications", description = "The notification centre"),
+        (name = "events", description = "Live events"),
+        (name = "meta", description = "Health, this description, the caller"),
+    )
+)]
+pub struct ApiDoc;
+
+struct Security;
+
+impl Modify for Security {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let c = openapi.components.get_or_insert_with(Default::default);
+        c.add_security_scheme(
+            "session",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                crate::auth::SESSION_COOKIE,
+                "The session cookie (`__Host-icv_session` over HTTPS)",
+            ))),
+        );
+        c.add_security_scheme(
+            "csrf",
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "X-CSRF-Token",
+                "The session's `csrf_token`, on requests that change something",
+            ))),
+        );
+        c.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(
+                HttpBuilder::new()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .description(Some("An API token, `icv_...`"))
+                    .build(),
+            ),
+        );
+    }
+}
+
+/// Every route of the API.
+pub fn api() -> OpenApiRouter<AppState> {
+    OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .routes(routes!(
+            session::get_session,
+            session::sign_in,
+            session::sign_out
+        ))
+        .routes(routes!(session::complete_mfa))
+        .routes(routes!(session::elevate_session))
+        .routes(routes!(setup::get_setup, setup::complete_setup))
+        .routes(routes!(setup::verify_setup_code))
+        .routes(routes!(me::get_me, me::update_me))
+        .routes(routes!(me::change_password))
+        .routes(routes!(me::list_sessions, me::revoke_other_sessions))
+        .routes(routes!(me::revoke_session))
+        .routes(routes!(me::start_totp))
+        .routes(routes!(me::confirm_totp))
+        .routes(routes!(me::disable_totp))
+        .routes(routes!(me::regenerate_recovery_codes))
+        .routes(routes!(users::list_users, users::create_user))
+        .routes(routes!(
+            users::get_user,
+            users::update_user,
+            users::delete_user
+        ))
+        .routes(routes!(users::reset_user_password))
+        .routes(routes!(users::remove_user_totp))
+        .routes(routes!(users::revoke_user_sessions))
+        .routes(routes!(users::get_super_admin))
+        .routes(routes!(users::transfer_super_admin))
+        .routes(routes!(settings::get_settings, settings::update_settings))
+        .routes(routes!(settings::get_instance))
+        .routes(routes!(network::get_network, network::apply_network))
+        .routes(routes!(network::validate_certificate))
+        .routes(routes!(activity::list_audit))
+        .routes(routes!(activity::list_notifications))
+        .routes(routes!(activity::mark_notifications_read))
+        .routes(routes!(stream::open_stream))
+        .routes(routes!(meta::get_health))
+        .routes(routes!(meta::get_openapi))
+        .routes(routes!(meta::whoami))
+        .routes(routes!(meta::password_strength))
+}
+
+/// The OpenAPI description of the API.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    api().into_openapi()
+}

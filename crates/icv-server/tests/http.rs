@@ -1,0 +1,593 @@
+//! The HTTP plumbing: problem documents, request ids, security headers and
+//! the content security policy, compression, the website's files, the
+//! OpenAPI description, the event stream, the health check, and secrets
+//! never showing up in logs or answers.
+
+mod common;
+
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use common::*;
+use futures_util::StreamExt;
+use icv_server::web::MemoryAssets;
+use reqwest::Method;
+use serde_json::{Value, json};
+
+/// The policy the website is built and tested against (its `csp.ts`).
+const WEBSITE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+#[tokio::test]
+async fn errors_are_problem_documents_with_stable_codes() {
+    let t = TestServer::start_with(|o| o.max_body = 4096).await;
+    let c = t.client();
+    let r = c.get("/api/v1/nothing-here").await;
+    assert_eq!(r.status, 404);
+    assert_eq!(r.header("content-type"), Some("application/problem+json"));
+    assert_eq!(r.body["code"], "not_found");
+    assert_eq!(r.body["status"], 404);
+    assert!(r.body["title"].is_string());
+    let id = r.body["request_id"].as_str().unwrap().to_owned();
+    assert_eq!(r.header("x-request-id"), Some(id.as_str()));
+    let r = c.send(Method::PUT, "/api/v1/health", None).await;
+    assert_eq!((r.status, r.code()), (405, "method_not_allowed"));
+    let r = c
+        .raw(
+            c.request(Method::POST, "/api/v1/session")
+                .header("content-type", "application/json")
+                .body("{not json"),
+        )
+        .await;
+    assert_eq!((r.status, r.code()), (400, "invalid_json"));
+    let r = c
+        .post("/api/v1/session", json!({"username": 5, "password": "x"}))
+        .await;
+    assert_eq!((r.status, r.code()), (422, "invalid_json"));
+    let r = c
+        .post(
+            "/api/v1/session",
+            json!({"username": "a", "password": "x", "extra": 1}),
+        )
+        .await;
+    assert_eq!((r.status, r.code()), (422, "invalid_json"));
+    let r = c
+        .post(
+            "/api/v1/password/strength",
+            json!({"password": "x".repeat(10_000)}),
+        )
+        .await;
+    assert_eq!((r.status, r.code()), (413, "payload_too_large"));
+    // Ids that do not parse name nothing.
+    let root = t.setup().await;
+    assert_eq!(root.get("/api/v1/users/abc").await.code(), "not_found");
+    assert_eq!(
+        root.get("/api/v1/audit?limit=x").await.code(),
+        "invalid_input"
+    );
+    // Request ids: one per request, or the caller's.
+    let a = c.get("/api/v1/health").await;
+    let b = c.get("/api/v1/health").await;
+    assert_ne!(a.header("x-request-id"), b.header("x-request-id"));
+    let r = c
+        .raw(
+            c.request(Method::GET, "/api/v1/health")
+                .header("x-request-id", "trace-me-123"),
+        )
+        .await;
+    assert_eq!(r.header("x-request-id"), Some("trace-me-123"));
+}
+
+#[tokio::test]
+async fn security_headers_on_everything() {
+    let t = TestServer::start().await;
+    let c = t.client();
+    for path in ["/", "/api/v1/health", "/api/v1/nothing", "/photos"] {
+        let r = c.get(path).await;
+        assert_eq!(
+            r.header("content-security-policy"),
+            Some(WEBSITE_CSP),
+            "{path}"
+        );
+        assert_eq!(r.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(r.header("x-frame-options"), Some("DENY"));
+        assert_eq!(r.header("referrer-policy"), Some("same-origin"));
+        assert_eq!(r.header("cross-origin-opener-policy"), Some("same-origin"));
+        assert_eq!(
+            r.header("cross-origin-resource-policy"),
+            Some("same-origin")
+        );
+        assert!(
+            r.header("permissions-policy")
+                .unwrap()
+                .contains("camera=()")
+        );
+        assert!(r.header("strict-transport-security").is_none());
+        assert!(r.header("access-control-allow-origin").is_none());
+    }
+    let r = c.get("/api/v1/instance").await;
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    // Large answers are compressed when asked.
+    let r = c
+        .raw(
+            c.request(Method::GET, "/api/v1/openapi.json")
+                .header("accept-encoding", "gzip"),
+        )
+        .await;
+    assert_eq!(r.header("content-encoding"), Some("gzip"));
+}
+
+#[tokio::test]
+async fn the_website_files_and_its_routes() {
+    let assets = MemoryAssets::new([
+        ("index.html", b"<!doctype html><title>app</title>".to_vec()),
+        ("assets/index-D2X38d1W.js", b"console.log(1)".to_vec()),
+        ("theme-init.js", b"init()".to_vec()),
+        ("manifest.webmanifest", b"{}".to_vec()),
+    ]);
+    let t = TestServer::start_with(|o| o.assets = Some(Arc::new(assets))).await;
+    let c = t.client();
+    let r = c.get("/").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.text, "<!doctype html><title>app</title>");
+    assert_eq!(r.header("content-type"), Some("text/html; charset=utf-8"));
+    assert_eq!(r.header("cache-control"), Some("no-cache"));
+    let etag = r.header("etag").unwrap().to_owned();
+    // The application's routes get its page.
+    for route in [
+        "/photos",
+        "/photos/2024/11",
+        "/settings/network/",
+        "/albums/%E7%9B%B8",
+    ] {
+        let r = c.get(route).await;
+        assert_eq!(
+            (r.status, r.text.as_str()),
+            (200, "<!doctype html><title>app</title>"),
+            "{route}"
+        );
+    }
+    let r = c.get("/assets/index-D2X38d1W.js").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(
+        r.header("content-type"),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert_eq!(
+        r.header("cache-control"),
+        Some("public, max-age=31536000, immutable")
+    );
+    assert_eq!(
+        c.get("/theme-init.js").await.header("cache-control"),
+        Some("no-cache")
+    );
+    assert_eq!(
+        c.get("/manifest.webmanifest").await.header("content-type"),
+        Some("application/manifest+json")
+    );
+    // Missing files are missing; API paths never get the page.
+    assert_eq!(c.get("/assets/gone-123.js").await.status, 404);
+    assert_eq!(c.get("/favicon.ico").await.status, 404);
+    let r = c.get("/api/v1/whatever").await;
+    assert_eq!((r.status, r.code()), (404, "not_found"));
+    assert_eq!(c.get("/api").await.status, 404);
+    // Revalidation.
+    let r = c
+        .raw(c.request(Method::GET, "/").header("if-none-match", etag))
+        .await;
+    assert_eq!(r.status, 304);
+    // Nothing outside the website's files can be reached.
+    for evil in [
+        "/../Cargo.toml",
+        "/%2e%2e/Cargo.toml",
+        "/assets/..%2f..%2fCargo.toml",
+        "/.env",
+        "/assets/%5c..%5cCargo.toml",
+        "/%00",
+    ] {
+        let r = c.get(evil).await;
+        assert!(
+            r.status == 404 || r.status == 400 || r.text.contains("<title>app</title>"),
+            "{evil}: {}",
+            r.status
+        );
+        assert!(!r.text.contains("[package]"), "{evil}");
+    }
+    // Only GET and HEAD.
+    let r = c.send(Method::POST, "/photos", Some(json!({}))).await;
+    assert_eq!(r.status, 405);
+    let r = c.raw(c.request(Method::HEAD, "/")).await;
+    assert_eq!(r.status, 200);
+    assert!(r.text.is_empty());
+}
+
+#[tokio::test]
+async fn without_a_built_website_a_placeholder_page() {
+    let t = TestServer::start().await;
+    let r = t.client().get("/").await;
+    assert_eq!(r.status, 200);
+    assert!(r.text.contains("Vault for iCloud"));
+    assert!(!r.text.contains("<script") && !r.text.contains("style="));
+    assert_eq!(t.client().get("/photos").await.status, 200);
+}
+
+/// Every `$ref` in `v`.
+fn refs(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                if k == "$ref" {
+                    out.push(x.as_str().unwrap().to_owned());
+                } else {
+                    refs(x, out);
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| refs(x, out)),
+        _ => {}
+    }
+}
+
+#[tokio::test]
+async fn the_openapi_description_is_complete_and_consistent() {
+    let t = TestServer::start().await;
+    let r = t.client().get("/api/v1/openapi.json").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.header("content-type"), Some("application/json"));
+    let doc = r.body;
+    assert!(doc["openapi"].as_str().unwrap().starts_with("3.1"));
+    assert_eq!(doc["info"]["license"]["name"], "MIT OR Apache-2.0");
+    let schemes = doc["components"]["securitySchemes"].as_object().unwrap();
+    for s in ["session", "csrf", "bearer"] {
+        assert!(schemes.contains_key(s), "{s}");
+    }
+    let schemas = doc["components"]["schemas"].as_object().unwrap();
+    let mut all = Vec::new();
+    refs(&doc, &mut all);
+    assert!(!all.is_empty());
+    for r in &all {
+        let name = r
+            .strip_prefix("#/components/schemas/")
+            .unwrap_or_else(|| panic!("odd ref {r}"));
+        assert!(schemas.contains_key(name), "{r} does not resolve");
+    }
+    let mut ids = std::collections::HashSet::new();
+    let paths = doc["paths"].as_object().unwrap();
+    assert!(paths.len() >= 30);
+    for (path, ops) in paths {
+        assert!(path.starts_with("/api/v1/"), "{path}");
+        for (method, op) in ops.as_object().unwrap() {
+            let id = op["operationId"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{method} {path}: no operationId"));
+            assert!(ids.insert(id.to_owned()), "duplicate operationId {id}");
+            let responses = op["responses"].as_object().unwrap();
+            assert!(!responses.is_empty(), "{method} {path}");
+            assert!(
+                op["tags"].as_array().is_some_and(|t| !t.is_empty()),
+                "{method} {path}: no tag"
+            );
+            for p in path.split('/').filter(|s| s.starts_with('{')) {
+                let name = p.trim_matches(['{', '}']);
+                assert!(
+                    op["parameters"].as_array().is_some_and(|ps| ps
+                        .iter()
+                        .any(|x| x["name"] == name && x["in"] == "path")),
+                    "{method} {path}: {name} undocumented"
+                );
+            }
+        }
+    }
+    for p in [
+        "/api/v1/session",
+        "/api/v1/setup",
+        "/api/v1/users/{id}",
+        "/api/v1/settings/network",
+        "/api/v1/stream",
+        "/api/v1/whoami",
+    ] {
+        assert!(paths.contains_key(p), "{p}");
+    }
+    // What the command line writes is the same description.
+    let printed: Value = serde_json::from_str(&icv_server::openapi_json()).unwrap();
+    assert_eq!(printed["paths"], doc["paths"]);
+}
+
+async fn read_until<S>(seen: &mut String, body: &mut S, what: &str) -> bool
+where
+    S: futures_util::Stream<Item = reqwest::Result<bytes::Bytes>> + Unpin,
+{
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !seen.contains(what) {
+            match body.next().await {
+                Some(Ok(chunk)) => seen.push_str(&String::from_utf8_lossy(&chunk)),
+                _ => return false,
+            }
+        }
+        true
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[tokio::test]
+async fn the_event_stream() {
+    let t = TestServer::start_with(|o| o.streams_per_user = 2).await;
+    let root = t.setup().await;
+    assert_eq!(t.client().get("/api/v1/stream").await.status, 401);
+    let res = root
+        .request(Method::GET, "/api/v1/stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        res.headers()["content-type"].to_str().unwrap(),
+        "text/event-stream"
+    );
+    let mut body = res.bytes_stream();
+    let mut seen = String::new();
+    assert!(read_until(&mut seen, &mut body, "event: ready").await);
+    assert!(read_until(&mut seen, &mut body, ": ping").await);
+    // Events for this user arrive; others' do not.
+    let state = t.server().state().clone();
+    state.publish(icv_server::ServerEvent {
+        audience: icv_server::Audience::User(icv_catalog::UserId::new(999)),
+        event: "not-mine".into(),
+        data: json!({}),
+    });
+    state.publish(icv_server::ServerEvent {
+        audience: icv_server::Audience::Administrators,
+        event: "notification".into(),
+        data: json!({"kind": "test"}),
+    });
+    assert!(read_until(&mut seen, &mut body, "event: notification").await);
+    assert!(!seen.contains("not-mine"));
+    // A bounded number per user.
+    let second = root
+        .request(Method::GET, "/api/v1/stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(second.status(), 200);
+    let third = root
+        .request(Method::GET, "/api/v1/stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(third.status(), 429);
+    drop(second);
+    // Signing out ends the stream.
+    assert_eq!(root.delete("/api/v1/session").await.status, 204);
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(Ok(_)) = body.next().await {}
+    })
+    .await;
+    assert!(ended.is_ok(), "the stream did not end after signing out");
+}
+
+#[tokio::test]
+async fn health_and_instance() {
+    let t = TestServer::start().await;
+    let c = t.client();
+    let r = c.get("/api/v1/health").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body["status"], "ok");
+    let r = c.get("/api/v1/instance").await;
+    assert_eq!(r.body["name"], "Vault for iCloud");
+    assert_eq!(r.body["setup_required"], true);
+    let root = t.setup().await;
+    let r = root
+        .patch(
+            "/api/v1/settings",
+            json!({"name": "Family photos", "default_locale": "zh-TW"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let r = c.get("/api/v1/instance").await;
+    assert_eq!(
+        (r.body["name"].as_str(), r.body["default_locale"].as_str()),
+        (Some("Family photos"), Some("zh-TW"))
+    );
+    assert_eq!(r.body["setup_required"], false);
+}
+
+#[tokio::test]
+async fn settings_and_preferences() {
+    let t = TestServer::start().await;
+    let root = t.setup().await;
+    let r = root.get("/api/v1/settings").await;
+    assert_eq!(r.body["users_may_link_accounts"], true);
+    assert_eq!(r.body["require_totp"], false);
+    assert_eq!(r.body["update_check"]["automatic"], true);
+    let r = root
+        .patch(
+            "/api/v1/settings",
+            json!({"users_may_link_accounts": false, "update_check": {"automatic": false, "include_prereleases": true}}),
+        )
+        .await;
+    assert_eq!(r.body["users_may_link_accounts"], false);
+    assert_eq!(r.body["update_check"]["include_prereleases"], true);
+    let r = root
+        .patch("/api/v1/settings", json!({"default_locale": "fr"}))
+        .await;
+    assert_eq!(r.status, 422);
+    let r = root
+        .patch("/api/v1/settings", json!({"default_locale": null}))
+        .await;
+    assert!(r.body["default_locale"].is_null());
+    let r = root.get("/api/v1/audit?action=settings.update").await;
+    assert!(r.body["items"].as_array().unwrap().len() >= 3);
+
+    // Personal settings.
+    let r = root.get("/api/v1/me").await;
+    assert_eq!(r.body["preferences"]["theme"], "system");
+    assert_eq!(
+        r.body["preferences"]["notifications"]["account_problems"],
+        true
+    );
+    let r = root
+        .patch(
+            "/api/v1/me",
+            json!({"locale": "en", "preferences": {"theme": "dark", "notifications": {"sync_reports": true}}}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["user"]["locale"], "en");
+    assert_eq!(r.body["preferences"]["theme"], "dark");
+    assert_eq!(r.body["preferences"]["notifications"]["sync_reports"], true);
+    assert_eq!(
+        r.body["preferences"]["notifications"]["account_problems"],
+        true
+    );
+    let r = root.patch("/api/v1/me", json!({"locale": null})).await;
+    assert!(r.body["user"]["locale"].is_null());
+    let r = root
+        .patch("/api/v1/me", json!({"preferences": {"theme": "neon"}}))
+        .await;
+    assert_eq!(r.status, 422);
+    let r = root
+        .post(
+            "/api/v1/password/strength",
+            json!({"password": "password1234", "context": ["root"]}),
+        )
+        .await;
+    assert_eq!(r.body["acceptable"], false);
+    assert_eq!(r.body["min_length"], 12);
+}
+
+/// The log of this test binary.
+fn log() -> &'static Arc<Mutex<Vec<u8>>> {
+    static LOG: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
+    LOG.get_or_init(|| {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let w = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new("trace"))
+            .with_ansi(false)
+            .with_writer(move || Writer(w.clone()))
+            .finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+        buf
+    })
+}
+
+struct Writer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Writer {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn secrets_never_appear_in_logs_or_answers() {
+    let log = log().clone();
+    let t = TestServer::start().await;
+    let root = t.setup().await;
+    let (ann, ann_id) = t.user(&root, "ann", "user").await;
+    let r = ann
+        .post("/api/v1/me/totp", json!({"password": PASSWORD}))
+        .await;
+    let secret_b32 = r.body["secret"].as_str().unwrap().to_owned();
+    let secret = icv_server::totp::decode_secret(&secret_b32).unwrap();
+    let step = icv_server::totp::step_at(icv_catalog::time::now_ms());
+    let r = ann
+        .post(
+            "/api/v1/me/totp/confirm",
+            json!({"code": format!("{:06}", icv_server::totp::code_at(&secret, step))}),
+        )
+        .await;
+    let recovery: Vec<String> = r.body["codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap().to_owned())
+        .collect();
+    let c = t.client();
+    let r = c
+        .post(
+            "/api/v1/session",
+            json!({"username": "ann", "password": PASSWORD}),
+        )
+        .await;
+    let cookie = r
+        .header("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .split('=')
+        .nth(1)
+        .unwrap()
+        .to_owned();
+    let r = c
+        .post("/api/v1/session/mfa", json!({"recovery_code": recovery[0]}))
+        .await;
+    assert_eq!(r.status, 200);
+    let csrf = c.csrf().unwrap();
+    c.post("/api/v1/session/elevate", json!({"password": PASSWORD}))
+        .await;
+    let new_password = "violet harbour thunder ninety";
+    let r = c
+        .post(
+            "/api/v1/me/password",
+            json!({"current_password": PASSWORD, "new_password": new_password}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let r = root
+        .post(&format!("/api/v1/users/{ann_id}/password"), json!({}))
+        .await;
+    let generated = r.body["generated_password"].as_str().unwrap().to_owned();
+    // Wrong guesses too.
+    t.client()
+        .post(
+            "/api/v1/session",
+            json!({"username": "ann", "password": "a wrong guess here"}),
+        )
+        .await;
+    let secrets = [
+        ROOT_PASSWORD.to_owned(),
+        PASSWORD.to_owned(),
+        new_password.to_owned(),
+        generated.clone(),
+        "a wrong guess here".to_owned(),
+        secret_b32.clone(),
+        recovery[0].clone(),
+        recovery[1].clone(),
+        cookie.clone(),
+        csrf.clone(),
+    ];
+    // Answers that describe users, sessions and settings.
+    let mut answers = String::new();
+    for path in [
+        "/api/v1/me",
+        "/api/v1/users",
+        &format!("/api/v1/users/{ann_id}"),
+        "/api/v1/audit?limit=500",
+        "/api/v1/settings",
+        "/api/v1/settings/network",
+        "/api/v1/me/sessions",
+    ] {
+        answers.push_str(&root.get(path).await.text);
+    }
+    assert!(!answers.contains("$argon2"), "a password hash in an answer");
+    for s in &secrets[..] {
+        assert!(!answers.contains(s.as_str()), "{s:?} in an answer");
+    }
+    // The audit log keeps no secret either.
+    let audit = root.get("/api/v1/audit?limit=500").await.text;
+    assert!(!audit.contains(&recovery[0]));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let text = String::from_utf8_lossy(&log.lock().unwrap()).into_owned();
+    assert!(text.contains("request"), "the log was not captured");
+    for s in &secrets[..] {
+        assert!(!text.contains(s.as_str()), "{s:?} in the log");
+    }
+    assert!(!text.contains("$argon2"));
+}

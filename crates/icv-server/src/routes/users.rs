@@ -1,0 +1,558 @@
+//! Users and roles, for administrators; who the super administrator is,
+//! for everyone; handing that role on.
+//!
+//! The super administrator sees every account's photos, so nobody else may
+//! do to that user what would let them take it over: reset the password,
+//! remove the second factor, sign it out, change its role, disable or
+//! delete it (`super_admin_protected`). The role moves only by a transfer
+//! from its holder (or `icloud-vault super-admin transfer` on the host).
+//! Administrators cannot demote, disable or delete themselves
+//! (`cannot_change_self`).
+
+use axum::Json;
+use axum::extract::State;
+use axum::response::Response;
+use http::StatusCode;
+use icv_catalog::{AccessRole, AuditEntry, NewUser, Role, User, UserId};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::ToSchema;
+use zeroize::Zeroizing;
+
+use crate::auth::{Admin, AnyUser, SessionAuth, SuperAdmin};
+use crate::error::{ApiError, ApiResult, Problem};
+use crate::extract::{ApiJson, ApiPath};
+use crate::routes::session::{SessionStateView, audit, confirm_password, renew};
+use crate::routes::views::{
+    Count, RoleView, SuperAdminView, UserView, check_display_name, check_locale, check_username,
+};
+use crate::state::AppState;
+use crate::util::{now_ms, rfc3339};
+
+/// A user in the administrators' list.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserListItem {
+    #[serde(flatten)]
+    pub user: UserView,
+    /// iCloud accounts the user owns.
+    pub owned_accounts: u32,
+    /// iCloud accounts the user may view (owned not counted).
+    pub viewable_accounts: u32,
+}
+
+/// One user's access to one iCloud account.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GrantView {
+    pub account_id: i64,
+    /// `owner` or `viewer`.
+    pub role: String,
+    pub granted_by: Option<i64>,
+    pub granted_at: String,
+}
+
+/// A user with their access.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserDetail {
+    #[serde(flatten)]
+    pub user: UserView,
+    pub grants: Vec<GrantView>,
+    /// Signed-in sessions.
+    pub sessions: u32,
+}
+
+/// The users, by name.
+#[utoipa::path(get, path = "/api/v1/users", tag = "users",
+    responses((status = 200, body = Vec<UserListItem>), (status = 401, body = Problem), (status = 403, body = Problem)),
+    security(("session" = [])))]
+pub async fn list_users(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<Json<Vec<UserListItem>>> {
+    let rows = state
+        .db(|c| {
+            let r = c.reader()?;
+            let users = r.users()?;
+            let mut out = Vec::with_capacity(users.len());
+            for u in users {
+                let grants = r.user_grants(u.id)?;
+                out.push((u, grants));
+            }
+            Ok(out)
+        })
+        .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(u, g)| UserListItem {
+                user: (&u).into(),
+                owned_accounts: count(&g, AccessRole::Owner),
+                viewable_accounts: count(&g, AccessRole::Viewer),
+            })
+            .collect(),
+    ))
+}
+
+fn count(grants: &[icv_catalog::Grant], role: AccessRole) -> u32 {
+    u32::try_from(grants.iter().filter(|g| g.role == role).count()).unwrap_or(u32::MAX)
+}
+
+/// A new user.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewUserRequest {
+    pub username: String,
+    pub display_name: String,
+    /// `admin` or `user` (the super administrator is made at setup).
+    pub role: RoleView,
+    /// The first password; leave it out to have one made (and shown once).
+    pub password: Option<String>,
+    /// Ask for a new password at the first sign-in (default: yes).
+    #[serde(default = "yes")]
+    pub must_change_password: bool,
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A user just made.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CreatedUser {
+    pub user: UserView,
+    /// The password that was made, when none was given. Shown only now.
+    pub generated_password: Option<String>,
+}
+
+fn to_role(r: RoleView) -> ApiResult<Role> {
+    match r {
+        RoleView::Admin => Ok(Role::Admin),
+        RoleView::User => Ok(Role::User),
+        RoleView::SuperAdmin => Err(ApiError::invalid(
+            "role",
+            "super_admin",
+            "the super administrator role moves only by a transfer",
+        )),
+    }
+}
+
+/// Creates a user.
+#[utoipa::path(post, path = "/api/v1/users", tag = "users", request_body = NewUserRequest,
+    responses(
+        (status = 201, body = CreatedUser),
+        (status = 409, body = Problem, description = "`username_taken`"),
+        (status = 422, body = Problem, description = "`invalid_input`, `weak_password`"),
+    ), security(("session" = []), ("csrf" = [])))]
+pub async fn create_user(
+    State(state): State<AppState>,
+    Admin(admin): Admin,
+    ApiJson(req): ApiJson<NewUserRequest>,
+) -> ApiResult<(StatusCode, Json<CreatedUser>)> {
+    let username = req.username.trim().to_owned();
+    check_username(&username)?;
+    check_display_name(&req.display_name)?;
+    check_locale("locale", req.locale.as_deref())?;
+    let role = to_role(req.role)?;
+    let (password, generated) = match req.password {
+        Some(p) => {
+            crate::password::check_new("password", &p, &[&username, &req.display_name])?;
+            (Zeroizing::new(p), None)
+        }
+        None => {
+            let p = crate::password::generate();
+            (Zeroizing::new(p.clone()), Some(p))
+        }
+    };
+    let hash = state.passwords().hash(password).await?;
+    let actor = admin.actor();
+    let display = req.display_name.trim().to_owned();
+    let (locale, must) = (req.locale, req.must_change_password || generated.is_some());
+    let now = now_ms();
+    let user = state
+        .db(move |c| {
+            let id = c.writer()?.create_user(
+                &actor,
+                &NewUser {
+                    username: &username,
+                    display_name: &display,
+                    password_hash: Some(&hash),
+                    role,
+                    locale: locale.as_deref(),
+                    must_change_password: must,
+                },
+                now,
+            )?;
+            c.reader()?.user(id)
+        })
+        .await
+        .map_err(|e| {
+            if e.code == "conflict" {
+                ApiError::conflict("username_taken", "the username is already taken")
+            } else {
+                e
+            }
+        })?
+        .ok_or_else(ApiError::not_found)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedUser {
+            user: (&user).into(),
+            generated_password: generated,
+        }),
+    ))
+}
+
+async fn load(state: &AppState, id: i64) -> ApiResult<(User, Option<UserId>)> {
+    let uid = UserId::new(id);
+    let (user, sa) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((r.user(uid)?, r.super_admin()?.map(|s| s.id)))
+        })
+        .await?;
+    Ok((user.ok_or_else(ApiError::not_found)?, sa))
+}
+
+fn protect_super_admin(
+    admin: &SessionAuth,
+    target: &User,
+    super_admin: Option<UserId>,
+) -> ApiResult<()> {
+    if super_admin == Some(target.id) && admin.user.id != target.id {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "super_admin_protected",
+        ));
+    }
+    Ok(())
+}
+
+fn not_self(admin: &SessionAuth, target: &User) -> ApiResult<()> {
+    if admin.user.id == target.id {
+        return Err(ApiError::conflict(
+            "cannot_change_self",
+            "administrators cannot do this to their own user",
+        ));
+    }
+    Ok(())
+}
+
+/// A user and their access to iCloud accounts.
+#[utoipa::path(get, path = "/api/v1/users/{id}", tag = "users", params(("id" = i64, Path)),
+    responses((status = 200, body = UserDetail), (status = 404, body = Problem)),
+    security(("session" = [])))]
+pub async fn get_user(
+    State(state): State<AppState>,
+    _admin: Admin,
+    ApiPath(id): ApiPath<i64>,
+) -> ApiResult<Json<UserDetail>> {
+    let (user, _) = load(&state, id).await?;
+    let uid = user.id;
+    let (grants, sessions) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((r.user_grants(uid)?, r.sessions(uid)?))
+        })
+        .await?;
+    let now = now_ms();
+    Ok(Json(UserDetail {
+        user: (&user).into(),
+        grants: grants
+            .into_iter()
+            .map(|g| GrantView {
+                account_id: g.account.get(),
+                role: g.role.as_str().to_owned(),
+                granted_by: g.granted_by.map(UserId::get),
+                granted_at: rfc3339(g.granted_at),
+            })
+            .collect(),
+        sessions: u32::try_from(
+            sessions
+                .iter()
+                .filter(|s| !s.mfa_pending && s.expires_at > now)
+                .count(),
+        )
+        .unwrap_or(u32::MAX),
+    }))
+}
+
+/// Changes to a user; missing fields stay.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UserUpdate {
+    pub display_name: Option<String>,
+    /// `admin` or `user`.
+    pub role: Option<RoleView>,
+    /// A disabled user cannot sign in and is signed out.
+    pub disabled: Option<bool>,
+}
+
+/// Changes a user's display name, role, or whether they are disabled.
+#[utoipa::path(patch, path = "/api/v1/users/{id}", tag = "users", params(("id" = i64, Path)),
+    request_body = UserUpdate,
+    responses(
+        (status = 200, body = UserView),
+        (status = 403, body = Problem, description = "`super_admin_protected`"),
+        (status = 409, body = Problem, description = "`cannot_change_self`, `last_admin`"),
+    ), security(("session" = []), ("csrf" = [])))]
+pub async fn update_user(
+    State(state): State<AppState>,
+    Admin(admin): Admin,
+    ApiPath(id): ApiPath<i64>,
+    ApiJson(req): ApiJson<UserUpdate>,
+) -> ApiResult<Json<UserView>> {
+    let (target, sa) = load(&state, id).await?;
+    let role = req.role.map(to_role).transpose()?;
+    if role.is_some() || req.disabled.is_some() {
+        protect_super_admin(&admin, &target, sa)?;
+        if sa == Some(target.id) {
+            // The super administrator themself: the role moves by transfer.
+            return Err(
+                ApiError::new(StatusCode::FORBIDDEN, "super_admin_protected")
+                    .detail("transfer the super administrator role first"),
+            );
+        }
+        if role.is_some_and(|r| r != target.role) || req.disabled == Some(true) {
+            not_self(&admin, &target)?;
+        }
+    }
+    if let Some(n) = &req.display_name {
+        check_display_name(n)?;
+    }
+    let actor = admin.actor();
+    let uid = target.id;
+    let name = req.display_name.map(|n| n.trim().to_owned());
+    let disabled = req.disabled;
+    let now = now_ms();
+    let updated = state
+        .db(move |c| {
+            let mut w = c.writer()?;
+            if let Some(name) = &name {
+                w.update_profile(uid, Some(name), None, None, now)?;
+                w.record_audit(
+                    &actor,
+                    &AuditEntry::new("user.update")
+                        .target("user", uid.get())
+                        .detail(json!({ "display_name": name })),
+                    now,
+                )?;
+            }
+            if let Some(role) = role {
+                w.set_role(&actor, uid, role, now)?;
+            }
+            if let Some(d) = disabled {
+                w.set_user_disabled(&actor, uid, d, now)?;
+            }
+            drop(w);
+            c.reader()?.user(uid)
+        })
+        .await
+        .map_err(last_admin)?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json((&updated).into()))
+}
+
+fn last_admin(e: ApiError) -> ApiError {
+    if e.code == "conflict"
+        && e.detail
+            .as_deref()
+            .is_some_and(|d| d.contains("last administrator"))
+    {
+        ApiError::conflict("last_admin", "the last administrator must stay")
+    } else {
+        e
+    }
+}
+
+/// Deletes a user (their iCloud accounts and photos stay).
+#[utoipa::path(delete, path = "/api/v1/users/{id}", tag = "users", params(("id" = i64, Path)),
+    responses(
+        (status = 204),
+        (status = 403, body = Problem, description = "`super_admin_protected`"),
+        (status = 409, body = Problem, description = "`cannot_change_self`"),
+    ), security(("session" = []), ("csrf" = [])))]
+pub async fn delete_user(
+    State(state): State<AppState>,
+    Admin(admin): Admin,
+    ApiPath(id): ApiPath<i64>,
+) -> ApiResult<StatusCode> {
+    let (target, sa) = load(&state, id).await?;
+    if sa == Some(target.id) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "super_admin_protected",
+        ));
+    }
+    not_self(&admin, &target)?;
+    let actor = admin.actor();
+    let now = now_ms();
+    state
+        .db(move |c| c.writer()?.delete_user(&actor, target.id, now))
+        .await
+        .map_err(last_admin)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A password set by an administrator.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordReset {
+    /// Leave out to have one made (and shown once).
+    pub password: Option<String>,
+    /// Ask for a new password at the next sign-in (default: yes).
+    #[serde(default = "yes")]
+    pub must_change_password: bool,
+}
+
+/// The outcome of a password reset.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PasswordResetResult {
+    /// The password that was made, when none was given. Shown only now.
+    pub generated_password: Option<String>,
+}
+
+/// Sets a user's password and signs them out everywhere. Not for the
+/// super administrator (unless it is the caller).
+#[utoipa::path(post, path = "/api/v1/users/{id}/password", tag = "users", params(("id" = i64, Path)),
+    request_body = PasswordReset,
+    responses(
+        (status = 200, body = PasswordResetResult),
+        (status = 403, body = Problem, description = "`super_admin_protected`"),
+        (status = 422, body = Problem, description = "`weak_password`"),
+    ), security(("session" = []), ("csrf" = [])))]
+pub async fn reset_user_password(
+    State(state): State<AppState>,
+    Admin(admin): Admin,
+    ApiPath(id): ApiPath<i64>,
+    ApiJson(req): ApiJson<PasswordReset>,
+) -> ApiResult<Json<PasswordResetResult>> {
+    let (target, sa) = load(&state, id).await?;
+    protect_super_admin(&admin, &target, sa)?;
+    let (password, generated) = match req.password {
+        Some(p) => {
+            crate::password::check_new("password", &p, &[&target.username, &target.display_name])?;
+            (Zeroizing::new(p), None)
+        }
+        None => {
+            let p = crate::password::generate();
+            (Zeroizing::new(p.clone()), Some(p))
+        }
+    };
+    let hash = state.passwords().hash(password).await?;
+    let actor = admin.actor();
+    let keep = (admin.user.id == target.id).then_some(admin.session.id);
+    let must = req.must_change_password;
+    let now = now_ms();
+    state
+        .db(move |c| {
+            let mut w = c.writer()?;
+            w.set_password_hash(&actor, target.id, &hash, must, now)?;
+            w.delete_user_sessions(target.id, keep)?;
+            Ok(())
+        })
+        .await?;
+    Ok(Json(PasswordResetResult {
+        generated_password: generated,
+    }))
+}
+
+/// Removes a user's second factor (when they lost it). Not for the super
+/// administrator.
+#[utoipa::path(delete, path = "/api/v1/users/{id}/totp", tag = "users", params(("id" = i64, Path)),
+    responses((status = 204), (status = 403, body = Problem, description = "`super_admin_protected`")),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn remove_user_totp(
+    State(state): State<AppState>,
+    Admin(admin): Admin,
+    ApiPath(id): ApiPath<i64>,
+) -> ApiResult<StatusCode> {
+    let (target, sa) = load(&state, id).await?;
+    protect_super_admin(&admin, &target, sa)?;
+    let actor = admin.actor();
+    let now = now_ms();
+    state
+        .db(move |c| c.writer()?.remove_totp(&actor, target.id, now))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Signs a user out everywhere. Not for the super administrator.
+#[utoipa::path(delete, path = "/api/v1/users/{id}/sessions", tag = "users", params(("id" = i64, Path)),
+    responses((status = 200, body = Count), (status = 403, body = Problem, description = "`super_admin_protected`")),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn revoke_user_sessions(
+    State(state): State<AppState>,
+    Admin(admin): Admin,
+    ApiPath(id): ApiPath<i64>,
+) -> ApiResult<Json<Count>> {
+    let (target, sa) = load(&state, id).await?;
+    protect_super_admin(&admin, &target, sa)?;
+    let keep = (admin.user.id == target.id).then_some(admin.session.id);
+    let n = state
+        .db(move |c| c.writer()?.delete_user_sessions(target.id, keep))
+        .await?;
+    audit(
+        &state,
+        admin.actor(),
+        AuditEntry::new("auth.sessions_revoke").target("user", target.id.get()),
+    )
+    .await;
+    Ok(Json(Count { count: n as u64 }))
+}
+
+/// Who the super administrator is; null before first-run setup.
+#[utoipa::path(get, path = "/api/v1/super-admin", tag = "users",
+    responses((status = 200, body = Option<SuperAdminView>), (status = 401, body = Problem)),
+    security(("session" = [])))]
+pub async fn get_super_admin(
+    State(state): State<AppState>,
+    _user: AnyUser,
+) -> ApiResult<Json<Option<SuperAdminView>>> {
+    let sa = state.db(|c| c.reader()?.super_admin()).await?;
+    Ok(Json(sa.map(Into::into)))
+}
+
+/// Hands the role on.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TransferRequest {
+    /// The new super administrator (an enabled user).
+    pub user_id: i64,
+    /// The caller's password.
+    pub password: String,
+}
+
+/// Hands the super administrator role (and the view of every account's
+/// photos) to another user; the caller becomes an administrator. Only the
+/// current holder, with their password.
+#[utoipa::path(post, path = "/api/v1/super-admin/transfer", tag = "users", request_body = TransferRequest,
+    responses(
+        (status = 200, body = SessionStateView, description = "Transferred; the session cookie is renewed"),
+        (status = 403, body = Problem, description = "`wrong_password`, `forbidden` (not the super administrator)"),
+        (status = 404, body = Problem, description = "No such enabled user"),
+    ), security(("session" = []), ("csrf" = [])))]
+pub async fn transfer_super_admin(
+    State(state): State<AppState>,
+    SuperAdmin(s): SuperAdmin,
+    ApiJson(req): ApiJson<TransferRequest>,
+) -> ApiResult<Response> {
+    confirm_password(&state, &s, req.password).await?;
+    let actor = s.actor();
+    let to = UserId::new(req.user_id);
+    if to == s.user.id {
+        return Err(ApiError::invalid(
+            "user_id",
+            "same_user",
+            "you already hold the role",
+        ));
+    }
+    let now = now_ms();
+    state
+        .db(move |c| c.writer()?.transfer_super_admin(&actor, to, now))
+        .await?;
+    tracing::info!(
+        to = to.get(),
+        "the super administrator role was transferred"
+    );
+    renew(&state, &s, false, None).await
+}

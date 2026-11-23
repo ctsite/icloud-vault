@@ -1,0 +1,393 @@
+//! The HTTP server of icloud-vault: the website and its `/api/v1` JSON
+//! API.
+//!
+//! * Listeners ([`net`]): plain HTTP, and HTTPS with a certificate from
+//!   the settings page; changed settings reopen only what changed, a bad
+//!   new setting keeps the old listeners, changed certificate files are
+//!   picked up by themselves.
+//! * Who is asking ([`auth`]): web sessions (cookie and CSRF token) and API
+//!   tokens, resolved in one place into a principal and the catalog's
+//!   `Viewer`; every read of photos goes through that `Viewer`.
+//! * First-run setup ([`setup`]), sign-in with throttling and a second
+//!   factor ([`totp`], [`password`]), users and roles, settings, the audit
+//!   log and notifications ([`routes`]).
+//! * Secrets ([`secrets`]): the master key and the sealed values,
+//!   including the engine's iCloud sessions.
+//! * Plumbing: problem documents ([`error`]), request ids, logs without
+//!   secrets, body limits, timeouts, compression, security headers and a
+//!   strict content security policy ([`headers`]), the website's static
+//!   files ([`web`]), the OpenAPI description ([`routes::openapi`]).
+//!
+//! Catalog calls block; handlers run them on the blocking pool
+//! ([`AppState::db`]).
+
+pub mod auth;
+pub mod error;
+pub mod extract;
+pub mod headers;
+pub mod limit;
+pub mod net;
+pub mod password;
+pub mod routes;
+pub mod secrets;
+pub mod setup;
+pub mod state;
+pub mod totp;
+pub mod util;
+pub mod web;
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use http::{StatusCode, header};
+use icv_catalog::{Actor, AuditEntry, Catalog};
+use tokio::sync::{broadcast, watch};
+use tower_http::compression::CompressionLayer;
+use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
+use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
+use tower_http::trace::TraceLayer;
+
+pub use crate::error::{ApiError, Problem};
+pub use crate::net::{NetworkOverrides, NetworkSettings};
+pub use crate::password::PasswordParams;
+pub use crate::secrets::{CatalogSessionStore, KeyRing, KeySource};
+pub use crate::state::{
+    AppState, Audience, ServerEvent, ServerOptions, SessionLifetimes, SignInLimits,
+};
+
+use crate::limit::Limiter;
+use crate::net::{ListenOptions, NetworkManager};
+use crate::state::{Limits, Shared, StreamCounts};
+
+/// Why the server could not start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error(transparent)]
+    Catalog(#[from] icv_catalog::Error),
+    #[error("the data folder: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("TLS: {0}")]
+    Tls(#[from] rustls::Error),
+    #[error("cannot listen: {0}")]
+    Network(#[from] net::ApplyError),
+    #[error("a background task failed: {0}")]
+    Task(String),
+}
+
+/// A running server.
+pub struct RunningServer {
+    state: AppState,
+    shutdown: watch::Sender<bool>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl RunningServer {
+    pub fn state(&self) -> &AppState {
+        &self.state
+    }
+
+    /// The plain HTTP listener's address.
+    pub fn http_addr(&self) -> Option<SocketAddr> {
+        self.state.network().snapshot().http_addr
+    }
+
+    /// The HTTPS listener's address, when HTTPS runs.
+    pub fn https_addr(&self) -> Option<SocketAddr> {
+        self.state.network().snapshot().https_addr
+    }
+
+    /// The first-run setup code, while setup is due.
+    pub fn setup_code(&self) -> Option<String> {
+        self.state.inner.setup.current()
+    }
+
+    /// Stops accepting connections, ends the event streams, and gives open
+    /// requests the grace period to finish.
+    pub async fn shutdown(self) {
+        let _ = self.shutdown.send(true);
+        self.state.network().shutdown().await;
+        for t in self.tasks {
+            t.abort();
+        }
+        tracing::info!("the server stopped");
+    }
+}
+
+/// Starts the server: listeners, background checks. `keys` seal and open
+/// the secrets.
+pub async fn start(
+    catalog: Catalog,
+    keys: Arc<KeyRing>,
+    options: ServerOptions,
+) -> Result<RunningServer, StartError> {
+    let cat = catalog.clone();
+    let (needs_setup, stored) = tokio::task::spawn_blocking(move || {
+        let r = cat.reader()?;
+        Ok::<_, icv_catalog::Error>((
+            r.super_admin()?.is_none(),
+            r.setting::<NetworkSettings>(net::SETTING)?,
+        ))
+    })
+    .await
+    .map_err(|e| StartError::Task(e.to_string()))??;
+    let setup = setup::SetupCode::prepare(&options.data_dir, needs_setup)?;
+    let network = Arc::new(NetworkManager::new(ListenOptions {
+        bind: options.bind,
+        overrides: options.overrides.clone(),
+        allow_any_port: options.allow_any_port,
+        grace: options.grace,
+        max_connections: options.max_connections,
+        runtime_file: Some(options.data_dir.join("server.json")),
+    })?);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let (events, _) = broadcast::channel(256);
+    let sign_in = options.sign_in;
+    let state = AppState {
+        inner: Arc::new(Shared {
+            catalog,
+            keys,
+            passwords: password::Passwords::new(
+                options.password_params,
+                options.password_concurrency,
+            ),
+            limits: Limits {
+                sign_in_ip: Limiter::new(
+                    sign_in.per_ip,
+                    sign_in.ip_window,
+                    sign_in.ip_window,
+                    10_000,
+                ),
+                sign_in_name: Limiter::new(
+                    sign_in.lock_after,
+                    sign_in.lock_for,
+                    sign_in.lock_for,
+                    10_000,
+                ),
+                setup_ip: Limiter::new(
+                    10,
+                    Duration::from_secs(900),
+                    Duration::from_secs(900),
+                    10_000,
+                ),
+                setup_all: Limiter::new(
+                    100,
+                    Duration::from_secs(3600),
+                    Duration::from_secs(3600),
+                    16,
+                ),
+                mfa: Limiter::new(
+                    5,
+                    Duration::from_secs(900),
+                    Duration::from_secs(900),
+                    10_000,
+                ),
+                strength_ip: Limiter::new(
+                    120,
+                    Duration::from_secs(60),
+                    Duration::from_secs(60),
+                    10_000,
+                ),
+            },
+            network: network.clone(),
+            setup,
+            assets: options
+                .assets
+                .clone()
+                .unwrap_or_else(|| Arc::new(web::MemoryAssets::embedded())),
+            events,
+            shutdown: shutdown_rx,
+            streams: Mutex::new(StreamCounts::default()),
+            touching: Mutex::new(Default::default()),
+            cert_warned: Mutex::new(Default::default()),
+            openapi: OnceLock::new(),
+            options,
+        }),
+    };
+    network.set_app(app(&state));
+    network.start(stored).await?;
+    let watcher = tokio::spawn(watch_loop(state.clone(), shutdown_tx.subscribe()));
+    Ok(RunningServer {
+        state,
+        shutdown: shutdown_tx,
+        tasks: vec![watcher],
+    })
+}
+
+/// The whole application: the API, the website, and the layers around
+/// them.
+fn app(state: &AppState) -> Router {
+    let (api, doc) = routes::api().split_for_parts();
+    let _ = state
+        .inner
+        .openapi
+        .set(doc.to_json().unwrap_or_else(|_| "{}".into()));
+    let opts = state.options();
+    api.method_not_allowed_fallback(method_not_allowed)
+        .fallback(fallback)
+        .layer(middleware::from_fn_with_state(state.clone(), timeout))
+        .layer(DefaultBodyLimit::max(opts.max_body))
+        .layer(middleware::from_fn_with_state(state.clone(), net::client::client_meta))
+        .layer(CompressionLayer::new())
+        .layer(middleware::from_fn(headers::security_headers))
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|req: &http::Request<axum::body::Body>| {
+                let id = req
+                    .headers()
+                    .get("x-request-id")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("");
+                // The path only: queries could carry values worth hiding.
+                tracing::debug_span!("request", method = %req.method(), path = %req.uri().path(), id)
+            }),
+        )
+        .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+        .layer(SetSensitiveRequestHeadersLayer::new([
+            header::AUTHORIZATION,
+            header::COOKIE,
+            http::HeaderName::from_static("x-csrf-token"),
+        ]))
+        .with_state(state.clone())
+}
+
+async fn method_not_allowed() -> ApiError {
+    ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
+}
+
+async fn fallback(state: State<AppState>, req: Request) -> Response {
+    let path = req.uri().path();
+    if path == "/api" || path.starts_with("/api/") {
+        return ApiError::not_found().into_response();
+    }
+    let (parts, _) = req.into_parts();
+    web::serve(state, parts.method, parts.uri, parts.headers).await
+}
+
+/// Answers 503 when a request takes too long. The event stream is not
+/// affected: its answer starts at once and the body then flows.
+async fn timeout(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    match tokio::time::timeout(state.options().request_timeout, next.run(req)).await {
+        Ok(r) => r,
+        Err(_) => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+            .detail("the request took too long")
+            .into_response(),
+    }
+}
+
+/// Looks at the certificate files and the stored network settings, warns
+/// about expiring certificates, and removes ended sessions.
+async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
+    let mut tick = tokio::time::interval(state.options().watch_interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last_prune = 0i64;
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = shutdown.changed() => return,
+        }
+        if let Some(r) = state.network().check_certificate_files().await {
+            match r {
+                Ok(info) => {
+                    record(&state, AuditEntry::new("network.certificate_reloaded").detail(
+                        serde_json::json!({ "not_after": info.not_after, "fingerprint": info.fingerprint_sha256 }),
+                    ))
+                    .await;
+                }
+                Err(e) => {
+                    notify_admins(
+                        &state,
+                        "certificate.reload_failed",
+                        "error",
+                        serde_json::json!({ "reason": e.code(), "message": e.to_string() }),
+                        Some(e.to_string()),
+                    )
+                    .await;
+                }
+            }
+        }
+        let stored = state
+            .db(|c| c.reader()?.setting::<NetworkSettings>(net::SETTING))
+            .await;
+        if let Ok(stored) = stored
+            && let Some(Err(e)) = state.network().reconcile(stored).await
+        {
+            notify_admins(
+                &state,
+                "network.apply_failed",
+                "error",
+                serde_json::json!({ "reason": e.code(), "message": e.to_string() }),
+                None,
+            )
+            .await;
+        }
+        if let Some(cert) = state.network().snapshot().certificate.clone()
+            && cert.days_left <= state.options().certificate_warning_days
+        {
+            notify_admins(
+                &state,
+                "certificate.expiring",
+                "warning",
+                serde_json::json!({ "not_after": cert.not_after, "days_left": cert.days_left, "names": cert.names }),
+                Some(cert.fingerprint_sha256.clone()),
+            )
+            .await;
+        }
+        let now = util::now_ms();
+        if now - last_prune > 3_600_000 {
+            last_prune = now;
+            let _ = state.db(move |c| c.writer()?.prune_sessions(now)).await;
+        }
+    }
+}
+
+async fn record(state: &AppState, entry: AuditEntry<'static>) {
+    let now = util::now_ms();
+    let _ = state
+        .db(move |c| c.writer()?.record_audit(&Actor::system(), &entry, now))
+        .await;
+}
+
+/// Notifies the administrators, once per `dedupe` key per run.
+async fn notify_admins(
+    state: &AppState,
+    kind: &'static str,
+    severity: &'static str,
+    payload: serde_json::Value,
+    dedupe: Option<String>,
+) {
+    if let Some(key) = dedupe {
+        let mut warned = state
+            .inner
+            .cert_warned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !warned.insert(format!("{kind}:{key}")) {
+            return;
+        }
+    }
+    let now = util::now_ms();
+    let p = payload.clone();
+    if state
+        .db(move |c| c.writer()?.notify_admins(kind, severity, &p, now))
+        .await
+        .is_ok()
+    {
+        state.publish(ServerEvent {
+            audience: Audience::Administrators,
+            event: "notification".into(),
+            data: serde_json::json!({ "kind": kind, "severity": severity, "payload": payload }),
+        });
+    }
+}
+
+/// The OpenAPI description, as pretty JSON (for `icloud-vault openapi`).
+pub fn openapi_json() -> String {
+    routes::openapi()
+        .to_pretty_json()
+        .unwrap_or_else(|_| "{}".into())
+}
