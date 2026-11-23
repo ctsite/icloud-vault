@@ -20,7 +20,7 @@ function openAlbum(...names: string[]): Step {
 }
 
 const results =
-  '/search?q=taipei&media=photo,video&from=2025-06-01&to=2026-11-23&accounts=a_ming,a_meiling'
+  '/search?q=kyoto&media=video,live&from=2023-01-01&to=2024-12-31&accounts=a_ming,a_meiling'
 
 /** Screenshots: the album list, albums, folders, smart albums, search and the hidden photos. */
 function shots(tr: Translate): ShotTuple[] {
@@ -31,12 +31,26 @@ function shots(tr: Translate): ShotTuple[] {
     ['album', '/albums', 'super-admin', openAlbum('Trips', 'Japan 2024')],
     ['album-folder', '/albums', 'super-admin', openAlbum('Trips')],
     [
+      'album-select',
+      '/albums',
+      'super-admin',
+      async (page) => {
+        await openAlbum('Tainan Weekend')(page)
+        await page.getByRole('button', { name: tr('Select'), exact: true }).click()
+        const grid = page.getByRole('region', { name: 'Tainan Weekend' })
+        await grid.locator('button[aria-pressed]').first().click()
+        await grid.locator('button[aria-pressed]').nth(2).click()
+        await expect(grid.locator('button[aria-pressed="true"]')).toHaveCount(2)
+      },
+    ],
+    [
       'album-deleted-in-icloud',
       '/albums',
       'super-admin',
       openAlbum('Trips', 'Earlier trips', 'Kenting 2021'),
     ],
-    ['album-smart', '/albums/smart/videos', 'admin'],
+    // Short enough lists for a full-page picture.
+    ['album-smart', '/albums/smart/slow_motion?account=a_hua', 'super-admin'],
     [
       'album-shared',
       '/albums',
@@ -109,7 +123,7 @@ function shots(tr: Translate): ShotTuple[] {
 
 export const albumsShots: ShotList = {
   shots,
-  overlays: ['search-suggestions', 'search-filters'],
+  overlays: ['search-suggestions', 'search-filters', 'album-select'],
   english: [
     'albums-all',
     'album',
