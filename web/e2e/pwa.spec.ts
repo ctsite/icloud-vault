@@ -40,6 +40,8 @@ test.describe('as an installed app', () => {
   }) => {
     await open(page, '/', 'user')
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    // The timeline's thumbnails have arrived: going offline fails nothing already asked for.
+    await page.waitForLoadState('networkidle')
     await context.setOffline(true)
     const status = page.getByRole('status').filter({ hasText: zhT("You're offline") })
     await expect(status).toBeVisible()
