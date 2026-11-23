@@ -10,6 +10,7 @@ const adminLinks = [
   'About and updates',
 ] as const
 
+
 const mainLinks: Record<string, string> = {
   albums: 'Albums',
   search: 'Search',
