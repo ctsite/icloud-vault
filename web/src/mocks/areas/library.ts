@@ -533,12 +533,24 @@ class DayList implements LibraryList {
   around(id: string, limit: number): AssetPage | null {
     const parsed = parseAssetId(id)
     if (!parsed || !this.days.includes(parsed.day)) return null
-    const entry = this.itemsOf(parsed.day).find((e) => e.item.id === id)
+    const sameDay = this.itemsOf(parsed.day)
+    const within = sameDay.findIndex((e) => e.item.id === id)
+    const entry = sameDay[within]
     if (!entry) return null
     const half = Math.floor((limit - 1) / 2)
     const [newer, moreNewer] = this.collectNewer(cursorOf(entry), half)
     const [older, moreOlder] = this.collectOlder(cursorOf(entry), limit - 1 - half)
-    return page(this.state, [...newer, entry, ...older], moreNewer, moreOlder)
+    // The item's place in the list: the days before its day, then its place in the day.
+    const counts = this.dayCounts()
+    let before = 0
+    for (const day of this.activeDays()) {
+      if (day <= parsed.day) break
+      before += counts.get(day) ?? 0
+    }
+    return {
+      ...page(this.state, [...newer, entry, ...older], moreNewer, moreOlder),
+      offset: before + within - newer.length,
+    }
   }
 }
 
@@ -654,7 +666,10 @@ class SortedList implements LibraryList {
     const half = Math.floor((limit - 1) / 2)
     const start = Math.max(0, index - half)
     const end = Math.min(this.entries.length, start + limit)
-    return page(this.state, this.entries.slice(start, end), start > 0, end < this.entries.length)
+    return {
+      ...page(this.state, this.entries.slice(start, end), start > 0, end < this.entries.length),
+      offset: start,
+    }
   }
 }
 
@@ -948,6 +963,15 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     }
     // The trash was chosen from the old plan; choose again from the new one.
     seedTrash(db, state)
+  },
+  /** Accounts linked but nothing synced yet: no items anywhere. */
+  'library-empty': (db) => {
+    const state = libraryState(db)
+    for (const account of db.accounts) {
+      state.totals[account.id] = 0
+      account.itemCount = 0
+    }
+    state.trashed = {}
   },
   /** Items without thumbnails (the grid's own cost, without the drawn images). */
   'library-no-thumbs': (db) => {

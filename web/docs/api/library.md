@@ -111,7 +111,7 @@ at the top of the viewport where it was. A scrubber jumps to a bucket by its
 - A block that scrolls away before it arrives is cancelled; nothing is
   fetched while a fling is fast.
 - From the viewer, the grid finds the item it showed last with
-  `around=<id>&limit=1` (for its day), then loads that day.
+  `around=<id>&limit=1`: `offset` places it, then the grid loads its block.
 
 ### Pages
 
@@ -122,12 +122,20 @@ at the top of the viewport where it was. A scrubber jumps to a bucket by its
 - `before=<cursor>`: the items just newer than the cursor (newest first, like every page);
 - `around=<id>`: a page holding the item, about half newer and half older
   (the viewer, opened from a link). `404 not_found` when the list does not
-  hold the item.
+  hold the item. Its `offset` (addition) is the index in the list of the
+  page's first item, 0 being the newest, so the viewer can say "item N of
+  M" (M is the buckets' `total`) and the grid can place the item without
+  walking the list.
 
 → `200 AssetPage`. `limit` is at most 500.
 
 ```ts
-AssetPage = { items: AssetSummary[], next: string | null, prev: string | null }
+AssetPage = {
+  items: AssetSummary[],
+  next: string | null,
+  prev: string | null,
+  offset?: number,   // around pages: the list index of the first item (addition)
+}
 
 AssetSummary = {
   id, accountId,
@@ -170,6 +178,7 @@ ratio (`srcset`). The mock draws each one as an SVG from the item's id.
 ## Mock tweaks
 
 - `library-150k`: 150,000 items over three accounts (performance work).
+- `library-empty`: accounts linked, nothing synced yet (no items).
 - `library-no-thumbs`: items without thumbnails (`thumb: null`), so the
   performance harness can measure the grid without the drawn images.
 

@@ -128,6 +128,12 @@ export interface AssetPage {
   next: string | null
   /** Pass as `before` for the previous (newer) page; null at the start. */
   prev: string | null
+  /**
+   * `around` pages: the index in the list of the page's first item (0 is
+   * the newest), so a page can say where it is ("item N of M", M from the
+   * buckets). Addition.
+   */
+  offset?: number
 }
 
 /**

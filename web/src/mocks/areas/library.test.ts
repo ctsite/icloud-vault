@@ -145,6 +145,35 @@ describe('the library lists', () => {
     for (const item of trash.items) expect(byDay.has(orderDay(item, 'removed'))).toBe(true)
   })
 
+  it('says where an around page starts in the list', async () => {
+    await as('user')
+    const first = await get<AssetPage>('/library/assets?limit=500')
+    const target = first.items[321]
+    if (!target) throw new Error('a 322nd item')
+    const around = await get<AssetPage>(`/library/assets?around=${at(target.id)}&limit=11`)
+    expect(around.offset).toBe(316)
+    expect(around.items[5]?.id).toBe(target.id)
+    expect(around.items.map((i) => i.id)).toEqual(first.items.slice(316, 327).map((i) => i.id))
+    await as('super-admin')
+    const left = await get<AssetPage>('/library/assets?order=left&inIcloud=false&limit=40')
+    const middle = Math.floor(left.items.length / 2)
+    const gone = left.items[middle]
+    if (!gone || middle < 2) throw new Error('a few items that left iCloud')
+    const near = await get<AssetPage>(
+      `/library/assets?order=left&inIcloud=false&around=${at(gone.id)}&limit=5`,
+    )
+    expect(near.offset).toBe(middle - 2)
+  })
+
+  it('says where each day was spent, on day buckets of the capture order', async () => {
+    await as('user')
+    const days = await get<BucketList>('/library/buckets?granularity=day')
+    const places = days.buckets.slice(0, 50).map((b) => b.place)
+    expect(places.every((p) => typeof p === 'string' && p.length > 0)).toBe(true)
+    const months = await get<BucketList>('/library/buckets?granularity=month')
+    expect(months.buckets[0]?.place).toBeUndefined()
+  })
+
   it('shows the hidden photos only after the password', async () => {
     await as('user')
     const refused = await failure(get('/library/assets?area=hidden'))

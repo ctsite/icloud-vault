@@ -77,9 +77,9 @@ export function Scrubber({ variant, months, total, view, onJump, language }: Scr
     const month = months[monthAt(months, y)]
     if (month) onJump(month, y)
   }
-  // On phones the handle starts below the page's heading and notices, over the first photos.
+  // On phones the handle starts below the page's heading and notices, over the first rows of photos.
   const offset =
-    variant === 'handle' ? Math.min(Math.max(0, trackHeight - 44), Math.max(0, -now.top - 64)) : 0
+    variant === 'handle' ? Math.min(Math.max(0, trackHeight - 44), Math.max(0, -now.top + 104)) : 0
   const fromPointer = (event: PointerEvent<HTMLElement>) => {
     const element = track.current
     if (!element) return

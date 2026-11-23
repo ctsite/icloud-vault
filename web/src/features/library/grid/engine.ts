@@ -291,6 +291,15 @@ export class GridEngine {
     }
   }
 
+  /** Whether an anchor's point is exact now: its item's group is laid out (or it names no item). */
+  settles(anchor: Anchor): boolean {
+    if (anchor.id === null) return true
+    const i = this.index.get(anchor.section)
+    if (i === undefined) return true
+    const key = this.sections[i]?.key ?? ''
+    return this.layouts.has(key) && this.items.has(key)
+  }
+
   /** Where an anchor's point is now (grid coordinates), or null when its group is gone. */
   anchorY(anchor: Anchor): number | null {
     let i = this.index.get(anchor.section)

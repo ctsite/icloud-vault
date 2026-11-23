@@ -274,6 +274,8 @@ function GridView({
 
   // Keep the anchored item where it was when heights change (or after a jump).
   const corrected = useRef(-1)
+  const pinned = useRef(false)
+  const unpin = useRef(0)
   useLayoutEffect(() => {
     if (!ready) return
     if (corrected.current === engine.version && !pendingCorrection.current) return
@@ -287,22 +289,57 @@ function GridView({
     if (y === null) return
     const delta = element.getBoundingClientRect().top + y - point.offset
     if (Math.abs(delta) >= 1) window.scrollBy(0, delta)
+    // A jump's target stays the anchor while the groups around it arrive, until the person scrolls.
+    if (pinned.current) {
+      window.clearTimeout(unpin.current)
+      unpin.current = window.setTimeout(() => {
+        if (engine.settles(point)) pinned.current = false
+      }, 1500)
+    }
   })
 
-  /** Scrolls so that `point` is at its offset below the window's top. */
+  /**
+   * Scrolls so that `point` is at its offset below the window's top, and
+   * keeps it there (the scrolling this causes does not replace it) until it
+   * is exact or the person scrolls.
+   */
   const goTo = useCallback((point: Anchor) => {
     anchor.current = point
+    pinned.current = true
     pendingCorrection.current = true
     redraw()
+  }, [])
+  useEffect(() => {
+    // The browser's own scroll restoration would fight the grid's on back and forward.
+    window.history.scrollRestoration = 'manual'
+    const release = () => {
+      pinned.current = false
+    }
+    const options = { passive: true, capture: true }
+    window.addEventListener('wheel', release, options)
+    window.addEventListener('touchstart', release, options)
+    window.addEventListener('keydown', release, options)
+    window.addEventListener('mousedown', release, options)
+    return () => {
+      window.removeEventListener('wheel', release, options)
+      window.removeEventListener('touchstart', release, options)
+      window.removeEventListener('keydown', release, options)
+      window.removeEventListener('mousedown', release, options)
+    }
   }, [])
 
   // Scrolling: where the window is, how fast it moves, and the item to keep in place.
   const opened = useRef<string | null>(null)
   const save = useCallback(() => {
+    // Where the window is now (nothing may have scrolled since the list arrived).
+    const element = container.current
+    if (element && !pinned.current) {
+      anchor.current = engine.anchorAt(-element.getBoundingClientRect().top) ?? anchor.current
+    }
     if (anchor.current) {
       saveScroll(location.key, { list, anchor: anchor.current, opened: opened.current })
     }
-  }, [list, location.key])
+  }, [engine, list, location.key])
   useEffect(() => {
     let frame = 0
     let lastY = window.scrollY
@@ -328,7 +365,7 @@ function GridView({
       }, 150)
       const top = -element.getBoundingClientRect().top
       const height = window.innerHeight
-      anchor.current = engine.anchorAt(top) ?? anchor.current
+      if (!pinned.current) anchor.current = engine.anchorAt(top) ?? anchor.current
       const quantum = Math.max(100, Math.round(height / 4))
       const snapped = Math.floor(top / quantum) * quantum
       setView((prev) =>
@@ -387,10 +424,17 @@ function GridView({
   const reveal = useCallback(
     async (id: string, focus: boolean) => {
       let index = findLoaded(id)
+      const page =
+        index === null ? await libraryApi.page(source, { around: id }, 1).catch(() => null) : null
+      if (index === null && page?.offset !== undefined) {
+        // The page says where the item is: load its block.
+        await loadBlocks(page.offset, page.offset)
+        index = findLoaded(id)
+      }
       if (index === null && dated) {
-        const page = await libraryApi.page(source, { around: id }, 1).catch(() => null)
         const item = page?.items.find((it) => it.id === id)
         if (!item) return
+        // Without an offset: its day, then the day's items.
         const day = orderDay(item, sourceOrder(source))
         const i = engine.sectionIndex(heading === 'month' ? day.slice(0, 7) : day)
         const section = i === undefined ? undefined : engine.sections[i]
@@ -611,9 +655,8 @@ function GridView({
       if (!tile) return
       const index = indexOf(tile)
       const current = latest.current.selection
-      if (event.key === ' ') {
+      if (event.key === ' ' && current) {
         event.preventDefault()
-        if (!current) return
         if (event.shiftKey && current.active) void selectTo(index)
         else toggleAt(index)
         return
@@ -637,7 +680,9 @@ function GridView({
     }
     const onKeyUp = (event: KeyboardEvent) => {
       // A button would also toggle on the key's release.
-      if (event.key === ' ' && tileOf(event.target)) event.preventDefault()
+      if (event.key === ' ' && latest.current.selection && tileOf(event.target)) {
+        event.preventDefault()
+      }
     }
 
     const onFocusIn = (event: FocusEvent) => {
@@ -681,6 +726,8 @@ function GridView({
     }
 
     const onPointerDown = (event: PointerEvent) => {
+      // A new press: whatever the last one swallowed is done.
+      suppressClick.current = false
       const tile = tileOf(event.target)
       const current = latest.current.selection
       if (!tile || !current) return

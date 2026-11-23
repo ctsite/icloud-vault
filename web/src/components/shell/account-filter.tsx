@@ -17,10 +17,15 @@ import {
 import { selectTriggerClass } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 
-/** The account filter lives in the address (`?account=`), so it survives reloads and links. */
+/**
+ * The account filter lives in the address (`?account=`), so it survives
+ * reloads and links. An account the user does not see counts as all.
+ */
 export function useAccountFilter(): [string | null, (id: string | null) => void] {
   const [params, setParams] = useSearchParams()
-  const value = params.get('account')
+  const accounts = useVisibleAccounts()
+  const asked = params.get('account')
+  const value = accounts.some((a) => a.id === asked) ? asked : null
   return [
     value,
     (id) =>

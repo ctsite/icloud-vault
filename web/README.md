@@ -57,6 +57,7 @@ the list is at the top of `src/mocks/areas/link.ts`.
 | `npm run typecheck` | TypeScript, strict                                                                         |
 | `npm run test`      | Unit and component tests (Vitest, Testing Library, jsdom, MSW)                             |
 | `npm run test:e2e`  | Builds `dist-e2e/` and runs Playwright in the installed Google Chrome                      |
+| `npm run perf:grid` | Builds `dist-e2e/` and measures the photo grid flinging through 150,000 items (see below)  |
 | `npm run icons`     | Renders the PWA icons in `public/icons/` from the mark                                     |
 
 `ICV_SHOTS_DIR=/some/dir npm run test:e2e` also saves screenshots of every
@@ -72,6 +73,18 @@ violation. `e2e/a11y.spec.ts` and `phone-a11y.spec.ts` scan the screens with
 axe in light and dark in a Traditional Chinese browser; `e2e/english.ts` runs
 the same scan, the layout check and the text checks in an English browser at
 1440, 1024, 768 and 390 px.
+
+### The photo grid's performance
+
+`npm run perf:grid` (with `ICV_E2E_PORT` like the end-to-end tests) opens the
+timeline with 150,000 items (`?mock=super-admin&tweak=library-150k`) and
+scrolls, flings down and up and flings far: at 1440 × 900 with the wheel,
+and at 390 × 844 with touch and the CPU slowed four times. Each runs again
+without thumbnails (`tweak=library-no-thumbs`), which leaves the grid's own
+cost. It prints and writes to `test-results/perf-grid.json` the frame times
+(p50, p95, p99), long frames over 50 ms, dropped frames, the JS heap, the
+number of elements, and the time the mock's handlers took on the main
+thread (they answer for the server there). Run it on a quiet machine.
 
 ### Full-stack tests
 

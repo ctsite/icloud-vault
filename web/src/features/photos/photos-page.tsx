@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
@@ -25,11 +25,12 @@ import { SegmentedControl } from '@/components/ui/segmented'
 import { EmptyState, Skeleton } from '@/components/ui/states'
 import { savedSize, saveSize } from '@/features/library/grid/memory'
 import { useGridSelection } from '@/features/library/grid/selection'
-import { listSource } from '@/features/library/list-source'
 import { PhotoGrid, type GridSize } from '@/features/library/photo-grid'
 import { LibraryActions, SelectionBar } from '@/features/library/selection-bar'
 import { formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
+
+import { chosenAccount, filterAccounts, timelineSource } from './timeline-filter'
 
 /**
  * Photos: the timeline of every iCloud account the user sees (their own,
@@ -42,15 +43,12 @@ export function Component() {
   const desktop = useIsDesktop()
   const user = useCurrentUser()
   const accountList = useAccounts()
-  const accounts = useMemo(
-    () => accountList.data?.items.filter((a) => a.access !== 'none') ?? [],
-    [accountList.data],
-  )
+  const accounts = useMemo(() => filterAccounts(accountList.data?.items ?? []), [accountList.data])
   const [filter] = useAccountFilter()
   // An address naming an account the user doesn't see shows them all.
-  const chosen = accounts.find((a) => a.id === filter) ?? null
+  const chosen = chosenAccount(accounts, filter)
   const chosenId = chosen?.id
-  const source = useMemo(() => listSource({ accounts: chosenId ? [chosenId] : [] }), [chosenId])
+  const source = useMemo(() => timelineSource(chosenId), [chosenId])
   const selection = useGridSelection()
   const [size, setSize] = useState<GridSize>(savedSize)
   const chooseSize = (next: GridSize) => {
@@ -61,12 +59,18 @@ export function Component() {
   const total = buckets.data?.total
   const shown = chosen ? 1 : accounts.length
 
-  // Another account's photos: start choosing again.
+  // Another account's photos: start choosing again, from the top.
   const [selectionFor, setSelectionFor] = useState(chosenId)
   if (selectionFor !== chosenId) {
     setSelectionFor(chosenId)
     selection.exit()
   }
+  const shownFor = useRef(chosenId)
+  useEffect(() => {
+    if (shownFor.current === chosenId) return
+    shownFor.current = chosenId
+    window.scrollTo({ top: 0 })
+  }, [chosenId])
 
   const firstSync = accounts.filter((a) => a.status === 'syncing' && !a.lastSuccessAt)
   const needsReauth = accounts.filter((a) => a.status === 'needs_reauth' && a.owner.id === user.id)
@@ -85,31 +89,30 @@ export function Component() {
 
   const intro = (
     <div className="flex flex-col gap-4 pb-6 max-md:px-3 max-md:pb-3 md:gap-4">
-      {desktop || !selection.active ? (
-        <PageHeader
-          title={t('Photos')}
-          bell={false}
-          className={desktop ? undefined : 'px-1'}
-          description={
-            desktop && accounts.length > 0 && total !== undefined
-              ? t('{n} iCloud accounts, {items} items', {
-                  defaultValue_one: '{n} iCloud account, {items} items',
-                  count: shown,
-                  n: formatNumber(shown),
-                  items: formatNumber(total),
-                })
-              : undefined
-          }
-          actions={
-            desktop ? undefined : (
-              <>
-                <AccountFilterButton />
-                {selectButton}
-              </>
-            )
-          }
-        />
-      ) : null}
+      {/* On phones the selection bar covers the heading (it stays, so nothing moves). */}
+      <PageHeader
+        title={t('Photos')}
+        bell={false}
+        className={desktop ? undefined : 'px-1'}
+        description={
+          desktop && accounts.length > 0 && total !== undefined
+            ? t('{n} iCloud accounts, {items} items', {
+                defaultValue_one: '{n} iCloud account, {items} items',
+                count: shown,
+                n: formatNumber(shown),
+                items: formatNumber(total),
+              })
+            : undefined
+        }
+        actions={
+          desktop ? undefined : (
+            <>
+              <AccountFilterButton />
+              {selectButton}
+            </>
+          )
+        }
+      />
       {desktop ? <AccountFilterChips /> : null}
       {needsReauth.map((account) => (
         <Alert key={account.id} tone="warn" className="flex-wrap">
