@@ -980,7 +980,14 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
   /** Ming's iCloud in mirror mode: freeing iCloud storage is refused. */
   'free-mirror': (db) => {
     const account = db.accounts.find((a) => a.id === 'a_ming')
-    if (account) account.detail.policy = { mode: 'mirror', mirrorAfterDays: 7, trashDays: 30 }
+    if (account) {
+      account.detail.policy = {
+        mode: 'mirror',
+        mirrorAfterDays: 7,
+        trashDays: 30,
+        mirrorSince: new Date().toISOString(),
+      }
+    }
   },
   /** Meiling's iCloud signed in again, so its owner (who has two-step verification) can free storage. */
   'free-meiling-ok': (db) => {

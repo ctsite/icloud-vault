@@ -46,8 +46,8 @@ is marked **server addition**.
   who have it: the third confirmation is the password alone.
 - **One run per account** at a time. While a run counts down or moves photos,
   the account cannot switch to mirror mode: `PATCH /accounts/{id}` with
-  `policy.mode: 'mirror'` answers `409 free_space.running` (an addition to the
-  accounts endpoint).
+  `policy.mode: 'mirror'` answers `409 account.freeing_space` (see
+  [accounts.md](accounts.md)).
 
 ## What can be chosen
 

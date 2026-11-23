@@ -11,6 +11,8 @@ import type { MockAccount, MockDb, MockUser } from '../db'
 import { nextScheduled, progressBody } from '../sync-sim'
 import type { MockKit } from '../kit'
 
+import { activeRunFor } from './free-space'
+
 import { accountFieldMessages, accountMessages } from '@/api/model/accounts'
 import type {
   AccountDetail,
@@ -342,7 +344,8 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const d = account.detail
         const now = Date.now()
         const turningMirrorOn = body.policy?.mode === 'mirror' && d.policy.mode !== 'mirror'
-        if (turningMirrorOn && d.freeing) {
+        // While iCloud storage is being freed (a run in the free-space area), mirror mode waits.
+        if (turningMirrorOn && (d.freeing || activeRunFor(db, account.id))) {
           return conflict(kit, 'account.freeing_space', accountMessages.freeingSpace)
         }
         if (turningMirrorOn && body.confirmMirror !== true) {

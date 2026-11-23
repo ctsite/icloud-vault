@@ -92,7 +92,8 @@ describe('choosing photos', () => {
     })
     expect(plan).toMatchObject({ count: 2_149, batches: 11 })
     expect(plan.byYear.reduce((sum, year) => sum + year.count, 0)).toBe(2_149)
-    expect(mock.db.audit).toHaveLength(0)
+    // A dry run writes nothing to the audit log (the household's history aside).
+    expect(mock.db.audit.filter((e) => e.action.startsWith('free_space'))).toHaveLength(0)
     const again = await freeSpaceApi.candidates('a_ming', criteria(), null)
     expect(again.matching.count).toBe(2_150)
   })
