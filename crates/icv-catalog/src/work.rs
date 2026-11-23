@@ -249,14 +249,34 @@ impl Writer<'_> {
             return Err(Error::Invalid("a finished run needs a final status".into()));
         }
         let tx = self.tx()?;
-        let account: AccountId = tx
+        let (account, kind): (AccountId, String) = tx
             .query_row(
-                "SELECT account_id FROM sync_runs WHERE id = ?1 AND status = 'running'",
+                "SELECT account_id, kind FROM sync_runs WHERE id = ?1 AND status = 'running'",
                 [run],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
             .ok_or(Error::NotFound("running sync"))?;
+        if kind == RunKind::DryRun.as_str() {
+            // A dry run changed nothing: no event, the account's state and
+            // last success stay as they were.
+            tx.execute(
+                "UPDATE sync_runs SET status = ?2, counts = ?3, error = ?4, finished_at = ?5,
+                     heartbeat_at = ?5 WHERE id = ?1",
+                params![run, status, counts.to_string(), error, now],
+            )?;
+            tx.execute(
+                "UPDATE accounts SET status = CASE WHEN status = 'syncing' THEN
+                     coalesce((SELECT CASE r.status WHEN 'succeeded' THEN 'ok' ELSE 'error' END
+                               FROM sync_runs r WHERE r.account_id = ?1 AND r.kind <> 'dry_run'
+                                 AND r.status <> 'running' ORDER BY r.id DESC LIMIT 1), 'new')
+                     ELSE status END
+                 WHERE id = ?1",
+                [account],
+            )?;
+            tx.commit()?;
+            return Ok(());
+        }
         tx.execute(
             "UPDATE sync_runs SET status = ?2, counts = ?3, error = ?4, finished_at = ?5,
                  heartbeat_at = ?5 WHERE id = ?1",

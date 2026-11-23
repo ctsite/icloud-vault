@@ -328,7 +328,7 @@ fn purges_keep_shared_files_and_leave_tombstones() {
         .cat
         .writer()
         .unwrap()
-        .purge_plan(candidates[0])
+        .purge_plan(candidates[0], &[])
         .unwrap()
         .unwrap();
     assert!(plan_x.files.is_empty(), "{plan_x:?}");
@@ -336,10 +336,11 @@ fn purges_keep_shared_files_and_leave_tombstones() {
         .cat
         .writer()
         .unwrap()
-        .purge_plan(candidates[1])
+        .purge_plan(candidates[1], &[])
         .unwrap()
         .unwrap();
     assert_eq!(plan_y.files.len(), 2);
+
     // Nothing in the library can be planned or purged.
     let x2 = w
         .cat

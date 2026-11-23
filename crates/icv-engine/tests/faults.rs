@@ -184,13 +184,13 @@ fn a_checksum_mismatch_is_not_kept() {
 #[test]
 fn unknown_checksum_types_are_not_failures() {
     let h = Harness::new();
-    h.fake.add_photos(0, 1);
-    // Rewrite the type byte of every checksum the fake hands out.
-    {
-        let s = h.fake.state.lock().unwrap();
-        assert!(!s.files.is_empty());
-    }
+    h.fake.state.lock().unwrap().checksum_type = 0x81;
+    h.fake.add_photos(0, 2);
     let r = h.sync(SyncMode::Auto);
-    assert_eq!(r.downloads.checksum_unknown, 0);
-    assert_eq!(r.downloads.checksum_verified, 2);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(r.downloads.files, 4);
+    assert_eq!(r.downloads.failed, 0);
+    assert_eq!(r.downloads.checksum_unknown, 4, "{:?}", r.downloads);
+    assert_eq!(r.downloads.checksum_verified, 0);
+    h.check_invariants();
 }

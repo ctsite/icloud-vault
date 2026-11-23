@@ -542,6 +542,7 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
                  subtype_v2 = excluded.subtype_v2, hdr_type = excluded.hdr_type,
                  edited = excluded.edited, adjustment = excluded.adjustment,
                  contributors = excluded.contributors, meta_hash = excluded.meta_hash,
+                 retained = CASE WHEN excluded.icloud_state = 0 THEN 0 ELSE retained END,
                  extract_version = excluded.extract_version,
                  seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
                  updated_at = excluded.updated_at

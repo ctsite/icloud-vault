@@ -2,28 +2,30 @@
 //! CloudKit's `zones/list`, `changes/database`, `changes/zone` and
 //! `records/lookup` for the photo container, and a download host.
 //!
-//! The behaviour follows what a real account showed:
+//! Seen on a real account and copied here:
 //! * records are `{"type", "value"}` field maps; masters are named after
 //!   their original's `fileChecksum` (0x01 + SHA-1 of a salt and the
-//!   content); deleted items are full records with `isDeleted` (and
-//!   `isExpunged` once removed for good, with a top-level
-//!   `expirationTime`); records deleted for good are `{recordName,
-//!   deleted: true}` only;
-//! * a walk without a token returns every live record and the deletions
-//!   still remembered; a walk from a token returns what changed after it,
-//!   once each, in change order, and not the deletions of records created
-//!   after that token; pages hold at most 200 records and may be empty
-//!   with `moreComing`; every response carries a new token string, also
-//!   for the same position;
+//!   content); items in Recently Deleted are full records with
+//!   `isDeleted`, and items deleted for good full records with
+//!   `isExpunged` and a top-level `expirationTime`; records deleted for
+//!   good may also come as `{recordName, deleted: true}` only;
+//! * a walk without a token returns every live record (and, for a while,
+//!   deletions); a walk from a token returns what changed after it; every
+//!   response carries a new token string, also for the same position;
 //! * a refused zone token is HTTP 200 with `BAD_REQUEST` in the zone; a
 //!   refused database token is HTTP 400; an empty token is HTTP 500;
-//! * download URLs are pre-signed, expire 900 s after the response that
-//!   carried them (an expired one answers 410), accept `Range` (`bytes=0-`
-//!   answers 200 with `Content-Range`, others 206).
+//! * download URLs carry their expiry (`e`, 900 s after the response) and
+//!   accept `Range` (`bytes=0-` answers 200 with `Content-Range`, others
+//!   206).
 //!
-//! Guessed (not seen on a real account): the shapes of edited items, Live
-//! Photos, videos and album memberships; what a restore looks like (the
-//! deletion fields absent again); empty pages in the middle of a walk.
+//! Guessed (not seen): an expired URL answering 410; the page limit of
+//! 200 and empty pages with `moreComing` in the middle of a walk (other
+//! clients report them); a walk from a token leaving out the deletions of
+//! records created after it (seen once, cause unknown); records sent once
+//! each in change order; the shapes of edited items, Live Photos, videos
+//! and album memberships; a restore as the deletion fields gone again;
+//! throttling answers (other clients report 429/503 and `THROTTLED` in a
+//! 200 body).
 
 #![allow(dead_code)]
 
@@ -204,6 +206,9 @@ pub struct State {
     pub page_limit: usize,
     next_file: u64,
     pub url_ttl: i64,
+    /// The type byte of the `fileChecksum`s handed out (0x01 is the only
+    /// known one).
+    pub checksum_type: u8,
 }
 
 #[derive(Clone)]
@@ -342,7 +347,9 @@ impl State {
 
     fn resource(&self, f: &mut Value, prefix: &str, key: &str, w: i64, h: i64, base: &str) {
         let bytes = &self.files[key];
-        let sum = self.checksum_of(key);
+        let mut raw = B64.decode(self.checksum_of(key)).unwrap();
+        raw[0] = self.checksum_type;
+        let sum = B64.encode(raw);
         let uti = &self.file_uti[key];
         f[format!("{prefix}Res")] = t(
             "ASSETID",
@@ -471,6 +478,7 @@ impl Fake {
             page_limit: 200,
             next_file: 0,
             url_ttl: 900,
+            checksum_type: 1,
         }));
         {
             let mut s = state.lock().unwrap();

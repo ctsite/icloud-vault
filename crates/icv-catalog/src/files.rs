@@ -347,6 +347,8 @@ pub struct DownloadTask {
     pub filename: Option<String>,
     /// That asset's kind.
     pub media_kind: MediaKind,
+    /// That asset is a Live Photo.
+    pub live: bool,
     /// The name of an album that asset is in (the first by name), for
     /// layouts that sort by album.
     pub album: Option<String>,
@@ -403,6 +405,7 @@ pub struct LocalFile {
     pub filename: Option<String>,
     pub uti: Option<String>,
     pub media_kind: MediaKind,
+    pub live: bool,
     pub album: Option<String>,
 }
 
@@ -530,22 +533,34 @@ fn owner_assets(conn: &Connection, owner: Owner, library: LibraryId) -> Result<V
     }
 }
 
+/// What a layout needs to know about an asset.
+struct LayoutInfo {
+    record: Option<String>,
+    local_ms: Option<i64>,
+    media_kind: MediaKind,
+    live: bool,
+    album: Option<String>,
+}
+
 /// What a layout needs to know about an asset: its record name, local
 /// capture time, kind and first album.
-fn layout_info(
-    conn: &Connection,
-    asset: AssetId,
-) -> Result<(Option<String>, Option<i64>, MediaKind, Option<String>)> {
-    let row: Option<(String, i64, i64, i64)> = conn
+fn layout_info(conn: &Connection, asset: AssetId) -> Result<LayoutInfo> {
+    let row: Option<(String, i64, i64, i64, i64)> = conn
         .prepare_cached(
-            "SELECT record_name, sort_key, media_kind, library_id FROM assets WHERE id = ?1",
+            "SELECT record_name, sort_key, media_kind, library_id, flags FROM assets WHERE id = ?1",
         )?
         .query_row([asset], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .optional()?;
-    let Some((record, local, kind, library)) = row else {
-        return Ok((None, None, MediaKind::Unknown, None));
+    let Some((record, local, kind, library, flags)) = row else {
+        return Ok(LayoutInfo {
+            record: None,
+            local_ms: None,
+            media_kind: MediaKind::Unknown,
+            live: false,
+            album: None,
+        });
     };
     let album: Option<String> = conn
         .prepare_cached(
@@ -557,7 +572,13 @@ fn layout_info(
         )?
         .query_row(params![library, record], |r| r.get(0))
         .optional()?;
-    Ok((Some(record), Some(local), MediaKind::from_code(kind), album))
+    Ok(LayoutInfo {
+        record: Some(record),
+        local_ms: Some(local),
+        media_kind: MediaKind::from_code(kind),
+        live: crate::model::MediaFlags(flags).contains(crate::model::MediaFlags::LIVE_PHOTO),
+        album,
+    })
 }
 
 impl Writer<'_> {
@@ -639,6 +660,7 @@ impl Writer<'_> {
                         local_ms: None,
                         filename: r.get(19)?,
                         media_kind: MediaKind::Unknown,
+                        live: false,
                         album: None,
                     })
                 })?;
@@ -647,10 +669,11 @@ impl Writer<'_> {
         for t in &mut tasks {
             if let Some(asset) = t.asset {
                 let info = layout_info(&tx, asset)?;
-                t.asset_record = info.0;
-                t.local_ms = info.1;
-                t.media_kind = info.2;
-                t.album = info.3;
+                t.asset_record = info.record;
+                t.local_ms = info.local_ms;
+                t.media_kind = info.media_kind;
+                t.live = info.live;
+                t.album = info.album;
             }
         }
         tx.commit()?;
@@ -892,6 +915,7 @@ impl Writer<'_> {
                         local_ms: None,
                         filename: r.get(11)?,
                         media_kind: MediaKind::Unknown,
+                        live: false,
                         album: None,
                     })
                 },
@@ -901,10 +925,11 @@ impl Writer<'_> {
         for f in &mut rows {
             if let Some(asset) = f.asset {
                 let info = layout_info(conn, asset)?;
-                f.asset_record = info.0;
-                f.local_ms = info.1;
-                f.media_kind = info.2;
-                f.album = info.3;
+                f.asset_record = info.record;
+                f.local_ms = info.local_ms;
+                f.media_kind = info.media_kind;
+                f.live = info.live;
+                f.album = info.album;
             }
         }
         Ok(rows)
@@ -1098,7 +1123,8 @@ impl Writer<'_> {
     }
 
     /// The account's options changed: want (or stop wanting) every file of
-    /// a kind. Files already written are not touched.
+    /// a kind. Files already written are not touched; files of items iCloud
+    /// has deleted for good are not wanted again.
     pub fn set_kind_wanted(
         &mut self,
         account: AccountId,
@@ -1111,7 +1137,10 @@ impl Writer<'_> {
             tx.execute(
                 "UPDATE asset_files SET state = 'pending', updated_at = ?3
                  WHERE account_id = ?1 AND kind = ?2 AND state = 'skipped'
-                   AND remote_removed_at IS NULL",
+                   AND remote_removed_at IS NULL
+                   AND coalesce((SELECT icloud_state FROM assets WHERE id = asset_files.asset_id),
+                                (SELECT icloud_state FROM masters WHERE id = asset_files.master_id),
+                                0) < 2",
                 params![account, kind, now],
             )?
         } else {

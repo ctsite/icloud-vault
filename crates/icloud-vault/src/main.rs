@@ -242,7 +242,7 @@ struct SyncArgs {
     /// Stop at the first sign of throttling instead of waiting.
     #[arg(long)]
     stop_on_throttle: bool,
-    /// Also plan and run media work afterwards.
+    /// Also run the media work afterwards (it is always planned).
     #[arg(long)]
     media: bool,
     /// Print where sample files would go (file names; dry runs only).
@@ -781,21 +781,31 @@ fn configure(ctx: &Ctx, a: ConfigureArgs) -> Result<u8> {
     if let Some(r) = &a.retention {
         w.set_retention(&Actor::system(), acct.id, &parse_retention(r)?, now)?;
     }
-    // Files skipped by a version or filter that is now wanted are queued
-    // again; the sync applies the filter anew.
+    // Files skipped by a version or a filter that is now wanted are queued
+    // again (the sync applies the filter anew); files no longer wanted
+    // stop waiting. Apple's larger still and smaller video are only taken
+    // without the medium ones, which the next change of the item decides.
     use icv_catalog::FileKind as K;
-    let after = options.versions;
-    let kinds: [(K, bool, bool); 6] = [
-        (K::Original, before_versions.originals, after.originals),
-        (K::Full, before_versions.edited, after.edited),
-        (K::LiveVideo, before_versions.live_videos, after.live_videos),
-        (K::OriginalAlt, before_versions.raw_pairs, after.raw_pairs),
-        (K::Thumb, before_versions.renditions, after.renditions),
-        (K::Medium, before_versions.renditions, after.renditions),
+    let (b, a2) = (before_versions, options.versions);
+    let kinds: &[(K, bool, bool)] = &[
+        (K::Original, b.originals, a2.originals),
+        (K::OriginalAlt, b.raw_pairs, a2.raw_pairs),
+        (K::LiveVideo, b.live_videos, a2.live_videos),
+        (K::Full, b.edited, a2.edited),
+        (K::VideoFull, b.edited, a2.edited),
+        (K::Sidecar, b.edited, a2.edited),
+        (
+            K::LiveVideoEdited,
+            b.edited && b.live_videos,
+            a2.edited && a2.live_videos,
+        ),
+        (K::Thumb, b.renditions, a2.renditions),
+        (K::Medium, b.renditions, a2.renditions),
+        (K::VideoMedium, b.renditions, a2.renditions),
     ];
-    for (kind, was, now_wanted) in kinds {
-        if was != now_wanted || (filters_changed && now_wanted) {
-            w.set_kind_wanted(acct.id, kind, now_wanted, now)?;
+    for &(kind, was, wanted) in kinds {
+        if was != wanted || (filters_changed && wanted) {
+            w.set_kind_wanted(acct.id, kind, wanted, now)?;
         }
     }
     drop(w);
@@ -804,7 +814,9 @@ fn configure(ctx: &Ctx, a: ConfigureArgs) -> Result<u8> {
 }
 
 async fn sync(ctx: &Ctx, args: SyncArgs) -> Result<u8> {
-    let engine = ctx.engine_with(args.stop_on_throttle, args.media)?;
+    // Media work is planned by every sync (when enabled in the settings);
+    // `--media` also runs it.
+    let engine = ctx.engine_with(args.stop_on_throttle, !args.dry_run)?;
     let recovery = engine.recover().await?;
     if recovery.runs_interrupted > 0 || recovery.downloads_requeued > 0 {
         tracing::info!(
@@ -884,16 +896,17 @@ async fn sync(ctx: &Ctx, args: SyncArgs) -> Result<u8> {
             },
         };
         code = code.max(c);
+        // The sync planned the media work; run it now when asked (the
+        // server runs it in the background).
         if args.media && report.status == RunStatus::Succeeded && mode != SyncMode::DryRun {
-            let p = engine.plan_media(a.id).await?;
             let r = engine.run_media_jobs(None, cancel.clone()).await?;
-            output::print(ctx, &serde_json::json!({"planned": p, "ran": r}), || {
+            output::print(ctx, &r, || {
                 format!(
-                    "media: {} items planned, {} jobs run, {} failed, {} wait for tools",
-                    p.assets_planned,
-                    r.jobs_done + r.jobs_failed,
+                    "media: {} jobs run, {} failed, {} wait for tools, {} metadata read",
+                    r.jobs_done + r.jobs_failed + r.jobs_waiting_for_tools,
                     r.jobs_failed,
-                    r.jobs_waiting_for_tools
+                    r.jobs_waiting_for_tools,
+                    r.metadata_read
                 )
             });
         }

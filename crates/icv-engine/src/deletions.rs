@@ -176,7 +176,11 @@ async fn purge_ids(
     let account = acct.id;
     let mut files = 0u64;
     for &asset in &ids {
-        let Some(plan) = inner.db(move |c| c.writer()?.purge_plan(asset)).await? else {
+        let batch = ids.clone();
+        let Some(plan) = inner
+            .db(move |c| c.writer()?.purge_plan(asset, &batch))
+            .await?
+        else {
             continue;
         };
         for f in &plan.files {

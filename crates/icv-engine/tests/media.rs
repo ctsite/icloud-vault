@@ -68,7 +68,8 @@ fn without_tools_metadata_is_read_and_derivatives_wait() {
         .block_on(engine.sync_account(h.account, SyncRequest::new(SyncMode::Auto)))
         .unwrap();
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
-    let p = rt.block_on(engine.plan_media(h.account)).unwrap();
+    // The sync planned the media work of what it downloaded.
+    let p = r.media.unwrap();
     assert_eq!(p.assets_planned, 2);
     // Apple's thumbnail serves as thumbnail and, until a preview can be
     // made, as preview.
@@ -182,7 +183,7 @@ fn derivatives_are_made_where_the_tools_are() {
         .block_on(engine.sync_account(h.account, SyncRequest::new(SyncMode::Auto)))
         .unwrap();
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
-    let p = rt.block_on(engine.plan_media(h.account)).unwrap();
+    let p = r.media.unwrap();
     assert_eq!(p.assets_planned, 2, "{p:?}");
     let ran = rt
         .block_on(engine.run_media_jobs(None, Cancel::new()))

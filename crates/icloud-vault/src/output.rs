@@ -274,6 +274,12 @@ pub fn sync_report(ctx: &Ctx, a: &Account, r: &SyncReport, show_paths: bool) {
             .collect::<Vec<_>>()
             .join(" ")
     );
+    if let Some(m) = &r.media {
+        println!(
+            "  media: {} items planned, {} of Apple's renditions used, {} jobs queued",
+            m.assets_planned, m.apple_derivatives, m.jobs_queued
+        );
+    }
     if let Some(p) = &r.dry_run {
         println!(
             "  dry run: {} records; items {} new ({} already deleted), {} changed, {} unchanged; {} would leave the library; {} files to download ({} bytes), {} already queued",

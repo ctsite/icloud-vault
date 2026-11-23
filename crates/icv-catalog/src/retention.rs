@@ -325,10 +325,11 @@ impl Writer<'_> {
     }
 
     /// The files purging `asset` removes: its own files, its master's when
-    /// no other item uses that master, and its local derivatives; never a
-    /// path another remaining row still refers to. `None` when the asset
-    /// does not exist or is not in "deleted in iCloud".
-    pub fn purge_plan(&mut self, asset: AssetId) -> Result<Option<PurgePlan>> {
+    /// no item outside `batch` (the items purged together with it) uses
+    /// that master, and its local derivatives; never a path another
+    /// remaining row still refers to. `None` when the asset does not exist
+    /// or is not in "deleted in iCloud".
+    pub fn purge_plan(&mut self, asset: AssetId, batch: &[AssetId]) -> Result<Option<PurgePlan>> {
         let conn = self.conn();
         let Some((account, library, area, master)) = conn
             .prepare_cached(
@@ -349,7 +350,7 @@ impl Writer<'_> {
         if Area::from_code(area) != Area::DeletedInIcloud {
             return Ok(None);
         }
-        let master_id = master_alone(conn, library, master.as_deref(), asset)?;
+        let master_id = master_alone(conn, library, master.as_deref(), asset, batch)?;
         let mut files: Vec<PurgeFile> = Vec::new();
         let mut ids: Vec<i64> = Vec::new();
         {
@@ -460,7 +461,7 @@ impl Writer<'_> {
                 },
                 now,
             )?;
-            if let Some(master_id) = master_alone(&tx, library, master.as_deref(), asset)? {
+            if let Some(master_id) = master_alone(&tx, library, master.as_deref(), asset, &[])? {
                 let name = master.as_deref().unwrap_or_default();
                 tx.prepare_cached("DELETE FROM masters WHERE id = ?1")?
                     .execute([master_id])?;
@@ -501,21 +502,28 @@ impl Writer<'_> {
     }
 }
 
-/// The master of `asset` when no other asset row uses it (and it exists).
+/// The master of `asset` when no asset row other than it and those in
+/// `besides` uses it (and it exists).
 fn master_alone(
     conn: &Connection,
     library: LibraryId,
     master: Option<&str>,
     asset: AssetId,
+    besides: &[AssetId],
 ) -> Result<Option<i64>> {
     let Some(name) = master else {
         return Ok(None);
     };
+    let besides: Vec<i64> = besides.iter().map(|a| a.get()).collect();
     let others: i64 = conn
         .prepare_cached(
-            "SELECT count(*) FROM assets WHERE library_id = ?1 AND master_record = ?2 AND id <> ?3",
+            "SELECT count(*) FROM assets WHERE library_id = ?1 AND master_record = ?2 AND id <> ?3
+             AND id NOT IN (SELECT value FROM json_each(?4))",
         )?
-        .query_row(params![library, name, asset], |r| r.get(0))?;
+        .query_row(
+            params![library, name, asset, json!(besides).to_string()],
+            |r| r.get(0),
+        )?;
     if others > 0 {
         return Ok(None);
     }

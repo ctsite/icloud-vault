@@ -60,7 +60,7 @@ impl Engine {
                     album: f.album.as_deref(),
                     account: &acct.display_name,
                     media: f.media_kind,
-                    live: false,
+                    live: f.live,
                     item: &item,
                 });
                 if fold(&target) == fold(&f.local_path) {

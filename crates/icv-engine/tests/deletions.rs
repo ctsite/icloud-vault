@@ -4,7 +4,10 @@
 mod common;
 
 use common::*;
-use icv_catalog::{Actor, Area, AuditFilter, IcloudState, Retention, RetentionMode, RunStatus};
+use icv_catalog::{
+    ACCOUNT_DELETIONS_HELD, ASSET_PURGED, Actor, Area, AuditFilter, IcloudState, NewUser,
+    Retention, RetentionMode, Role, RunStatus,
+};
 use icv_engine::{PurgeSelection, SyncMode};
 
 fn set_retention(h: &Harness, mode: RetentionMode, days: Option<i64>) {
@@ -13,6 +16,44 @@ fn set_retention(h: &Harness, mode: RetentionMode, days: Option<i64>) {
         .unwrap()
         .set_retention(&Actor::system(), h.account, &Retention { mode, days }, 0)
         .unwrap();
+}
+
+/// How many events of a kind the outbox holds (as the super
+/// administrator sees them).
+fn kinds(h: &Harness, kind: &str) -> usize {
+    let cat = h.catalog();
+    let root = match cat.reader().unwrap().super_admin().unwrap() {
+        Some(s) => s.id,
+        None => cat
+            .writer()
+            .unwrap()
+            .create_user(
+                &Actor::system(),
+                &NewUser {
+                    username: "root",
+                    display_name: "root",
+                    password_hash: None,
+                    role: Role::SuperAdmin,
+                    locale: None,
+                    must_change_password: false,
+                },
+                0,
+            )
+            .unwrap(),
+    };
+    let viewer = cat
+        .reader()
+        .unwrap()
+        .viewer_for_user(root)
+        .unwrap()
+        .unwrap();
+    cat.reader()
+        .unwrap()
+        .events(&viewer, None, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == kind)
+        .count()
 }
 
 fn state(h: &Harness, asset: &str) -> Option<(IcloudState, Area)> {
@@ -47,13 +88,8 @@ fn a_mass_deletion_waits_for_confirmation() {
     let cat = h.catalog();
     let acc = cat.reader().unwrap().account(h.account).unwrap().unwrap();
     assert!(acc.deletions_held_at.is_some());
-    // The owner and administrators are told (here there are none; the
-    // event is in the outbox).
-    let held_events: i64 = {
-        let r = cat.reader().unwrap();
-        r.latest_event_id().unwrap().map_or(0, |e| e.get())
-    };
-    assert!(held_events > 0);
+    // The event is in the outbox; the super administrator is notified.
+    assert_eq!(kinds(&h, ACCOUNT_DELETIONS_HELD), 1);
 
     // More deletions while waiting join the hold.
     h.fake.trash(&a[60]);
@@ -127,6 +163,38 @@ fn dismissed_deletions_keep_their_copies() {
         .unwrap();
     assert_eq!(d.purged, 55);
     assert_eq!(h.files_in_backup(), 5);
+    assert_eq!(kinds(&h, ASSET_PURGED), 55);
+    h.check_invariants();
+}
+
+#[test]
+fn a_shared_original_goes_with_the_last_item_that_uses_it() {
+    let h = Harness::new();
+    // Two items of the same file: one master.
+    let bytes = content("public.heic", 5000, 77);
+    let a = h
+        .fake
+        .add_content(1, "IMG_0001.HEIC", "public.heic", bytes.clone(), false);
+    let b = h
+        .fake
+        .add_content(2, "IMG_0001.HEIC", "public.heic", bytes, false);
+    h.fake.add_photos(10, 3);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    assert_eq!(h.files_in_backup(), 4, "one file for the two items");
+    set_retention(&h, RetentionMode::Mirror, None);
+    // One of them deleted: the shared file stays.
+    h.fake.expunge(&a);
+    h.sync(SyncMode::Auto);
+    assert_eq!(h.files_in_backup(), 4);
+    h.check_invariants();
+    // Both deleted (here in one purge): the file goes too.
+    h.fake.restore(&a);
+    h.sync(SyncMode::Auto);
+    h.fake.expunge(&a);
+    h.fake.expunge(&b);
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.deletions.purged, 2, "{:?}", r.deletions);
+    assert_eq!(h.files_in_backup(), 3);
     h.check_invariants();
 }
 

@@ -654,7 +654,7 @@ impl Downloader {
                     album: task.album.as_deref(),
                     account: &self.account.display_name,
                     media: task.media_kind,
-                    live: false,
+                    live: task.live,
                     item,
                 };
                 (
@@ -885,7 +885,7 @@ impl Downloader {
                 self.stats.unknown.fetch_add(1, Ordering::Relaxed);
             }
         }
-        if let Err(why) = check_signature(&partial, task.uti.as_deref()) {
+        if let Err(why) = check_signature(&partial, task.uti.as_deref(), task.filename.as_deref()) {
             let _ = fsx::remove_if_exists(&partial);
             return Err(Fail::Bad(why));
         }
@@ -1259,7 +1259,13 @@ pub(crate) fn hash_file(
 
 /// Checks a file's first bytes against its type: a file of a known type
 /// must look like one (an HTML error page or a truncated start does not).
-pub(crate) fn check_signature(path: &Path, uti: Option<&str>) -> std::result::Result<(), String> {
+/// TIFF-based camera RAW formats cannot be told from TIFF by content, so
+/// the item's file name helps, and a TIFF is accepted for any RAW type.
+pub(crate) fn check_signature(
+    path: &Path,
+    uti: Option<&str>,
+    name: Option<&str>,
+) -> std::result::Result<(), String> {
     let Some(expected) = uti.and_then(FileType::from_uti) else {
         return Ok(());
     };
@@ -1267,11 +1273,16 @@ pub(crate) fn check_signature(path: &Path, uti: Option<&str>) -> std::result::Re
     File::open(path)
         .and_then(|f| f.take(64 * 1024).read_to_end(&mut head))
         .map_err(|e| format!("cannot read the file back: {e}"))?;
-    let ext = match expected {
-        FileType::Dng => Some("dng"),
-        _ => None,
-    };
+    let ext = name
+        .and_then(|n| n.rsplit_once('.').map(|(_, e)| e))
+        .or(match expected {
+            FileType::Dng => Some("dng"),
+            _ => None,
+        });
     let found = sniff(&head, ext);
+    if found == FileType::Tiff && expected.class() == icv_media::MediaClass::Raw {
+        return Ok(());
+    }
     if found == FileType::Unknown {
         return Err(format!(
             "the content does not look like {} ({} bytes read)",
@@ -1287,4 +1298,42 @@ pub(crate) fn check_signature(path: &Path, uti: Option<&str>) -> std::result::Re
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signatures() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f");
+        // A little-endian TIFF header: what NEF, ARW, PEF and DNG start with.
+        std::fs::write(&p, b"II*\0\x08\0\0\0rest of a raw file").unwrap();
+        for uti in [
+            "com.nikon.raw-image",
+            "com.sony.arw-raw-image",
+            "com.adobe.raw-image",
+        ] {
+            assert!(check_signature(&p, Some(uti), None).is_ok(), "{uti}");
+            assert!(
+                check_signature(&p, Some(uti), Some("DSC_0001.NEF")).is_ok(),
+                "{uti}"
+            );
+        }
+        assert!(check_signature(&p, Some("public.tiff"), None).is_ok());
+        // Only the broad kind is compared (still, RAW, video).
+        assert!(check_signature(&p, Some("com.apple.quicktime-movie"), None).is_err());
+        std::fs::write(&p, b"<html><body>Not found</body></html>").unwrap();
+        let e = check_signature(&p, Some("public.heic"), None).unwrap_err();
+        assert!(e.contains("does not look like"), "{e}");
+        assert!(
+            check_signature(&p, None, None).is_ok(),
+            "unknown types pass"
+        );
+        std::fs::write(&p, b"\xFF\xD8\xFF\xE0\0\x10JFIF").unwrap();
+        assert!(check_signature(&p, Some("public.jpeg"), Some("IMG_1.JPG")).is_ok());
+        let e = check_signature(&p, Some("com.apple.quicktime-movie"), None).unwrap_err();
+        assert!(e.contains("not"), "{e}");
+    }
 }

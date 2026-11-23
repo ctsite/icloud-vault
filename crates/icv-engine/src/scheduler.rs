@@ -54,17 +54,23 @@ impl Scheduler {
         let now = icv_catalog::time::now_ms();
         let accounts = self.engine.inner.db(|c| c.reader()?.accounts()).await?;
         let mut out = HashMap::new();
-        for a in accounts.into_iter().filter(|a| a.enabled) {
+        // An account that needs a person to sign in again waits for them.
+        for a in accounts
+            .into_iter()
+            .filter(|a| a.enabled && a.status != icv_catalog::AccountStatus::NeedsReauth)
+        {
             let Ok(settings) = AccountSettings::of(&a) else {
                 continue;
             };
             let id = a.id;
+            // Dry runs do not count.
             let last = self
                 .engine
                 .inner
-                .db(move |c| c.reader()?.sync_runs(id, None, 1))
+                .db(move |c| c.reader()?.sync_runs(id, None, 10))
                 .await?
-                .first()
+                .into_iter()
+                .find(|r| r.kind != icv_catalog::RunKind::DryRun)
                 .map(|r| r.started_at);
             if let Some(due) = settings
                 .schedule

@@ -121,6 +121,9 @@ pub struct SyncReport {
     pub deletions: DeletionReport,
     pub requests: RequestCounts,
     pub dry_run: Option<DryRunPlan>,
+    /// The media work planned after the sync (when the engine has media
+    /// processing); the jobs run separately.
+    pub media: Option<crate::media::MediaReport>,
     pub elapsed_ms: u64,
 }
 
@@ -186,6 +189,7 @@ struct Body {
     downloads: DownloadReport,
     deletions: DeletionReport,
     dry_run: Option<DryRunPlan>,
+    media: Option<crate::media::MediaReport>,
 }
 
 enum Walk {
@@ -291,6 +295,7 @@ impl Engine {
             deletions: DeletionReport::default(),
             requests,
             dry_run: None,
+            media: None,
             elapsed_ms,
         };
         if let Some(b) = body {
@@ -298,6 +303,7 @@ impl Engine {
             report.downloads = b.downloads;
             report.deletions = b.deletions;
             report.dry_run = b.dry_run;
+            report.media = b.media;
         }
         if needs_reauth {
             let now = icv_catalog::time::now_ms();
@@ -562,11 +568,19 @@ impl Engine {
             deletions = deletions::after_sync(self, acct, settings, Some(run)).await?;
         }
         let downloads = downloader.map(|d| d.report()).unwrap_or_default();
+        // Plan the media work of what landed; the jobs run on their own.
+        let media = if !dry && inner.media.is_some() {
+            self.progress(account, run, Phase::Media, Counters::default());
+            Some(self.plan_media(account).await?)
+        } else {
+            None
+        };
         Ok(Body {
             libraries: reports,
             downloads,
             deletions,
             dry_run: plan,
+            media,
         })
     }
 
