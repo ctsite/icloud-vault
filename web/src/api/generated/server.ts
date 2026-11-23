@@ -2,6 +2,138 @@
 // (Vault for iCloud 0.1.0). Do not edit; run `npm run api:types`.
 /* eslint-disable */
 
+/** Changes to an account; missing fields stay. */
+export type AccountChange = {
+  /** 1 to 100 characters. */
+  name?: string | null
+  schedule?: null | ScheduleView
+  policy?: null | PolicyInput
+  /** Required when `policy` turns mirror mode on: it then deletes here
+   * what is deleted in iCloud from now on (not what left before). */
+  confirmMirror?: boolean | null
+  versions?: null | VersionsPatch
+  filters?: null | FiltersView
+  /** Turns the account off (a run in progress stops) or on.
+   * Administrators only. */
+  enabled?: boolean | null
+  /** The file layout (addition). */
+  template?: string | null
+  /** Requests to iCloud at a time, 1 to the service's limit; null for
+   * the default (addition). */
+  concurrency?: number | null
+  /** `false` forgets the stored Apple ID password (addition). To keep
+   * one, sign in again with it. */
+  savePassword?: boolean | null
+}
+
+/** An account in full. */
+export type AccountDetail = AccountSummary & {
+  statusDetail?: null | MessageView
+  createdAt: string
+  enabled: boolean
+  policy: PolicyView
+  schedule: ScheduleView
+  versions: VersionsView
+  filters: FiltersView
+  /** Requests to iCloud at a time for this account (null: the default). */
+  concurrency?: number | null
+  signIn: SignInView
+  backupFolder: BackupFolderView
+  vault: VaultFigures
+  freeSpace: FreeSpaceView
+  held?: null | HeldView
+  /** Administrators and the owner. */
+  canManage: boolean
+}
+
+/** A list of accounts. */
+export type AccountList = {
+  items: AccountSummary[]
+}
+
+/** An account in a list. */
+export type AccountSummary = {
+  id: string
+  name: string
+  appleId: string
+  owner?: null | UserSummary
+  viewers: UserSummary[]
+  /** `owner`, `viewer`, `all` (the super administrator) or `none` (an
+   * administrator who manages it without seeing its photos). */
+  access: string
+  /** `new`, `ok`, `syncing`, `needs_reauth`, `error`, `disabled`. */
+  status: string
+  statusSince?: string | null
+  itemCount: number
+  lastSuccessAt?: string | null
+  nextRunAt?: string | null
+  /** `vault` or `mirror`. */
+  mode: string
+  trustExpiresAt?: string | null
+  sync?: null | SyncProgress
+  heldCount?: number | null
+}
+
+/** One account's share of the vault. */
+export type AccountVault = {
+  id: string
+  name: string
+  /** `owner`, `viewer` or `all`. */
+  access: string
+  freedBytes: number
+  onlyInVaultCount: number
+  trashCount: number
+}
+
+/** Something that happened to the backups or to access. */
+export type ActivityItem = {
+  id: string
+  at: string
+  /** `ok`, `sync`, `neutral` or `err`. */
+  tone: string
+  /** An English message key. */
+  message: string
+  args: Record<string, unknown>
+  accountId?: string | null
+}
+
+export type ActivityList = {
+  items: ActivityItem[]
+}
+
+/** An Apple sign-in in progress, as the website sees it. */
+export type AppleSessionView = {
+  id: string
+  /** `link` or `sign_in_again`. */
+  purpose: string
+  /** The account signing in again; null while linking. */
+  accountId?: string | null
+  appleId: string
+  /** `global` or `china`. */
+  realm: string
+  /** Whether the password will be kept (sealed) with the account. */
+  keepPassword: boolean
+  /** `code_sent` (the trusted devices show a code) or `verified`
+   * (Apple accepted the sign-in); `signing_in` while the first step
+   * still runs. */
+  state: string
+  /** Digits in Apple's code (6). */
+  codeLength: number
+  /** When the last code was asked for. */
+  codeSentAt?: string | null
+  /** When another code may be asked for. */
+  resendAt?: string | null
+  /** When the session is dropped. */
+  expiresAt: string
+  library?: null | LibraryEstimate
+  /** The Apple ID's first name, after verification, when Apple says it. */
+  firstName?: string | null
+  /** Wrong codes left before the sign-in ends (addition). */
+  attemptsLeft: number
+  /** Codes that may still be asked for (addition). */
+  resendsLeft: number
+}
+
 /** What needs the signed-in user's attention, for the badges. */
 export type Attention = {
   /** Accounts the user may act on (administrators: all; users: those
@@ -11,6 +143,9 @@ export type Attention = {
    * about to expire). Others: 0. */
   systemWarnings: number
   update?: null | AvailableUpdate
+  /** Accounts the user may act on whose deletions are held in mirror
+   * mode. */
+  held: HeldAccount[]
 }
 
 /** An account that needs attention. */
@@ -54,6 +189,28 @@ export type AvailableUpdate = {
   version: string
 }
 
+export type BackupFolderView = {
+  path: string
+  usedBytes: number
+  freeBytes?: number | null
+  template: string
+}
+
+/** The allowed backup folders. */
+export type BackupRoots = {
+  roots: RootView[]
+  /** The photo folders mounted into the container: roots must lie inside
+   * one (empty: any folder). */
+  mounts: string[]
+  /** The roots were never set: the mounts are used. */
+  fromMounts: boolean
+}
+
+/** New allowed backup folders. */
+export type BackupRootsChange = {
+  roots: string[]
+}
+
 /** A certificate and key to check. */
 export type CertificateCheck = {
   /** Path of the PEM certificate chain inside the container. */
@@ -94,6 +251,43 @@ export type ChangePasswordRequest = {
   newPassword: string
 }
 
+/** Changes to a channel; missing fields stay. */
+export type ChannelChange = {
+  name?: string | null
+  enabled?: boolean | null
+  server?: string | null
+  /** null: no shared topic. */
+  topic?: string | null
+  /** null: forget the token. */
+  token?: string | null
+}
+
+export type ChannelList = {
+  items: ChannelView[]
+}
+
+/** A channel, as administrators see it (never its token). */
+export type ChannelView = {
+  id: string
+  /** `ntfy`. */
+  kind: string
+  name: string
+  enabled: boolean
+  /** The ntfy server. */
+  server: string
+  /** The topic for those who chose none of their own. */
+  topic?: string | null
+  /** Whether an access token is kept (it is never shown). */
+  hasToken: boolean
+  /** Users who receive it. */
+  subscribers: number
+}
+
+/** The code shown on the trusted devices. */
+export type CodeEntry = {
+  code: string
+}
+
 /** A count of things changed. */
 export type Count = {
   count: number
@@ -126,6 +320,23 @@ export type CurrentUser = {
   mustChangePassword: boolean
 }
 
+export type DeliveryList = {
+  items: DeliveryView[]
+}
+
+/** A message sent (or not) through a channel. */
+export type DeliveryView = {
+  id: string
+  notificationId?: string | null
+  userId?: string | null
+  test: boolean
+  /** `sent` or `failed`. */
+  status: string
+  /** Why it failed (technical English). */
+  error?: string | null
+  createdAt: string
+}
+
 /** What runs now. */
 export type EffectiveNetwork = {
   http?: null | ListenerView
@@ -144,6 +355,39 @@ export type FieldError = {
   args: Record<string, unknown>
 }
 
+/** What to download (everything is recorded); empty means everything. */
+export type FiltersView = {
+  albums?: string[]
+  /** `YYYY-MM-DD`, inclusive. */
+  from?: string | null
+  to?: string | null
+  /** `photo`, `video`, `live`. */
+  media?: string[]
+  /** Only the most recent so many items. */
+  recent?: number | null
+}
+
+/** A folder a backup may go in. */
+export type FolderEntry = {
+  path: string
+  freeBytes?: number | null
+  /** Already the backup folder of an account (or inside or around one). */
+  inUse: boolean
+  /** That account's name, when the user may see it. */
+  inUseBy?: string | null
+}
+
+export type FolderList = {
+  /** The folder listed; null for the roots. */
+  path?: string | null
+  items: FolderEntry[]
+}
+
+export type FreeSpaceView = {
+  allowed: boolean
+  reason?: null | MessageView
+}
+
 /** One user's access to one iCloud account. */
 export type GrantView = {
   accountId: string
@@ -158,6 +402,34 @@ export type Health = {
   /** `ok`, or `unavailable` (with status 503). */
   status: string
   version: string
+}
+
+/** An account in mirror mode waiting for a decision about deletions. */
+export type HeldAccount = {
+  id: string
+  name: string
+}
+
+/** A photo held back in mirror mode. */
+export type HeldItem = {
+  assetId: string
+  takenAt?: string | null
+  leftIcloudAt: string
+  /** `photo`, `video`, `live`. */
+  media: string
+}
+
+export type HeldItems = {
+  items: HeldItem[]
+}
+
+/** Mirror mode held a large deletion back until someone decides. */
+export type HeldView = {
+  count: number
+  heldAt: string
+  /** The usual number of photos leaving iCloud per day (the last 30). */
+  usualPerDay: number
+  notified: UserSummary[]
 }
 
 /** What anyone may know about the instance (for the sign-in page). */
@@ -193,6 +465,63 @@ export type InstanceSettingsUpdate = {
   updateCheck?: null | UpdateCheckSettings
 }
 
+/** Where a few example files would go. */
+export type LayoutPreview = {
+  template: string
+  examples: string[]
+}
+
+/** A layout to preview. */
+export type LayoutPreviewRequest = {
+  template: string
+  /** Shown in front of the examples when given. */
+  backupFolder?: string | null
+}
+
+/** How big the iCloud library is, as far as iCloud tells (not known yet:
+ * always null). */
+export type LibraryEstimate = {
+  itemCount?: number | null
+  approxBytes?: number | null
+}
+
+/** What the link flow needs before it starts. */
+export type LinkContext = {
+  allowed: boolean
+  /** `link.not_allowed` when not. */
+  reason?: Record<string, unknown> | null
+  /** Administrators choose the owner and the viewers. */
+  canChooseOwner: boolean
+  /** Administrators: every user. Others: empty. */
+  people: UserSummary[]
+  roots: LinkRoot[]
+  defaults: LinkDefaults
+}
+
+/** The settings a new account starts with. */
+export type LinkDefaults = {
+  template: string
+  policy: NewPolicy
+  schedule: ScheduleView
+  versions: VersionsView
+}
+
+/** A direct subfolder of an allowed root. */
+export type LinkFolder = {
+  path: string
+  name: string
+  /** Equals, contains or lies inside an account's backup folder. */
+  inUse: boolean
+}
+
+/** A folder backups may go under, with its disk. */
+export type LinkRoot = {
+  path: string
+  totalBytes: number
+  freeBytes: number
+  folders: LinkFolder[]
+}
+
 /** One listener. */
 export type ListenerView = {
   /** The port listened on (inside the container). */
@@ -207,6 +536,38 @@ export type Message = {
   message: string
   /** Values for the placeholders. */
   args: Record<string, unknown>
+}
+
+/** A message for people with a code for programs. */
+export type MessageView = {
+  code: string
+  /** English, with `{placeholders}` filled from `args` by the website. */
+  message: string
+  args: Record<string, unknown>
+}
+
+/** A channel and whether this user receives it. */
+export type MyChannel = {
+  id: string
+  /** `ntfy`, later `email`, `telegram`, `discord`, `webhook`. */
+  kind: string
+  name: string
+  /** The user's own topic; null when they use the shared one. */
+  address?: string | null
+  /** The shared topic, if the channel has one. */
+  defaultAddress?: string | null
+  enabled: boolean
+}
+
+/** This user's choice about a channel. */
+export type MyChannelChange = {
+  enabled?: boolean | null
+  /** The user's own topic; null to use the shared one. */
+  address?: string | null
+}
+
+export type MyChannelList = {
+  items: MyChannel[]
 }
 
 /** A problem with the network that people should know about. */
@@ -259,6 +620,45 @@ export type NetworkView = {
   /** Addresses to reach the service with the settings in effect, from
    * the host this page was opened with. */
   urls: string[]
+}
+
+/** A new account from a verified sign-in. */
+export type NewAccountRequest = {
+  /** A verified `link` sign-in of this user. */
+  session: string
+  name: string
+  /** Users: themselves. */
+  ownerId: string
+  viewerIds?: string[]
+  /** Absolute, strictly inside an allowed root; made when missing. */
+  backupFolder: string
+  template?: string | null
+  policy?: null | NewPolicy
+  schedule?: null | ScheduleView
+  versions?: null | VersionsView
+  filters?: null | FiltersView
+  /** `sync` (default) or `dry_run`; `none` (addition): no run now. */
+  firstRun?: string | null
+}
+
+/** A new channel. */
+export type NewChannel = {
+  /** `ntfy`. */
+  kind: string
+  name: string
+  /** The ntfy server, such as `https://ntfy.sh`. */
+  server: string
+  /** A topic for everyone who chooses none of their own. */
+  topic?: string | null
+  /** An access token, for servers that need one (never shown again). */
+  token?: string | null
+}
+
+/** A new account's sync mode. */
+export type NewPolicy = {
+  /** `vault` or `mirror`. */
+  mode: string
+  mirrorAfterDays: number
 }
 
 /** A new user. */
@@ -356,6 +756,28 @@ export type PasswordResetResult = {
   generatedPassword?: string | null
 }
 
+/** A sync mode to set. */
+export type PolicyInput = {
+  /** `vault` or `mirror`. */
+  mode: string
+  /** 0 to 365. */
+  mirrorAfterDays: number
+  /** Days in the vault's trash before the purge, 1 to 365 (addition;
+   * left out: unchanged). */
+  trashDays?: number | null
+}
+
+/** What iCloud deletions do here. */
+export type PolicyView = {
+  /** `vault` (deleted in iCloud, kept here) or `mirror`. */
+  mode: string
+  /** Mirror mode: days after leaving iCloud before the trash. */
+  mirrorAfterDays: number
+  trashDays: number
+  /** When mirror mode was turned on; null in vault mode. */
+  mirrorSince?: string | null
+}
+
 /** Personal settings. */
 export type Preferences = {
   /** `zh-TW`, `en`, or null to follow the browser. */
@@ -406,8 +828,86 @@ export type RecoveryCodes = {
   recoveryCodes: string[]
 }
 
+/** What removing an account would do. */
+export type RemovalPreview = {
+  name: string
+  backupFolder: string
+  items: number
+  files: number
+  backupBytes: number
+}
+
+/** What removing did. */
+export type RemovalResult = {
+  filesErased: number
+  filesKept: number
+}
+
+/** How to remove an account (optional: without it the files stay). */
+export type RemoveAccount = {
+  /** `keep`: the backed-up files stay in the backup folder (the
+   * default); `erase`: the files this service wrote there are deleted
+   * (nothing else in the folder). */
+  files: string
+  /** The account's name, typed to confirm an erase. */
+  confirmName?: string | null
+}
+
+/** Which failures to try again (all when left out). */
+export type RetryRequest = {
+  ids?: string[] | null
+}
+
+/** What a retry did. */
+export type RetryResult = {
+  /** Files queued again. */
+  queued: number
+  sync?: null | SyncProgress
+}
+
 /** A user's role on the website. */
 export type RoleView = 'super_admin' | 'admin' | 'user'
+
+/** An allowed root, as administrators see it. */
+export type RootView = {
+  path: string
+  exists: boolean
+  freeBytes?: number | null
+}
+
+export type RunCounts = {
+  added: number
+  updated: number
+  /** Photos found gone from iCloud (now only in the vault). */
+  leftIcloud: number
+  failed: number
+  bytesDownloaded: number
+}
+
+/** The scheduler's view of one account. */
+export type ScheduledAccount = {
+  accountId: string
+  name: string
+  enabled: boolean
+  status: string
+  nextRunAt?: string | null
+  running: boolean
+  paused: boolean
+}
+
+export type ScheduleState = {
+  items: ScheduledAccount[]
+}
+
+/** When an account syncs. */
+export type ScheduleView = {
+  enabled: boolean
+  /** Every so many minutes (1440: once a day); null with `cron`. */
+  everyMinutes?: number | null
+  cron?: string | null
+  /** Local times runs must start within, `HH:MM`; empty: any time. */
+  windows: WindowView[]
+}
 
 /** One of the own sessions. */
 export type SessionInfo = {
@@ -461,10 +961,68 @@ export type SetupStatus = {
 /** Which step of setup the browser is on. */
 export type SetupStep = 'code' | 'admin' | 'done'
 
+/** Signing in to Apple again. */
+export type SignInAgain = {
+  /** The Apple ID password; without it the stored one is used. */
+  password?: string | null
+  /** With a password: keep it (default) or stop keeping one. */
+  keepPassword?: boolean | null
+}
+
 /** Sign-in. */
 export type SignInRequest = {
   username: string
   password: string
+}
+
+/** Apple's sign-in for the account. */
+export type SignInView = {
+  /** `valid` or `expired`. */
+  state: string
+  trustExpiresAt?: string | null
+  passwordStored: boolean
+  /** `global` or `china`. */
+  realm: string
+  signedInAt?: string | null
+}
+
+/** Starting a sign-in for a new Apple ID. */
+export type StartLink = {
+  appleId: string
+  password: string
+  /** `global` (default) or `china`. */
+  realm?: string | null
+  /** Keep the password (sealed) with the account, so the service can
+   * sign in again by itself while Apple's trust lasts. Default true. */
+  keepPassword?: boolean | null
+}
+
+/** An account's backup folder on a root's disk. */
+export type StorageAccount = {
+  id: string
+  name: string
+  usedBytes: number
+  disabled: boolean
+}
+
+/** Thumbnails, previews and Apple's renditions. */
+export type StorageCache = {
+  path: string
+  usedBytes: number
+}
+
+/** An allowed backup root and its disk. */
+export type StorageRoot = {
+  path: string
+  totalBytes: number
+  freeBytes: number
+  accounts: StorageAccount[]
+}
+
+/** Where the backups and the cache are, and how full their disks are. */
+export type StorageSummary = {
+  roots: StorageRoot[]
+  cache: StorageCache
 }
 
 /** What the strength estimate says about a password (advice only). */
@@ -496,6 +1054,96 @@ export type SuperAdminView = {
   id: string
   username: string
   displayName: string
+}
+
+export type SyncFailureList = {
+  items: SyncFailureView[]
+}
+
+/** An item a run could not back up. */
+export type SyncFailureView = {
+  id: string
+  runId?: string | null
+  /** The file's name; null for administrators who manage the account
+   * without seeing its photos. */
+  fileName?: string | null
+  /** `download`, `verify`, `write`, `media`… */
+  stage: string
+  reason: MessageView
+  retryable: boolean
+  createdAt: string
+  /** Technical English (not for administrators without access). */
+  detail?: string | null
+}
+
+/** What to sync now. */
+export type SyncNow = {
+  /** Only list what a sync would do; write nothing. */
+  dryRun?: boolean
+}
+
+/** A run in progress, as the website shows it. */
+export type SyncProgress = {
+  runId: string
+  /** `listing` (the engine's connecting and listing), `downloading`,
+   * `organizing` (deletions), `previews` (media). */
+  stage: string
+  /** `running`, or `paused` by a person. */
+  state: string
+  /** `schedule`, `manual`, `startup` or `retry`. */
+  cause: string
+  /** `full`, `incremental` or `dry_run`. */
+  kind: string
+  startedAt: string
+  startedBy?: null | UserSummary
+  /** Files downloaded in this run. */
+  done: number
+  /** Files this run will download (those downloaded plus those still
+   * queued), once known. */
+  total?: number | null
+  bytesDownloaded: number
+  /** Over the last seconds; null when nothing is downloading. */
+  bytesPerSecond?: number | null
+  /** From the bytes still queued and the speed, when both are known. */
+  secondsLeft?: number | null
+  /** Not reported by the engine yet: always null. */
+  currentFile?: string | null
+  /** Files that failed in this run so far. */
+  failed: number
+}
+
+/** One run, with what a dry run found. */
+export type SyncRunDetail = SyncRunView & {
+  /** A dry run: what a sync would do. */
+  plan?: Record<string, unknown> | null
+}
+
+/** A page of the sync history. */
+export type SyncRunList = {
+  items: SyncRunView[]
+  /** Pass as `before` for the next page; null at the end. */
+  next?: string | null
+}
+
+/** A finished (or running) sync. */
+export type SyncRunView = {
+  id: string
+  /** `full`, `incremental`, `dry_run`. */
+  kind: string
+  /** `schedule`, `manual`, `startup`, `retry`. */
+  cause: string
+  /** `running`, `succeeded`, `failed`, `cancelled`, `interrupted`. */
+  status: string
+  startedAt: string
+  finishedAt?: string | null
+  startedBy?: null | UserSummary
+  counts: RunCounts
+  error?: null | MessageView
+}
+
+/** What a test did. */
+export type TestResult = {
+  sent: boolean
 }
 
 /** Light, dark, or as the system. */
@@ -561,9 +1209,9 @@ export type UserDetail = UserView & {
   sessions: number
 }
 
-/** The users. */
+/** Users who could be added as viewers. */
 export type UserList = {
-  items: UserListItem[]
+  items: UserSummary[]
 }
 
 /** A user in the administrators' list. */
@@ -572,6 +1220,15 @@ export type UserListItem = UserView & {
   ownedAccounts: number
   /** iCloud accounts the user may view (owned not counted). */
   viewableAccounts: number
+}
+
+/** A user as others see them. */
+export type UserSummary = {
+  id: string
+  username: string
+  displayName: string
+  /** 0 to 3. */
+  avatarColor: number
 }
 
 /** Changes to a user; missing fields stay. */
@@ -599,6 +1256,48 @@ export type UserView = {
   createdAt: string
 }
 
+export type VaultFigures = {
+  /** Bytes of the photos kept here that are no longer in iCloud. */
+  freedBytes: number
+  onlyInVaultCount: number
+  trashCount: number
+}
+
+/** The vault in numbers. */
+export type VaultSummary = {
+  /** Of the accounts the user owns: bytes of the photos kept here that
+   * are no longer in iCloud (space given back to iCloud). */
+  freedBytes: number
+  /** Of the accounts the user owns: photos no longer in iCloud. */
+  onlyInVaultCount: number
+  /** Of the accounts the user owns: items in the vault's trash. */
+  trashCount: number
+  /** Every account whose photos the user sees, as far as they see
+   * them (hidden photos count only after the password was entered
+   * again). */
+  accounts: AccountVault[]
+}
+
+/** Versions to change; the others stay. */
+export type VersionsPatch = {
+  originals?: boolean | null
+  edited?: boolean | null
+  liveVideos?: boolean | null
+  rawPairs?: boolean | null
+  renditions?: boolean | null
+  recentlyDeleted?: boolean | null
+}
+
+/** Which files of each item the account keeps. */
+export type VersionsView = {
+  originals: boolean
+  edited: boolean
+  liveVideos: boolean
+  rawPairs: boolean
+  renditions: boolean
+  recentlyDeleted: boolean
+}
+
 /** Who the caller is. */
 export type WhoAmI = {
   /** `user` (a web session) or `token`. */
@@ -610,15 +1309,53 @@ export type WhoAmI = {
   accounts: string[]
 }
 
+export type WindowView = {
+  start: string
+  end: string
+}
+
 /** Every method and path the server answers. */
 export const serverOperations = [
+  'GET /api/v1/accounts',
+  'POST /api/v1/accounts',
+  'GET /api/v1/accounts/{id}',
+  'DELETE /api/v1/accounts/{id}',
+  'PATCH /api/v1/accounts/{id}',
+  'GET /api/v1/accounts/{id}/failures',
+  'POST /api/v1/accounts/{id}/failures/retry',
+  'POST /api/v1/accounts/{id}/held/confirm',
+  'GET /api/v1/accounts/{id}/held/items',
+  'POST /api/v1/accounts/{id}/held/keep',
+  'GET /api/v1/accounts/{id}/removal',
+  'GET /api/v1/accounts/{id}/runs',
+  'GET /api/v1/accounts/{id}/runs/{runId}',
+  'POST /api/v1/accounts/{id}/sign-in',
+  'POST /api/v1/accounts/{id}/sync',
+  'POST /api/v1/accounts/{id}/sync/cancel',
+  'POST /api/v1/accounts/{id}/sync/pause',
+  'POST /api/v1/accounts/{id}/sync/resume',
+  'GET /api/v1/accounts/{id}/viewer-candidates',
+  'PUT /api/v1/accounts/{id}/viewers/{userId}',
+  'DELETE /api/v1/accounts/{id}/viewers/{userId}',
+  'POST /api/v1/accounts/layout-preview',
+  'GET /api/v1/activity',
+  'POST /api/v1/apple/sessions',
+  'GET /api/v1/apple/sessions/{id}',
+  'DELETE /api/v1/apple/sessions/{id}',
+  'POST /api/v1/apple/sessions/{id}/code',
+  'POST /api/v1/apple/sessions/{id}/verify',
   'GET /api/v1/attention',
   'GET /api/v1/audit',
+  'GET /api/v1/backup-folders',
   'GET /api/v1/events',
   'GET /api/v1/health',
   'GET /api/v1/instance',
+  'GET /api/v1/link',
   'GET /api/v1/me',
   'PATCH /api/v1/me',
+  'GET /api/v1/me/notification-channels',
+  'PATCH /api/v1/me/notification-channels/{id}',
+  'POST /api/v1/me/notification-channels/{id}/test',
   'POST /api/v1/me/password',
   'PATCH /api/v1/me/preferences',
   'GET /api/v1/me/sessions',
@@ -628,6 +1365,12 @@ export const serverOperations = [
   'POST /api/v1/me/totp/enable',
   'POST /api/v1/me/totp/recovery-codes',
   'POST /api/v1/me/totp/setup',
+  'GET /api/v1/notification-channels',
+  'POST /api/v1/notification-channels',
+  'DELETE /api/v1/notification-channels/{id}',
+  'PATCH /api/v1/notification-channels/{id}',
+  'GET /api/v1/notification-channels/{id}/deliveries',
+  'POST /api/v1/notification-channels/{id}/test',
   'GET /api/v1/notifications',
   'POST /api/v1/notifications/{id}/read',
   'POST /api/v1/notifications/read-all',
@@ -640,14 +1383,18 @@ export const serverOperations = [
   'POST /api/v1/session/totp',
   'GET /api/v1/settings',
   'PATCH /api/v1/settings',
+  'GET /api/v1/settings/backup-roots',
+  'PUT /api/v1/settings/backup-roots',
   'GET /api/v1/settings/network',
   'PUT /api/v1/settings/network',
   'POST /api/v1/settings/network/validate',
   'GET /api/v1/setup',
   'POST /api/v1/setup/admin',
   'POST /api/v1/setup/code',
+  'GET /api/v1/storage',
   'GET /api/v1/super-admin',
   'POST /api/v1/super-admin/transfer',
+  'GET /api/v1/sync/schedule',
   'GET /api/v1/users',
   'POST /api/v1/users',
   'GET /api/v1/users/{id}',
@@ -656,5 +1403,6 @@ export const serverOperations = [
   'POST /api/v1/users/{id}/password',
   'DELETE /api/v1/users/{id}/sessions',
   'DELETE /api/v1/users/{id}/totp',
+  'GET /api/v1/vault/summary',
   'GET /api/v1/whoami',
 ] as const

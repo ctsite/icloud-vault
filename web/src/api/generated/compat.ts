@@ -45,7 +45,31 @@ export const responses: {
   totpSetup: Fits<Server.TotpSetup, Web.TotpSetup>
   recoveryCodes: Fits<Server.RecoveryCodes, Web.RecoveryCodes>
   preferences: Fits<Server.Preferences, Web.Preferences>
-  userList: Fits<Server.UserList, Web.UserList>
+  // The server has two schemas named UserList (the users list and the
+  // viewer candidates) and its description keeps only the second, so the
+  // users list is checked through its items.
+  userList: Fits<{ items: Server.UserListItem[] }, Web.UserList>
+  viewerCandidates: Fits<Server.UserList, Web.ViewerCandidates>
+  // Known differences, where the server is looser than the website's
+  // contract (raised with the backend): an account's owner may be null, a
+  // backup folder's free space may be unknown (null), and a failure may
+  // have no file name. The vault summary's trashDays is an addition the
+  // server does not send yet. Only these are left out, so any other drift
+  // still fails here.
+  accountList: Fits<
+    { items: Omit<Server.AccountSummary, 'owner'>[] },
+    { items: Omit<Web.AccountSummary, 'owner'>[] }
+  >
+  accountDetail: Fits<
+    Omit<Server.AccountDetail, 'owner' | 'backupFolder'>,
+    Omit<Web.AccountDetail, 'owner' | 'backupFolder'>
+  >
+  syncRunList: Fits<Server.SyncRunList, Web.SyncRunList>
+  syncFailureList: Fits<
+    { items: Omit<Server.SyncFailureList['items'][number], 'fileName'>[] },
+    { items: Omit<Web.SyncFailure, 'fileName'>[] }
+  >
+  vaultSummary: Fits<Server.VaultSummary, Omit<Web.VaultSummary, 'trashDays'>>
   userDetail: Fits<Server.UserDetail, Web.UserDetail>
   userView: Fits<Server.UserView, Web.UserView>
   createdUser: Fits<Server.CreatedUser, Web.CreatedUser>
@@ -70,6 +94,12 @@ export const responses: {
   recoveryCodes: true,
   preferences: true,
   userList: true,
+  viewerCandidates: true,
+  accountList: true,
+  accountDetail: true,
+  syncRunList: true,
+  syncFailureList: true,
+  vaultSummary: true,
   userDetail: true,
   userView: true,
   createdUser: true,
