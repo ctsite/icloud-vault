@@ -107,7 +107,20 @@ pub async fn serve(settings: Settings) -> Result<u8> {
     let mut options = ServerOptions::new(&settings.data_dir);
     options.version = crate::VERSION.to_owned();
     options.commit = crate::COMMIT.to_owned();
-    options.built_at = crate::BUILT_AT.map(str::to_owned);
+    // Without a build date (a development build), the program file's time.
+    options.built_at = crate::BUILT_AT.map(str::to_owned).or_else(|| {
+        let modified = std::env::current_exe()
+            .ok()?
+            .metadata()
+            .ok()?
+            .modified()
+            .ok()?;
+        let ms = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis();
+        Some(icv_server::util::rfc3339(i64::try_from(ms).ok()?))
+    });
     options.overrides = NetworkOverrides::from_env().map_err(|e| anyhow!(e))?;
     if let Ok(b) = std::env::var("ICV_BIND")
         && !b.trim().is_empty()
