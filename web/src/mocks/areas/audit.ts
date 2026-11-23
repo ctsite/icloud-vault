@@ -201,6 +201,35 @@ function history(now: number): MockAuditEntry[] {
   })
   add({
     ...ming,
+    at: past(30, 20, 0, now),
+    action: 'token.create',
+    message: '{actor} created an API token.',
+    args: { actor: 'ming' },
+    targetType: 'token',
+    targetId: 'tk_2',
+    detail: {
+      name: 'Family frame',
+      scopes: ['catalog:read', 'files:read'],
+      accounts: ['a_ming'],
+      namespace: null,
+    },
+  })
+  add({
+    ...ming,
+    at: past(30, 20, 5, now),
+    action: 'integration.create',
+    message: '{actor}: {action}.',
+    args: { actor: 'ming', action: 'integration.create' },
+    targetType: 'integration',
+    targetId: 'wh_2',
+    detail: {
+      name: 'Family frame',
+      url: 'https://frame.example.com/api/vault',
+      accounts: ['a_ming'],
+    },
+  })
+  add({
+    ...ming,
     at: past(5, 10, 15, now),
     action: 'settings.update',
     message: '{actor} changed the setting {setting}.',
@@ -336,6 +365,21 @@ function history(now: number): MockAuditEntry[] {
     targetType: 'user',
     targetId: 'u_meiling',
     detail: { second_factor: 'totp' },
+  })
+  add({
+    ...ming,
+    at: now - 30 * minute,
+    action: 'token.create',
+    message: '{actor} created an API token.',
+    args: { actor: 'ming' },
+    targetType: 'token',
+    targetId: 'tk_3',
+    detail: {
+      name: 'Face detection',
+      scopes: ['catalog:read', 'files:read', 'annotations:write'],
+      accounts: ['a_ming'],
+      namespace: 'face-detection',
+    },
   })
   add({
     ...ming,

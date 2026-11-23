@@ -1,27 +1,26 @@
 import { useTranslation } from 'react-i18next'
 
-import { adminNav } from '@/components/shell/nav-config'
+import { TokensSection } from './tokens'
+import { WebhooksSection } from './webhooks'
+
 import { PageBody, PageHeader } from '@/components/shell/page'
-import { NotBuilt } from '@/features/system/not-built'
 import { adminDescription, navLabel } from '@/i18n/labels'
 import { useIsDesktop } from '@/lib/hooks'
 
-/** Placeholder: API tokens and webhooks. */
+/** Administration › Integrations: webhooks with their delivery logs, and API tokens. */
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
-  const entry = adminNav.find((item) => item.key === 'integrations')
-  const Icon = entry?.icon
-  const title = navLabel(t, 'integrations')
   return (
-    <PageBody>
+    <PageBody className="md:gap-8">
       <PageHeader
-        title={title}
+        title={navLabel(t, 'integrations')}
         description={adminDescription(t, 'integrations')}
         back={{ to: '/admin', label: t('Administration') }}
         bell={desktop}
       />
-      <NotBuilt page={title} icon={Icon ? <Icon size={24} /> : undefined} />
+      <WebhooksSection />
+      <TokensSection />
     </PageBody>
   )
 }
