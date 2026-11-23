@@ -53,8 +53,8 @@ describe('translations', () => {
       if (key === '@language') continue
       const entry = byKey.get(key) ?? byKey.get(key.replace(pluralForms, ''))
       if (!entry) continue
-      const want = placeholders(entry.english).filter((name) => name !== 'count')
-      const got = placeholders(translation).filter((name) => name !== 'count')
+      const want = placeholders(entry.english).filter((name) => name !== '{count}')
+      const got = placeholders(translation).filter((name) => name !== '{count}')
       if (JSON.stringify(want) !== JSON.stringify(got)) different.push(`${key} → ${translation}`)
     }
     expect(different).toEqual([])

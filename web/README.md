@@ -72,7 +72,7 @@ violation. `e2e/a11y.spec.ts` scans the screens with axe in light and dark.
 | Radix UI (`radix-ui`), class-variance-authority, tailwind-merge | The shadcn/ui approach: accessible primitives, restyled to the tokens; the components live in `src/components/ui` |
 | React Router 8 (data router)                                    | Lazy routes, so each page is its own chunk                                                                        |
 | TanStack Query 5                                                | Server state, retries and cache                                                                                   |
-| i18next, react-i18next                                          | Traditional Chinese (default) and English                                                                         |
+| i18next, react-i18next                                          | English source text as the key, one file per other language (Traditional Chinese today)                           |
 | uqr                                                             | Draws the two-step verification QR code locally (MIT, no dependencies)                                            |
 | Fontsource (Instrument Sans, Noto Sans TC, IBM Plex Mono)       | Self-hosted fonts under the SIL Open Font License                                                                 |
 | MSW 3                                                           | The mock API in the browser, in unit tests and in the e2e build                                                   |
@@ -138,7 +138,13 @@ t('Sign in')
 t('Hello, {name}.', { name }) // placeholders in braces
 t('{n} photos', { count, n: formatNumber(count), defaultValue_one: '{n} photo' }) // English plural
 t('Done', { context: 'step' }) // same English, another meaning
+<Trans i18nKey="<strong>Then go to Photos</strong>: photos appear as the first sync runs." components={{ strong: <span className="font-semibold" /> }} />
 ```
+
+Write whole sentences: no keys that are fragments or punctuation to be glued
+together, so a translation can reorder anything. Markup inside a sentence goes
+through `<Trans>` with named tags; lists of names use `joinNames`
+(`Intl.ListFormat`).
 
 - English needs no file: a missing translation shows the key itself.
 - Each other language is one file, `src/i18n/locales/<language tag>.json`,
@@ -162,7 +168,7 @@ t('Done', { context: 'step' }) // same English, another meaning
   TypeScript parser (`t('…')`, `msg('…')`, `<Trans i18nKey="…">`, with their
   `context`) and fails when a key has no translation, when the file has an
   entry the source no longer uses, when a translation's placeholders differ
-  from its key's, or when a call computes its text (which the check could not
+  from its key's (`{placeholders}` and `<tags>`), or when a call computes its text (which the check could not
   see). Words chosen by a value (statuses, roles) are switch statements of
   literal calls in `src/i18n/labels.ts`.
 

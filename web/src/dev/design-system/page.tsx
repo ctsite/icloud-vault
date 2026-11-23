@@ -230,8 +230,10 @@ function ContrastTable() {
             {a} / {b}
           </span>
           <span className="tabular-nums">
-            {t('contrast {ratio}:1', { ratio: ratio(light, a, b) })} ·{' '}
-            {t('contrast {ratio}:1', { ratio: ratio(dark, a, b) })}
+            {t('Light {light}:1, dark {dark}:1', {
+              light: ratio(light, a, b),
+              dark: ratio(dark, a, b),
+            })}
           </span>
         </li>
       ))}
@@ -290,7 +292,7 @@ function SpaceRadiiShadows() {
     ['12', 'rounded-xl', t('Cards, covers')],
     ['16', 'rounded-2xl', t('Dialogs')],
     ['20', 'rounded-t-[20px]', t('Bottom sheets')],
-    [t('full'), 'rounded-full', t('Labels, chips')],
+    [t('Full'), 'rounded-full', t('Labels, chips')],
   ]
   return (
     <div className="flex flex-col gap-5">
@@ -316,9 +318,9 @@ function SpaceRadiiShadows() {
       <div className="grid grid-cols-1 gap-4 py-2 sm:grid-cols-3">
         {(
           [
-            ['shadow-e1', t('shadow-1 · segmented')],
-            ['shadow-e2', t('shadow-2 · menus')],
-            ['shadow-e3', t('shadow-3 · dialogs')],
+            ['shadow-e1', t('Shadow 1: segmented controls')],
+            ['shadow-e2', t('Shadow 2: menus')],
+            ['shadow-e3', t('Shadow 3: dialogs')],
           ] as const
         ).map(([shadow, label]) => (
           <div
@@ -670,11 +672,11 @@ function Components() {
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <Button variant="primary" size="sm">
-            {t('sm 32')}
+            sm 32
           </Button>
-          <Button variant="primary">{t('default 40')}</Button>
+          <Button variant="primary">default 40</Button>
           <Button variant="primary" size="lg">
-            {t('lg 48 (phone)')}
+            lg 48
           </Button>
           <Button size="icon" aria-label={t('Download')}>
             <Icons.DownloadIcon />
@@ -829,11 +831,15 @@ function Components() {
             {t("Meiling's iCloud")}
           </Chip>
           <Chip>
-            {t('Photos, videos')}
-            <span className="sr-only">{t(', remove this condition')}</span>
+            <span aria-hidden="true">{t('Photos, videos')}</span>
+            <span className="sr-only">
+              {t('{condition}, remove this condition', { condition: t('Photos, videos') })}
+            </span>
             <Icons.CloseIcon />
           </Chip>
           <Checkbox aria-label={t('Videos')} defaultChecked />
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <label className="flex items-center gap-2.5 text-muted-foreground">
             <Switch disabled checked aria-label={t('Unavailable switch')} />
             {t('Unavailable switch')}
@@ -904,7 +910,7 @@ function Components() {
           <Badge variant="solid">{t('Super administrator')}</Badge>
           <Badge variant="brand">{t('Administrator')}</Badge>
           <Badge>{t('User')}</Badge>
-          <Badge className="mono">{t('catalog:read')}</Badge>
+          <Badge className="mono">catalog:read</Badge>
           <Count>3</Count>
           <Count variant="soft">12</Count>
         </div>

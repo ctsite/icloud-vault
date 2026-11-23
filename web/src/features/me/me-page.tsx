@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 import { useState, type ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { ChangePasswordDialog } from './change-password-dialog'
@@ -38,7 +38,7 @@ import { EmptyState, Skeleton } from '@/components/ui/states'
 import { Dot, Pill, StatusPill } from '@/components/ui/status'
 import { Switch } from '@/components/ui/switch'
 import { languageFor, nativeName } from '@/i18n'
-import { accountStatusLine, roleLabel } from '@/i18n/labels'
+import { accountStatusLine, joinNames, roleLabel } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { useThemePreference } from '@/lib/theme'
@@ -75,15 +75,22 @@ function AdminEntry() {
   const attention = useAttention().data
   const needing = attention?.accounts.length ?? 0
   const update = attention?.update?.version
-  const parts = [
-    needing > 0
-      ? t('{count} iCloud accounts need attention', {
-          defaultValue_one: '{count} iCloud account needs attention',
+  const summary =
+    needing > 0 && update
+      ? t('{count} iCloud accounts need attention; version {version} is available', {
+          defaultValue_one:
+            '{count} iCloud account needs attention; version {version} is available',
           count: needing,
+          version: update,
         })
-      : null,
-    update ? t('version {version} is available', { version: update }) : null,
-  ].filter((part): part is string => !!part)
+      : needing > 0
+        ? t('{count} iCloud accounts need attention', {
+            defaultValue_one: '{count} iCloud account needs attention',
+            count: needing,
+          })
+        : update
+          ? t('Version {version} is available', { version: update })
+          : t('Accounts, users and system settings')
   return (
     <Link
       to="/admin"
@@ -94,9 +101,7 @@ function AdminEntry() {
       </span>
       <span className="flex flex-1 flex-col">
         <span className="font-semibold">{t('Administration')}</span>
-        <span className="text-cap text-muted-foreground">
-          {parts.length > 0 ? parts.join(t('; ')) : t('Accounts, users and system settings')}
-        </span>
+        <span className="text-cap text-muted-foreground">{summary}</span>
       </span>
       {update ? (
         <>
@@ -118,7 +123,7 @@ function accountLine(t: TFunction, account: AccountSummary): string {
 }
 
 function MyAccountCard({ account }: { account: AccountSummary }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const user = useCurrentUser()
   const superAdmin = useSuperAdministrator()
   const desktop = useIsDesktop()
@@ -154,8 +159,11 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
       <hr className="m-0 h-px border-0 bg-border" />
       <div className="flex flex-col gap-2">
         <p className="text-sm">
-          <span className="text-muted-foreground">{t('Viewers: ')}</span>
-          {viewers.length > 0 ? viewers.join(t(', ')) : t('None')}
+          <Trans
+            i18nKey="<muted>Viewers:</muted> {names}"
+            values={{ names: viewers.length > 0 ? joinNames(i18n.language, viewers) : t('None') }}
+            components={{ muted: <span className="text-muted-foreground" /> }}
+          />
         </p>
         {superAdmin && superAdmin.id !== user.id ? (
           <p className="flex items-start gap-2 text-sm">
@@ -215,7 +223,7 @@ function Vault() {
               <p className="text-[24px] leading-[30px] font-semibold text-primary tabular-nums">
                 {vault ? formatBytes(vault.freedBytes) : '—'}
               </p>
-              <p className="text-cap text-muted-foreground">{t('freed in iCloud')}</p>
+              <p className="text-cap text-muted-foreground">{t('Freed in iCloud')}</p>
             </div>
             <div>
               <p className="text-[24px] leading-[30px] font-semibold tabular-nums">
@@ -227,7 +235,7 @@ function Vault() {
                     })
                   : '—'}
               </p>
-              <p className="text-cap text-muted-foreground">{t('kept only here')}</p>
+              <p className="text-cap text-muted-foreground">{t('Kept only here')}</p>
             </div>
           </div>
           <RowLink to="/free-space" className="border-t border-border">

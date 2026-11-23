@@ -52,7 +52,11 @@ export function AccountFilterMenu({ className }: { className?: string }) {
       <DropdownMenuTrigger asChild>
         <button type="button" className={cn(selectTriggerClass, 'min-w-[200px]', className)}>
           <span className="inline-flex items-center gap-2">
-            <span className="sr-only">{`${t('Filter by iCloud account')}: `}</span>
+            <span className="sr-only">
+              {t('Filter by iCloud account: {selection}', {
+                selection: selected ? selected.name : t('All iCloud accounts'),
+              })}
+            </span>
             {selected ? (
               <Avatar
                 size="sm"
@@ -71,7 +75,7 @@ export function AccountFilterMenu({ className }: { className?: string }) {
                 ))}
               </AvatarStack>
             )}
-            {selected ? selected.name : t('All iCloud accounts')}
+            <span aria-hidden="true">{selected ? selected.name : t('All iCloud accounts')}</span>
           </span>
           <ChevronDownIcon size={16} />
         </button>
@@ -139,8 +143,12 @@ export function AccountFilterButton() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="h-11 gap-1.5 px-2.5">
-          <span className="sr-only">{`${t('Filter by iCloud account')}: `}</span>
-          <span className="max-w-[9rem] truncate">
+          <span className="sr-only">
+            {t('Filter by iCloud account: {selection}', {
+              selection: selected ? selected.name : t('All accounts'),
+            })}
+          </span>
+          <span aria-hidden="true" className="max-w-[9rem] truncate">
             {selected ? selected.name : t('All accounts')}
           </span>
           <ChevronDownIcon size={16} />

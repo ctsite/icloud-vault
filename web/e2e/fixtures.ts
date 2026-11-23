@@ -90,10 +90,18 @@ export const mock = {
 }
 
 /** Signs in from the sign-in page (Traditional Chinese). */
-export async function signIn(page: Page, username: string, password = mock.password) {
-  await page.getByLabel(zhT('User name')).fill(username)
-  await page.getByLabel(zhT('Password'), { exact: true }).fill(password)
-  await page.getByRole('button', { name: zhT('Sign in') }).click()
+/** Looks up the text the page shows for an English text: zhT, or enT for an English page. */
+export type Translate = (english: string, vars?: Record<string, string | number>) => string
+
+export async function signIn(
+  page: Page,
+  username: string,
+  password = mock.password,
+  tr: Translate = zhT,
+) {
+  await page.getByLabel(tr('User name')).fill(username)
+  await page.getByLabel(tr('Password'), { exact: true }).fill(password)
+  await page.getByRole('button', { name: tr('Sign in') }).click()
 }
 
 /** Fails if the page scrolls sideways. */

@@ -2,7 +2,7 @@
   "name": "Vault for iCloud",
   "short_name": "Vault for iCloud",
   "description": "Photo backup and album for iCloud accounts.",
-  "lang": "zh-TW",
+  "lang": "en",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

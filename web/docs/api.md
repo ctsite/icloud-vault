@@ -16,8 +16,10 @@ differ, change this file, the types and the mock together.
 - Enumerations use the catalog's words: roles `super_admin`, `admin`, `user`;
   account states `new`, `ok`, `syncing`, `needs_reauth`, `error`, `disabled`.
 - Success: `200` with a body, `201` for a created resource, `204` without a body.
-- The server never sends wording for people to read in success bodies; it sends
-  codes and parameters, and the website words them in the reader's language.
+- Text for people to read (error messages, notification titles and bodies)
+  is English with `{placeholders}`, next to its arguments and a code; the
+  website translates it (see "Messages and translation"). The server never
+  sends text already filled in or in another language.
 
 ## Session and CSRF
 
@@ -46,7 +48,9 @@ website-only change.
 
 - Messages are plain, well-written English in sentence case, without the
   values in them: `"Use at least {min} characters."` with `{ "min": 12 }`.
-- Placeholder names follow the argument names. The website formats numbers
+- Placeholder names follow the argument names, and any name works (an
+  argument called `count` or `context` only fills its placeholder). The
+  website formats numbers
   for the reader's language; an argument whose name ends in `Bytes` is shown
   as a size (`2.1 GB`), one ending in `At` (an RFC 3339 time) as a date.
 - English needs singular and plural sentences: the server picks the right
@@ -157,7 +161,8 @@ setup.code_invalid`, `409 setup.already_complete`, `429 rate_limited`.
 signed in as the new user, whose role is `super_admin`. Usernames are 2–32
 characters of `a-z 0-9 . _ -`, stored in lower case. Errors: `403
 setup.code_required`, `409 setup.already_complete`, `422 validation.failed`
-(`username.invalid`, `username.taken`, `display_name.required`,
+(`fields.username`, `fields.displayName`, `fields.password` with codes
+`username.invalid`, `username.taken`, `display_name.required`,
 `password.too_short`).
 
 Steps 3 (TOTP) and 4 (an iCloud account) happen signed in, with the endpoints
@@ -184,8 +189,8 @@ judging it.
 `PATCH /me/preferences` `{ language?, theme? }` → `200 Preferences`.
 
 `POST /me/password` `{ currentPassword, newPassword }` → `204`.
-Errors: `422` with `fields.currentPassword = auth.password_incorrect`,
-`fields.newPassword = password.too_short | password.same_as_current`.
+Errors: `422` with `fields.currentPassword.code` `auth.password_incorrect`,
+`fields.newPassword.code` `password.too_short` or `password.same_as_current`.
 
 `POST /me/totp/setup` → `200 { secret, otpauthUri }`. Starts (or restarts)
 enrolment; `secret` is base32, `otpauthUri` is
@@ -193,11 +198,11 @@ enrolment; `secret` is base32, `otpauthUri` is
 The website draws the QR code itself. Error: `409 totp.already_enabled`.
 
 `POST /me/totp/enable` `{ code }` → `200 { recoveryCodes: string[] }` (8 codes,
-shown once). Errors: `422 fields.code = auth.totp_invalid`, `409
+shown once). Errors: `422` with `fields.code.code` `auth.totp_invalid`, `409
 totp.setup_expired`, `409 totp.already_enabled`.
 
-`POST /me/totp/disable` `{ password }` → `204`. Error: `422 fields.password =
-auth.password_incorrect`, `409 totp.not_enabled`.
+`POST /me/totp/disable` `{ password }` → `204`. Errors: `422` with `fields.password.code`
+`auth.password_incorrect`, `409 totp.not_enabled`.
 
 `POST /me/totp/recovery-codes` `{ password }` → `200 { recoveryCodes }`; the old
 codes stop working. Same errors as disabling.

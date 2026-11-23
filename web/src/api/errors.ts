@@ -35,9 +35,15 @@ export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError
 }
 
-/** Translates a message from the server; without a translation the English shows as it is. */
+/**
+ * Translates a message from the server; without a translation the English
+ * shows as it is. The arguments go in `replace`, so one named `count`,
+ * `context`, `lng` or `defaultValue` only fills its placeholder and never
+ * changes the lookup, and `nest: false` keeps the text from pulling in other
+ * entries.
+ */
 export function serverText(t: TFunction, message: string, args: MessageArgs = {}): string {
-  return t(message, formatArgs(args))
+  return t(message, { replace: formatArgs(args), nest: false })
 }
 
 /**

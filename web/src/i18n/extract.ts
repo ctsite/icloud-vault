@@ -119,7 +119,7 @@ export function extractKeys(srcDir: string): Extraction {
   return { keys, dynamic }
 }
 
-/** The {placeholders} of a text, sorted. */
+/** The {placeholders} and <tags> of a text (tags are `<Trans>` markup), sorted. */
 export function placeholders(text: string): string[] {
-  return [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1] ?? '').sort()
+  return [...text.matchAll(/\{\w+\}|<\/?\w+>/g)].map((match) => match[0]).sort()
 }

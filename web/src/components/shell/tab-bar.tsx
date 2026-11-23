@@ -79,12 +79,13 @@ export function TabBar({ className }: { className?: string }) {
             <Icon size={24} />
             {navLabel(t, entry.key)}
             {withCount ? (
+              // The number is drawn by CSS: the link's name already says it, and
+              // as text it would run into the label ("Me3") for voice control.
               <Count
                 aria-hidden="true"
-                className="absolute top-1 left-[calc(50%+6px)] h-[18px] min-w-[18px] text-[11px]"
-              >
-                {formatNumber(count)}
-              </Count>
+                data-count={formatNumber(count)}
+                className="absolute top-1 left-[calc(50%+6px)] h-[18px] min-w-[18px] text-[11px] before:content-[attr(data-count)]"
+              />
             ) : null}
           </NavLink>
         )

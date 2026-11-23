@@ -24,7 +24,7 @@ import {
 import { Dot } from '@/components/ui/status'
 import { Tooltip } from '@/components/ui/tooltip'
 import { languages, nativeName, productName } from '@/i18n'
-import { navLabel, roleLabel } from '@/i18n/labels'
+import { joinClauses, navLabel, roleLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
 import { useThemePreference } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -203,13 +203,14 @@ export function Sidebar({ className }: { className?: string }) {
                   })}
                 </span>
                 <span className="text-cap text-muted-foreground">
-                  {attention.accounts
-                    .map((account) =>
+                  {joinClauses(
+                    t,
+                    attention.accounts.map((account) =>
                       account.status === 'needs_reauth'
                         ? t('{account} needs sign-in', { account: account.name })
                         : t('{account} failed to sync', { account: account.name }),
-                    )
-                    .join(t('; '))}
+                    ),
+                  )}
                 </span>
               </span>
             </Link>

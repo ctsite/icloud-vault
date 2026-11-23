@@ -1,5 +1,5 @@
 import { useState, type SubmitEvent } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import { Navigate } from 'react-router'
 
 import { PasswordMeter } from './password-meter'
@@ -20,6 +20,8 @@ import { minPasswordLength } from '@/lib/password'
  * Setup step 2: the first account, which is the super administrator. The page
  * says plainly that this account sees everyone's photos.
  */
+const strong = { strong: <span className="font-semibold text-foreground" /> }
+
 export function Component() {
   const { t } = useTranslation()
   const dt = t
@@ -160,22 +162,22 @@ export function Component() {
           <li className="flex gap-3 text-sm">
             <Badge className="flex-none tabular-nums">3</Badge>
             <span>
-              <span className="font-semibold">{t('Set up two-step verification')}</span>
               <span className="text-muted-foreground">
-                {t(
-                  ' (recommended) Photo sites are often reachable from the internet; an authenticator app adds a layer.',
-                )}
+                <Trans
+                  i18nKey="<strong>Set up two-step verification</strong> (recommended): photo sites are often reachable from the internet, and an authenticator app adds a layer of protection."
+                  components={strong}
+                />
               </span>
             </span>
           </li>
           <li className="flex gap-3 text-sm">
             <Badge className="flex-none tabular-nums">4</Badge>
             <span>
-              <span className="font-semibold">{t('Add the first iCloud account')}</span>
               <span className="text-muted-foreground">
-                {t(
-                  ' (can be skipped) You can also add it later under Administration › iCloud accounts.',
-                )}
+                <Trans
+                  i18nKey="<strong>Add the first iCloud account</strong> (optional): you can also add it later under Administration › iCloud accounts."
+                  components={strong}
+                />
               </span>
             </span>
           </li>
@@ -184,9 +186,11 @@ export function Component() {
               <PhotoIcon size={16} />
             </Badge>
             <span>
-              <span className="font-semibold">{t('Then go to Photos')}</span>
               <span className="text-muted-foreground">
-                {t(' Photos appear as the first sync runs.')}
+                <Trans
+                  i18nKey="<strong>Then go to Photos</strong>: photos appear as the first sync runs."
+                  components={strong}
+                />
               </span>
             </span>
           </li>

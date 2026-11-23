@@ -110,18 +110,31 @@ export function accountStatusLine(
   }
 }
 
-/** The password strength word, by level 0–4. */
-export function strengthLabel(t: TFunction, level: 0 | 1 | 2 | 3 | 4): string {
+/** What the password meter says, by strength 0–4. */
+export function strengthText(t: TFunction, level: 0 | 1 | 2 | 3 | 4): string {
   switch (level) {
     case 0:
-      return t('too short', { context: 'strength' })
+      return t('Strength: too short')
     case 1:
-      return t('weak', { context: 'strength' })
+      return t('Strength: weak')
     case 2:
-      return t('fair', { context: 'strength' })
+      return t('Strength: fair')
     case 3:
-      return t('good', { context: 'strength' })
+      return t('Strength: good')
     case 4:
-      return t('strong', { context: 'strength' })
+      return t('Strength: strong')
   }
+}
+
+/**
+ * Clauses about different things in one line ("A needs sign-in; B failed to
+ * sync"), joined the way the language joins them.
+ */
+export function joinClauses(t: TFunction, clauses: string[]): string {
+  return clauses.reduce((joined, clause) => t('{clauses}; {clause}', { clauses: joined, clause }))
+}
+
+/** Names in a list ("Ming Wang, Hua"), as the reader's language lists them. */
+export function joinNames(language: string, names: string[]): string {
+  return new Intl.ListFormat(language, { type: 'conjunction', style: 'narrow' }).format(names)
 }

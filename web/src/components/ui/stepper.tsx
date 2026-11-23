@@ -54,19 +54,20 @@ export function StepBar({
             <Progress value={done || active ? 100 : 0} />
             <span
               className={cn(
-                'flex items-center gap-1 text-cap',
+                // Top-aligned, so the number stays on the first line of a label that wraps.
+                'flex items-start gap-1 text-cap',
                 done || active ? 'font-semibold' : 'text-muted-foreground',
               )}
             >
               {done ? (
                 <>
-                  <CheckIcon size={16} className="text-st-ok" />
+                  <CheckIcon size={16} className="mt-0.5 flex-none text-st-ok" />
                   <span className="sr-only">{t('Done', { context: 'step' })}</span>
                 </>
               ) : (
                 <span className="tabular-nums">{index + 1}</span>
               )}
-              {step.label}
+              <span>{step.label}</span>
             </span>
           </li>
         )

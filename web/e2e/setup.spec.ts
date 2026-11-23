@@ -26,9 +26,7 @@ test('first-run setup: code, super administrator, two-step verification, iCloud 
   await page.getByLabel(zhT('User name'), { exact: true }).fill('ming')
   await page.getByLabel(zhT('Display name')).fill('Ming Wang')
   await page.getByLabel(zhT('Password'), { exact: true }).fill('short pass')
-  await expect(
-    page.getByText(zhT('Strength: {level}', { level: zhT('too short', {}, 'strength') })),
-  ).toBeVisible()
+  await expect(page.getByText(zhT('Strength: too short'))).toBeVisible()
   await page.getByRole('button', { name: zhT('Create and continue') }).click()
   await expect(page.getByText(zhT('Use at least {min} characters.', { min: 12 }))).toBeVisible()
   await page.getByLabel(zhT('Password'), { exact: true }).fill('Correct-Horse-Battery-Staple-42')
