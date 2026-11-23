@@ -231,6 +231,9 @@ pub(crate) struct Downloader {
     pub run: Option<SyncRunId>,
     pub urls: Arc<UrlCache>,
     pub filter: Option<FilterState>,
+    /// The full zone ids of the account's libraries (a zone of the shared
+    /// database belongs to another user and needs its owner).
+    pub zones: HashMap<(icv_catalog::CkDatabase, String), ZoneId>,
     reserved: Mutex<HashSet<String>>,
     held: Mutex<HashSet<FileId>>,
     /// Files that failed in this run: not tried again before the run ends,
@@ -260,6 +263,7 @@ impl Downloader {
             run,
             urls,
             filter,
+            zones: HashMap::new(),
             reserved: Mutex::new(HashSet::new()),
             held: Mutex::new(HashSet::new()),
             failed_here: Mutex::new(HashSet::new()),
@@ -485,7 +489,11 @@ impl Downloader {
             icv_catalog::CkDatabase::Private => icv_icloud::photos::Database::Private,
             icv_catalog::CkDatabase::Shared => icv_icloud::photos::Database::Shared,
         };
-        let zone = ZoneId::named(zone);
+        let zone = self
+            .zones
+            .get(&(db, zone.to_owned()))
+            .cloned()
+            .unwrap_or_else(|| ZoneId::named(zone));
         let names: Vec<String> = names.to_vec();
         self.stats.lookups.fetch_add(1, Ordering::Relaxed);
         let records = self

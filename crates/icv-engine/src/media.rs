@@ -94,8 +94,14 @@ fn written(state: FileState) -> bool {
     matches!(state, FileState::Downloaded | FileState::Verified)
 }
 
-/// The policy's view of an item.
-fn resources(inputs: &MediaInputs, processor: &MediaProcessor) -> AssetResources {
+/// The policy's view of an item. With `assume_tools`, every file of a
+/// known type counts as decodable: what should be made, whether or not
+/// the tools are here now.
+fn resources(
+    inputs: &MediaInputs,
+    processor: &MediaProcessor,
+    assume_tools: bool,
+) -> AssetResources {
     let caps = processor.capabilities();
     let kind = match (
         inputs.media_kind,
@@ -112,6 +118,7 @@ fn resources(inputs: &MediaInputs, processor: &MediaProcessor) -> AssetResources
             let rendition = rendition_of(f.kind)?;
             let file_type = f.uti.as_deref().and_then(FileType::from_uti);
             let decodable = match file_type {
+                Some(_) if assume_tools => true,
                 Some(t) if t.is_video() => caps.ffmpeg.is_some(),
                 Some(t) => caps.require_still(t).is_ok(),
                 None => false,
@@ -195,10 +202,23 @@ impl Engine {
                 let Some(inputs) = inner.db(move |c| c.writer()?.media_inputs(asset)).await? else {
                     continue;
                 };
-                let res = resources(&inputs, &processor);
-                let plan = policy::plan(&res, &opts);
+                // What to use now (with the tools here), and what should be
+                // made (also when a tool is missing: such jobs wait for it,
+                // while the item shows what there is).
+                let now_plan = policy::plan(&resources(&inputs, &processor, false), &opts);
+                let ideal = policy::plan(&resources(&inputs, &processor, true), &opts);
                 let out_dir = layout.asset_dir(account.get(), asset.get());
-                for (p, choice) in plan.entries {
+                let mut entries: Vec<(policy::Purpose, Choice)> = Vec::new();
+                for (p, choice) in ideal.entries {
+                    let current = now_plan.get(p).cloned();
+                    if matches!(choice, Choice::Generate { .. })
+                        && let Some(c @ (Choice::Apple { .. } | Choice::Direct { .. })) = current
+                    {
+                        entries.push((p, c));
+                    }
+                    entries.push((p, choice));
+                }
+                for (p, choice) in entries {
                     let purpose = purpose_of(p);
                     match choice {
                         Choice::Apple { rendition } | Choice::Direct { rendition } => {

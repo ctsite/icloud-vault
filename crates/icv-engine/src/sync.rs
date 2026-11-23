@@ -482,7 +482,7 @@ impl Engine {
                 _ => None,
             };
             let filter = FilterState::new(&settings.filters, recent_from)?;
-            Some(Arc::new(Downloader::new(
+            let mut d = Downloader::new(
                 inner.clone(),
                 api.clone(),
                 acct.clone(),
@@ -490,7 +490,12 @@ impl Engine {
                 Some(run),
                 urls.clone(),
                 filter,
-            )))
+            );
+            d.zones = libraries
+                .iter()
+                .map(|(l, z)| ((l.database, l.zone_name.clone()), z.clone()))
+                .collect();
+            Some(Arc::new(d))
         } else {
             None
         };

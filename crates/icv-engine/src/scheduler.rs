@@ -1,0 +1,159 @@
+//! Runs each account's syncs on its schedule, and at once when asked
+//! ("sync now"). The server drives one [`Scheduler`]; the command line
+//! syncs directly.
+//!
+//! At most one sync per account runs at a time (the engine refuses a
+//! second); accounts do not wait for each other. Shutting down cancels the
+//! running syncs, which stop at their next safe point.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use icv_catalog::{AccountId, RunCause};
+use tokio::sync::mpsc;
+
+use crate::Engine;
+use crate::config::AccountSettings;
+use crate::progress::Cancel;
+use crate::sync::{SyncMode, SyncRequest};
+
+/// The host's offset from UTC now, in milliseconds.
+pub fn local_offset_ms() -> i64 {
+    i64::from(chrono::Local::now().offset().local_minus_utc()) * 1000
+}
+
+/// Starts scheduled and requested syncs.
+pub struct Scheduler {
+    engine: Engine,
+    tx: mpsc::UnboundedSender<AccountId>,
+    rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<AccountId>>,
+    /// Longest sleep between looks at the accounts (their settings may
+    /// change meanwhile).
+    pub recheck: Duration,
+}
+
+impl Scheduler {
+    pub fn new(engine: Engine) -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        Self {
+            engine,
+            tx,
+            rx: tokio::sync::Mutex::new(rx),
+            recheck: Duration::from_secs(60),
+        }
+    }
+
+    /// Asks for a sync of `account` as soon as none is running.
+    pub fn sync_now(&self, account: AccountId) {
+        let _ = self.tx.send(account);
+    }
+
+    /// When each enabled account is due next (UTC milliseconds).
+    pub async fn due(&self) -> crate::Result<HashMap<AccountId, i64>> {
+        let offset = local_offset_ms();
+        let now = icv_catalog::time::now_ms();
+        let accounts = self.engine.inner.db(|c| c.reader()?.accounts()).await?;
+        let mut out = HashMap::new();
+        for a in accounts.into_iter().filter(|a| a.enabled) {
+            let Ok(settings) = AccountSettings::of(&a) else {
+                continue;
+            };
+            let id = a.id;
+            let last = self
+                .engine
+                .inner
+                .db(move |c| c.reader()?.sync_runs(id, None, 1))
+                .await?
+                .first()
+                .map(|r| r.started_at);
+            if let Some(due) = settings
+                .schedule
+                .next_run(last.map(|t| t + offset), now + offset)
+            {
+                out.insert(id, due - offset);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Runs until `shutdown`; then cancels what runs and returns.
+    pub async fn run(&self, shutdown: Cancel) -> crate::Result<()> {
+        let mut rx = self.rx.lock().await;
+        let mut running = tokio::task::JoinSet::new();
+        // A run that fails before it is recorded must not be retried at once.
+        let mut tried: HashMap<AccountId, i64> = HashMap::new();
+        let pause = i64::try_from(self.recheck.as_millis()).unwrap_or(60_000);
+        loop {
+            let due = self.due().await?;
+            let now = icv_catalog::time::now_ms();
+            for (&account, &at) in &due {
+                let recent = tried.get(&account).is_some_and(|t| now - t < pause);
+                if at <= now && !recent && !self.engine.is_running(account) {
+                    tried.insert(account, now);
+                    self.start(&mut running, account, RunCause::Schedule, &shutdown);
+                }
+            }
+            let next = due
+                .values()
+                .filter(|&&t| t > now)
+                .min()
+                .map(|t| Duration::from_millis(u64::try_from(t - now).unwrap_or(0)))
+                .unwrap_or(self.recheck)
+                .min(self.recheck)
+                .max(Duration::from_millis(200));
+            tokio::select! {
+                () = shutdown.cancelled() => break,
+                () = tokio::time::sleep(next) => {}
+                Some(account) = rx.recv() => {
+                    if !self.engine.is_running(account) {
+                        self.start(&mut running, account, RunCause::Manual, &shutdown);
+                    }
+                }
+                Some(_) = running.join_next(), if !running.is_empty() => {}
+            }
+        }
+        // Stop what runs at its next safe point.
+        let accounts: Vec<AccountId> = self
+            .engine
+            .inner
+            .active
+            .lock()
+            .map(|a| a.keys().copied().collect())
+            .unwrap_or_default();
+        for a in accounts {
+            self.engine.cancel(a);
+        }
+        while running.join_next().await.is_some() {}
+        Ok(())
+    }
+
+    fn start(
+        &self,
+        set: &mut tokio::task::JoinSet<()>,
+        account: AccountId,
+        cause: RunCause,
+        shutdown: &Cancel,
+    ) {
+        let engine = self.engine.clone();
+        let cancel = Cancel::new();
+        let stop = shutdown.clone();
+        let c2 = cancel.clone();
+        set.spawn(async move {
+            // A shutdown reaches this run too.
+            let watcher = tokio::spawn(async move {
+                stop.cancelled().await;
+                c2.cancel();
+            });
+            let req = SyncRequest {
+                cause,
+                mode: SyncMode::Auto,
+                download: true,
+                cancel: Some(cancel),
+            };
+            if let Err(e) = engine.sync_account(account, req).await {
+                tracing::warn!(account = account.get(), error = %e, "scheduled sync did not run");
+            }
+            watcher.abort();
+        });
+    }
+}

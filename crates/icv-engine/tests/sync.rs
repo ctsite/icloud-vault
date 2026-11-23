@@ -314,3 +314,53 @@ fn filters_decide_what_is_downloaded() {
     assert_eq!(r.downloads.skipped_by_filter, 16, "{:?}", r.downloads);
     h.check_invariants();
 }
+
+#[test]
+fn the_scheduler_runs_due_and_requested_syncs() {
+    let h = Harness::new();
+    h.fake.add_photos(0, 3);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let mut events = engine.subscribe();
+    let scheduler = std::sync::Arc::new(icv_engine::Scheduler::new(engine.clone()));
+    let shutdown = icv_engine::Cancel::new();
+    let s2 = scheduler.clone();
+    let stop = shutdown.clone();
+    let handle = rt.spawn(async move { s2.run(stop).await });
+    // Never synced: due at once.
+    let finished = rt.block_on(async {
+        loop {
+            match events.recv().await.unwrap() {
+                icv_engine::EngineEvent::SyncFinished { ok, .. } => break ok,
+                _ => continue,
+            }
+        }
+    });
+    assert!(finished);
+    // Not due again for an hour; asked for, it runs now.
+    let due = rt.block_on(scheduler.due()).unwrap();
+    assert!(due[&h.account] > icv_catalog::time::now_ms() + 3_000_000);
+    h.fake.favorite(&h.fake.add_photos(10, 1)[0], true);
+    scheduler.sync_now(h.account);
+    let finished = rt.block_on(async {
+        loop {
+            match events.recv().await.unwrap() {
+                icv_engine::EngineEvent::SyncFinished { ok, .. } => break ok,
+                _ => continue,
+            }
+        }
+    });
+    assert!(finished);
+    shutdown.cancel();
+    rt.block_on(handle).unwrap().unwrap();
+    let runs = h
+        .catalog()
+        .reader()
+        .unwrap()
+        .sync_runs(h.account, None, 5)
+        .unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].cause, icv_catalog::RunCause::Manual);
+    assert_eq!(runs[1].cause, icv_catalog::RunCause::Schedule);
+    h.check_invariants();
+}

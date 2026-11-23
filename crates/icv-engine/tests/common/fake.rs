@@ -576,6 +576,46 @@ impl Fake {
         asset
     }
 
+    /// Adds an item whose original is the given content.
+    pub fn add_content(
+        &self,
+        n: u64,
+        filename: &str,
+        uti: &str,
+        bytes: Vec<u8>,
+        video: bool,
+    ) -> String {
+        let mut s = self.state.lock().unwrap();
+        s.next_file += 1;
+        let original = format!("f{}", s.next_file);
+        s.files.insert(original.clone(), Arc::new(bytes));
+        s.file_uti.insert(original.clone(), uti.to_owned());
+        let master = s.checksum_of(&original);
+        let asset = uuid(n + 1);
+        let item = Item {
+            asset: asset.clone(),
+            master: master.clone(),
+            filename: filename.to_owned(),
+            uti: uti.to_owned(),
+            taken_ms: 1_600_000_000_000 + n as i64 * 60_000,
+            tz: 0,
+            favorite: false,
+            hidden: false,
+            state: ItemState::Live,
+            original,
+            thumb: None,
+            live: None,
+            edited: None,
+            video,
+            asset_tag: 1,
+            master_tag: 1,
+        };
+        s.items.insert(asset.clone(), item);
+        s.touch(&master, RecKind::Master(asset.clone()));
+        s.touch(&asset, RecKind::Asset(asset.clone()));
+        asset
+    }
+
     pub fn add_photos(&self, from: u64, count: u64) -> Vec<String> {
         (from..from + count)
             .map(|n| self.add(n, NewItem::photo(n)))
