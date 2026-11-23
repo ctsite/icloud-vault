@@ -121,7 +121,7 @@ export function OtpInput({
           disabled={disabled}
           // Focus lands on the first box when the step opens.
           autoFocus={focusOnMount && index === 0}
-          aria-label={t('common.digit', { n: index + 1 })}
+          aria-label={t('Digit {n}', { n: index + 1 })}
           aria-invalid={invalid || undefined}
           className={cn(
             'h-14 w-full min-w-0 rounded-[10px] border border-input bg-card p-0 text-center',

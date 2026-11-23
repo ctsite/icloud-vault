@@ -14,7 +14,7 @@ export function SkipLink({ target = 'main' }: { target?: string }) {
       }}
       className="sr-only fixed top-3 left-3 z-[80] rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-e2 focus:not-sr-only"
     >
-      {t('app.skipToContent')}
+      {t('Skip to main content')}
     </a>
   )
 }

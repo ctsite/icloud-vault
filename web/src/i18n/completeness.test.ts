@@ -1,152 +1,105 @@
 /// <reference types="node" />
-import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import enDs from './locales/en.design-system.json'
-import en from './locales/en.json'
-import zhDs from './locales/zh-TW.design-system.json'
+import { extractKeys, placeholders } from './extract'
 import zhTW from './locales/zh-TW.json'
 
-import { errorCodes } from '@/api/errors'
+import i18n, { languages, matchLanguage, nativeName } from '@/i18n'
 
-interface Tree {
-  [key: string]: Tree | string | string[]
+/**
+ * The translation check. Keys are found in the source (see extract.ts), not
+ * listed by hand: every key has a Traditional Chinese translation, the file
+ * has nothing the source no longer uses, placeholders match, and no call
+ * computes its text.
+ */
+const catalog = zhTW as Record<string, string>
+const { keys, dynamic } = extractKeys(join(process.cwd(), 'src'))
+const byKey = new Map(keys.map((entry) => [entry.key, entry]))
+const pluralForms = /_(zero|one|two|few|many|other)$/
+
+function entryFor(key: string): string | undefined {
+  return catalog[key] ?? catalog[`${key}_other`]
 }
 
-function flatten(tree: Tree, prefix = ''): Map<string, string> {
-  const out = new Map<string, string>()
-  for (const [key, value] of Object.entries(tree)) {
-    const path = prefix ? `${prefix}.${key}` : key
-    if (typeof value === 'string') out.set(path, value)
-    else if (Array.isArray(value)) value.forEach((item, i) => out.set(`${path}.${i}`, item))
-    else for (const [k, v] of flatten(value, path)) out.set(k, v)
-  }
-  return out
-}
-
-const plural = /_(zero|one|two|few|many|other)$/
-
-function base(key: string): string {
-  return key.replace(plural, '')
-}
-
-function variables(text: string): string[] {
-  return [...text.matchAll(/\{\{\s*([\w.]+)[^}]*\}\}/g)].map((m) => m[1] ?? '').sort()
-}
-
-function compare(zhTree: Tree, enTree: Tree) {
-  const zh = flatten(zhTree)
-  const enFlat = flatten(enTree)
-  const zhBases = new Set([...zh.keys()].map(base))
-  const enBases = new Set([...enFlat.keys()].map(base))
-  return { zh, en: enFlat, zhBases, enBases }
-}
-
-describe.each([
-  ['main', zhTW as Tree, en as Tree],
-  ['design system', zhDs as Tree, enDs as Tree],
-])('%s translations', (_name, zhTree, enTree) => {
-  const { zh, en: enFlat, zhBases, enBases } = compare(zhTree, enTree)
-
-  it('have the same keys in both languages', () => {
-    expect([...zhBases].filter((k) => !enBases.has(k))).toEqual([])
-    expect([...enBases].filter((k) => !zhBases.has(k))).toEqual([])
+describe('translations', () => {
+  it('finds the keys in the source', () => {
+    expect(keys.length).toBeGreaterThan(300)
+    expect(byKey.has('Sign in')).toBe(true)
+    expect(byKey.has('Done_step')).toBe(true)
   })
 
-  it('give English a singular and a plural wherever Chinese counts', () => {
-    const missing = [...zh.keys()]
-      .filter((k) => k.endsWith('_other'))
-      .map(base)
-      .filter((k) => !enFlat.has(`${k}_one`) || !enFlat.has(`${k}_other`))
+  it('has no call that computes its text (the check could not see it)', () => {
+    expect(dynamic).toEqual([])
+  })
+
+  it('translates every key into Traditional Chinese', () => {
+    const missing = [...byKey.keys()].filter((key) => entryFor(key) === undefined)
     expect(missing).toEqual([])
   })
 
-  it('use the same placeholders in both languages', () => {
-    const differences: string[] = []
-    for (const key of zhBases) {
-      const zhText = zh.get(key) ?? zh.get(`${key}_other`) ?? ''
-      const enText = enFlat.get(key) ?? enFlat.get(`${key}_other`) ?? ''
-      const a = variables(zhText).filter((v) => v !== 'count')
-      const b = variables(enText).filter((v) => v !== 'count')
-      if (JSON.stringify(a) !== JSON.stringify(b))
-        differences.push(`${key}: ${a.join()} / ${b.join()}`)
-    }
-    expect(differences).toEqual([])
+  it('has no entries the source does not use', () => {
+    const unused = Object.keys(catalog).filter((key) => {
+      if (key === '@language') return false
+      return !byKey.has(key) && !byKey.has(key.replace(pluralForms, ''))
+    })
+    expect(unused).toEqual([])
   })
 
-  it('have no empty strings except the deliberately empty ones', () => {
-    const empty = [...zh.entries(), ...enFlat.entries()]
-      .filter(
-        ([key, text]) =>
-          text.trim() === '' &&
-          !key.endsWith('kind.unknown.body') &&
-          !key.startsWith('c.stepDetails'),
-      )
-      .map(([key]) => key)
-    expect(empty).toEqual([])
-  })
-})
-
-describe('coverage of codes the website can receive', () => {
-  const zh = flatten(zhTW)
-  const enFlat = flatten(en)
-  const has = (map: Map<string, string>, key: string) => map.has(key) || map.has(`${key}_other`)
-
-  it('words every error code', () => {
-    for (const code of errorCodes) {
-      expect(has(zh, `errors.${code}`), code).toBe(true)
-      expect(has(enFlat, `errors.${code}`), code).toBe(true)
+  it('keeps the placeholders of each key', () => {
+    const different: string[] = []
+    for (const [key, translation] of Object.entries(catalog)) {
+      if (key === '@language') continue
+      const entry = byKey.get(key) ?? byKey.get(key.replace(pluralForms, ''))
+      if (!entry) continue
+      const want = placeholders(entry.english).filter((name) => name !== 'count')
+      const got = placeholders(translation).filter((name) => name !== 'count')
+      if (JSON.stringify(want) !== JSON.stringify(got)) different.push(`${key} → ${translation}`)
     }
+    expect(different).toEqual([])
   })
 
-  it('names every account status and role', () => {
-    for (const status of ['new', 'ok', 'syncing', 'needs_reauth', 'error', 'disabled']) {
-      expect(zh.has(`status.${status}`)).toBe(true)
-      expect(enFlat.has(`status.${status}`)).toBe(true)
-    }
-    for (const role of ['super_admin', 'admin', 'user']) {
-      expect(zh.has(`role.${role}`)).toBe(true)
-    }
+  it('has no empty translations', () => {
+    expect(Object.entries(catalog).filter(([, text]) => text.trim() === '')).toEqual([])
   })
 })
 
-/** Every literal key passed to t() in the source exists in the main translations. */
-describe('keys used in the source', () => {
-  const root = join(process.cwd(), 'src')
-  const files: string[] = []
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name)
-      if (statSync(path).isDirectory()) walk(path)
-      else if (
-        /\.tsx?$/.test(name) &&
-        !name.endsWith('.test.ts') &&
-        !name.endsWith('.test.tsx') &&
-        !path.includes(join('dev', 'design-system'))
-      ) {
-        files.push(path)
-      }
-    }
-  }
-  walk(root)
-  const zhKeys = new Set([...flatten(zhTW as Tree).keys()].map(base))
+describe('languages', () => {
+  it('are English (no file) and one per translation file', () => {
+    expect(languages).toEqual(['en', 'zh-TW'])
+    expect(i18n.getResourceBundle('en', 'translation')).toBeUndefined()
+    expect(nativeName('en')).toBe('English')
+    expect(nativeName('zh-TW')).toBe(catalog['@language'])
+  })
 
-  it('finds no missing key', () => {
-    const missing: string[] = []
-    for (const file of files) {
-      const text = readFileSync(file, 'utf8')
-      for (const match of text.matchAll(/\bt\(\s*'([a-zA-Z][\w.]*)'/g)) {
-        const key = match[1] ?? ''
-        if (!zhKeys.has(key)) missing.push(`${file.slice(root.length + 1)}: ${key}`)
-      }
-      for (const match of text.matchAll(/i18nKey="([\w.]+)"/g)) {
-        const key = match[1] ?? ''
-        if (!zhKeys.has(key)) missing.push(`${file.slice(root.length + 1)}: ${key}`)
-      }
-    }
-    expect(missing).toEqual([])
-    expect(files.length).toBeGreaterThan(30)
+  it('show English text as it is, with placeholders filled, when nothing is translated', () => {
+    const t = i18n.getFixedT('en')
+    expect(t('Sign in')).toBe('Sign in')
+    expect(
+      t('{count} need attention', { count: 1, defaultValue_one: '{count} needs attention' }),
+    ).toBe('1 needs attention')
+    expect(
+      t('{count} need attention', { count: 2, defaultValue_one: '{count} needs attention' }),
+    ).toBe('2 need attention')
+    expect(t('A sentence nobody translated, {name}.', { name: 'Ming' })).toBe(
+      'A sentence nobody translated, Ming.',
+    )
+  })
+
+  it('tell meanings apart by context', () => {
+    const zh = i18n.getFixedT('zh-TW')
+    expect(zh('Done')).toBe(catalog.Done)
+    expect(zh('Done', { context: 'step' })).toBe(catalog.Done_step)
+    expect(i18n.getFixedT('en')('Done', { context: 'step' })).toBe('Done')
+  })
+
+  it('follow the browser, with Chinese only for Traditional Chinese, else English', () => {
+    expect(matchLanguage(['zh-TW'])).toBe('zh-TW')
+    expect(matchLanguage(['zh-Hant-HK'])).toBe('zh-TW')
+    expect(matchLanguage(['zh-HK', 'en'])).toBe('zh-TW')
+    expect(matchLanguage(['zh-CN', 'en-GB'])).toBe('en')
+    expect(matchLanguage(['fr-FR', 'de'])).toBeNull()
+    expect(matchLanguage(['en-US'])).toBe('en')
   })
 })

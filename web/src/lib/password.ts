@@ -31,5 +31,3 @@ export function passwordStrength(password: string): Strength {
   if (/password|passwort|qwerty|123456|111111|abc123|letmein|admin/.test(lower)) score -= 2
   return Math.max(1, Math.min(4, score)) as Strength
 }
-
-export const strengthLevel = ['tooShort', 'weak', 'fair', 'good', 'strong'] as const

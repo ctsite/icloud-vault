@@ -11,7 +11,6 @@ import { OtpInput } from '@/components/ui/otp-input'
 import { QrCode } from '@/components/ui/qr-code'
 import { Skeleton } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
-import { dynamicT } from '@/i18n/dynamic'
 import { copyText, downloadText } from '@/lib/clipboard'
 
 function groupKey(secret: string): string {
@@ -30,7 +29,7 @@ export function TotpEnroll({
   submitClassName?: string
 }) {
   const { t } = useTranslation()
-  const dt = dynamicT(t)
+  const dt = t
   const start = useStartTotp()
   const enable = useEnableTotp()
   const [code, setCode] = useState('')
@@ -54,7 +53,7 @@ export function TotpEnroll({
     if (value.length !== 6) return
     enable.mutate(value, {
       onSuccess: (result) => {
-        toast({ title: t('totp.enabledToast') })
+        toast({ title: t('Two-step verification is on') })
         onEnabled(result.recoveryCodes)
       },
       onError: (error) => {
@@ -73,14 +72,18 @@ export function TotpEnroll({
       ) : null}
       <div className="flex flex-wrap items-start gap-5">
         {start.data ? (
-          <QrCode value={start.data.otpauthUri} label={t('totp.qrLabel')} />
+          <QrCode value={start.data.otpauthUri} label={t('QR code for two-step verification')} />
         ) : (
           <Skeleton className="size-[168px] rounded-lg" />
         )}
         <div className="flex min-w-0 flex-[1_1_220px] flex-col gap-2">
-          <p className="text-sm font-semibold">{t('totp.scanTitle')}</p>
-          <p className="text-cap text-muted-foreground">{t('totp.scanBody')}</p>
-          <p className="mt-1 text-cap">{t('totp.manual')}</p>
+          <p className="text-sm font-semibold">{t('Scan with an authenticator app')}</p>
+          <p className="text-cap text-muted-foreground">
+            {t(
+              'Add an account in an authenticator app on your phone (Google Authenticator, 1Password, Bitwarden…) and scan this QR code.',
+            )}
+          </p>
+          <p className="mt-1 text-cap">{t("Can't scan it? Enter this key instead:")}</p>
           <div className="flex items-stretch overflow-hidden rounded-lg border border-border bg-muted">
             <code className="min-w-0 flex-1 px-3 py-2 mono text-[13.5px] break-all">
               {start.data ? groupKey(start.data.secret) : '…'}
@@ -89,13 +92,11 @@ export function TotpEnroll({
               variant="ghost"
               size="icon"
               className="h-auto rounded-none border-l border-border bg-card"
-              aria-label={t('common.copy')}
+              aria-label={t('Copy')}
               disabled={!start.data}
               onClick={() => {
                 if (start.data)
-                  void copyText(start.data.secret).then(
-                    (ok) => ok && toast({ title: t('common.copied') }),
-                  )
+                  void copyText(start.data.secret).then((ok) => ok && toast({ title: t('Copied') }))
               }}
             >
               <CopyIcon size={18} />
@@ -105,7 +106,7 @@ export function TotpEnroll({
       </div>
       <fieldset className="m-0 flex flex-col gap-2.5 border-0 p-0">
         <legend id={legendId} className={`${labelClass} mb-2.5 p-0`}>
-          {t('totp.codeLegend')}
+          {t('Enter the 6 digits the app shows')}
         </legend>
         <OtpInput
           value={code}
@@ -122,7 +123,7 @@ export function TotpEnroll({
             {codeError}
           </p>
         ) : (
-          <p className={hintClass}>{t('auth.totp.pasteHint')}</p>
+          <p className={hintClass}>{t('You can paste the whole code.')}</p>
         )}
       </fieldset>
       <Button
@@ -131,7 +132,7 @@ export function TotpEnroll({
         disabled={!start.data || code.length !== 6 || enable.isPending}
         onClick={() => submit()}
       >
-        {t('totp.enable')}
+        {t('Turn on two-step verification')}
       </Button>
     </div>
   )
@@ -150,15 +151,19 @@ export function RecoveryCodesView({
   doneClassName?: string
 }) {
   const { t } = useTranslation()
-  const text = `${t('totp.fileHeader', { username })}\n\n${codes.join('\n')}\n`
+  const text = `${t('Vault for iCloud recovery codes ({username})', { username })}\n\n${codes.join('\n')}\n`
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1.5">
-        <p className="text-sm font-semibold">{t('totp.recoveryTitle')}</p>
-        <p className="text-cap text-muted-foreground">{t('totp.recoveryBody')}</p>
+        <p className="text-sm font-semibold">{t('Save your recovery codes')}</p>
+        <p className="text-cap text-muted-foreground">
+          {t(
+            'If you lose your phone, sign in with a recovery code. Each works once, and they are shown only now, so keep them somewhere safe.',
+          )}
+        </p>
       </div>
       <ul
-        aria-label={t('totp.recoveryList')}
+        aria-label={t('Recovery codes')}
         className="m-0 grid list-none grid-cols-2 gap-2 rounded-lg border border-border bg-muted p-3 sm:grid-cols-4"
       >
         {codes.map((code) => (
@@ -172,23 +177,30 @@ export function RecoveryCodesView({
           size="sm"
           onClick={() =>
             void copyText(codes.join('\n')).then(
-              (ok) => ok && toast({ title: t('totp.copiedToast', { count: codes.length }) }),
+              (ok) =>
+                ok &&
+                toast({
+                  title: t('Copied {count} recovery codes', {
+                    defaultValue_one: 'Copied {count} recovery code',
+                    count: codes.length,
+                  }),
+                }),
             )
           }
         >
           <CopyIcon size={16} />
-          {t('totp.copyAll')}
+          {t('Copy all')}
         </Button>
         <Button
           size="sm"
           onClick={() => downloadText(`icloud-vault-recovery-codes-${username}.txt`, text)}
         >
           <DownloadIcon size={16} />
-          {t('totp.download')}
+          {t('Download as text')}
         </Button>
       </div>
       <Button variant="primary" className={doneClassName} onClick={onDone}>
-        {t('totp.saved')}
+        {t("I've saved them")}
       </Button>
     </div>
   )

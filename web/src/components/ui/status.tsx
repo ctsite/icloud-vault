@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AccountStatus } from '@/api/types'
+import { statusLabel } from '@/i18n/labels'
 import { cn } from '@/lib/utils'
 
 /** The five status colours; also used for alerts and system states. */
@@ -78,7 +79,7 @@ export function StatusPill({
   const { t } = useTranslation()
   return (
     <Pill tone={toneFor[status]} size={size} className={className}>
-      {t(`status.${status}`)}
+      {statusLabel(t, status)}
     </Pill>
   )
 }

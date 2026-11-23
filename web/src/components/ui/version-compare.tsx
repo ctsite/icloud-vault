@@ -38,14 +38,14 @@ export function VersionCompare({
   if (compact) {
     return (
       <section
-        aria-label={t('version.label')}
+        aria-label={t('Version')}
         className={cn(
           'flex items-stretch overflow-hidden rounded-xl border border-border bg-card',
           className,
         )}
       >
         <div className="flex flex-1 flex-col gap-0.5 bg-muted px-4 pt-4 pb-3.5">
-          <p className="text-cap text-muted-foreground">{t('version.current')}</p>
+          <p className="text-cap text-muted-foreground">{t('In use')}</p>
           <p className="text-[32px] leading-10 font-medium tabular-nums text-muted-foreground">
             {current}
           </p>
@@ -56,7 +56,7 @@ export function VersionCompare({
           </span>
         </div>
         <div className="flex flex-1 flex-col gap-0.5 px-4 pt-4 pb-3.5 pl-6">
-          <p className="text-cap font-semibold text-primary">{t('version.new')}</p>
+          <p className="text-cap font-semibold text-primary">{t('New version')}</p>
           <p className="text-[32px] leading-10 font-semibold tabular-nums">{next}</p>
           {nextNote ? (
             <p className="text-cap text-muted-foreground tabular-nums">{nextNote}</p>
@@ -68,7 +68,7 @@ export function VersionCompare({
   return (
     <div className={cn('flex flex-wrap items-stretch', className)}>
       <div className="flex flex-[1_1_220px] flex-col gap-1.5 bg-muted px-7 py-[26px]">
-        <p className="text-cap text-muted-foreground">{t('version.current')}</p>
+        <p className="text-cap text-muted-foreground">{t('In use')}</p>
         <p className="text-[56px] leading-[60px] font-medium tracking-[-0.02em] tabular-nums text-muted-foreground">
           {current}
         </p>
@@ -86,7 +86,7 @@ export function VersionCompare({
       </div>
       <div className="flex flex-[2_1_280px] flex-col gap-1.5 bg-card px-7 py-[26px]">
         <p className="flex items-center gap-2 text-cap">
-          <span className="font-semibold text-primary">{t('version.new')}</span>
+          <span className="font-semibold text-primary">{t('New version')}</span>
           {channel ? <Badge>{channel}</Badge> : null}
         </p>
         <p className="text-[56px] leading-[60px] font-semibold tracking-[-0.02em] tabular-nums">

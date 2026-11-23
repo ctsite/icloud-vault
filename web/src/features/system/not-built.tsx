@@ -25,17 +25,21 @@ export function NotBuilt({
     <EmptyState
       as="h2"
       icon={icon ?? <PackageIcon />}
-      title={title ?? t('placeholder.title')}
+      title={title ?? t("This page isn't ready yet")}
       className="py-12"
       action={
         showLink ? (
           <Button asChild size="sm">
-            <Link to="/">{t('placeholder.toPhotos')}</Link>
+            <Link to="/">{t('Back to Photos')}</Link>
           </Button>
         ) : undefined
       }
     >
-      {body ?? t('placeholder.body', { page })}
+      {body ??
+        t(
+          '“{page}” is still being built and comes in a later version. Meanwhile, go to Photos or Me.',
+          { page },
+        )}
     </EmptyState>
   )
 }

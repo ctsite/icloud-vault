@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button'
 import { Field, hintClass } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
-import { dynamicT } from '@/i18n/dynamic'
 import { minPasswordLength } from '@/lib/password'
 
 /**
@@ -23,7 +22,7 @@ import { minPasswordLength } from '@/lib/password'
  */
 export function Component() {
   const { t } = useTranslation()
-  const dt = dynamicT(t)
+  const dt = t
   const status = useSetupStatus()
   const create = useCreateFirstAdmin()
   const [username, setUsername] = useState('')
@@ -37,19 +36,24 @@ export function Component() {
   const tooShort = Array.from(password).length < minPasswordLength
   const mismatch = confirm.length > 0 && confirm !== password
   const local = {
-    username: tried && !username.trim() ? t('errors.username.invalid') : undefined,
-    displayName: tried && !displayName.trim() ? t('errors.display_name.required') : undefined,
+    username:
+      tried && !username.trim()
+        ? t('Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens.')
+        : undefined,
+    displayName: tried && !displayName.trim() ? t('Enter a display name.') : undefined,
     password:
-      tried && tooShort ? t('errors.password.too_short', { min: minPasswordLength }) : undefined,
+      tried && tooShort
+        ? t('Use at least {min} characters.', { min: minPasswordLength })
+        : undefined,
     confirm:
       (tried || confirm.length >= password.length) && mismatch
-        ? t('setup.admin.mismatch')
+        ? t("The passwords don't match")
         : undefined,
   }
   const server = {
     username: fieldMessage(dt, create.error, 'username'),
     displayName: fieldMessage(dt, create.error, 'displayName'),
-    password: fieldMessage(dt, create.error, 'password', { min: minPasswordLength }),
+    password: fieldMessage(dt, create.error, 'password'),
   }
   const general =
     create.error && !(isApiError(create.error) && Object.keys(create.error.fields).length > 0)
@@ -69,11 +73,15 @@ export function Component() {
   }
 
   return (
-    <SetupLayout step={1} title={t('setup.admin.title')} markSize={40}>
+    <SetupLayout step={1} title={t('Create the super administrator')} markSize={40}>
       <Alert tone="warn" icon={<EyeIcon />}>
         <div className="flex flex-col gap-1">
-          <p className="font-semibold">{t('setup.admin.seesAllTitle')}</p>
-          <p className="text-sm">{t('setup.admin.seesAllBody')}</p>
+          <p className="font-semibold">{t("This account sees everyone's photos")}</p>
+          <p className="text-sm">
+            {t(
+              'There is one super administrator, who sees the photos of every iCloud account without being given access. Everyone who links an iCloud account is told so on screen. You can hand this role to another user later.',
+            )}
+          </p>
         </div>
       </Alert>
       <form
@@ -88,8 +96,8 @@ export function Component() {
         ) : null}
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-4">
           <Field
-            label={t('setup.admin.username')}
-            hint={t('setup.admin.usernameHint')}
+            label={t('User name')}
+            hint={t('Used to sign in')}
             error={local.username ?? server.username}
           >
             <Input
@@ -102,8 +110,8 @@ export function Component() {
             />
           </Field>
           <Field
-            label={t('setup.admin.displayName')}
-            hint={t('setup.admin.displayNameHint')}
+            label={t('Display name')}
+            hint={t('The name other people see')}
             error={local.displayName ?? server.displayName}
           >
             <Input
@@ -114,8 +122,10 @@ export function Component() {
           </Field>
         </div>
         <Field
-          label={t('setup.admin.password')}
-          hint={t('password.hint')}
+          label={t('Password')}
+          hint={t(
+            'At least 12 characters. A long sentence of unrelated words is easiest to remember and hardest to guess.',
+          )}
           error={local.password ?? server.password}
           after={<PasswordMeter password={password} />}
         >
@@ -125,7 +135,7 @@ export function Component() {
             onChange={(event) => setPassword(event.target.value)}
           />
         </Field>
-        <Field label={t('setup.admin.confirm')} error={local.confirm}>
+        <Field label={t('Enter the password again')} error={local.confirm}>
           <PasswordInput
             autoComplete="new-password"
             value={confirm}
@@ -135,30 +145,38 @@ export function Component() {
         {confirm.length > 0 && !mismatch ? (
           <p className={`${hintClass} -mt-3 flex items-center gap-1.5`} role="status">
             <CheckIcon size={16} className="text-st-ok" />
-            {t('setup.admin.match')}
+            {t('The passwords match')}
           </p>
         ) : null}
         <Button type="submit" variant="primary" size="lg" block disabled={create.isPending}>
-          {t('setup.admin.submit')}
+          {t('Create and continue')}
         </Button>
       </form>
       <section aria-labelledby="setup-next" className="flex flex-col gap-3">
         <h2 id="setup-next" className="text-sm font-semibold">
-          {t('setup.admin.nextTitle')}
+          {t('Next')}
         </h2>
         <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
           <li className="flex gap-3 text-sm">
             <Badge className="flex-none tabular-nums">3</Badge>
             <span>
-              <span className="font-semibold">{t('setup.admin.nextTotpTitle')}</span>
-              <span className="text-muted-foreground">{t('setup.admin.nextTotpBody')}</span>
+              <span className="font-semibold">{t('Set up two-step verification')}</span>
+              <span className="text-muted-foreground">
+                {t(
+                  ' (recommended) Photo sites are often reachable from the internet; an authenticator app adds a layer.',
+                )}
+              </span>
             </span>
           </li>
           <li className="flex gap-3 text-sm">
             <Badge className="flex-none tabular-nums">4</Badge>
             <span>
-              <span className="font-semibold">{t('setup.admin.nextIcloudTitle')}</span>
-              <span className="text-muted-foreground">{t('setup.admin.nextIcloudBody')}</span>
+              <span className="font-semibold">{t('Add the first iCloud account')}</span>
+              <span className="text-muted-foreground">
+                {t(
+                  ' (can be skipped) You can also add it later under Administration › iCloud accounts.',
+                )}
+              </span>
             </span>
           </li>
           <li className="flex gap-3 text-sm">
@@ -166,8 +184,10 @@ export function Component() {
               <PhotoIcon size={16} />
             </Badge>
             <span>
-              <span className="font-semibold">{t('setup.admin.nextDoneTitle')}</span>
-              <span className="text-muted-foreground">{t('setup.admin.nextDoneBody')}</span>
+              <span className="font-semibold">{t('Then go to Photos')}</span>
+              <span className="text-muted-foreground">
+                {t(' Photos appear as the first sync runs.')}
+              </span>
             </span>
           </li>
         </ol>

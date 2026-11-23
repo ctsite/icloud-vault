@@ -2,26 +2,32 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSetLanguage } from '@/app/preferences'
-import { resources, type Language } from '@/i18n'
+import { languages, nativeName } from '@/i18n'
 import { cn } from '@/lib/utils'
 
-/** The other language, in its own name, for the language link on public pages. */
-export function LanguageLink({ className }: { className?: string }) {
+/** The other languages, each in its own name, for the public pages. */
+export function LanguageLinks({ className }: { className?: string }) {
   const { i18n } = useTranslation()
   const setLanguage = useSetLanguage()
-  const other: Language = i18n.language === 'en' ? 'zh-TW' : 'en'
   return (
-    <button
-      type="button"
-      lang={other}
-      onClick={() => setLanguage(other)}
-      className={cn(
-        'inline-flex min-h-11 items-center border-0 bg-transparent p-0 text-cap text-primary underline decoration-1 underline-offset-[3px] md:min-h-8',
-        className,
-      )}
-    >
-      {resources[other].translation.meta.nativeName}
-    </button>
+    <>
+      {languages
+        .filter((language) => language !== i18n.language)
+        .map((language) => (
+          <button
+            key={language}
+            type="button"
+            lang={language}
+            onClick={() => setLanguage(language)}
+            className={cn(
+              'inline-flex min-h-11 items-center border-0 bg-transparent p-0 text-cap text-primary underline decoration-1 underline-offset-[3px] md:min-h-8',
+              className,
+            )}
+          >
+            {nativeName(language)}
+          </button>
+        ))}
+    </>
   )
 }
 
@@ -30,8 +36,10 @@ export function PublicFooter({ withLanguage = true }: { withLanguage?: boolean }
   const { t } = useTranslation()
   return (
     <footer className="flex w-full max-w-[640px] flex-wrap items-center justify-center gap-x-5 gap-y-2 pt-4 pb-7 text-center">
-      <p className="text-cap text-muted-foreground">{t('app.disclaimer')}</p>
-      {withLanguage ? <LanguageLink /> : null}
+      <p className="text-cap text-muted-foreground">
+        {t('Vault for iCloud is not affiliated with Apple. iCloud is a trademark of Apple Inc.')}
+      </p>
+      {withLanguage ? <LanguageLinks /> : null}
     </footer>
   )
 }

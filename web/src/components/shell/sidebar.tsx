@@ -23,7 +23,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Dot } from '@/components/ui/status'
 import { Tooltip } from '@/components/ui/tooltip'
-import { languages, resources } from '@/i18n'
+import { languages, nativeName, productName } from '@/i18n'
+import { navLabel, roleLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
 import { useThemePreference } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -50,7 +51,7 @@ function SidebarLink({
   return (
     <NavLink to={entry.to} end={entry.end} className={navItemClass}>
       <Icon />
-      {t(`nav.${entry.key}`)}
+      {navLabel(t, entry.key)}
       {srExtra ? <span className="sr-only">{`, ${srExtra}`}</span> : null}
       {trailing}
     </NavLink>
@@ -75,41 +76,37 @@ function UserMenu() {
           <Avatar name={user.displayName} colorIndex={user.avatarColor} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm font-semibold">{user.displayName}</span>
-            <span className="text-cap text-muted-foreground">{t(`role.${user.role}`)}</span>
+            <span className="text-cap text-muted-foreground">{roleLabel(t, user.role)}</span>
           </span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-[232px]">
-        <DropdownMenuItem onSelect={() => void navigate('/me')}>{t('nav.me')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void navigate('/me')}>{t('Me')}</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t('shell.appearance')}</DropdownMenuLabel>
+        <DropdownMenuLabel>{t('Appearance')}</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={theme}
           onValueChange={(value) => setTheme(value as ThemePreference)}
         >
-          <DropdownMenuRadioItem value="system">{t('me.preferences.system')}</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="light">{t('me.preferences.light')}</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="dark">{t('me.preferences.dark')}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="system">{t('System')}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="light">{t('Light')}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="dark">{t('Dark')}</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t('shell.language')}</DropdownMenuLabel>
+        <DropdownMenuLabel>{t('Language')}</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={user.preferences.language ?? 'browser'}
-          onValueChange={(value) =>
-            setLanguage(value === 'browser' ? null : (value as (typeof languages)[number]))
-          }
+          onValueChange={(value) => setLanguage(value === 'browser' ? null : value)}
         >
-          <DropdownMenuRadioItem value="browser">
-            {t('me.preferences.followBrowser')}
-          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="browser">{t('Follow the browser')}</DropdownMenuRadioItem>
           {languages.map((language) => (
             <DropdownMenuRadioItem key={language} value={language} lang={language}>
-              {resources[language].translation.meta.nativeName}
+              {nativeName(language)}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => signOut.mutate()}>{t('nav.signOut')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => signOut.mutate()}>{t('Sign out')}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -135,9 +132,9 @@ export function Sidebar({ className }: { className?: string }) {
           className="flex items-center gap-2.5 px-2 pt-1 pb-[18px] text-[16px] font-semibold tracking-[-0.005em] whitespace-nowrap"
         >
           <ProductMark size={28} />
-          <span>{t('app.name')}</span>
+          <span>{productName}</span>
         </Link>
-        <nav aria-label={t('nav.main')} className="flex flex-col gap-0.5">
+        <nav aria-label={t('Main')} className="flex flex-col gap-0.5">
           {mainNav.map((entry) => (
             <SidebarLink key={entry.key} entry={entry} />
           ))}
@@ -145,7 +142,7 @@ export function Sidebar({ className }: { className?: string }) {
         {admin ? (
           <>
             <p className={navLabelClass} id="nav-admin-label">
-              {t('nav.admin')}
+              {t('Administration')}
             </p>
             <nav aria-labelledby="nav-admin-label" className="flex flex-col gap-0.5">
               {adminNav.map((entry) => {
@@ -154,7 +151,10 @@ export function Sidebar({ className }: { className?: string }) {
                     <SidebarLink
                       key={entry.key}
                       entry={entry}
-                      srExtra={t('nav.accountsNeedAction', { count: accountsNeedingAction })}
+                      srExtra={t('{count} need attention', {
+                        defaultValue_one: '{count} needs attention',
+                        count: accountsNeedingAction,
+                      })}
                       trailing={
                         <Count aria-hidden="true" className="ml-auto">
                           {formatNumber(accountsNeedingAction)}
@@ -168,7 +168,7 @@ export function Sidebar({ className }: { className?: string }) {
                     <SidebarLink
                       key={entry.key}
                       entry={entry}
-                      srExtra={t('nav.systemNeedsAttention')}
+                      srExtra={t('Needs attention')}
                       trailing={<Dot tone="warn" className="ml-auto" aria-hidden="true" />}
                     />
                   )
@@ -178,7 +178,7 @@ export function Sidebar({ className }: { className?: string }) {
                     <SidebarLink
                       key={entry.key}
                       entry={entry}
-                      srExtra={t('nav.updateAvailable')}
+                      srExtra={t('New version available')}
                       trailing={<Dot className="ml-auto bg-primary" aria-hidden="true" />}
                     />
                   )
@@ -197,28 +197,31 @@ export function Sidebar({ className }: { className?: string }) {
               <Dot tone="warn" className="mt-[7px]" aria-hidden="true" />
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="text-sm font-semibold">
-                  {t('shell.attentionTitle', { count: accountsNeedingAction })}
+                  {t('{count} iCloud accounts need attention', {
+                    defaultValue_one: '{count} iCloud account needs attention',
+                    count: accountsNeedingAction,
+                  })}
                 </span>
                 <span className="text-cap text-muted-foreground">
                   {attention.accounts
                     .map((account) =>
                       account.status === 'needs_reauth'
-                        ? t('shell.attentionNeedsReauth', { account: account.name })
-                        : t('shell.attentionError', { account: account.name }),
+                        ? t('{account} needs sign-in', { account: account.name })
+                        : t('{account} failed to sync', { account: account.name }),
                     )
-                    .join(t('common.clauseSeparator'))}
+                    .join(t('; '))}
                 </span>
               </span>
             </Link>
           ) : null}
           <div className="flex items-center gap-1 pt-1 pr-1">
             <UserMenu />
-            <Tooltip content={t('nav.signOut')}>
+            <Tooltip content={t('Sign out')}>
               <Button
                 variant="ghost"
                 size="icon"
                 className="ni-host"
-                aria-label={t('nav.signOut')}
+                aria-label={t('Sign out')}
                 onClick={() => signOut.mutate()}
               >
                 <NavSignOutIcon />

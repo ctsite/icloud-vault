@@ -24,13 +24,13 @@ export function TopBar({ children }: { children?: ReactNode }) {
         onSubmit={(e) => e.preventDefault()}
       >
         <label htmlFor="top-search" className="sr-only">
-          {t('shell.searchLabel')}
+          {t('Search')}
         </label>
         <SearchIcon className="pointer-events-none absolute left-3 text-faint-foreground" />
         <input
           id="top-search"
           type="search"
-          placeholder={t('shell.searchPlaceholder')}
+          placeholder={t('Search photos, albums, places, cameras')}
           className="h-10 w-full min-w-0 rounded-lg border border-input bg-card pr-3 pl-[42px] text-[15px] text-foreground"
         />
       </form>

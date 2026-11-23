@@ -4,5 +4,5 @@ import { AlbumsPlaceholder } from './placeholder-page'
 
 export function Component() {
   const { t } = useTranslation()
-  return <AlbumsPlaceholder title={t('placeholder.pages.trash')} />
+  return <AlbumsPlaceholder title={t('Trash')} />
 }

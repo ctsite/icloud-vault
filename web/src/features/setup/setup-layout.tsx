@@ -35,13 +35,13 @@ export function SetupLayout({
           {lead ? <p className="text-body text-muted-foreground">{lead}</p> : null}
         </div>
         <StepBar
-          label={t('setup.stepsLabel')}
+          label={t('Setup steps')}
           current={step}
           steps={[
-            { label: t('setup.steps.code') },
-            { label: t('setup.steps.admin') },
-            { label: t('setup.steps.totp') },
-            { label: t('setup.steps.icloud') },
+            { label: t('Setup code') },
+            { label: t('Super administrator') },
+            { label: t('Two-step verification') },
+            { label: t('iCloud account') },
           ]}
         />
         {children}

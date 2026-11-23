@@ -9,21 +9,21 @@ import { EmptyState } from '@/components/ui/states'
 
 export function ForbiddenPage() {
   const { t } = useTranslation()
-  usePageTitle(t('forbidden.title'))
+  usePageTitle(t('Only administrators can see this page'))
   return (
     <PageBody>
       <EmptyState
         as="h1"
         icon={<LockIcon />}
-        title={t('forbidden.title')}
+        title={t('Only administrators can see this page')}
         className="py-12"
         action={
           <Button asChild size="sm">
-            <Link to="/">{t('forbidden.action')}</Link>
+            <Link to="/">{t('Back to Photos')}</Link>
           </Button>
         }
       >
-        {t('forbidden.body')}
+        {t('Ask an administrator when a setting needs changing.')}
       </EmptyState>
     </PageBody>
   )
@@ -31,21 +31,21 @@ export function ForbiddenPage() {
 
 export function NotFoundPage() {
   const { t } = useTranslation()
-  usePageTitle(t('notFound.title'))
+  usePageTitle(t('Page not found'))
   return (
     <PageBody>
       <EmptyState
         as="h1"
         icon={<AlertCircleIcon />}
-        title={t('notFound.title')}
+        title={t('Page not found')}
         className="py-12"
         action={
           <Button asChild size="sm">
-            <Link to="/">{t('notFound.action')}</Link>
+            <Link to="/">{t('Back to Photos')}</Link>
           </Button>
         }
       >
-        {t('notFound.body')}
+        {t('The address may be mistyped, or the page has moved.')}
       </EmptyState>
     </PageBody>
   )

@@ -17,7 +17,7 @@
   if (meta) meta.setAttribute('content', dark ? '#131617' : '#F7F8F8')
   try {
     var language = window.localStorage.getItem('icloud-vault.language')
-    if (language === 'en' || language === 'zh-TW') root.lang = language
+    if (language && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(language)) root.lang = language
   } catch {
     // Same as above.
   }

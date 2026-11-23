@@ -1,7 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { test as base, expect, type Page } from '@playwright/test'
 
-import en from '../src/i18n/locales/en.json' with { type: 'json' }
 import zh from '../src/i18n/locales/zh-TW.json' with { type: 'json' }
 
 /**
@@ -55,25 +54,33 @@ export async function fontsReady(page: Page): Promise<void> {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
 }
 
-interface Tree {
-  [key: string]: Tree | string
+const catalog = zh as Record<string, string>
+
+function fill(text: string, vars: Record<string, string | number>): string {
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) =>
+    name in vars ? String(vars[name]) : whole,
+  )
 }
 
-function lookup(tree: Tree, key: string, vars: Record<string, string | number>): string {
-  let node: Tree | string | undefined = tree
-  for (const part of key.split('.')) node = typeof node === 'object' ? node[part] : undefined
-  if (typeof node !== 'string') throw new Error(`no translation for ${key}`)
-  return node.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, name: string) => String(vars[name] ?? ''))
+/**
+ * The Traditional Chinese for an English text, from the same file the website
+ * uses (with `context`, the `<text>_<context>` entry). Fails when there is none,
+ * so a test never silently compares English with English.
+ */
+export function zhT(
+  english: string,
+  vars: Record<string, string | number> = {},
+  context?: string,
+): string {
+  const key = context ? `${english}_${context}` : english
+  const text = catalog[key] ?? catalog[`${key}_other`]
+  if (text === undefined) throw new Error(`no Traditional Chinese for ${JSON.stringify(key)}`)
+  return fill(text, vars)
 }
 
-/** Text in Traditional Chinese, from the same files the app uses. */
-export function zhT(key: string, vars: Record<string, string | number> = {}): string {
-  return lookup(zh, key, vars)
-}
-
-/** Text in English. */
-export function enT(key: string, vars: Record<string, string | number> = {}): string {
-  return lookup(en, key, vars)
+/** The English text with its placeholders filled. */
+export function enT(english: string, vars: Record<string, string | number> = {}): string {
+  return fill(english, vars)
 }
 
 export const mock = {
@@ -84,9 +91,9 @@ export const mock = {
 
 /** Signs in from the sign-in page (Traditional Chinese). */
 export async function signIn(page: Page, username: string, password = mock.password) {
-  await page.getByLabel(zhT('auth.signIn.username')).fill(username)
-  await page.getByLabel(zhT('auth.signIn.password'), { exact: true }).fill(password)
-  await page.getByRole('button', { name: zhT('auth.signIn.submit') }).click()
+  await page.getByLabel(zhT('User name')).fill(username)
+  await page.getByLabel(zhT('Password'), { exact: true }).fill(password)
+  await page.getByRole('button', { name: zhT('Sign in') }).click()
 }
 
 /** Fails if the page scrolls sideways. */

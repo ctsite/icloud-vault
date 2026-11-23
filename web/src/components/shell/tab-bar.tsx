@@ -6,6 +6,7 @@ import { mainNav, type NavKey } from './nav-config'
 
 import { useNeedsActionCount } from '@/api/queries'
 import { Count } from '@/components/ui/badge'
+import { navLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
 import { usePrefersReducedMotion } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -45,7 +46,7 @@ export function TabBar({ className }: { className?: string }) {
 
   return (
     <nav
-      aria-label={t('nav.tabs')}
+      aria-label={t('Tabs')}
       className={cn(
         'tabbar grid grid-cols-4 border-t border-border bg-card px-2 pb-[max(22px,env(safe-area-inset-bottom))]',
         className,
@@ -61,7 +62,14 @@ export function TabBar({ className }: { className?: string }) {
             end={entry.end}
             onClick={() => tap(entry.key)}
             onAnimationEnd={finished}
-            aria-label={withCount ? t('nav.meWithCount', { count }) : undefined}
+            aria-label={
+              withCount
+                ? t('Me, {count} notifications', {
+                    defaultValue_one: 'Me, {count} notification',
+                    count,
+                  })
+                : undefined
+            }
             className={cn(
               'relative flex h-14 flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-faint-foreground',
               'aria-[current=page]:font-semibold aria-[current=page]:text-primary',
@@ -69,7 +77,7 @@ export function TabBar({ className }: { className?: string }) {
             )}
           >
             <Icon size={24} />
-            {t(`nav.${entry.key}`)}
+            {navLabel(t, entry.key)}
             {withCount ? (
               <Count
                 aria-hidden="true"

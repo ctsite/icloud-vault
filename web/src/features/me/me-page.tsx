@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -17,7 +18,7 @@ import {
   useVaultSummary,
 } from '@/api/queries'
 import type { AccountSummary, ThemePreference } from '@/api/types'
-import { languageFor, useSetTheme } from '@/app/preferences'
+import { useSetTheme } from '@/app/preferences'
 import {
   ChevronRightIcon,
   EyeIcon,
@@ -36,8 +37,8 @@ import { SegmentedControl } from '@/components/ui/segmented'
 import { EmptyState, Skeleton } from '@/components/ui/states'
 import { Dot, Pill, StatusPill } from '@/components/ui/status'
 import { Switch } from '@/components/ui/switch'
-import { resources } from '@/i18n'
-import { dynamicT } from '@/i18n/dynamic'
+import { languageFor, nativeName } from '@/i18n'
+import { accountStatusLine, roleLabel } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { useThemePreference } from '@/lib/theme'
@@ -75,8 +76,13 @@ function AdminEntry() {
   const needing = attention?.accounts.length ?? 0
   const update = attention?.update?.version
   const parts = [
-    needing > 0 ? t('me.admin.accounts', { count: needing }) : null,
-    update ? t('me.admin.update', { version: update }) : null,
+    needing > 0
+      ? t('{count} iCloud accounts need attention', {
+          defaultValue_one: '{count} iCloud account needs attention',
+          count: needing,
+        })
+      : null,
+    update ? t('version {version} is available', { version: update }) : null,
   ].filter((part): part is string => !!part)
   return (
     <Link
@@ -87,15 +93,15 @@ function AdminEntry() {
         <GaugeIcon />
       </span>
       <span className="flex flex-1 flex-col">
-        <span className="font-semibold">{t('me.admin.title')}</span>
+        <span className="font-semibold">{t('Administration')}</span>
         <span className="text-cap text-muted-foreground">
-          {parts.length > 0 ? parts.join(t('common.clauseSeparator')) : t('me.admin.allGood')}
+          {parts.length > 0 ? parts.join(t('; ')) : t('Accounts, users and system settings')}
         </span>
       </span>
       {update ? (
         <>
           <Dot className="bg-primary" aria-hidden="true" />
-          <span className="sr-only">{t('nav.updateAvailable')}</span>
+          <span className="sr-only">{t('New version available')}</span>
         </>
       ) : null}
       <ChevronRightIcon className="text-faint-foreground" />
@@ -103,16 +109,16 @@ function AdminEntry() {
   )
 }
 
-function accountLine(t: ReturnType<typeof dynamicT>, account: AccountSummary): string {
-  const items = formatNumber(account.itemCount)
-  const date = account.statusSince ? formatDay(account.statusSince) : ''
-  const when = account.lastSuccessAt ? formatWhen(account.lastSuccessAt) : ''
-  return t(`me.accounts.since_${account.status}`, { items, date, when })
+function accountLine(t: TFunction, account: AccountSummary): string {
+  return accountStatusLine(t, account.status, {
+    items: formatNumber(account.itemCount),
+    date: account.statusSince ? formatDay(account.statusSince) : '',
+    when: account.lastSuccessAt ? formatWhen(account.lastSuccessAt) : '',
+  })
 }
 
 function MyAccountCard({ account }: { account: AccountSummary }) {
-  const { t: typed } = useTranslation()
-  const t = dynamicT(typed)
+  const { t } = useTranslation()
   const user = useCurrentUser()
   const superAdmin = useSuperAdministrator()
   const desktop = useIsDesktop()
@@ -141,26 +147,30 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
           className="self-start"
         >
           <Link to={`/me/link-account?account=${encodeURIComponent(account.id)}`}>
-            {t('me.accounts.reauth')}
+            {t('Sign in again')}
           </Link>
         </Button>
       ) : null}
       <hr className="m-0 h-px border-0 bg-border" />
       <div className="flex flex-col gap-2">
         <p className="text-sm">
-          <span className="text-muted-foreground">{t('me.accounts.viewers')}</span>
-          {viewers.length > 0 ? viewers.join(t('common.listSeparator')) : t('common.none')}
+          <span className="text-muted-foreground">{t('Viewers: ')}</span>
+          {viewers.length > 0 ? viewers.join(t(', ')) : t('None')}
         </p>
         {superAdmin && superAdmin.id !== user.id ? (
           <p className="flex items-start gap-2 text-sm">
             <EyeIcon size={18} className="mt-0.5 text-muted-foreground" />
-            <span>{t('me.accounts.superAdminSees', { name: superAdmin.displayName })}</span>
+            <span>
+              {t("The super administrator, {name}, can see this account's photos.", {
+                name: superAdmin.displayName,
+              })}
+            </span>
           </p>
         ) : null}
       </div>
       <Button asChild block={!desktop} className={cn('self-start', !desktop && 'h-11')}>
         <Link to={`/me/link-account?viewers=${encodeURIComponent(account.id)}`}>
-          {t('me.accounts.manageViewers')}
+          {t('Manage viewers')}
         </Link>
       </Button>
     </div>
@@ -173,12 +183,12 @@ function MyAccounts() {
   const user = useCurrentUser()
   const mine = accounts.data?.items.filter((a) => a.owner.id === user.id) ?? []
   return (
-    <Section id="me-accounts" title={t('me.accounts.title')}>
+    <Section id="me-accounts" title={t('My iCloud accounts')}>
       {accounts.isPending ? (
         <Skeleton className="h-40 rounded-xl" />
       ) : mine.length === 0 ? (
-        <EmptyState icon={<IdCardIcon />} title={t('me.accounts.empty')}>
-          {t('me.accounts.emptyBody')}
+        <EmptyState icon={<IdCardIcon />} title={t('No iCloud account linked yet')}>
+          {t('Once linked, photos start syncing to this host.')}
         </EmptyState>
       ) : (
         mine.map((account) => <MyAccountCard key={account.id} account={account} />)
@@ -186,7 +196,7 @@ function MyAccounts() {
       <Button variant="ghost" block asChild className="h-12 text-primary">
         <Link to="/me/link-account">
           <PlusIcon />
-          {mine.length === 0 ? t('me.accounts.link') : t('me.accounts.linkAnother')}
+          {mine.length === 0 ? t('Link an iCloud account') : t('Link another iCloud account')}
         </Link>
       </Button>
     </Section>
@@ -197,7 +207,7 @@ function Vault() {
   const { t } = useTranslation()
   const vault = useVaultSummary().data
   return (
-    <Section id="me-vault" title={t('me.vault.title')}>
+    <Section id="me-vault" title={t('Vault')}>
       {listCard(
         <>
           <div className="grid grid-cols-2 gap-3 p-4">
@@ -205,34 +215,36 @@ function Vault() {
               <p className="text-[24px] leading-[30px] font-semibold text-primary tabular-nums">
                 {vault ? formatBytes(vault.freedBytes) : '—'}
               </p>
-              <p className="text-cap text-muted-foreground">{t('me.vault.freed')}</p>
+              <p className="text-cap text-muted-foreground">{t('freed in iCloud')}</p>
             </div>
             <div>
               <p className="text-[24px] leading-[30px] font-semibold tabular-nums">
                 {vault
-                  ? t('me.vault.photos', {
+                  ? t('{n} photos', {
+                      defaultValue_one: '{n} photo',
                       count: vault.onlyInVaultCount,
                       n: formatNumber(vault.onlyInVaultCount),
                     })
                   : '—'}
               </p>
-              <p className="text-cap text-muted-foreground">{t('me.vault.onlyHere')}</p>
+              <p className="text-cap text-muted-foreground">{t('kept only here')}</p>
             </div>
           </div>
           <RowLink to="/free-space" className="border-t border-border">
             <FreeSpaceIcon className="text-primary" />
-            <span className="flex-1">{t('me.vault.free')}</span>
+            <span className="flex-1">{t('Free up iCloud storage')}</span>
           </RowLink>
           <RowLink to="/albums/from-icloud">
             <HistoryIcon className="text-muted-foreground" />
-            <span className="flex-1">{t('me.vault.fromIcloud')}</span>
+            <span className="flex-1">{t('Recently deleted in iCloud')}</span>
           </RowLink>
           <RowLink
             to="/albums/trash"
             trailing={
               vault && vault.trashCount > 0 ? (
                 <span className="text-cap text-muted-foreground tabular-nums">
-                  {t('me.vault.items', {
+                  {t('{n} items', {
+                    defaultValue_one: '{n} item',
                     count: vault.trashCount,
                     n: formatNumber(vault.trashCount),
                   })}
@@ -241,7 +253,7 @@ function Vault() {
             }
           >
             <TrashIcon className="text-muted-foreground" />
-            <span className="flex-1">{t('me.vault.trash')}</span>
+            <span className="flex-1">{t('Trash')}</span>
           </RowLink>
         </>,
       )}
@@ -254,9 +266,11 @@ function SharedWithMe() {
   const user = useCurrentUser()
   const shared = useAccounts().data?.items.filter((a) => a.owner.id !== user.id) ?? []
   return (
-    <Section id="me-shared" title={t('me.shared.title')}>
+    <Section id="me-shared" title={t('Shared with me')}>
       {shared.length === 0 ? (
-        <p className="px-1 text-sm text-muted-foreground">{t('me.shared.empty')}</p>
+        <p className="px-1 text-sm text-muted-foreground">
+          {t('Nobody has shared an account with you.')}
+        </p>
       ) : (
         listCard(
           shared.map((account) => (
@@ -268,7 +282,7 @@ function SharedWithMe() {
               />
               <span className="flex-1">{account.name}</span>
               <span className="text-cap text-muted-foreground">
-                {account.access === 'viewer' ? t('me.shared.viewer') : t('me.shared.all')}
+                {account.access === 'viewer' ? t('Viewer') : t('Super administrator')}
               </span>
             </Row>
           )),
@@ -283,26 +297,29 @@ function Security() {
   const user = useCurrentUser()
   const [dialog, setDialog] = useState<'password' | 'totp' | null>(null)
   return (
-    <Section id="me-security" title={t('me.security.title')}>
+    <Section id="me-security" title={t('Sign-in and security')}>
       {listCard(
         <>
           <RowButton onClick={() => setDialog('password')}>
-            <span className="flex-1">{t('me.security.password')}</span>
+            <span className="flex-1">{t('Change password')}</span>
           </RowButton>
           <RowButton
             onClick={() => setDialog('totp')}
             trailing={
               <Pill tone={user.totp.enabled ? 'ok' : 'off'}>
-                {user.totp.enabled ? t('common.enabled') : t('common.disabled')}
+                {user.totp.enabled ? t('On') : t('Off')}
               </Pill>
             }
           >
             <span className="flex flex-1 flex-col">
-              <span>{t('me.security.totp')}</span>
+              <span>{t('Two-step verification (TOTP)')}</span>
               <span className="text-cap text-muted-foreground">
                 {user.totp.enabled
-                  ? t('me.security.totpOn', { count: user.totp.recoveryCodesRemaining ?? 0 })
-                  : t('me.security.totpOff')}
+                  ? t('Authenticator app, {count} recovery codes left', {
+                      defaultValue_one: 'Authenticator app, {count} recovery code left',
+                      count: user.totp.recoveryCodesRemaining ?? 0,
+                    })
+                  : t('Recommended: also ask for a code from an authenticator app')}
               </span>
             </span>
           </RowButton>
@@ -328,23 +345,23 @@ function Preferences() {
   const [languageOpen, setLanguageOpen] = useState(false)
   const chosen = user.preferences.language
   const languageName = chosen
-    ? resources[chosen].translation.meta.nativeName
-    : t('me.preferences.followBrowserCurrent', {
-        name: resources[languageFor(null)].translation.meta.nativeName,
+    ? nativeName(chosen)
+    : t('Follow the browser ({name})', {
+        name: nativeName(languageFor(null)),
       })
   return (
-    <Section id="me-preferences" title={t('me.preferences.title')}>
+    <Section id="me-preferences" title={t('Language and appearance')}>
       {listCard(
         <>
           <RowButton
             onClick={() => setLanguageOpen(true)}
             trailing={<span className="text-sm text-muted-foreground">{languageName}</span>}
           >
-            <span className="flex-1">{t('me.preferences.language')}</span>
+            <span className="flex-1">{t('Language')}</span>
           </RowButton>
           <Row className="flex-wrap">
             <span id="me-theme-label" className="flex-1">
-              {t('me.preferences.appearance')}
+              {t('Appearance')}
             </span>
             <SegmentedControl<ThemePreference>
               aria-labelledby="me-theme-label"
@@ -352,9 +369,9 @@ function Preferences() {
               value={theme}
               onValueChange={setTheme}
               options={[
-                { value: 'system', label: t('me.preferences.system') },
-                { value: 'light', label: t('me.preferences.light') },
-                { value: 'dark', label: t('me.preferences.dark') },
+                { value: 'system', label: t('System') },
+                { value: 'light', label: t('Light') },
+                { value: 'dark', label: t('Dark') },
               ]}
             />
           </Row>
@@ -371,11 +388,13 @@ function NotificationChannels() {
   const update = useUpdateChannel()
   const items = channels.data?.items ?? []
   return (
-    <Section id="me-notifications" title={t('me.notifications.title')}>
+    <Section id="me-notifications" title={t('Notifications')}>
       {channels.isPending ? (
         <Skeleton className="h-28 rounded-xl" />
       ) : items.length === 0 ? (
-        <p className="px-1 text-sm text-muted-foreground">{t('me.notifications.none')}</p>
+        <p className="px-1 text-sm text-muted-foreground">
+          {t("An administrator hasn't set up any outside channels yet.")}
+        </p>
       ) : (
         listCard(
           items.map((channel) => {
@@ -385,7 +404,9 @@ function NotificationChannels() {
                 <span id={labelId} className="flex flex-1 flex-col">
                   <span>{channel.name}</span>
                   <span className="text-cap text-muted-foreground">
-                    {channel.kind === 'ntfy' ? t('me.notifications.ntfy') : (channel.address ?? '')}
+                    {channel.kind === 'ntfy'
+                      ? t('Things that need attention, on your phone')
+                      : (channel.address ?? '')}
                   </span>
                 </span>
                 <Switch
@@ -412,13 +433,13 @@ export function Component() {
   const admin = user.role === 'admin' || user.role === 'super_admin'
   return (
     <PageBody width="narrow" className="gap-6 md:gap-6">
-      <PageHeader title={t('me.title')} />
+      <PageHeader title={t('Me')} />
       <div className="flex items-center gap-3.5">
         <Avatar size="lg" name={user.displayName} colorIndex={user.avatarColor} />
         <div className="flex-1">
           <p className="text-md">{user.displayName}</p>
           <p className="text-cap text-muted-foreground">
-            {t('me.identity', { username: user.username, role: t(`role.${user.role}`) })}
+            {t('{username}, {role}', { username: user.username, role: roleLabel(t, user.role) })}
           </p>
         </div>
       </div>
@@ -436,7 +457,7 @@ export function Component() {
         disabled={signOut.isPending}
         onClick={() => signOut.mutate()}
       >
-        {t('me.signOut')}
+        {t('Sign out')}
       </Button>
     </PageBody>
   )

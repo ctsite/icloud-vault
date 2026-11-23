@@ -10,7 +10,6 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { toast } from '@/components/ui/toast'
 import { PasswordMeter } from '@/features/setup/password-meter'
-import { dynamicT } from '@/i18n/dynamic'
 import { minPasswordLength } from '@/lib/password'
 
 export function ChangePasswordDialog({
@@ -21,7 +20,7 @@ export function ChangePasswordDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
-  const dt = dynamicT(t)
+  const dt = t
   const change = useChangePassword()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
@@ -40,13 +39,13 @@ export function ChangePasswordDialog({
   const mismatch = confirm !== next
   const errors = {
     current:
-      (tried && !current ? t('errors.auth.password_incorrect') : undefined) ??
+      (tried && !current ? t('That password is wrong.') : undefined) ??
       fieldMessage(dt, change.error, 'currentPassword'),
     next:
       (tried && tooShort
-        ? t('errors.password.too_short', { min: minPasswordLength })
-        : undefined) ?? fieldMessage(dt, change.error, 'newPassword', { min: minPasswordLength }),
-    confirm: tried && mismatch ? t('setup.admin.mismatch') : undefined,
+        ? t('Use at least {min} characters.', { min: minPasswordLength })
+        : undefined) ?? fieldMessage(dt, change.error, 'newPassword'),
+    confirm: tried && mismatch ? t("The passwords don't match") : undefined,
   }
   const general =
     change.error && !(isApiError(change.error) && Object.keys(change.error.fields).length > 0)
@@ -61,7 +60,7 @@ export function ChangePasswordDialog({
       { currentPassword: current, newPassword: next },
       {
         onSuccess: () => {
-          toast({ title: t('me.changePassword.done') })
+          toast({ title: t('Password changed') })
           reset()
           onOpenChange(false)
         },
@@ -76,11 +75,11 @@ export function ChangePasswordDialog({
         if (!value) reset()
         onOpenChange(value)
       }}
-      title={t('me.changePassword.title')}
+      title={t('Change password')}
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            {t('common.cancel')}
+            {t('Cancel')}
           </Button>
           <Button
             variant="primary"
@@ -88,7 +87,7 @@ export function ChangePasswordDialog({
             form="change-password"
             disabled={change.isPending}
           >
-            {t('me.changePassword.submit')}
+            {t('Change password')}
           </Button>
         </>
       }
@@ -99,7 +98,7 @@ export function ChangePasswordDialog({
             <p className="text-sm">{general}</p>
           </Alert>
         ) : null}
-        <Field label={t('me.changePassword.current')} error={errors.current}>
+        <Field label={t('Current password')} error={errors.current}>
           <PasswordInput
             autoComplete="current-password"
             value={current}
@@ -107,8 +106,10 @@ export function ChangePasswordDialog({
           />
         </Field>
         <Field
-          label={t('me.changePassword.new')}
-          hint={t('password.hint')}
+          label={t('New password')}
+          hint={t(
+            'At least 12 characters. A long sentence of unrelated words is easiest to remember and hardest to guess.',
+          )}
           error={errors.next}
           after={<PasswordMeter password={next} />}
         >
@@ -118,7 +119,7 @@ export function ChangePasswordDialog({
             onChange={(event) => setNext(event.target.value)}
           />
         </Field>
-        <Field label={t('me.changePassword.confirm')} error={errors.confirm}>
+        <Field label={t('Enter the new password again')} error={errors.confirm}>
           <PasswordInput
             autoComplete="new-password"
             value={confirm}

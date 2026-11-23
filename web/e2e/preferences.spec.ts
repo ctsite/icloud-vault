@@ -9,17 +9,18 @@ test.describe('preferences', () => {
     const html = page.locator('html')
     await expect(html).toHaveClass(/dark/)
     const appearance = page.locator('main')
-    await appearance.getByRole('radio', { name: zhT('me.preferences.light') }).click()
+    await appearance.getByRole('radio', { name: zhT('Light') }).click()
     await expect(html).not.toHaveClass(/dark/)
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
       'rgb(247, 248, 248)',
     )
     await page.reload()
     await expect(html).not.toHaveClass(/dark/)
-    await expect(
-      appearance.getByRole('radio', { name: zhT('me.preferences.light') }),
-    ).toHaveAttribute('aria-checked', 'true')
-    await appearance.getByRole('radio', { name: zhT('me.preferences.dark') }).click()
+    await expect(appearance.getByRole('radio', { name: zhT('Light') })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    await appearance.getByRole('radio', { name: zhT('Dark') }).click()
     await expect(html).toHaveClass(/dark/)
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
       'rgb(19, 22, 23)',
@@ -30,7 +31,7 @@ test.describe('preferences', () => {
     await open(page, '/me', 'admin')
     await page
       .locator('main')
-      .getByRole('radio', { name: zhT('me.preferences.dark') })
+      .getByRole('radio', { name: zhT('Dark') })
       .click()
     // Forget this browser's copy; the server's preference applies again on load.
     await page.evaluate(() => window.localStorage.clear())
@@ -42,75 +43,79 @@ test.describe('preferences', () => {
   test('the language switches from Me and stays', async ({ page }) => {
     await open(page, '/me', 'admin')
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-TW')
-    await page.getByRole('button', { name: new RegExp(zhT('me.preferences.language')) }).click()
+    await page.getByRole('button', { name: new RegExp(zhT('Language')) }).click()
     // The dialog's own title changes language too.
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('radio', { name: 'English' }).check()
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
-    await dialog.getByRole('button', { name: enT('common.done') }).click()
-    await expect(page.getByRole('heading', { level: 1, name: enT('me.title') })).toBeVisible()
+    await dialog.getByRole('button', { name: enT('Done') }).click()
+    await expect(page.getByRole('heading', { level: 1, name: enT('Me') })).toBeVisible()
     await page.reload()
-    await expect(page.getByRole('heading', { level: 1, name: enT('me.title') })).toBeVisible()
-    await expect(page.getByRole('link', { name: enT('nav.photos') })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: enT('Me') })).toBeVisible()
+    await expect(page.getByRole('link', { name: enT('Photos') })).toBeVisible()
   })
 
   test('the sign-in page offers the other language', async ({ page }) => {
     await open(page, '/login')
     await page.getByRole('button', { name: 'English' }).click()
-    await expect(page.getByRole('heading', { name: enT('auth.signIn.title') })).toBeVisible()
-    await expect(page.getByText(enT('app.disclaimer'))).toBeVisible()
-    await page.getByRole('button', { name: zhT('meta.nativeName') }).click()
-    await expect(page.getByRole('heading', { name: zhT('auth.signIn.title') })).toBeVisible()
+    await expect(page.getByRole('heading', { name: enT('Sign in') })).toBeVisible()
+    await expect(
+      page.getByText(
+        enT('Vault for iCloud is not affiliated with Apple. iCloud is a trademark of Apple Inc.'),
+      ),
+    ).toBeVisible()
+    await page.getByRole('button', { name: zhT('@language') }).click()
+    await expect(page.getByRole('heading', { name: zhT('Sign in') })).toBeVisible()
   })
 
   test('the password can be changed, with errors shown at the fields', async ({ page }) => {
     await open(page, '/me', 'user')
-    await page.getByRole('button', { name: zhT('me.security.password') }).click()
-    const dialog = page.getByRole('dialog', { name: zhT('me.changePassword.title') })
-    await dialog.getByLabel(zhT('me.changePassword.current'), { exact: true }).fill('not it at all')
+    await page.getByRole('button', { name: zhT('Change password') }).click()
+    const dialog = page.getByRole('dialog', { name: zhT('Change password') })
+    await dialog.getByLabel(zhT('Current password'), { exact: true }).fill('not it at all')
+    await dialog.getByLabel(zhT('New password'), { exact: true }).fill('a new long passphrase')
+    await dialog.getByLabel(zhT('Enter the new password again')).fill('a new long passphrase')
+    await dialog.getByRole('button', { name: zhT('Change password') }).click()
+    await expect(dialog.getByText(zhT('That password is wrong.'))).toBeVisible()
     await dialog
-      .getByLabel(zhT('me.changePassword.new'), { exact: true })
-      .fill('a new long passphrase')
-    await dialog.getByLabel(zhT('me.changePassword.confirm')).fill('a new long passphrase')
-    await dialog.getByRole('button', { name: zhT('me.changePassword.submit') }).click()
-    await expect(dialog.getByText(zhT('errors.auth.password_incorrect'))).toBeVisible()
-    await dialog
-      .getByLabel(zhT('me.changePassword.current'), { exact: true })
+      .getByLabel(zhT('Current password'), { exact: true })
       .fill('correct horse battery staple')
-    await dialog.getByRole('button', { name: zhT('me.changePassword.submit') }).click()
+    await dialog.getByRole('button', { name: zhT('Change password') }).click()
     await expect(dialog).toBeHidden()
-    await expect(page.getByText(zhT('me.changePassword.done'), { exact: true })).toBeVisible()
+    await expect(page.getByText(zhT('Password changed'), { exact: true })).toBeVisible()
   })
 
   test('two-step verification can be turned on and off from Me', async ({ page }) => {
     await open(page, '/me', 'user')
     const row = page.getByRole('button', {
-      name: new RegExp(zhT('me.security.totp').replace(/[()（）]/g, '.')),
+      name: new RegExp(zhT('Two-step verification (TOTP)').replace(/[()（）]/g, '.')),
     })
-    await expect(row).toContainText(zhT('common.disabled'))
+    await expect(row).toContainText(zhT('Off'))
     await row.click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('img', { name: zhT('totp.qrLabel') })).toBeVisible()
-    await dialog.getByLabel(zhT('common.digit', { n: 1 })).click()
+    await expect(
+      dialog.getByRole('img', { name: zhT('QR code for two-step verification') }),
+    ).toBeVisible()
+    await dialog.getByLabel(zhT('Digit {n}', { n: 1 })).click()
     await page.keyboard.type('246810')
-    await expect(dialog.getByRole('list', { name: zhT('totp.recoveryList') })).toBeVisible()
-    await dialog.getByRole('button', { name: zhT('totp.saved') }).click()
-    await expect(row).toContainText(zhT('common.enabled'))
+    await expect(dialog.getByRole('list', { name: zhT('Recovery codes') })).toBeVisible()
+    await dialog.getByRole('button', { name: zhT("I've saved them") }).click()
+    await expect(row).toContainText(zhT('On'))
 
     await row.click()
     await page
       .getByRole('dialog')
-      .getByRole('button', { name: zhT('totp.turnOff') })
+      .getByRole('button', { name: zhT('Turn off two-step verification') })
       .click()
     await page
       .getByRole('dialog')
-      .getByLabel(zhT('totp.passwordLabel'), { exact: true })
+      .getByLabel(zhT('Current password'), { exact: true })
       .fill('correct horse battery staple')
     await page
       .getByRole('dialog')
-      .getByRole('button', { name: zhT('totp.turnOff') })
+      .getByRole('button', { name: zhT('Turn off two-step verification') })
       .click()
-    await expect(row).toContainText(zhT('common.disabled'))
+    await expect(row).toContainText(zhT('Off'))
   })
 
   test('notification channels switch on and off', async ({ page }) => {

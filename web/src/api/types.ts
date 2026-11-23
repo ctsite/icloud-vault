@@ -13,7 +13,8 @@ export type Role = 'super_admin' | 'admin' | 'user'
 /** The state of an iCloud account (the catalog's `AccountStatus`). */
 export type AccountStatus = 'new' | 'ok' | 'syncing' | 'needs_reauth' | 'error' | 'disabled'
 
-export type Language = 'zh-TW' | 'en'
+/** A language tag the website has a translation for (`en`, `zh-TW`). */
+export type Language = string
 export type ThemePreference = 'system' | 'light' | 'dark'
 
 /** Index of one of the four avatar colours, fixed per user. */
@@ -27,7 +28,7 @@ export interface UserSummary {
 }
 
 export interface Preferences {
-  /** null: follow the browser. */
+  /** null: follow the browser. Otherwise a supported language tag. */
   language: Language | null
   theme: ThemePreference
 }
@@ -145,22 +146,27 @@ export type NotificationLink =
   | { kind: 'system'; section: 'network' | 'security' | 'storage' | 'notifications' }
   | { kind: 'about' }
 
+/** Values for a message's {placeholders}. */
+export type MessageArgs = Record<string, string | number>
+
 /**
- * A notification. The server sends the kind and its parameters; the website
- * words it in the reader's language.
+ * A notification. `title` and `body` are English messages with {placeholders}
+ * filled from `args`; the website translates them and shows the English as it
+ * is when there is no translation. `code` is for program logic (the icon).
  */
 export interface Notification {
   id: string
   /** `account.needs_reauth`, `sync.failed`, `sync.completed`, `sync.started`, `tls.expiring`, … */
-  kind: string
+  code: string
+  title: string
+  body: string | null
+  args: MessageArgs
   severity: Severity
   /** Needs a person to do something (counted on the bell). */
   needsAction: boolean
   createdAt: string
   readAt: string | null
   account: { id: string; name: string } | null
-  /** Values for the wording, by kind (see docs/api.md). */
-  params: Record<string, string | number>
   link: NotificationLink | null
 }
 
@@ -216,16 +222,26 @@ export interface Attention {
   update: { version: string } | null
 }
 
-/** Body of every error response (`application/problem+json`, RFC 9457). */
+/** A message about one field of a request. */
+export interface FieldProblem {
+  code: string
+  message: string
+  args?: MessageArgs
+}
+
+/**
+ * Body of every error response (`application/problem+json`, RFC 9457).
+ * `code` is for program logic; `message` is English text with {placeholders}
+ * filled from `args`, which the website translates.
+ */
 export interface Problem {
   type: string
   title: string
   status: number
   detail?: string
-  /** Machine-readable; the website translates it. */
   code: string
-  /** Values for the translated message. */
-  params?: Record<string, string | number>
-  /** Validation: field name → error code. */
-  fields?: Record<string, string>
+  message: string
+  args?: MessageArgs
+  /** Validation: field name → what is wrong with it. */
+  fields?: Record<string, FieldProblem>
 }

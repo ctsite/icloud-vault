@@ -10,11 +10,11 @@ export function AlbumsPlaceholder({ title }: { title: string }) {
   return (
     <PageBody className="md:pt-6">
       <nav
-        aria-label={t('nav.breadcrumb')}
+        aria-label={t('Breadcrumb')}
         className="flex items-center gap-1.5 text-sm text-muted-foreground"
       >
         <Link to="/albums" className="text-primary underline decoration-1 underline-offset-[3px]">
-          {t('nav.albums')}
+          {t('Albums')}
         </Link>
         <span aria-hidden="true">›</span>
         <span aria-current="page">{title}</span>

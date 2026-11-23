@@ -1,66 +1,32 @@
-import type { Problem } from './types'
+import type { TFunction } from 'i18next'
 
-import type { DynamicT } from '@/i18n/dynamic'
+import type { FieldProblem, MessageArgs, Problem } from './types'
 
-/**
- * Error codes the website knows how to word. The server sends one in every
- * error body (`code`); docs/api.md lists when each is used.
- */
-export const errorCodes = [
-  'auth.unauthenticated',
-  'auth.invalid_credentials',
-  'auth.locked',
-  'auth.totp_required',
-  'auth.totp_invalid',
-  'auth.recovery_code_invalid',
-  'auth.password_incorrect',
-  'auth.forbidden',
-  'csrf.invalid',
-  'setup.code_invalid',
-  'setup.code_required',
-  'setup.already_complete',
-  'validation.failed',
-  'username.taken',
-  'username.invalid',
-  'display_name.required',
-  'password.too_short',
-  'password.too_long',
-  'password.same_as_current',
-  'totp.not_enabled',
-  'totp.already_enabled',
-  'totp.setup_expired',
-  'not_found',
-  'rate_limited',
-  'server.error',
-  'server.unavailable',
-  'network.unreachable',
-] as const
-
-export type ErrorCode = (typeof errorCodes)[number]
-
-export function isKnownCode(code: string): code is ErrorCode {
-  return (errorCodes as readonly string[]).includes(code)
-}
+import { formatArgs } from '@/lib/format'
 
 export class ApiError extends Error {
   readonly status: number
+  /** Machine-readable, for program logic. */
   readonly code: string
-  readonly params: Record<string, string | number>
-  readonly fields: Record<string, string>
+  /** English text with {placeholders}, the key the website translates. */
+  readonly serverMessage: string | undefined
+  readonly args: MessageArgs
+  readonly fields: Record<string, FieldProblem>
   readonly detail: string | undefined
 
   constructor(problem: Partial<Problem> & { status: number; code: string }) {
-    super(problem.detail ?? problem.title ?? problem.code)
+    super(problem.detail ?? problem.message ?? problem.code)
     this.name = 'ApiError'
     this.status = problem.status
     this.code = problem.code
-    this.params = problem.params ?? {}
+    this.serverMessage = problem.message
+    this.args = problem.args ?? {}
     this.fields = problem.fields ?? {}
     this.detail = problem.detail
   }
 
-  /** The error code of one field, for validation errors. */
-  field(name: string): string | undefined {
+  /** What is wrong with one field, for validation errors. */
+  field(name: string): FieldProblem | undefined {
     return this.fields[name]
   }
 }
@@ -69,37 +35,47 @@ export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError
 }
 
-/**
- * The translated message for an error: what happened and what to do next.
- * Unknown codes fall back to a generic message by status.
- */
-export function errorMessage(t: DynamicT, error: unknown): string {
-  if (!isApiError(error)) return t('errors.unknown')
-  const params = { ...error.params }
-  if (typeof params.retryAfterSeconds === 'number') {
-    params.minutes = Math.max(1, Math.ceil(params.retryAfterSeconds / 60))
-  }
-  if (isKnownCode(error.code)) {
-    if (error.code === 'auth.invalid_credentials' && typeof params.remainingAttempts !== 'number') {
-      return t('errors.auth.invalid_credentials_plain')
-    }
-    return t(`errors.${error.code}`, { ...params, count: Number(params.remainingAttempts ?? 0) })
-  }
-  if (error.status >= 500) return t('errors.server.error')
-  return t('errors.unknown')
+/** Translates a message from the server; without a translation the English shows as it is. */
+export function serverText(t: TFunction, message: string, args: MessageArgs = {}): string {
+  return t(message, formatArgs(args))
 }
 
-/** The translated message for a field's error code, or undefined. */
-export function fieldMessage(
-  t: DynamicT,
-  error: unknown,
-  field: string,
-  params: Record<string, string | number> = {},
-): string | undefined {
+/**
+ * What went wrong and what to do next, in the reader's language: the
+ * server's message when it sent one, else wording by what happened.
+ */
+export function errorMessage(t: TFunction, error: unknown): string {
+  if (!isApiError(error)) {
+    return t(
+      'Something unexpected went wrong. Try again; if it keeps happening, give the details to an administrator.',
+    )
+  }
+  if (error.serverMessage) return serverText(t, error.serverMessage, error.args)
+  if (error.code === 'network.unreachable') {
+    return t("Can't reach Vault for iCloud. Check the network connection and try again.")
+  }
+  if (error.status === 401) return t('Your sign-in has expired. Please sign in again.')
+  if (error.status === 503) {
+    return t('The service is unavailable for the moment, perhaps restarting. Try again shortly.')
+  }
+  if (error.status >= 500) {
+    return t(
+      'The server ran into an error. Try again later; if it keeps happening, check the service log.',
+    )
+  }
+  return t(
+    'Something unexpected went wrong. Try again; if it keeps happening, give the details to an administrator.',
+  )
+}
+
+/** The translated message for one field, or undefined. */
+export function fieldMessage(t: TFunction, error: unknown, field: string): string | undefined {
   if (!isApiError(error)) return undefined
-  const code = error.field(field)
-  if (!code) return undefined
-  return isKnownCode(code)
-    ? t(`errors.${code}`, { ...error.params, ...params })
-    : t('errors.unknown')
+  const problem = error.field(field)
+  return problem ? serverText(t, problem.message, problem.args) : undefined
+}
+
+/** Whether a request failed for one of these codes. */
+export function hasCode(error: unknown, ...codes: string[]): boolean {
+  return isApiError(error) && codes.includes(error.code)
 }

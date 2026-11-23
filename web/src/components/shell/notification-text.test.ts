@@ -1,57 +1,56 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { notificationAction, notificationText } from './notification-center'
+import { actionLabel, notificationAction, notificationText } from './notification-center'
 
 import type { Notification } from '@/api/types'
 import i18n from '@/i18n'
-import { dynamicT } from '@/i18n/dynamic'
+import { notificationMessages } from '@/i18n/server-messages'
 
 function item(partial: Partial<Notification>): Notification {
   return {
     id: 'n',
-    kind: 'sync.completed',
+    code: 'sync.completed',
+    title: notificationMessages['sync.completed'].title,
+    body: notificationMessages['sync.completed'].body,
+    args: {},
     severity: 'success',
     needsAction: false,
     createdAt: new Date().toISOString(),
     readAt: null,
     account: { id: 'a', name: "Ming's iCloud" },
-    params: {},
     link: null,
     ...partial,
   }
 }
 
 describe('notification wording', () => {
-  beforeAll(async () => {
-    await i18n.changeLanguage('en')
-  })
-  const t = () => dynamicT(i18n.getFixedT('en'))
+  const en = i18n.getFixedT('en')
 
-  it('words a kind with its parameters, formatting numbers and sizes', () => {
-    expect(notificationText(t(), item({ params: { added: 1234, updated: 3 } }))).toEqual({
+  it("fills the server's message, formatting numbers and sizes", () => {
+    expect(notificationText(en, item({ args: { added: 1234, updated: 3 } }))).toEqual({
       title: "Ming's iCloud finished syncing",
       body: '1,234 added, 3 updated.',
     })
+    const full = notificationMessages['sync.failed.disk_full']
     expect(
       notificationText(
-        t(),
-        item({
-          kind: 'sync.failed',
-          params: { reason: 'disk_full', freeBytes: 2_100_000_000, failures: 5 },
-        }),
+        en,
+        item({ code: 'sync.failed', ...full, args: { freeBytes: 2_100_000_000, failures: 5 } }),
       ).body,
     ).toBe("Only 2.1 GB is left on the backup folder's disk; 5 writes in a row failed.")
   })
 
-  it('falls back to the plain body for an unknown reason and to a generic title for an unknown kind', () => {
+  it('translates known messages and shows unknown ones in English as they are', () => {
+    const zh = i18n.getFixedT('zh-TW')
+    const known = notificationText(zh, item({ args: { added: 1, updated: 2 } }))
+    expect(known.title).not.toBe("Ming's iCloud finished syncing")
+    expect(known.title).toContain("Ming's iCloud")
     expect(
-      notificationText(t(), item({ kind: 'sync.failed', params: { reason: 'other', failures: 2 } }))
-        .body,
-    ).toContain('failed 2 times')
-    expect(notificationText(t(), item({ kind: 'something.new' }))).toEqual({
-      title: 'Notification',
-      body: '',
-    })
+      notificationText(
+        zh,
+        item({ code: 'brand.new', title: 'Something new happened to {account}', body: null }),
+      ),
+    ).toEqual({ title: "Something new happened to Ming's iCloud", body: '' })
   })
 
   it('sends administrators to administration and owners to Me', () => {
@@ -61,7 +60,8 @@ describe('notification wording', () => {
     expect(notificationAction({ kind: 'system', section: 'network' }, 'user')).toBeNull()
     expect(notificationAction({ kind: 'system', section: 'network' }, 'super_admin')).toEqual({
       to: '/admin/system',
-      labelKey: 'notifications.action.network',
+      kind: 'network',
     })
+    expect(actionLabel(en, 'network')).toBe('Network and HTTPS')
   })
 })

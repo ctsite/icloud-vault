@@ -1,7 +1,8 @@
 import { useTranslation } from 'react-i18next'
 
 import { Progress } from '@/components/ui/progress'
-import { passwordStrength, strengthLevel } from '@/lib/password'
+import { strengthLabel } from '@/i18n/labels'
+import { passwordStrength } from '@/lib/password'
 import { cn } from '@/lib/utils'
 
 /** Four bars and a word; colour follows the strength, the word says it too. */
@@ -18,7 +19,7 @@ export function PasswordMeter({ password, id }: { password: string; id?: string 
         ))}
       </div>
       <span className={cn('text-cap font-semibold', password ? textTone : 'text-muted-foreground')}>
-        {t('password.strength', { level: t(`password.level.${strengthLevel[strength]}`) })}
+        {t('Strength: {level}', { level: strengthLabel(t, strength) })}
       </span>
     </div>
   )

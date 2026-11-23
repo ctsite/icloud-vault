@@ -5,59 +5,67 @@ test('first-run setup: code, super administrator, two-step verification, iCloud 
 }) => {
   await open(page, '/', 'first-run')
   await expect(page).toHaveURL(/\/setup$/)
-  await expect(page.getByRole('heading', { name: zhT('setup.code.title') })).toBeVisible()
-  const steps = page.getByRole('list', { name: zhT('setup.stepsLabel') })
+  await expect(
+    page.getByRole('heading', { name: zhT('Welcome to Vault for iCloud') }),
+  ).toBeVisible()
+  const steps = page.getByRole('list', { name: zhT('Setup steps') })
   await expect(steps.getByRole('listitem').nth(0)).toHaveAttribute('aria-current', 'step')
 
-  await page.getByLabel(zhT('setup.code.label')).fill('AAAA-BBBB-CCCC')
-  await page.getByRole('button', { name: zhT('setup.code.submit') }).click()
-  await expect(page.getByText(zhT('errors.setup.code_invalid'))).toBeVisible()
-  await page.getByLabel(zhT('setup.code.label')).fill(mock.setupCode)
-  await page.getByRole('button', { name: zhT('setup.code.submit') }).click()
+  await page.getByLabel(zhT('Setup code')).fill('AAAA-BBBB-CCCC')
+  await page.getByRole('button', { name: zhT('Continue') }).click()
+  await expect(
+    page.getByText(
+      zhT('That setup code is not right. Copy it again from the container log or the QTS page.'),
+    ),
+  ).toBeVisible()
+  await page.getByLabel(zhT('Setup code')).fill(mock.setupCode)
+  await page.getByRole('button', { name: zhT('Continue') }).click()
 
   await expect(page).toHaveURL(/\/setup\/admin$/)
-  await expect(page.getByText(zhT('setup.admin.seesAllTitle'))).toBeVisible()
-  await page.getByLabel(zhT('setup.admin.username'), { exact: true }).fill('ming')
-  await page.getByLabel(zhT('setup.admin.displayName')).fill('Ming Wang')
-  await page.getByLabel(zhT('setup.admin.password'), { exact: true }).fill('short pass')
+  await expect(page.getByText(zhT("This account sees everyone's photos"))).toBeVisible()
+  await page.getByLabel(zhT('User name'), { exact: true }).fill('ming')
+  await page.getByLabel(zhT('Display name')).fill('Ming Wang')
+  await page.getByLabel(zhT('Password'), { exact: true }).fill('short pass')
   await expect(
-    page.getByText(zhT('password.strength', { level: zhT('password.level.tooShort') })),
+    page.getByText(zhT('Strength: {level}', { level: zhT('too short', {}, 'strength') })),
   ).toBeVisible()
-  await page.getByRole('button', { name: zhT('setup.admin.submit') }).click()
-  await expect(page.getByText(zhT('errors.password.too_short', { min: 12 }))).toBeVisible()
-  await page
-    .getByLabel(zhT('setup.admin.password'), { exact: true })
-    .fill('Correct-Horse-Battery-Staple-42')
-  await page.getByLabel(zhT('setup.admin.confirm')).fill('Correct-Horse-Battery-Staple-4')
-  await expect(page.getByText(zhT('setup.admin.mismatch'))).toBeVisible()
-  await page.getByLabel(zhT('setup.admin.confirm')).fill('Correct-Horse-Battery-Staple-42')
-  await expect(page.getByText(zhT('setup.admin.match'))).toBeVisible()
-  await page.getByRole('button', { name: zhT('setup.admin.submit') }).click()
+  await page.getByRole('button', { name: zhT('Create and continue') }).click()
+  await expect(page.getByText(zhT('Use at least {min} characters.', { min: 12 }))).toBeVisible()
+  await page.getByLabel(zhT('Password'), { exact: true }).fill('Correct-Horse-Battery-Staple-42')
+  await page.getByLabel(zhT('Enter the password again')).fill('Correct-Horse-Battery-Staple-4')
+  await expect(page.getByText(zhT("The passwords don't match"))).toBeVisible()
+  await page.getByLabel(zhT('Enter the password again')).fill('Correct-Horse-Battery-Staple-42')
+  await expect(page.getByText(zhT('The passwords match'))).toBeVisible()
+  await page.getByRole('button', { name: zhT('Create and continue') }).click()
 
   await expect(page).toHaveURL(/\/setup\/totp$/)
-  await expect(page.getByRole('img', { name: zhT('totp.qrLabel') })).toBeVisible()
-  await page.getByLabel(zhT('common.digit', { n: 1 })).click()
+  await expect(
+    page.getByRole('img', { name: zhT('QR code for two-step verification') }),
+  ).toBeVisible()
+  await page.getByLabel(zhT('Digit {n}', { n: 1 })).click()
   await page.keyboard.type(mock.totp)
   await expect(
-    page.getByRole('list', { name: zhT('totp.recoveryList') }).getByRole('listitem'),
+    page.getByRole('list', { name: zhT('Recovery codes') }).getByRole('listitem'),
   ).toHaveCount(8)
-  await page.getByRole('button', { name: zhT('totp.saved') }).click()
+  await page.getByRole('button', { name: zhT("I've saved them") }).click()
 
   await expect(page).toHaveURL(/\/setup\/icloud$/)
-  await expect(page.getByRole('heading', { name: zhT('setup.icloud.notBuiltTitle') })).toBeVisible()
-  await page.getByRole('button', { name: zhT('setup.icloud.finish') }).click()
+  await expect(
+    page.getByRole('heading', { name: zhT("Linking an iCloud account isn't ready yet") }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: zhT('Finish setup and go to Photos') }).click()
 
-  await expect(page.getByRole('heading', { level: 1, name: zhT('nav.photos') })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
   const sidebar = page.getByRole('complementary')
-  await expect(sidebar.getByText(zhT('role.super_admin'))).toBeVisible()
+  await expect(sidebar.getByText(zhT('Super administrator'))).toBeVisible()
 
   // Setup is over: the setup pages now lead to Photos.
   await page.goto('/setup')
-  await expect(page.getByRole('heading', { level: 1, name: zhT('nav.photos') })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
   await page.goto('/me')
   await expect(
     page.getByRole('button', {
-      name: new RegExp(zhT('me.security.totp').replace(/[()（）]/g, '.')),
+      name: new RegExp(zhT('Two-step verification (TOTP)').replace(/[()（）]/g, '.')),
     }),
-  ).toContainText(zhT('common.enabled'))
+  ).toContainText(zhT('On'))
 })

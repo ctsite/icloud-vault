@@ -12,12 +12,11 @@ import { Button } from '@/components/ui/button'
 import { Field, hintClass, labelClass } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { OtpInput } from '@/components/ui/otp-input'
-import { dynamicT } from '@/i18n/dynamic'
 
 /** Second step of signing in: the authenticator code, or a recovery code. */
 export function Component() {
   const { t } = useTranslation()
-  usePageTitle(t('auth.totp.title'))
+  usePageTitle(t('Two-step verification'))
   const session = useSession().data
   const verify = useVerifyTotp()
   const signOut = useSignOut()
@@ -66,7 +65,7 @@ export function Component() {
           onClick={() => signOut.mutate()}
         >
           <ChevronLeftIcon size={24} />
-          {t('auth.totp.back')}
+          {t('Use another account')}
         </Button>
       </header>
       <main
@@ -82,20 +81,23 @@ export function Component() {
             <span className="grid size-14 place-items-center rounded-2xl bg-primary-soft text-primary-soft-foreground">
               <ShieldCheckIcon size={28} />
             </span>
-            <h1 className="text-xl">{t('auth.totp.title')}</h1>
+            <h1 className="text-xl">{t('Two-step verification')}</h1>
             <p className="text-body text-muted-foreground">
-              {t('auth.totp.body', { username: session?.pendingUsername ?? '' })}
+              {t(
+                'Open your authenticator app and enter the 6 digits it shows for “Vault for iCloud ({username})”.',
+                { username: session?.pendingUsername ?? '' },
+              )}
             </p>
           </div>
           {verify.error ? (
             <Alert tone="err" role="alert" className="mt-5">
-              <p className="text-sm">{errorMessage(dynamicT(t), verify.error)}</p>
+              <p className="text-sm">{errorMessage(t, verify.error)}</p>
             </Alert>
           ) : null}
           {mode === 'code' ? (
             <fieldset className="m-0 mt-7 flex flex-col gap-2.5 border-0 p-0">
               <legend id={legendId} className={`${labelClass} mb-2.5 p-0`}>
-                {t('auth.totp.legend')}
+                {t('Verification code')}
               </legend>
               <OtpInput
                 value={code}
@@ -108,14 +110,14 @@ export function Component() {
                 describedBy={hintId}
               />
               <p id={hintId} className={hintClass}>
-                {t('auth.totp.pasteHint')}
+                {t('You can paste the whole code.')}
               </p>
             </fieldset>
           ) : (
             <Field
               className="mt-7"
-              label={t('auth.totp.recoveryLabel')}
-              hint={t('auth.totp.recoveryHint')}
+              label={t('Recovery code')}
+              hint={t('Each recovery code works once.')}
             >
               <Input
                 size="lg"
@@ -132,12 +134,12 @@ export function Component() {
           )}
           <div className="mt-5">
             <Button variant="ghost" className="-ml-2 h-11 px-2 text-primary" onClick={switchMode}>
-              {mode === 'code' ? t('auth.totp.useRecovery') : t('auth.totp.useCode')}
+              {mode === 'code' ? t('Use a recovery code') : t('Use the app instead')}
             </Button>
           </div>
           <div className="mt-auto pt-3 pb-[30px] md:mt-5 md:pt-0 md:pb-0">
             <Button type="submit" variant="primary" size="lg" block disabled={verify.isPending}>
-              {t('auth.totp.submit')}
+              {t('Verify')}
             </Button>
           </div>
         </form>

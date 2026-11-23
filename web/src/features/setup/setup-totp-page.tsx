@@ -17,7 +17,14 @@ export function Component() {
   const next = () => void navigate('/setup/icloud')
 
   return (
-    <SetupLayout step={2} title={t('setup.totp.title')} lead={t('setup.totp.lead')} markSize={40}>
+    <SetupLayout
+      step={2}
+      title={t('Set up two-step verification')}
+      lead={t(
+        'Recommended now: photo sites are often reachable from the internet, and signing in will also need the code from an authenticator app.',
+      )}
+      markSize={40}
+    >
       <div className="flex flex-col gap-5 rounded-xl border border-border bg-card p-6">
         {codes ? (
           <RecoveryCodesView
@@ -28,7 +35,7 @@ export function Component() {
           />
         ) : user.totp.enabled ? (
           <Button variant="primary" size="lg" block onClick={next}>
-            {t('common.continue')}
+            {t('Continue')}
           </Button>
         ) : (
           <TotpEnroll
@@ -39,7 +46,7 @@ export function Component() {
       </div>
       {codes || user.totp.enabled ? null : (
         <Button variant="ghost" className="-mt-3 self-start text-primary" onClick={next}>
-          {t('setup.totp.skip')}
+          {t('Skip for now, set it up later under Me')}
         </Button>
       )}
     </SetupLayout>

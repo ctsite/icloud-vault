@@ -34,7 +34,7 @@ const screens: [
     'signed-out',
     async (page) => {
       await signIn(page, 'meiling')
-      await expect(page.getByRole('heading', { name: zhT('auth.totp.title') })).toBeVisible()
+      await expect(page.getByRole('heading', { name: zhT('Two-step verification') })).toBeVisible()
     },
   ],
   ['setup-code', '/setup', 'first-run'],
@@ -43,14 +43,12 @@ const screens: [
     '/setup',
     'first-run',
     async (page) => {
-      await page.getByLabel(zhT('setup.code.label')).fill(mock.setupCode)
-      await page.getByRole('button', { name: zhT('setup.code.submit') }).click()
-      await page.getByLabel(zhT('setup.admin.username'), { exact: true }).fill('ming')
-      await page.getByLabel(zhT('setup.admin.displayName')).fill('Ming Wang')
-      await page
-        .getByLabel(zhT('setup.admin.password'), { exact: true })
-        .fill('correct horse battery')
-      await page.getByLabel(zhT('setup.admin.confirm')).fill('correct horse battery')
+      await page.getByLabel(zhT('Setup code')).fill(mock.setupCode)
+      await page.getByRole('button', { name: zhT('Continue') }).click()
+      await page.getByLabel(zhT('User name'), { exact: true }).fill('ming')
+      await page.getByLabel(zhT('Display name')).fill('Ming Wang')
+      await page.getByLabel(zhT('Password'), { exact: true }).fill('correct horse battery')
+      await page.getByLabel(zhT('Enter the password again')).fill('correct horse battery')
       await page.locator('body').click({ position: { x: 5, y: 5 } })
     },
   ],
@@ -59,16 +57,16 @@ const screens: [
     '/setup',
     'first-run',
     async (page) => {
-      await page.getByLabel(zhT('setup.code.label')).fill(mock.setupCode)
-      await page.getByRole('button', { name: zhT('setup.code.submit') }).click()
-      await page.getByLabel(zhT('setup.admin.username'), { exact: true }).fill('ming')
-      await page.getByLabel(zhT('setup.admin.displayName')).fill('Ming Wang')
-      await page
-        .getByLabel(zhT('setup.admin.password'), { exact: true })
-        .fill('correct horse battery')
-      await page.getByLabel(zhT('setup.admin.confirm')).fill('correct horse battery')
-      await page.getByRole('button', { name: zhT('setup.admin.submit') }).click()
-      await expect(page.getByRole('img', { name: zhT('totp.qrLabel') })).toBeVisible()
+      await page.getByLabel(zhT('Setup code')).fill(mock.setupCode)
+      await page.getByRole('button', { name: zhT('Continue') }).click()
+      await page.getByLabel(zhT('User name'), { exact: true }).fill('ming')
+      await page.getByLabel(zhT('Display name')).fill('Ming Wang')
+      await page.getByLabel(zhT('Password'), { exact: true }).fill('correct horse battery')
+      await page.getByLabel(zhT('Enter the password again')).fill('correct horse battery')
+      await page.getByRole('button', { name: zhT('Create and continue') }).click()
+      await expect(
+        page.getByRole('img', { name: zhT('QR code for two-step verification') }),
+      ).toBeVisible()
     },
   ],
   ['photos', '/', 'admin'],
@@ -86,9 +84,9 @@ const screens: [
     'admin',
     async (page) => {
       await page
-        .getByRole('button', { name: zhT('shell.bellWithCount_other', { count: 3 }) })
+        .getByRole('button', { name: zhT('Notifications, {count} need attention', { count: 3 }) })
         .click()
-      await expect(page.getByRole('dialog', { name: zhT('notifications.title') })).toBeVisible()
+      await expect(page.getByRole('dialog', { name: zhT('Notifications') })).toBeVisible()
     },
   ],
   [
@@ -96,7 +94,7 @@ const screens: [
     '/me',
     'user',
     async (page) => {
-      await page.getByRole('button', { name: zhT('me.security.password') }).click()
+      await page.getByRole('button', { name: zhT('Change password') }).click()
     },
   ],
   ['design-system', '/design-system', 'signed-out'],

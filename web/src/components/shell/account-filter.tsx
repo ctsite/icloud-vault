@@ -52,7 +52,7 @@ export function AccountFilterMenu({ className }: { className?: string }) {
       <DropdownMenuTrigger asChild>
         <button type="button" className={cn(selectTriggerClass, 'min-w-[200px]', className)}>
           <span className="inline-flex items-center gap-2">
-            <span className="sr-only">{`${t('shell.accountFilterLabel')}: `}</span>
+            <span className="sr-only">{`${t('Filter by iCloud account')}: `}</span>
             {selected ? (
               <Avatar
                 size="sm"
@@ -71,7 +71,7 @@ export function AccountFilterMenu({ className }: { className?: string }) {
                 ))}
               </AvatarStack>
             )}
-            {selected ? selected.name : t('shell.allAccounts')}
+            {selected ? selected.name : t('All iCloud accounts')}
           </span>
           <ChevronDownIcon size={16} />
         </button>
@@ -81,7 +81,7 @@ export function AccountFilterMenu({ className }: { className?: string }) {
           value={value ?? 'all'}
           onValueChange={(next) => setValue(next === 'all' ? null : next)}
         >
-          <DropdownMenuRadioItem value="all">{t('shell.allAccounts')}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="all">{t('All iCloud accounts')}</DropdownMenuRadioItem>
           {accounts.map((account) => (
             <DropdownMenuRadioItem key={account.id} value={account.id}>
               <Avatar
@@ -105,9 +105,9 @@ export function AccountFilterChips() {
   const [value, setValue] = useAccountFilter()
   if (accounts.length < 2) return null
   return (
-    <div role="group" aria-label={t('shell.accountFilterLabel')} className="flex flex-wrap gap-2">
+    <div role="group" aria-label={t('Filter by iCloud account')} className="flex flex-wrap gap-2">
       <Chip pressed={value === null} onClick={() => setValue(null)}>
-        {t('shell.all')}
+        {t('All')}
       </Chip>
       {accounts.map((account) => (
         <Chip
@@ -139,9 +139,9 @@ export function AccountFilterButton() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="h-11 gap-1.5 px-2.5">
-          <span className="sr-only">{`${t('shell.accountFilterLabel')}: `}</span>
+          <span className="sr-only">{`${t('Filter by iCloud account')}: `}</span>
           <span className="max-w-[9rem] truncate">
-            {selected ? selected.name : t('shell.allAccountsShort')}
+            {selected ? selected.name : t('All accounts')}
           </span>
           <ChevronDownIcon size={16} />
         </Button>
@@ -152,7 +152,7 @@ export function AccountFilterButton() {
           onValueChange={(next) => setValue(next === 'all' ? null : next)}
         >
           <DropdownMenuRadioItem value="all" className="min-h-11">
-            {t('shell.allAccounts')}
+            {t('All iCloud accounts')}
           </DropdownMenuRadioItem>
           {accounts.map((account) => (
             <DropdownMenuRadioItem key={account.id} value={account.id} className="min-h-11">

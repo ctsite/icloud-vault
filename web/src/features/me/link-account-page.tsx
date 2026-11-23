@@ -10,13 +10,13 @@ export function Component() {
   const { t } = useTranslation()
   const [params] = useSearchParams()
   const title = params.has('viewers')
-    ? t('placeholder.pages.viewers')
+    ? t('Manage viewers')
     : params.has('account')
-      ? t('placeholder.pages.reauth')
-      : t('placeholder.pages.linkAccount')
+      ? t('Sign in again')
+      : t('Link an iCloud account')
   return (
     <PageBody width="narrow">
-      <PageHeader title={title} back={{ to: '/me', label: t('nav.me') }} bell={false} />
+      <PageHeader title={title} back={{ to: '/me', label: t('Me') }} bell={false} />
       <NotBuilt page={title} icon={<IdCardIcon />} />
     </PageBody>
   )

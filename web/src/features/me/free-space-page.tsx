@@ -7,10 +7,10 @@ import { NotBuilt } from '@/features/system/not-built'
 /** Freeing iCloud storage: not built yet. */
 export function Component() {
   const { t } = useTranslation()
-  const title = t('placeholder.pages.freeSpace')
+  const title = t('Free up iCloud storage')
   return (
     <PageBody width="narrow">
-      <PageHeader title={title} back={{ to: '/me', label: t('nav.me') }} bell={false} />
+      <PageHeader title={title} back={{ to: '/me', label: t('Me') }} bell={false} />
       <NotBuilt page={title} icon={<FreeSpaceIcon />} />
     </PageBody>
   )

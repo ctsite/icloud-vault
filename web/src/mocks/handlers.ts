@@ -18,6 +18,7 @@ import {
 } from './db'
 
 import type {
+  MessageArgs,
   AccountList,
   AccountSummary,
   Attention,
@@ -31,6 +32,7 @@ import type {
   SetupStatus,
   UserSummary,
 } from '@/api/types'
+import { errorMessages, notificationMessages } from '@/i18n/server-messages'
 
 export interface MockStore {
   get: () => MockDb
@@ -41,19 +43,36 @@ export interface MockStore {
 
 const base = '/api/v1'
 
+type ErrorCode = keyof typeof errorMessages
+
+/** An error body: the code for program logic, the English message and its arguments. */
 function problem(
   status: number,
-  code: string,
-  extra: Pick<Problem, 'params' | 'fields' | 'detail'> = {},
+  code: ErrorCode,
+  extra: { args?: MessageArgs; fields?: Problem['fields']; message?: string } = {},
 ): HttpResponse<Problem> {
+  const message = extra.message ?? errorMessages[code]
   return HttpResponse.json<Problem>(
-    { type: 'about:blank', title: code, status, code, ...extra },
+    {
+      type: 'about:blank',
+      title: code,
+      status,
+      code,
+      message,
+      ...(extra.args ? { args: extra.args } : {}),
+      ...(extra.fields ? { fields: extra.fields } : {}),
+    },
     { status, headers: { 'Content-Type': 'application/problem+json' } },
   )
 }
 
-function validation(fields: Record<string, string>, params?: Problem['params']) {
-  return problem(422, 'validation.failed', { fields, ...(params ? { params } : {}) })
+/** A validation error: each field with its own code, message and arguments. */
+function validation(fields: Record<string, ErrorCode>, args?: MessageArgs) {
+  const described: NonNullable<Problem['fields']> = {}
+  for (const [name, code] of Object.entries(fields)) {
+    described[name] = { code, message: errorMessages[code], ...(args ? { args } : {}) }
+  }
+  return problem(422, 'validation.failed', { fields: described })
 }
 
 function iso(ms: number | null): string | null {
@@ -163,15 +182,23 @@ function accountSummary(db: MockDb, user: MockUser, account: MockAccount): Accou
 
 function notificationBody(db: MockDb, item: MockDb['notifications'][number]): Notification {
   const account = item.accountId ? db.accounts.find((a) => a.id === item.accountId) : undefined
+  const { reason, ...args } = item.params
+  const variant = `${item.kind}.${String(reason)}`
+  const messages =
+    variant in notificationMessages
+      ? notificationMessages[variant as keyof typeof notificationMessages]
+      : notificationMessages[item.kind as keyof typeof notificationMessages]
   return {
     id: item.id,
-    kind: item.kind,
+    code: item.kind,
+    title: messages.title,
+    body: messages.body,
+    args: account ? { account: account.name, ...args } : args,
     severity: item.severity,
     needsAction: item.needsAction,
     createdAt: new Date(item.createdAt).toISOString(),
     readAt: iso(item.readAt),
     account: account ? { id: account.id, name: account.name } : null,
-    params: item.params,
     link: item.link,
   }
 }
@@ -241,7 +268,7 @@ export function createHandlers(store: MockStore) {
         const now = Date.now()
         if (user?.lockedUntil && user.lockedUntil > now) {
           return problem(429, 'auth.locked', {
-            params: { retryAfterSeconds: Math.ceil((user.lockedUntil - now) / 1000) },
+            args: { minutes: Math.max(1, Math.ceil((user.lockedUntil - now) / 60_000)) },
           })
         }
         if (!user || body.password !== user.password) {
@@ -250,10 +277,15 @@ export function createHandlers(store: MockStore) {
           if (user.failedSignIns >= maxFailedSignIns) {
             user.failedSignIns = 0
             user.lockedUntil = now + lockMinutes * 60_000
-            return problem(429, 'auth.locked', { params: { retryAfterSeconds: lockMinutes * 60 } })
+            return problem(429, 'auth.locked', { args: { minutes: lockMinutes } })
           }
+          const remainingAttempts = maxFailedSignIns - user.failedSignIns
           return problem(401, 'auth.invalid_credentials', {
-            params: { remainingAttempts: maxFailedSignIns - user.failedSignIns, lockMinutes },
+            message:
+              remainingAttempts === 1
+                ? errorMessages['auth.invalid_credentials.one_left']
+                : errorMessages['auth.invalid_credentials.some_left'],
+            args: { remainingAttempts, lockMinutes },
           })
         }
         user.failedSignIns = 0
@@ -318,7 +350,7 @@ export function createHandlers(store: MockStore) {
         const db = store.get()
         if (setupDone(db)) return problem(409, 'setup.already_complete')
         if (db.session.setupFailures >= 10) {
-          return problem(429, 'rate_limited', { params: { retryAfterSeconds: 60 } })
+          return problem(429, 'rate_limited', { args: { minutes: 1 } })
         }
         const body = await readJson<{ code: string }>(request)
         const code = (body.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -343,7 +375,7 @@ export function createHandlers(store: MockStore) {
         const username = (body.username ?? '').trim().toLowerCase()
         const displayName = (body.displayName ?? '').trim()
         const password = body.password ?? ''
-        const fields: Record<string, string> = {}
+        const fields: Record<string, ErrorCode> = {}
         if (!/^[a-z0-9][a-z0-9._-]{1,31}$/.test(username)) fields.username = 'username.invalid'
         if (!displayName) fields.displayName = 'display_name.required'
         if (Array.from(password).length < 12) fields.password = 'password.too_short'

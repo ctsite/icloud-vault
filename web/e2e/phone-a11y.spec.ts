@@ -6,12 +6,12 @@ for (const dark of [false, true]) {
     test.use({ colorScheme: dark ? 'dark' : 'light' })
 
     const pages: [string, string, 'signed-out' | 'first-run' | 'user' | 'admin', string][] = [
-      ['sign-in', '/login', 'signed-out', 'auth.signIn.title'],
-      ['setup code', '/setup', 'first-run', 'setup.code.title'],
-      ['photos', '/', 'admin', 'nav.photos'],
-      ['me', '/me', 'admin', 'me.title'],
-      ['administration', '/admin', 'admin', 'nav.overview'],
-      ['a user', '/me', 'user', 'me.title'],
+      ['sign-in', '/login', 'signed-out', 'Sign in'],
+      ['setup code', '/setup', 'first-run', 'Welcome to Vault for iCloud'],
+      ['photos', '/', 'admin', 'Photos'],
+      ['me', '/me', 'admin', 'Me'],
+      ['administration', '/admin', 'admin', 'Overview'],
+      ['a user', '/me', 'user', 'Me'],
     ]
     for (const [name, path, scenario, title] of pages) {
       test(name, async ({ page }) => {
@@ -24,29 +24,33 @@ for (const dark of [false, true]) {
     test('two-step verification', async ({ page }) => {
       await open(page, '/login')
       await signIn(page, 'meiling')
-      await expect(page.getByRole('heading', { name: zhT('auth.totp.title') })).toBeVisible()
+      await expect(page.getByRole('heading', { name: zhT('Two-step verification') })).toBeVisible()
       await scan(page)
     })
 
     test('setup administrator', async ({ page }) => {
       await open(page, '/setup', 'first-run')
-      await page.getByLabel(zhT('setup.code.label')).fill(mock.setupCode)
-      await page.getByRole('button', { name: zhT('setup.code.submit') }).click()
-      await expect(page.getByRole('heading', { name: zhT('setup.admin.title') })).toBeVisible()
+      await page.getByLabel(zhT('Setup code')).fill(mock.setupCode)
+      await page.getByRole('button', { name: zhT('Continue') }).click()
+      await expect(
+        page.getByRole('heading', { name: zhT('Create the super administrator') }),
+      ).toBeVisible()
       await scan(page)
     })
 
     test('the notification sheet', async ({ page }) => {
       await open(page, '/me', 'admin')
-      await page.getByRole('button', { name: zhT('shell.bellWithCount_other', { count: 3 }) }).tap()
-      await expect(page.getByRole('dialog', { name: zhT('notifications.title') })).toBeVisible()
+      await page
+        .getByRole('button', { name: zhT('Notifications, {count} need attention', { count: 3 }) })
+        .tap()
+      await expect(page.getByRole('dialog', { name: zhT('Notifications') })).toBeVisible()
       await scan(page)
     })
 
     test('the change-password sheet', async ({ page }) => {
       await open(page, '/me', 'user')
-      await page.getByRole('button', { name: zhT('me.security.password') }).tap()
-      await expect(page.getByRole('dialog', { name: zhT('me.changePassword.title') })).toBeVisible()
+      await page.getByRole('button', { name: zhT('Change password') }).tap()
+      await expect(page.getByRole('dialog', { name: zhT('Change password') })).toBeVisible()
       await scan(page)
     })
   })

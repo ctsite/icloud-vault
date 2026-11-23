@@ -5,9 +5,9 @@ test.describe('keyboard', () => {
     page,
   }) => {
     await open(page, '/', 'admin')
-    await expect(page.getByRole('heading', { level: 1, name: zhT('nav.photos') })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
     await page.keyboard.press('Tab')
-    const skip = page.getByRole('link', { name: zhT('app.skipToContent') })
+    const skip = page.getByRole('link', { name: zhT('Skip to main content') })
     await expect(skip).toBeFocused()
     await expect(skip).toBeVisible()
 
@@ -15,7 +15,7 @@ test.describe('keyboard', () => {
     await page.keyboard.press('Tab')
     await page.keyboard.press('Tab')
     await page.keyboard.press('Tab')
-    const albums = page.getByRole('complementary').getByRole('link', { name: zhT('nav.albums') })
+    const albums = page.getByRole('complementary').getByRole('link', { name: zhT('Albums') })
     await expect(albums).toBeFocused()
     // The icon plays its motion on keyboard focus.
     const animation = await albums
@@ -25,10 +25,10 @@ test.describe('keyboard', () => {
     expect(animation).toBe('ni-lift')
 
     await page.keyboard.press('Enter')
-    const heading = page.getByRole('heading', { level: 1, name: zhT('nav.albums') })
+    const heading = page.getByRole('heading', { level: 1, name: zhT('Albums') })
     await expect(heading).toBeFocused()
     await expect(
-      page.getByRole('complementary').getByRole('link', { name: zhT('nav.albums') }),
+      page.getByRole('complementary').getByRole('link', { name: zhT('Albums') }),
     ).toHaveAttribute('aria-current', 'page')
     // The current item rests in its active look and does not play.
     expect(
@@ -41,7 +41,7 @@ test.describe('keyboard', () => {
 
   test('the skip link moves focus to the main region', async ({ page }) => {
     await open(page, '/me', 'user')
-    await expect(page.getByRole('heading', { level: 1, name: zhT('me.title') })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Me') })).toBeVisible()
     await page.keyboard.press('Tab')
     await page.keyboard.press('Enter')
     await expect(page.locator('#main')).toBeFocused()
@@ -51,10 +51,12 @@ test.describe('keyboard', () => {
     page,
   }) => {
     await open(page, '/', 'admin')
-    const bell = page.getByRole('button', { name: zhT('shell.bellWithCount_other', { count: 3 }) })
+    const bell = page.getByRole('button', {
+      name: zhT('Notifications, {count} need attention', { count: 3 }),
+    })
     await bell.focus()
     await page.keyboard.press('Enter')
-    const panel = page.getByRole('dialog', { name: zhT('notifications.title') })
+    const panel = page.getByRole('dialog', { name: zhT('Notifications') })
     await expect(panel).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(panel).toBeHidden()
@@ -65,7 +67,7 @@ test.describe('keyboard', () => {
     await open(page, '/', 'user')
     await page.getByRole('button', { name: /Hua Wang/ }).focus()
     await page.keyboard.press('Enter')
-    const dark = page.getByRole('menuitemradio', { name: zhT('me.preferences.dark') })
+    const dark = page.getByRole('menuitemradio', { name: zhT('Dark') })
     await expect(dark).toBeVisible()
     await dark.focus()
     await page.keyboard.press('Enter')
@@ -75,7 +77,7 @@ test.describe('keyboard', () => {
   test('reduced motion stops the icon motion', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await open(page, '/', 'admin')
-    const albums = page.getByRole('complementary').getByRole('link', { name: zhT('nav.albums') })
+    const albums = page.getByRole('complementary').getByRole('link', { name: zhT('Albums') })
     await albums.hover()
     expect(
       await albums
@@ -89,7 +91,7 @@ test.describe('keyboard', () => {
     await open(page, '/', 'admin')
     const system = page
       .getByRole('complementary')
-      .getByRole('link', { name: new RegExp(zhT('nav.system')) })
+      .getByRole('link', { name: new RegExp(zhT('System settings')) })
     await system.hover()
     const timing = await system
       .locator('.ap')

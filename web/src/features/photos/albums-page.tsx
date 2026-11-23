@@ -21,30 +21,32 @@ export function Component() {
       ) : null}
       <PageBody className="md:max-w-[1280px] md:gap-10">
         <PageHeader
-          title={t('nav.albums')}
+          title={t('Albums')}
           bell={false}
-          description={t('albums.description')}
+          description={t(
+            'Albums and folders from iCloud. Create albums in iCloud; they show up here after the next sync.',
+          )}
           actions={desktop ? undefined : <AccountFilterButton />}
         />
         <NotBuilt
-          page={t('nav.albums')}
+          page={t('Albums')}
           icon={<NavAlbumsIcon size={24} />}
-          title={t('albums.notBuiltTitle')}
-          body={t('albums.notBuiltBody')}
+          title={t("Albums aren't ready yet")}
+          body={t('The album list comes in a later version.')}
           showLink={false}
         />
         <section aria-labelledby="albums-other" className="flex flex-col gap-3">
           <h2 id="albums-other" className="text-lg">
-            {t('albums.other')}
+            {t('Other')}
           </h2>
           <div className="overflow-hidden rounded-xl border border-border bg-card md:max-w-[480px]">
             <RowLink to="/albums/from-icloud">
               <HistoryIcon className="text-muted-foreground" />
-              <span className="flex-1">{t('me.vault.fromIcloud')}</span>
+              <span className="flex-1">{t('Recently deleted in iCloud')}</span>
             </RowLink>
             <RowLink to="/albums/trash">
               <TrashIcon className="text-muted-foreground" />
-              <span className="flex-1">{t('me.vault.trash')}</span>
+              <span className="flex-1">{t('Trash')}</span>
             </RowLink>
           </div>
         </section>

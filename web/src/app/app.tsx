@@ -17,7 +17,7 @@ export function App() {
     <QueryClientProvider client={client}>
       <TooltipProvider delayDuration={400}>
         <RouterProvider router={router} />
-        <Toaster label={t('shell.toasts')} />
+        <Toaster label={t('Status messages')} />
       </TooltipProvider>
     </QueryClientProvider>
   )

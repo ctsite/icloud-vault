@@ -25,7 +25,7 @@ export function PasswordInput({ className, ...props }: Omit<InputProps, 'type'>)
         variant="ghost"
         size="touch"
         className="absolute right-0.5"
-        aria-label={visible ? t('common.hidePassword') : t('common.showPassword')}
+        aria-label={visible ? t('Hide password') : t('Show password')}
         aria-pressed={visible}
         onClick={() => setVisible((v) => !v)}
       >

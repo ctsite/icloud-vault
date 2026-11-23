@@ -110,10 +110,7 @@ the mock nor the design-system page reaches `dist/`.
 
 ## Conventions
 
-- **Text**: every string goes through i18next. Chinese text lives only in
-  `src/i18n/locales/zh-TW.json` and `zh-TW.design-system.json`; a test fails when
-  a key is missing in either language, when placeholders differ, or when the
-  source uses a key that does not exist.
+- **Text**: see "Text and translations" below.
 - **Design**: use the tokens (`bg-card`, `text-muted-foreground`, `bg-st-warn-bg`,
   `text-cap`, `shadow-e2`…), not raw colours. Text sizes are the eight levels
   `text-display`, `text-xl`, `text-lg`, `text-md`, `text-body`, `text-sm`,
@@ -128,6 +125,46 @@ the mock nor the design-system page reaches `dist/`.
 - **Security**: no inline scripts, no `eval`, no injected HTML; styles go through
   classes or the CSSOM. See "Security headers" in `docs/api.md`.
 - **Layout**: the sidebar from 768 px up, the bottom tab bar below.
+
+## Text and translations
+
+The English text is the source and the key. Write the sentence where it is
+used, in sentence case, plain and short; a button says what it does and keeps
+the same name through a flow:
+
+```tsx
+const { t } = useTranslation()
+t('Sign in')
+t('Hello, {name}.', { name }) // placeholders in braces
+t('{n} photos', { count, n: formatNumber(count), defaultValue_one: '{n} photo' }) // English plural
+t('Done', { context: 'step' }) // same English, another meaning
+```
+
+- English needs no file: a missing translation shows the key itself.
+- Each other language is one file, `src/i18n/locales/<language tag>.json`,
+  mapping the English text to the translation. A key with a context is
+  `<English>_<context>`; where a language has plural forms, add
+  `<English>_one`, `<English>_few`, … (by `Intl.PluralRules`), otherwise one
+  entry covers every count. `"@language"` is the language's own name, shown in
+  the language menus. The only file today is `zh-TW.json` (Traditional Chinese),
+  the only place Chinese text may appear in the repository.
+- **Adding a language** is adding its file: the website finds it, lists it on
+  Me and on the sign-in page, and picks it for browsers that ask for it. Copy
+  the keys from `zh-TW.json` and translate the values.
+- The interface follows the browser's languages (Chinese only when the
+  browser asks for Traditional Chinese), falls back to English, and can be set
+  on Me (follow the browser, English, or Traditional Chinese).
+- Messages from the server (errors, notifications) arrive as English text with
+  arguments and are translated the same way; `src/i18n/server-messages.ts`
+  lists the ones the website knows (see "Messages and translation" in
+  `docs/api.md`).
+- `src/i18n/completeness.test.ts` finds every key in the source with the
+  TypeScript parser (`t('…')`, `msg('…')`, `<Trans i18nKey="…">`, with their
+  `context`) and fails when a key has no translation, when the file has an
+  entry the source no longer uses, when a translation's placeholders differ
+  from its key's, or when a call computes its text (which the check could not
+  see). Words chosen by a value (statuses, roles) are switch statements of
+  literal calls in `src/i18n/labels.ts`.
 
 ## Bundle
 

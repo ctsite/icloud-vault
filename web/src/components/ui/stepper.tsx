@@ -61,7 +61,7 @@ export function StepBar({
               {done ? (
                 <>
                   <CheckIcon size={16} className="text-st-ok" />
-                  <span className="sr-only">{t('stepper.done')}</span>
+                  <span className="sr-only">{t('Done', { context: 'step' })}</span>
                 </>
               ) : (
                 <span className="tabular-nums">{index + 1}</span>
@@ -128,7 +128,7 @@ export function StepList({
               {done ? (
                 <>
                   <CheckIcon size={16} strokeWidth={2.4} />
-                  <span className="sr-only">{t('stepper.done')}</span>
+                  <span className="sr-only">{t('Done', { context: 'step' })}</span>
                 </>
               ) : (
                 <span className="tabular-nums">{index + 1}</span>

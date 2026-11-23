@@ -15,7 +15,6 @@ import { AppShell } from '@/components/shell/app-shell'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/ui/states'
 import { errorMessage } from '@/api/errors'
-import { dynamicT } from '@/i18n/dynamic'
 import { ForbiddenPage } from '@/features/system/status-pages'
 
 /** An empty page with a status for screen readers, while the session or the first page loads. */
@@ -23,7 +22,7 @@ export function BootSplash() {
   const { t } = useTranslation()
   return (
     <div role="status" className="grid min-h-dvh place-items-center">
-      <span className="sr-only">{t('app.loading')}</span>
+      <span className="sr-only">{t('Loading…')}</span>
     </div>
   )
 }
@@ -50,15 +49,17 @@ export function SessionGate() {
           <ProductMark size={48} />
           <ErrorState
             as="h1"
-            title={t('app.unreachableTitle')}
-            details={errorMessage(dynamicT(t), session.error)}
+            title={t("Can't reach Vault for iCloud")}
+            details={errorMessage(t, session.error)}
             action={
               <Button size="sm" onClick={() => void session.refetch()}>
-                {t('common.retry')}
+                {t('Try again')}
               </Button>
             }
           >
-            {t('app.unreachableBody')}
+            {t(
+              'The service may be restarting, or the network dropped for a moment. Try again shortly.',
+            )}
           </ErrorState>
         </div>
       </div>

@@ -1,14 +1,14 @@
 import { expect, mock, open, scan, signIn, test, zhT } from './fixtures'
 
 const screens: [string, string, 'signed-out' | 'first-run' | 'user' | 'admin', string][] = [
-  ['sign-in', '/login', 'signed-out', 'auth.signIn.title'],
-  ['setup code', '/setup', 'first-run', 'setup.code.title'],
-  ['photos', '/', 'admin', 'nav.photos'],
-  ['albums', '/albums', 'admin', 'nav.albums'],
-  ['search', '/search', 'user', 'nav.search'],
-  ['me', '/me', 'admin', 'me.title'],
-  ['overview', '/admin', 'admin', 'nav.overview'],
-  ['design system', '/design-system', 'signed-out', 'nav.photos'],
+  ['sign-in', '/login', 'signed-out', 'Sign in'],
+  ['setup code', '/setup', 'first-run', 'Welcome to Vault for iCloud'],
+  ['photos', '/', 'admin', 'Photos'],
+  ['albums', '/albums', 'admin', 'Albums'],
+  ['search', '/search', 'user', 'Search'],
+  ['me', '/me', 'admin', 'Me'],
+  ['overview', '/admin', 'admin', 'Overview'],
+  ['design system', '/design-system', 'signed-out', 'Photos'],
 ]
 
 for (const dark of [false, true]) {
@@ -27,7 +27,7 @@ for (const dark of [false, true]) {
     test('two-step verification', async ({ page }) => {
       await open(page, '/login')
       await signIn(page, 'meiling')
-      await expect(page.getByRole('heading', { name: zhT('auth.totp.title') })).toBeVisible()
+      await expect(page.getByRole('heading', { name: zhT('Two-step verification') })).toBeVisible()
       await scan(page)
     })
 
@@ -40,18 +40,20 @@ for (const dark of [false, true]) {
 
     test('setup administrator', async ({ page }) => {
       await open(page, '/setup', 'first-run')
-      await page.getByLabel(zhT('setup.code.label')).fill(mock.setupCode)
-      await page.getByRole('button', { name: zhT('setup.code.submit') }).click()
-      await expect(page.getByRole('heading', { name: zhT('setup.admin.title') })).toBeVisible()
+      await page.getByLabel(zhT('Setup code')).fill(mock.setupCode)
+      await page.getByRole('button', { name: zhT('Continue') }).click()
+      await expect(
+        page.getByRole('heading', { name: zhT('Create the super administrator') }),
+      ).toBeVisible()
       await scan(page)
     })
 
     test('notification centre', async ({ page }) => {
       await open(page, '/', 'admin')
       await page
-        .getByRole('button', { name: zhT('shell.bellWithCount_other', { count: 3 }) })
+        .getByRole('button', { name: zhT('Notifications, {count} need attention', { count: 3 }) })
         .click()
-      await expect(page.getByRole('dialog', { name: zhT('notifications.title') })).toBeVisible()
+      await expect(page.getByRole('dialog', { name: zhT('Notifications') })).toBeVisible()
       await scan(page)
     })
 
@@ -59,10 +61,12 @@ for (const dark of [false, true]) {
       await open(page, '/me', 'user')
       await page
         .getByRole('button', {
-          name: new RegExp(zhT('me.security.totp').replace(/[()（）]/g, '.')),
+          name: new RegExp(zhT('Two-step verification (TOTP)').replace(/[()（）]/g, '.')),
         })
         .click()
-      await expect(page.getByRole('img', { name: zhT('totp.qrLabel') })).toBeVisible()
+      await expect(
+        page.getByRole('img', { name: zhT('QR code for two-step verification') }),
+      ).toBeVisible()
       await scan(page)
     })
   })
@@ -78,32 +82,34 @@ test.describe('accessibility of open menus, dialogs and the remaining pages', ()
 
   test('the account filter', async ({ page }) => {
     await open(page, '/', 'super-admin')
-    await page.getByRole('button', { name: new RegExp(zhT('shell.accountFilterLabel')) }).click()
+    await page.getByRole('button', { name: new RegExp(zhT('Filter by iCloud account')) }).click()
     await expect(page.getByRole('menu')).toBeVisible()
     await scan(page)
   })
 
   test('the language dialog', async ({ page }) => {
     await open(page, '/me', 'admin')
-    await page.getByRole('button', { name: new RegExp(zhT('me.preferences.language')) }).click()
+    await page.getByRole('button', { name: new RegExp(zhT('Language')) }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await scan(page)
   })
 
   test('setup steps 3 and 4', async ({ page }) => {
     await open(page, '/setup', 'first-run')
-    await page.getByLabel(zhT('setup.code.label')).fill(mock.setupCode)
-    await page.getByRole('button', { name: zhT('setup.code.submit') }).click()
-    await page.getByLabel(zhT('setup.admin.username'), { exact: true }).fill('ming')
-    await page.getByLabel(zhT('setup.admin.displayName')).fill('Ming Wang')
-    await page.getByLabel(zhT('setup.admin.password'), { exact: true }).fill(mock.password)
-    await page.getByLabel(zhT('setup.admin.confirm')).fill(mock.password)
-    await page.getByRole('button', { name: zhT('setup.admin.submit') }).click()
-    await expect(page.getByRole('img', { name: zhT('totp.qrLabel') })).toBeVisible()
-    await scan(page)
-    await page.getByRole('button', { name: zhT('setup.totp.skip') }).click()
+    await page.getByLabel(zhT('Setup code')).fill(mock.setupCode)
+    await page.getByRole('button', { name: zhT('Continue') }).click()
+    await page.getByLabel(zhT('User name'), { exact: true }).fill('ming')
+    await page.getByLabel(zhT('Display name')).fill('Ming Wang')
+    await page.getByLabel(zhT('Password'), { exact: true }).fill(mock.password)
+    await page.getByLabel(zhT('Enter the password again')).fill(mock.password)
+    await page.getByRole('button', { name: zhT('Create and continue') }).click()
     await expect(
-      page.getByRole('heading', { name: zhT('setup.icloud.notBuiltTitle') }),
+      page.getByRole('img', { name: zhT('QR code for two-step verification') }),
+    ).toBeVisible()
+    await scan(page)
+    await page.getByRole('button', { name: zhT('Skip for now, set it up later under Me') }).click()
+    await expect(
+      page.getByRole('heading', { name: zhT("Linking an iCloud account isn't ready yet") }),
     ).toBeVisible()
     await scan(page)
   })
@@ -111,11 +117,11 @@ test.describe('accessibility of open menus, dialogs and the remaining pages', ()
   test('the forbidden and not-found pages', async ({ page }) => {
     await open(page, '/admin', 'user')
     await expect(
-      page.getByRole('heading', { level: 1, name: zhT('forbidden.title') }),
+      page.getByRole('heading', { level: 1, name: zhT('Only administrators can see this page') }),
     ).toBeVisible()
     await scan(page)
     await page.goto('/nowhere')
-    await expect(page.getByRole('heading', { level: 1, name: zhT('notFound.title') })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Page not found') })).toBeVisible()
     await scan(page)
   })
 

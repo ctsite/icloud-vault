@@ -4,13 +4,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { api, onUnauthenticated, setCsrfToken } from './client'
 import { ApiError, errorMessage, fieldMessage } from './errors'
 
-import { dynamicT } from '@/i18n/dynamic'
 import i18n from '@/i18n'
 import { mockPassword, mockTotpCode } from '@/mocks/db'
 import { setupMockApi } from '@/test/server'
 
 const mock = setupMockApi()
-const t = dynamicT(i18n.getFixedT('en'))
+const t = i18n.getFixedT('en')
 
 describe('the API client against the mock API', () => {
   it('reads the session and keeps its CSRF token for later requests', async () => {
@@ -43,8 +42,9 @@ describe('the API client against the mock API', () => {
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status: 401, code: 'auth.invalid_credentials' })
     expect(errorMessage(t, error)).toBe(
-      'Wrong username or password. 4 more wrong tries lock sign-in for 15 minutes.',
+      'The user name or password is not right. 4 more failed tries lock sign-in for 15 minutes.',
     )
+    expect(errorMessage(i18n.getFixedT('zh-TW'), error)).not.toContain('user name')
   })
 
   it('locks sign-in after five wrong passwords', async () => {
@@ -91,7 +91,7 @@ describe('the API client against the mock API', () => {
       .changePassword({ currentPassword: mockPassword, newPassword: 'short' })
       .catch((e: unknown) => e)
     expect(error).toMatchObject({ status: 422, code: 'validation.failed' })
-    expect(fieldMessage(t, error, 'newPassword', { min: 12 })).toBe('Use at least 12 characters.')
+    expect(fieldMessage(t, error, 'newPassword')).toBe('Use at least 12 characters.')
     expect(fieldMessage(t, error, 'currentPassword')).toBeUndefined()
   })
 
@@ -150,11 +150,12 @@ describe('first-run setup', () => {
     expect(invalid).toMatchObject({
       code: 'validation.failed',
       fields: {
-        username: 'username.invalid',
-        displayName: 'display_name.required',
-        password: 'password.too_short',
+        username: { code: 'username.invalid' },
+        displayName: { code: 'display_name.required' },
+        password: { code: 'password.too_short', args: { min: 12 } },
       },
     })
+    expect(fieldMessage(t, invalid, 'password')).toBe('Use at least 12 characters.')
     const session = await api.setup.createAdmin({
       username: 'ming',
       displayName: 'Ming',

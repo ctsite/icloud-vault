@@ -41,7 +41,7 @@ export function DialogContent({
               variant="ghost"
               size="icon-sm"
               className="absolute top-3 right-3"
-              aria-label={t('common.close')}
+              aria-label={t('Close')}
             >
               <CloseIcon size={18} />
             </Button>
@@ -128,7 +128,7 @@ export function ConfirmDialog({
           {children ? <div className="px-[22px] py-2">{children}</div> : null}
           <div className="flex flex-wrap justify-end gap-2 px-[22px] pt-3.5 pb-[18px]">
             <AlertPrimitive.Cancel asChild>
-              <Button variant="ghost">{cancelLabel ?? t('common.cancel')}</Button>
+              <Button variant="ghost">{cancelLabel ?? t('Cancel')}</Button>
             </AlertPrimitive.Cancel>
             <Button
               variant={tone === 'danger' ? 'danger' : 'primary'}

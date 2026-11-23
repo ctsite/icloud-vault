@@ -15,12 +15,20 @@ export function Component() {
   return (
     <SetupLayout
       step={3}
-      title={t('setup.icloud.title')}
-      lead={t('setup.icloud.lead')}
+      title={t('Add the first iCloud account')}
+      lead={t(
+        'Once an iCloud account is linked, its photos start syncing to this host. You can skip this and add one later under Administration › iCloud accounts.',
+      )}
       markSize={40}
     >
-      <EmptyState as="h2" icon={<IdCardIcon />} title={t('setup.icloud.notBuiltTitle')}>
-        {t('setup.icloud.notBuiltBody')}
+      <EmptyState
+        as="h2"
+        icon={<IdCardIcon />}
+        title={t("Linking an iCloud account isn't ready yet")}
+      >
+        {t(
+          "This version can't link iCloud accounts from the website yet. Finish setup now and add accounts under Administration › iCloud accounts in a later version.",
+        )}
       </EmptyState>
       <Button
         variant="primary"
@@ -35,7 +43,7 @@ export function Component() {
           void navigate('/', { replace: true })
         }}
       >
-        {t('setup.icloud.finish')}
+        {t('Finish setup and go to Photos')}
       </Button>
     </SetupLayout>
   )

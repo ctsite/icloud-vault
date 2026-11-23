@@ -11,7 +11,6 @@ import { Field } from '@/components/ui/field'
 import { PasswordInput } from '@/components/ui/password-input'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { toast } from '@/components/ui/toast'
-import { dynamicT } from '@/i18n/dynamic'
 
 type View = 'manage' | 'enroll' | 'codes' | 'new-codes' | 'turn-off'
 
@@ -24,7 +23,7 @@ export function TotpDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
-  const dt = dynamicT(t)
+  const dt = t
   const user = useCurrentUser()
   const disable = useDisableTotp()
   const renew = useNewRecoveryCodes()
@@ -49,7 +48,7 @@ export function TotpDialog({
         { password },
         {
           onSuccess: () => {
-            toast({ title: t('totp.disabledToast') })
+            toast({ title: t('Two-step verification is off') })
             close()
           },
         },
@@ -73,11 +72,11 @@ export function TotpDialog({
   const passwordError = fieldMessage(dt, failure, 'password')
   const general = failure && !passwordError ? errorMessage(dt, failure) : null
 
-  let title = t('totp.manageTitle')
-  if (current === 'enroll') title = t('setup.totp.title')
-  if (current === 'codes') title = t('totp.recoveryTitle')
-  if (current === 'new-codes') title = t('totp.newCodes')
-  if (current === 'turn-off') title = t('totp.turnOff')
+  let title = t('Two-step verification')
+  if (current === 'enroll') title = t('Set up two-step verification')
+  if (current === 'codes') title = t('Save your recovery codes')
+  if (current === 'new-codes') title = t('Make new recovery codes')
+  if (current === 'turn-off') title = t('Turn off two-step verification')
 
   let body
   let footer
@@ -95,15 +94,22 @@ export function TotpDialog({
   } else if (current === 'manage') {
     body = (
       <p className="text-sm text-muted-foreground">
-        {t('totp.manageBody', { count: user.totp.recoveryCodesRemaining ?? 0 })}
+        {t(
+          'Signing in asks for the 6 digits from your authenticator app. {count} recovery codes left.',
+          {
+            defaultValue_one:
+              'Signing in asks for the 6 digits from your authenticator app. {count} recovery code left.',
+            count: user.totp.recoveryCodesRemaining ?? 0,
+          },
+        )}
       </p>
     )
     footer = (
       <>
         <Button variant="danger-ghost" onClick={() => setView('turn-off')}>
-          {t('totp.turnOff')}
+          {t('Turn off two-step verification')}
         </Button>
-        <Button onClick={() => setView('new-codes')}>{t('totp.newCodes')}</Button>
+        <Button onClick={() => setView('new-codes')}>{t('Make new recovery codes')}</Button>
       </>
     )
   } else {
@@ -115,14 +121,16 @@ export function TotpDialog({
         className="flex flex-col gap-4"
       >
         <p className="text-sm text-muted-foreground">
-          {current === 'turn-off' ? t('totp.turnOffBody') : t('totp.newCodesBody')}
+          {current === 'turn-off'
+            ? t("Signing in will need only your password. Enter your password to confirm it's you.")
+            : t("All old recovery codes stop working. Enter your password to confirm it's you.")}
         </p>
         {general ? (
           <Alert tone="err" role="alert">
             <p className="text-sm">{general}</p>
           </Alert>
         ) : null}
-        <Field label={t('totp.passwordLabel')} error={passwordError}>
+        <Field label={t('Current password')} error={passwordError}>
           <PasswordInput
             autoComplete="current-password"
             value={password}
@@ -134,7 +142,7 @@ export function TotpDialog({
     footer = (
       <>
         <Button variant="ghost" onClick={() => setView('manage')}>
-          {t('common.cancel')}
+          {t('Cancel')}
         </Button>
         <Button
           variant={current === 'turn-off' ? 'danger' : 'primary'}
@@ -142,7 +150,9 @@ export function TotpDialog({
           form="totp-confirm"
           disabled={pending || !password}
         >
-          {current === 'turn-off' ? t('totp.turnOff') : t('totp.newCodes')}
+          {current === 'turn-off'
+            ? t('Turn off two-step verification')
+            : t('Make new recovery codes')}
         </Button>
       </>
     )

@@ -5,6 +5,7 @@ import { AuthLayout } from './auth-layout'
 
 import { errorMessage, isApiError } from '@/api/errors'
 import { useSignIn } from '@/api/queries'
+import { productName } from '@/i18n'
 import { ProductMark } from '@/components/icons/product-mark'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Alert } from '@/components/ui/alert'
@@ -12,11 +13,10 @@ import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
-import { dynamicT } from '@/i18n/dynamic'
 
 export function Component() {
   const { t } = useTranslation()
-  usePageTitle(t('auth.signIn.title'))
+  usePageTitle(t('Sign in'))
   const signIn = useSignIn()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -55,22 +55,22 @@ export function Component() {
       >
         <div className="flex flex-col items-center gap-3.5 text-[18px] font-semibold tracking-[-0.005em]">
           <ProductMark size={48} />
-          <span>{t('app.name')}</span>
+          <span>{productName}</span>
         </div>
         <form
           noValidate
           onSubmit={submit}
           className="flex flex-col gap-[18px] rounded-xl border border-border bg-card px-6 pt-7 pb-6 shadow-e1"
         >
-          <h1 className="text-lg">{t('auth.signIn.title')}</h1>
+          <h1 className="text-lg">{t('Sign in')}</h1>
           {error ? (
             <Alert tone="err" role="alert">
-              <p className="text-sm">{errorMessage(dynamicT(t), error)}</p>
+              <p className="text-sm">{errorMessage(t, error)}</p>
             </Alert>
           ) : null}
           <Field
-            label={t('auth.signIn.username')}
-            error={missing.username ? t('auth.signIn.usernameRequired') : undefined}
+            label={t('User name')}
+            error={missing.username ? t('Enter your user name.') : undefined}
           >
             <Input
               ref={usernameRef}
@@ -89,8 +89,8 @@ export function Component() {
             />
           </Field>
           <Field
-            label={t('auth.signIn.password')}
-            error={missing.password ? t('auth.signIn.passwordRequired') : undefined}
+            label={t('Password')}
+            error={missing.password ? t('Enter your password.') : undefined}
           >
             <PasswordInput
               ref={passwordRef}
@@ -107,15 +107,15 @@ export function Component() {
             />
           </Field>
           <Button type="submit" variant="primary" size="lg" block disabled={signIn.isPending}>
-            {t('auth.signIn.submit')}
+            {t('Sign in')}
           </Button>
           <details className="text-sm">
             <summary className="flex min-h-8 cursor-pointer items-center text-primary">
-              {t('auth.signIn.forgot')}
+              {t('Forgot your password?')}
             </summary>
             <p className="pt-1.5 text-muted-foreground">
               <Trans
-                i18nKey="auth.signIn.forgotBody"
+                i18nKey="Ask an administrator of this site to reset it. Administrators who forget theirs run <cmd>icloud-vault user reset-password</cmd> on the host."
                 components={{ cmd: <span className="mono" /> }}
               />
             </p>

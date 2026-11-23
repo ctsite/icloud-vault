@@ -72,7 +72,7 @@ export function ErrorState({
       {details ? (
         <details className="w-full max-w-[52ch] text-left text-cap">
           <summary className="mx-auto w-fit cursor-pointer py-1 text-primary">
-            {t('common.details')}
+            {t('Details')}
           </summary>
           <div className="mt-2 rounded-lg border border-border bg-card p-3 mono break-words">
             {details}

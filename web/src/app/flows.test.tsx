@@ -18,7 +18,7 @@ async function renderAt(path: string) {
 
 async function signIn(username: string) {
   const user = userEvent.setup()
-  await user.type(await screen.findByLabelText('Username'), username)
+  await user.type(await screen.findByLabelText('User name'), username)
   await user.type(screen.getByLabelText('Password'), mockPassword)
   await user.click(screen.getByRole('button', { name: 'Sign in' }))
   return user
@@ -28,11 +28,11 @@ describe('signing in', () => {
   it('shows what went wrong and keeps the user on the page', async () => {
     await renderAt('/')
     const user = userEvent.setup()
-    await user.type(await screen.findByLabelText('Username'), 'hua')
+    await user.type(await screen.findByLabelText('User name'), 'hua')
     await user.type(screen.getByLabelText('Password'), 'not the password')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Wrong username or password. 4 more wrong tries lock sign-in for 15 minutes.',
+      'The user name or password is not right. 4 more failed tries lock sign-in for 15 minutes.',
     )
     expect(screen.getByLabelText('Password')).toHaveAttribute('aria-invalid', 'true')
     expect(window.location.pathname).toBe('/login')
@@ -42,7 +42,7 @@ describe('signing in', () => {
     await renderAt('/login')
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Sign in' }))
-    expect(screen.getByText('Enter your username.')).toBeInTheDocument()
+    expect(screen.getByText('Enter your user name.')).toBeInTheDocument()
   })
 
   it('goes through two-step verification to the page asked for', async () => {
@@ -132,7 +132,7 @@ describe('first-run setup', () => {
     ).toBeInTheDocument()
     await user.type(screen.getByLabelText('Setup code'), 'WRONG-CODE')
     await user.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(await screen.findByText(/That setup code is wrong/)).toBeInTheDocument()
+    expect(await screen.findByText(/That setup code is not right/)).toBeInTheDocument()
     await user.clear(screen.getByLabelText('Setup code'))
     await user.type(screen.getByLabelText('Setup code'), mockSetupCode)
     await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -141,7 +141,7 @@ describe('first-run setup', () => {
       await screen.findByRole('heading', { name: 'Create the super administrator' }),
     ).toBeInTheDocument()
     expect(screen.getByText("This account sees everyone's photos")).toBeInTheDocument()
-    await user.type(screen.getByLabelText('Username'), 'ming')
+    await user.type(screen.getByLabelText('User name'), 'ming')
     await user.type(screen.getByLabelText('Display name'), 'Ming Wang')
     await user.type(screen.getByLabelText('Password'), 'too short')
     expect(screen.getByText('Strength: too short')).toBeInTheDocument()
@@ -182,7 +182,7 @@ describe('when the session ends', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('switch', { name: /ntfy/ }))
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
-    await user.type(screen.getByLabelText('Username'), 'qiang')
+    await user.type(screen.getByLabelText('User name'), 'qiang')
     await user.type(screen.getByLabelText('Password'), mockPassword)
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(await screen.findByRole('heading', { name: 'Me', level: 1 })).toBeInTheDocument()

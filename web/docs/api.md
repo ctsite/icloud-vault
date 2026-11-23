@@ -33,10 +33,30 @@ differ, change this file, the types and the mock together.
 - A request that needs a signed-in session and has none gets `401` with code
   `auth.unauthenticated`. The website then reloads the session and shows sign-in.
 
+## Messages and translation
+
+Text that comes from the server (errors, notifications and, later, job
+progress) arrives as an **English message** with `{placeholders}` and its
+**arguments**, next to a stable machine-readable **code** for program logic.
+The website translates the English message through the same translation
+files as its own text (the English sentence is the key) and fills the
+placeholders; when there is no translation it shows the English as it is.
+So the server never formats text for a language, and adding a language is a
+website-only change.
+
+- Messages are plain, well-written English in sentence case, without the
+  values in them: `"Use at least {min} characters."` with `{ "min": 12 }`.
+- Placeholder names follow the argument names. The website formats numbers
+  for the reader's language; an argument whose name ends in `Bytes` is shown
+  as a size (`2.1 GB`), one ending in `At` (an RFC 3339 time) as a date.
+- English needs singular and plural sentences: the server picks the right
+  one (each is its own message). The website's translations of server
+  messages live with the rest; `src/i18n/server-messages.ts` lists every
+  message the website expects, so the translation check covers them.
+
 ## Errors
 
-Every error response is `application/problem+json` (RFC 9457) with a
-machine-readable `code` the website translates:
+Every error response is `application/problem+json` (RFC 9457):
 
 ```json
 {
@@ -44,44 +64,52 @@ machine-readable `code` the website translates:
   "title": "auth.invalid_credentials",
   "status": 401,
   "code": "auth.invalid_credentials",
-  "params": { "remainingAttempts": 2, "lockMinutes": 15 }
+  "message": "The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes.",
+  "args": { "remainingAttempts": 4, "lockMinutes": 15 }
 }
 ```
 
-- `params`: values the message uses (counts, minutes).
-- `fields`: for `422 validation.failed`, a map from request field to a code,
-  e.g. `{ "newPassword": "password.too_short" }`. The website shows each under
-  its field.
+- `code`: machine-readable; the website decides what to do with it (mark the
+  password field, start TOTP setup again…).
+- `message`, `args`: what to tell the person, as above. Required.
+- `fields`: for `422 validation.failed`, what is wrong with each request
+  field, each with its own code, message and arguments:
+  `{ "newPassword": { "code": "password.too_short", "message": "Use at least {min} characters.", "args": { "min": 12 } } }`.
+  The website shows each under its field.
 - `detail` may carry technical text; the website shows it only under "Details".
 
-| Code                                                                  | Status                            | When                                                         | `params`                                           |
-| --------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------ | -------------------------------------------------- |
-| `auth.unauthenticated`                                                | 401                               | No signed-in session (or the second step was not done)       |                                                    |
-| `auth.invalid_credentials`                                            | 401                               | Wrong username or password                                   | `remainingAttempts`, `lockMinutes` (both optional) |
-| `auth.locked`                                                         | 429                               | Too many failed sign-ins                                     | `retryAfterSeconds`                                |
-| `auth.totp_required`                                                  | 403                               | An endpoint needs the second step first                      |                                                    |
-| `auth.totp_invalid`                                                   | 401 (sign-in) or field code (422) | Wrong or expired TOTP code                                   |                                                    |
-| `auth.recovery_code_invalid`                                          | 401                               | Unknown or already used recovery code                        |                                                    |
-| `auth.password_incorrect`                                             | field code (422)                  | The current password confirming an action is wrong           |                                                    |
-| `auth.forbidden`                                                      | 403                               | The role may not do this                                     |                                                    |
-| `csrf.invalid`                                                        | 403                               | Missing or wrong `X-CSRF-Token`                              |                                                    |
-| `setup.code_invalid`                                                  | 400                               | Wrong setup code                                             |                                                    |
-| `setup.code_required`                                                 | 403                               | Setup step 2 (or sign-in) before the setup code was accepted |                                                    |
-| `setup.already_complete`                                              | 409                               | First-run setup was already done                             |                                                    |
-| `validation.failed`                                                   | 422                               | One or more fields are invalid; see `fields`                 | `min` for lengths                                  |
-| `username.taken`, `username.invalid`                                  | field codes                       |                                                              |                                                    |
-| `display_name.required`                                               | field code                        |                                                              |                                                    |
-| `password.too_short`, `password.too_long`, `password.same_as_current` | field codes                       | Passwords need at least 12 characters (Unicode code points)  | `min`                                              |
-| `totp.not_enabled`, `totp.already_enabled`, `totp.setup_expired`      | 409                               | TOTP state does not allow the request                        |                                                    |
-| `not_found`                                                           | 404                               |                                                              |                                                    |
-| `rate_limited`                                                        | 429                               | Too many requests                                            | `retryAfterSeconds`                                |
-| `server.error`                                                        | 500                               |                                                              |                                                    |
-| `server.unavailable`                                                  | 503                               | Restarting, upgrading                                        |                                                    |
+| Code                         | Status                       | When                                                                                                   | Message (English key)                                                                                                                                                                                                                                                                                     | `args`                             |
+| ---------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `auth.unauthenticated`       | 401                          | No signed-in session (or the second step was not done)                                                 | Your sign-in has expired. Please sign in again.                                                                                                                                                                                                                                                           |                                    |
+| `auth.invalid_credentials`   | 401                          | Wrong user name or password                                                                            | The user name or password is not right. — or, with tries left before a lock: The user name or password is not right. One more failed try locks sign-in for {lockMinutes} minutes. / The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes. | `remainingAttempts`, `lockMinutes` |
+| `auth.locked`                | 429                          | Too many failed sign-ins                                                                               | Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator.                                                                                                                                                                                          | `minutes`                          |
+| `auth.totp_required`         | 403                          | An endpoint needs the second step first                                                                | Finish two-step verification first.                                                                                                                                                                                                                                                                       |                                    |
+| `auth.totp_invalid`          | 401 (sign-in) or field (422) | Wrong or expired TOTP code                                                                             | That code is wrong or has expired. Check the current digits in the app and try again.                                                                                                                                                                                                                     |                                    |
+| `auth.recovery_code_invalid` | 401                          | Unknown or already used recovery code                                                                  | That recovery code is wrong or has been used.                                                                                                                                                                                                                                                             |                                    |
+| `auth.password_incorrect`    | field (422)                  | The current password confirming an action is wrong                                                     | That password is not right.                                                                                                                                                                                                                                                                               |                                    |
+| `auth.forbidden`             | 403                          | The role may not do this                                                                               | You don't have permission to do that.                                                                                                                                                                                                                                                                     |                                    |
+| `csrf.invalid`               | 403                          | Missing or wrong `X-CSRF-Token`                                                                        | This page has expired. Reload it and try again.                                                                                                                                                                                                                                                           |                                    |
+| `setup.code_invalid`         | 400                          | Wrong setup code                                                                                       | That setup code is not right. Copy it again from the container log or the QTS page.                                                                                                                                                                                                                       |                                    |
+| `setup.code_required`        | 403                          | Before the setup code was accepted (also every endpoint but `GET /session` and `/setup*` before setup) | Enter the setup code first.                                                                                                                                                                                                                                                                               |                                    |
+| `setup.already_complete`     | 409                          | First-run setup was already done                                                                       | This host is already set up. Sign in instead.                                                                                                                                                                                                                                                             |                                    |
+| `validation.failed`          | 422                          | One or more fields are invalid; see `fields`                                                           | Some fields need fixing.                                                                                                                                                                                                                                                                                  |                                    |
+| `username.taken`             | field                        |                                                                                                        | That user name is taken.                                                                                                                                                                                                                                                                                  |                                    |
+| `username.invalid`           | field                        | 2–32 characters of `a-z 0-9 . _ -`                                                                     | Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens.                                                                                                                                                                                                                                      |                                    |
+| `display_name.required`      | field                        |                                                                                                        | Enter a display name.                                                                                                                                                                                                                                                                                     |                                    |
+| `password.too_short`         | field                        | At least 12 characters (Unicode code points)                                                           | Use at least {min} characters.                                                                                                                                                                                                                                                                            | `min`                              |
+| `password.too_long`          | field                        |                                                                                                        | That password is too long.                                                                                                                                                                                                                                                                                |                                    |
+| `password.same_as_current`   | field                        |                                                                                                        | The new password is the same as the current one.                                                                                                                                                                                                                                                          |                                    |
+| `totp.not_enabled`           | 409                          |                                                                                                        | Two-step verification is off.                                                                                                                                                                                                                                                                             |                                    |
+| `totp.already_enabled`       | 409                          |                                                                                                        | Two-step verification is already on.                                                                                                                                                                                                                                                                      |                                    |
+| `totp.setup_expired`         | 409                          | Enrolment timed out; start again                                                                       | Setup timed out. Start again.                                                                                                                                                                                                                                                                             |                                    |
+| `not_found`                  | 404                          |                                                                                                        | That item wasn't found.                                                                                                                                                                                                                                                                                   |                                    |
+| `rate_limited`               | 429                          | Too many requests                                                                                      | Too many tries. Try again in {minutes} minutes.                                                                                                                                                                                                                                                           | `minutes`                          |
+| `server.error`               | 500                          |                                                                                                        | The server ran into an error. Try again later; if it keeps happening, check the service log.                                                                                                                                                                                                              |                                    |
+| `server.unavailable`         | 503                          | Restarting, upgrading                                                                                  | The service is unavailable for the moment, perhaps restarting. Try again shortly.                                                                                                                                                                                                                         |                                    |
 
-The website also uses `network.unreachable` itself when a request fails before
-any answer. Responses without a JSON body get a code from their status
-(`401` → `auth.unauthenticated`, `404` → `not_found`, `503` →
-`server.unavailable`, other `5xx` → `server.error`).
+The website words two situations itself: a request that fails before any
+answer (code `network.unreachable`), and an answer without a JSON body, worded
+by its status.
 
 ## Endpoints
 
@@ -144,12 +172,14 @@ below.
   id, username, displayName, avatarColor: 0 | 1 | 2 | 3,
   role: 'super_admin' | 'admin' | 'user',
   totp: { enabled: boolean, recoveryCodesRemaining: number | null },
-  preferences: { language: 'zh-TW' | 'en' | null, theme: 'system' | 'light' | 'dark' },
+  preferences: { language: string | null, theme: 'system' | 'light' | 'dark' },
   mustChangePassword: boolean
 }
 ```
 
-`language: null` means "follow the browser".
+`language: null` means "follow the browser"; otherwise a language tag the
+website has a translation for (`en`, `zh-TW`). The server stores it without
+judging it.
 
 `PATCH /me/preferences` `{ language?, theme? }` → `200 Preferences`.
 
@@ -193,27 +223,31 @@ The channels an administrator set up, and whether this user receives them.
   needsActionCount: number    // the number on the bell and on Me in the tab bar
 }
 Notification = {
-  id, kind, severity: 'info' | 'success' | 'warning' | 'error',
+  id,
+  code: string,               // for program logic (the icon): 'account.needs_reauth', 'sync.failed', …
+  title: string,              // English message with {placeholders}, translated by the website
+  body: string | null,        // the same
+  args: Record<string, string | number>,   // fills the placeholders; includes `account` (its name) when there is one
+  severity: 'info' | 'success' | 'warning' | 'error',
   needsAction: boolean, createdAt, readAt: string | null,
   account: { id, name } | null,
-  params: Record<string, string | number>,
   link: { kind: 'account', accountId } | { kind: 'system', section: 'network' | 'security' | 'storage' | 'notifications' } | { kind: 'about' } | null
 }
 ```
 
-Kinds the website words today, with their `params`:
+Messages the website translates today (more can come; untranslated ones show
+in English):
 
-| Kind                     | Params                                              |
-| ------------------------ | --------------------------------------------------- |
-| `account.needs_reauth`   | `owner` (display name)                              |
-| `account.deletions_held` | `count`                                             |
-| `sync.failed`            | `failures`, `reason` (`disk_full` adds `freeBytes`) |
-| `sync.completed`         | `added`, `updated`                                  |
-| `sync.started`           | `owner`, `first` (1 for the first sync)             |
-| `tls.expiring`           | `domain`, `days`, `expiresAt`                       |
-| `update.available`       | `version`                                           |
-
-Other kinds show a generic title until the website learns them.
+| Code                      | Title                                     | Body                                                                                               | `args`                             |
+| ------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `account.needs_reauth`    | {account} needs sign-in                   | Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.      | `account`, `owner`                 |
+| `account.deletions_held`  | {account} is on hold                      | {count} photos were deleted in iCloud at once, so mirror mode paused until you decide.             | `account`, `count`                 |
+| `sync.failed`             | {account} stopped after repeated failures | Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry. | `account`, `failures`              |
+| `sync.failed` (disk full) | {account} stopped after repeated failures | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.           | `account`, `freeBytes`, `failures` |
+| `sync.completed`          | {account} finished syncing                | {added} added, {updated} updated.                                                                  | `account`, `added`, `updated`      |
+| `sync.started`            | {account} started its first sync          | {owner} just linked this account. Photos will appear as they arrive.                               | `account`, `owner`                 |
+| `tls.expiring`            | HTTPS certificate expires in {days} days  | The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.   | `days`, `domain`, `expiresAt`      |
+| `update.available`        | Version {version} is available            | See what's new in About and updates.                                                               | `version`                          |
 
 `POST /notifications/{id}/read` → `204`. `POST /notifications/read-all` → `204`.
 

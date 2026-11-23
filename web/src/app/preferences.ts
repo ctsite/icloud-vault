@@ -3,19 +3,8 @@ import { useTranslation } from 'react-i18next'
 
 import { useSession, useUpdatePreferences } from '@/api/queries'
 import type { Language, ThemePreference } from '@/api/types'
-import {
-  defaultLanguage,
-  initialLanguage,
-  matchLanguage,
-  rememberLanguage,
-  storedLanguage,
-} from '@/i18n'
+import { initialLanguage, languageFor, rememberLanguage, storedLanguage } from '@/i18n'
 import { getThemePreference, setThemePreference } from '@/lib/theme'
-
-/** The language to show for a preference: the choice, else the browser's, else Chinese. */
-export function languageFor(preference: Language | null): Language {
-  return preference ?? matchLanguage(navigator.languages) ?? defaultLanguage
-}
 
 /** Applies the signed-in user's saved theme and language when they sign in. */
 export function usePreferenceSync(): void {

@@ -2,13 +2,13 @@ import { expect, expectNoHorizontalScroll, open, test, zhT } from './fixtures'
 
 const widths = [1440, 1024, 768, 390]
 const pages: [string, 'signed-out' | 'admin' | 'first-run', string][] = [
-  ['/login', 'signed-out', 'auth.signIn.title'],
-  ['/setup', 'first-run', 'setup.code.title'],
-  ['/', 'admin', 'nav.photos'],
-  ['/albums', 'admin', 'nav.albums'],
-  ['/me', 'admin', 'me.title'],
-  ['/admin', 'admin', 'nav.overview'],
-  ['/admin/about', 'admin', 'nav.about'],
+  ['/login', 'signed-out', 'Sign in'],
+  ['/setup', 'first-run', 'Welcome to Vault for iCloud'],
+  ['/', 'admin', 'Photos'],
+  ['/albums', 'admin', 'Albums'],
+  ['/me', 'admin', 'Me'],
+  ['/admin', 'admin', 'Overview'],
+  ['/admin/about', 'admin', 'About and updates'],
 ]
 
 for (const width of widths) {
@@ -22,10 +22,10 @@ for (const width of widths) {
     await open(page, '/', 'admin')
     if (width >= 768) {
       await expect(page.getByRole('complementary')).toBeVisible()
-      await expect(page.getByRole('navigation', { name: zhT('nav.tabs') })).toHaveCount(0)
+      await expect(page.getByRole('navigation', { name: zhT('Tabs') })).toHaveCount(0)
     } else {
       await expect(page.getByRole('complementary')).toHaveCount(0)
-      await expect(page.getByRole('navigation', { name: zhT('nav.tabs') })).toBeVisible()
+      await expect(page.getByRole('navigation', { name: zhT('Tabs') })).toBeVisible()
     }
   })
 }
@@ -34,7 +34,7 @@ test('the sidebar matches the design: 232 px wide, 40 px items, 20 px icons', as
   await open(page, '/', 'admin')
   const sidebar = page.getByRole('complementary')
   expect((await sidebar.boundingBox())?.width).toBe(232)
-  const item = sidebar.getByRole('link', { name: zhT('nav.photos') })
+  const item = sidebar.getByRole('link', { name: zhT('Photos') })
   const metrics = await item.evaluate((el) => {
     const style = getComputedStyle(el)
     const icon = el.querySelector('svg')?.getBoundingClientRect()
@@ -61,7 +61,7 @@ test('the sidebar matches the design: 232 px wide, 40 px items, 20 px icons', as
 
 test('type, buttons and inputs use the design sizes', async ({ page }) => {
   await open(page, '/setup', 'first-run')
-  const title = page.getByRole('heading', { name: zhT('setup.code.title') })
+  const title = page.getByRole('heading', { name: zhT('Welcome to Vault for iCloud') })
   expect(
     await title.evaluate((el) => [
       getComputedStyle(el).fontSize,
@@ -69,7 +69,7 @@ test('type, buttons and inputs use the design sizes', async ({ page }) => {
       getComputedStyle(el).fontWeight,
     ]),
   ).toEqual(['32px', '40px', '600'])
-  const button = page.getByRole('button', { name: zhT('setup.code.submit') })
+  const button = page.getByRole('button', { name: zhT('Continue') })
   const box = await button.boundingBox()
   expect(box?.height).toBe(48)
   expect(

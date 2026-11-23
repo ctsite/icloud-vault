@@ -1,4 +1,5 @@
-import i18n, { currentLanguage, type Language } from '@/i18n'
+import type { Language, MessageArgs } from '@/api/types'
+import i18n, { currentLanguage } from '@/i18n'
 
 /**
  * Locale-aware formatting. Numbers always use tabular figures in the UI (the
@@ -39,7 +40,7 @@ export function formatDate(value: Date | string | number, language?: Language): 
   const l = lang(language)
   return new Intl.DateTimeFormat(l, {
     year: 'numeric',
-    month: l === 'en' ? 'short' : 'long',
+    month: l.startsWith('zh') ? 'long' : 'short',
     day: 'numeric',
   }).format(toDate(value))
 }
@@ -55,7 +56,7 @@ export function formatDay(
   const sameYear = date.getFullYear() === now.getFullYear()
   return new Intl.DateTimeFormat(l, {
     year: sameYear ? undefined : 'numeric',
-    month: l === 'en' ? 'short' : 'long',
+    month: l.startsWith('zh') ? 'long' : 'short',
     day: 'numeric',
   }).format(date)
 }
@@ -75,7 +76,7 @@ export function formatDateTime(
   language?: Language,
   now: Date = new Date(),
 ): string {
-  return `${formatDay(value, language, now)}${lang(language) === 'en' ? ',' : ''} ${formatTime(value, language)}`
+  return `${formatDay(value, language, now)}${lang(language).startsWith('zh') ? '' : ','} ${formatTime(value, language)}`
 }
 
 function startOfDay(date: Date): number {
@@ -95,8 +96,8 @@ export function formatWhen(
   const l = lang(language)
   const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000)
   const t = i18n.getFixedT(l)
-  if (days <= 0) return t('time.today', { time: formatTime(date, l) })
-  if (days === 1) return t('time.yesterday', { time: formatTime(date, l) })
+  if (days <= 0) return t('Today {time}', { time: formatTime(date, l) })
+  if (days === 1) return t('Yesterday {time}', { time: formatTime(date, l) })
   if (days < 7) return new Intl.RelativeTimeFormat(l, { numeric: 'always' }).format(-days, 'day')
   return formatDay(date, l, now)
 }
@@ -104,4 +105,24 @@ export function formatWhen(
 /** A list joined the locale's way (Meiling's iCloud and Dad's iCloud). */
 export function formatList(items: readonly string[], language?: Language): string {
   return new Intl.ListFormat(lang(language), { type: 'conjunction' }).format(items)
+}
+
+/**
+ * Message arguments from the server, ready for the text: numbers in the
+ * locale's form, `…Bytes` as a size, `…At` (an RFC 3339 time) as a date.
+ */
+export function formatArgs(args: MessageArgs, language?: Language): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [name, value] of Object.entries(args)) {
+    if (typeof value === 'number') {
+      out[name] = name.endsWith('Bytes')
+        ? formatBytes(value, language)
+        : formatNumber(value, language)
+    } else if (name.endsWith('At') && !Number.isNaN(Date.parse(value))) {
+      out[name] = formatDay(value, language)
+    } else {
+      out[name] = value
+    }
+  }
+  return out
 }
