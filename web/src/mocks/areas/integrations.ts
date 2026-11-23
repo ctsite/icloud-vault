@@ -136,7 +136,7 @@ function seed(): IntegrationsState {
         accounts: ['a_ming'],
         namespace: null,
         createdBy: 'u_ming',
-        createdAt: past(30, 20, 0, now),
+        createdAt: past(3, 20, 0, now),
         expiresAt: null,
         lastUsedAt: morning,
         revokedAt: null,

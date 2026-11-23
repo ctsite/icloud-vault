@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { grantDay, actionLabel, reasonText } from './labels'
@@ -45,12 +45,14 @@ function ActionsMenu({
   users,
   sessions,
   onChoose,
+  triggerRef,
 }: {
   user: UserListItem
   caller: Caller
   users: readonly UserListItem[]
   sessions: number | undefined
   onChoose: (dialog: Dialog | 'enable') => void
+  triggerRef: RefObject<HTMLButtonElement | null>
 }) {
   const { t } = useTranslation()
   const target = { ...user, sessions }
@@ -68,6 +70,7 @@ function ActionsMenu({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
+          ref={triggerRef}
           variant="ghost"
           size="icon"
           className="max-md:size-11"
@@ -375,6 +378,18 @@ export function UserPanel({
   const detail = useUser(user.id)
   const accounts = useManagedAccounts()
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const menuRef = useRef<HTMLButtonElement>(null)
+  // A dialog opened from the menu gives focus back to the menu's button when it closes.
+  const hadDialog = useRef(false)
+  useEffect(() => {
+    if (dialog) hadDialog.current = true
+    else if (hadDialog.current) {
+      hadDialog.current = false
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) menuRef.current?.focus()
+      })
+    }
+  }, [dialog])
   const [granted, setGranted] = useState<string | null>(null)
   const update = useUpdateUser(user.id)
   const remove = useDeleteUser()
@@ -432,6 +447,7 @@ export function UserPanel({
           users={users}
           sessions={detail.data?.sessions}
           onChoose={choose}
+          triggerRef={menuRef}
         />
       </div>
       {user.mustChangePassword || user.disabled ? (

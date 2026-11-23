@@ -319,7 +319,7 @@ export function Component() {
         <div className="flex flex-col gap-3" aria-busy={log.isPlaceholderData || undefined}>
           {desktop ? (
             <div className="overflow-hidden rounded-xl border border-border bg-card">
-              <TableScroll label={t('Entries')}>
+              <TableScroll label={t('Entries')} className="relative">
                 <Table className="min-w-[640px]">
                   <thead>
                     <tr>

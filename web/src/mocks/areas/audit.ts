@@ -201,7 +201,7 @@ function history(now: number): MockAuditEntry[] {
   })
   add({
     ...ming,
-    at: past(30, 20, 0, now),
+    at: past(3, 20, 0, now),
     action: 'token.create',
     message: '{actor} created an API token.',
     args: { actor: 'ming' },

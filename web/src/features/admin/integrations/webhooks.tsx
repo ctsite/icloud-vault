@@ -417,7 +417,7 @@ function DeliveryLog({ webhook }: { webhook: Webhook }) {
         </Alert>
       ) : null}
       {desktop ? (
-        <TableScroll label={t('Delivery log')}>
+        <TableScroll label={t('Delivery log')} className="relative">
           <Table className="min-w-[640px]">
             <thead>
               <tr>

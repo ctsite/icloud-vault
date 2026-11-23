@@ -290,7 +290,7 @@ export function TokensSection() {
   } else if (desktop) {
     body = (
       <div className="overflow-hidden rounded-xl border border-border bg-card">
-        <TableScroll label={t('API tokens')}>
+        <TableScroll label={t('API tokens')} className="relative">
           <Table className="min-w-[860px]">
             <thead>
               <tr>

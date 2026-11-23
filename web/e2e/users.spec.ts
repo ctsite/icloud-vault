@@ -510,6 +510,34 @@ test.describe('users and access', () => {
     ).toBeVisible()
   })
 
+  test('works by keyboard: resetting a password, then its result', async ({ page }) => {
+    await open(page, '/admin/users/u_hua', 'admin')
+    const more = page.getByRole('button', {
+      name: zhT('More actions for {name}', { name: 'Hua Wang' }),
+    })
+    await more.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('menu')).toBeVisible()
+    // Down to "Reset password", the second item.
+    await page.keyboard.press('ArrowDown')
+    await expect(
+      page.getByRole('menuitem', { name: startsWith(zhT('Reset password')) }),
+    ).toBeFocused()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: zhT('Reset password') })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: zhT('Reset password') }).focus()
+    await page.keyboard.press('Enter')
+    const done = page.getByRole('dialog', {
+      name: zhT('Set a new password for {name}', { name: 'Hua Wang' }),
+    })
+    await expect(done.getByLabel(zhT('Temporary password'))).toHaveValue(/^[A-Z2-9]{4}-/)
+    await done.getByRole('button', { name: zhT('Done') }).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(more).toBeFocused()
+  })
+
   test('works by keyboard: handing on the super administrator role', async ({ page }) => {
     await open(page, '/admin/users', 'super-admin')
     await page.getByRole('button', { name: zhT('Transfer super administrator') }).focus()

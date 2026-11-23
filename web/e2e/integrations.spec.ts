@@ -225,6 +225,39 @@ test.describe('integrations', () => {
     await scan(page)
   })
 
+  test('works by keyboard: adding a webhook, then its secret', async ({ page }) => {
+    await open(page, '/admin/integrations', 'super-admin')
+    await page.getByRole('button', { name: zhT('Add webhook') }).focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: zhT('Add webhook') })
+    await expect(dialog.getByLabel(zhT('Name'))).toBeFocused()
+    await page.keyboard.type('Keyboard hook')
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByLabel(zhT('Address'))).toBeFocused()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.type('https://keys.example.com/in')
+    // On through the events to the first account.
+    const account = dialog.getByRole('checkbox', { name: "Ming's iCloud", exact: true })
+    for (let i = 0; i < 12; i += 1) {
+      if (await account.evaluate((el) => el === document.activeElement)) break
+      await page.keyboard.press('Tab')
+    }
+    await expect(account).toBeFocused()
+    await page.keyboard.press('Space')
+    await dialog.getByLabel(zhT('Name')).focus()
+    await page.keyboard.press('Enter')
+    const done = page.getByRole('dialog', {
+      name: zhT('Added “{name}”', { name: 'Keyboard hook' }),
+    })
+    await expect(done.getByLabel(zhT('Signing secret'))).toHaveValue(/^whsec_/)
+    await done.getByRole('button', { name: zhT('Done') }).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('link', { name: /Keyboard hook/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    )
+  })
+
   test('works by keyboard: creating a token', async ({ page }) => {
     await open(page, '/admin/integrations', 'super-admin')
     await page.getByRole('button', { name: zhT('Create token') }).focus()

@@ -50,11 +50,25 @@ function shots(tr: Translate): ShotTuple[] {
       async (page) => {
         await page.getByRole('button', { name: tr('Create token') }).click()
         const dialog = page.getByRole('dialog', { name: tr('Create token') })
-        await dialog.getByLabel(tr('Name')).fill('Face detection')
+        await dialog.getByLabel(tr('Name')).fill('Duplicate finder')
         await dialog.getByRole('checkbox', { name: /files:read/ }).check()
         await dialog.getByRole('checkbox', { name: "Ming's iCloud", exact: true }).check()
         await dialog.getByRole('button', { name: tr('Create token') }).click()
         await expect(page.getByLabel(tr('The new token'))).toBeVisible()
+      },
+    ],
+    [
+      'integrations-webhook-edit',
+      '/admin/integrations?webhook=wh_2',
+      'super-admin',
+      async (page) => {
+        await page
+          .getByRole('region', { name: 'Family frame' })
+          // After "Send a test event": the webhook's Edit.
+          .getByRole('button')
+          .nth(1)
+          .click()
+        await expect(page.getByRole('dialog', { name: tr('Edit webhook') })).toBeVisible()
       },
     ],
     [
@@ -77,6 +91,7 @@ export const integrationsShots: ShotList = {
   overlays: [
     'integrations-webhook-add',
     'integrations-webhook-secret',
+    'integrations-webhook-edit',
     'integrations-token-create',
     'integrations-token-revoke',
   ],

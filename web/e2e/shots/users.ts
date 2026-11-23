@@ -102,6 +102,44 @@ function shots(tr: Translate): ShotTuple[] {
       },
     ],
     [
+      'users-reset',
+      '/admin/users/u_hua',
+      'admin',
+      async (page) => {
+        await page
+          .getByRole('button', { name: tr('More actions for {name}', { name: 'Hua Wang' }) })
+          .click()
+        await page.getByRole('menuitem', { name: new RegExp(`^${tr('Reset password')}`) }).click()
+        await expect(page.getByRole('dialog', { name: tr('Reset password') })).toBeVisible()
+      },
+    ],
+    [
+      'users-reset-done',
+      '/admin/users/u_hua',
+      'admin',
+      async (page) => {
+        await page
+          .getByRole('button', { name: tr('More actions for {name}', { name: 'Hua Wang' }) })
+          .click()
+        await page.getByRole('menuitem', { name: new RegExp(`^${tr('Reset password')}`) }).click()
+        const dialog = page.getByRole('dialog', { name: tr('Reset password') })
+        await dialog.getByRole('button', { name: tr('Reset password') }).click()
+        await expect(page.getByLabel(tr('Temporary password'))).toBeVisible()
+      },
+    ],
+    [
+      'users-delete',
+      '/admin/users/u_wei?tweak=extra-admin',
+      'admin',
+      async (page) => {
+        await page
+          .getByRole('button', { name: tr('More actions for {name}', { name: 'Wei Lin' }) })
+          .click()
+        await page.getByRole('menuitem', { name: new RegExp(`^${tr('Delete user')}`) }).click()
+        await expect(page.getByRole('alertdialog')).toBeVisible()
+      },
+    ],
+    [
       'users-transfer',
       '/admin/users',
       'super-admin',
@@ -119,6 +157,9 @@ function shots(tr: Translate): ShotTuple[] {
 export const usersShots: ShotList = {
   shots,
   overlays: [
+    'users-reset',
+    'users-reset-done',
+    'users-delete',
     'users-menu',
     'users-add',
     'users-add-errors',

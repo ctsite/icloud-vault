@@ -75,9 +75,12 @@ test.describe('the audit log', () => {
     await choose(page, zhT('iCloud account'), zhT('All iCloud accounts'))
     await choose(page, zhT('Who'), 'Hua Wang')
     await expect(page).toHaveURL(/actor=u_hua/)
-    const texts = await entries(page).allInnerTexts()
-    expect(texts.length).toBeGreaterThan(3)
-    for (const text of texts) expect(text).toContain('Hua Wang')
+    await expect
+      .poll(async () => {
+        const texts = await entries(page).allInnerTexts()
+        return texts.length > 3 && texts.every((text) => text.includes('Hua Wang'))
+      })
+      .toBe(true)
     // The filter is in the address, so it survives a reload.
     await page.reload()
     await expect(page.getByRole('combobox', { name: zhT('Who') })).toHaveText('Hua Wang')

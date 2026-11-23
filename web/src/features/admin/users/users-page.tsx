@@ -50,7 +50,7 @@ function UserTable({ users, selected }: { users: UserListItem[]; selected: strin
   const { t } = useTranslation()
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card">
-      <TableScroll label={t('Users')}>
+      <TableScroll label={t('Users')} className="relative">
         <Table className="min-w-[720px]">
           <thead>
             <tr>
