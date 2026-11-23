@@ -39,6 +39,7 @@ import type {
   SetupStatus,
   UserSummary,
 } from '@/api/types'
+import { userMessages } from '@/api/types'
 import { errorMessages, notificationMessages } from '@/i18n/server-messages'
 
 export type { MockStore } from './kit'
@@ -634,7 +635,12 @@ export function createHandlers(store: MockStore) {
         const body = await readJson<Preferences>(request)
         if ('language' in body) {
           if (body.language !== null && body.language !== 'zh-TW' && body.language !== 'en') {
-            return validation({ language: 'validation.failed' })
+            // As the server: the field's own code.
+            return problem(422, 'validation.failed', {
+              fields: {
+                language: { code: 'language.invalid', message: userMessages.languageInvalid },
+              },
+            })
           }
           user.language = body.language ?? null
         }

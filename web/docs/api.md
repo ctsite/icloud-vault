@@ -13,9 +13,8 @@ those. `npm run api:types` turns it into `src/api/generated/server.ts`
 (committed, so the website builds without the Rust toolchain), and
 `src/api/generated/compat.ts` fails the type check when the website's own
 types stop matching it. Not on the server yet, written against this
-document: `/accounts`, `/vault/summary`, `/me/notification-channels`, and
-syncing, updates, integrations, freeing iCloud space and the photo album
-(see "By area" below).
+document: updates, API tokens and webhooks, freeing iCloud space and the
+album site (see "By area" below).
 
 ## Conventions
 
