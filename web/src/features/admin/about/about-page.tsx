@@ -35,6 +35,7 @@ import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
 import { VersionCompare } from '@/components/ui/version-compare'
 import { KeyValues } from '@/features/admin/system/parts'
+import { TwoSentences } from '@/features/admin/system/two-sentences'
 import { navLabel } from '@/i18n/labels'
 import { copyText } from '@/lib/clipboard'
 import { formatDate, formatDay, formatWhen } from '@/lib/format'
@@ -65,15 +66,18 @@ function TimeAndRunner({ mode }: { mode: InstallMode }) {
   const { t } = useTranslation()
   return (
     <p className="text-sm text-muted-foreground">
-      {`${t("About 2 minutes, of which the website can't be reached for about 1 minute.")} ${
-        mode === 'docker_socket'
-          ? t(
-              "A short-lived helper container runs the upgrade and switches back by itself if the new version doesn't start properly.",
-            )
-          : t(
-              "The management package on QTS runs the upgrade and switches back by itself if the new version doesn't start properly.",
-            )
-      }`}
+      <TwoSentences
+        first={t("About 2 minutes, of which the website can't be reached for about 1 minute.")}
+        second={
+          mode === 'docker_socket'
+            ? t(
+                "A short-lived helper container runs the upgrade and switches back by itself if the new version doesn't start properly.",
+              )
+            : t(
+                "The management package on QTS runs the upgrade and switches back by itself if the new version doesn't start properly.",
+              )
+        }
+      />
     </p>
   )
 }
@@ -96,13 +100,14 @@ function LaterButtons({
   const skipped = status.skippedVersion === offer.version
   const postponed = status.remindAfter !== null
   const size = large ? 'lg' : 'default'
+  const phone = large ? undefined : 'max-md:h-11'
   return (
     <div className={cn('flex flex-wrap gap-2.5', className)}>
       {skipped ? (
         <Button
           variant="ghost"
           size={size}
-          className={large ? 'text-[15px]' : undefined}
+          className={large ? 'text-[15px]' : phone}
           disabled={skip.isPending}
           onClick={() => skip.mutate(null)}
         >
@@ -112,7 +117,7 @@ function LaterButtons({
         <Button
           variant="ghost"
           size={size}
-          className={large ? 'text-[15px]' : undefined}
+          className={large ? 'text-[15px]' : phone}
           disabled={skip.isPending}
           onClick={() =>
             skip.mutate(offer.version, {
@@ -128,7 +133,7 @@ function LaterButtons({
         <Button
           variant="ghost"
           size={size}
-          className={large ? 'text-[15px]' : undefined}
+          className={large ? 'text-[15px]' : phone}
           disabled={later.isPending}
           onClick={() =>
             later.mutate(undefined, {
@@ -188,13 +193,14 @@ function ManualUpgrade({ status }: { status: UpdateStatus }) {
   return (
     <div className="flex flex-col gap-2.5">
       <p className="text-sm">
-        <span className="font-semibold">{t('This installation upgrades on the host.')}</span>{' '}
-        <span className="text-muted-foreground">
-          <Trans
-            i18nKey="A container can't replace itself; in the folder with <mono>docker-compose.yml</mono>, run:"
-            components={{ mono: <span className="mono" /> }}
-          />
-        </span>
+        <Trans
+          i18nKey="<strong>This installation upgrades on the host.</strong> <muted>A container can't replace itself; in the folder with <mono>docker-compose.yml</mono>, run:</muted>"
+          components={{
+            strong: <span className="font-semibold" />,
+            muted: <span className="text-muted-foreground" />,
+            mono: <span className="mono" />,
+          }}
+        />
       </p>
       <div className="flex items-stretch overflow-hidden rounded-[10px] border border-border bg-muted">
         <pre
@@ -217,10 +223,10 @@ function ManualUpgrade({ status }: { status: UpdateStatus }) {
       </div>
       <p className="text-sm text-muted-foreground">
         <Trans
-          i18nKey="The new version backs up the database when it starts. When it's done, reload this page to see {version}. To upgrade from the website instead, give the container the Docker socket: <link>how, and the risks</link>"
+          i18nKey="The new version backs up the database when it starts. When it's done, reload this page to see {version}. To upgrade from the website instead, give the container the Docker socket: <guide>how, and the risks</guide>"
           values={{ version: offer.version }}
           components={{
-            link: (
+            guide: (
               // eslint-disable-next-line jsx-a11y-x/anchor-has-content -- filled by Trans
               <a
                 href={`${status.sourceUrl}/blob/main/docs/upgrading.md#the-docker-socket`}

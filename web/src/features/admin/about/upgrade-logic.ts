@@ -9,18 +9,21 @@ import type { Upgrade, UpgradeStep } from '@/api/types'
 import { upgradeSteps } from '@/api/types'
 import { currentLanguage } from '@/i18n'
 
-export type UpgradeStatus = 'downloading' | 'backing_up' | 'restarting' | 'checking' | 'unreachable'
+export type UpgradeStatus = 'downloading' | 'backing_up' | 'restarting' | 'checking'
 
-/** The step to show: while the server is away after stopping, the new version is starting. */
+/**
+ * The step to show. The server goes away only once the download and the
+ * backup are done and the service has stopped, which is easily missed
+ * between two polls: while it is away, the new version is starting.
+ */
 export function shownStep(step: UpgradeStep, away: boolean): UpgradeStep {
-  if (away && (step === 'stop' || step === 'start')) return 'start'
+  if (away && step !== 'verify') return 'start'
   return step
 }
 
 /** What the status line under the title says. */
 export function upgradeStatus(step: UpgradeStep, away: boolean): UpgradeStatus {
-  const index = upgradeSteps.indexOf(step)
-  if (away) return index >= upgradeSteps.indexOf('stop') ? 'restarting' : 'unreachable'
+  if (away) return 'restarting'
   switch (step) {
     case 'download':
       return 'downloading'

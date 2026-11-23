@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { SectionHeading } from './parts'
 import { channelKindLabel } from './sections'
+import { useReturnFocus } from './use-return-focus'
 
 import { errorMessage, fieldMessage, isApiError, serverText } from '@/api/errors'
 import {
@@ -339,10 +340,16 @@ function ChannelRow({
       <div className="flex items-start gap-4">
         <div id={labelId} className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className="font-semibold">
-            {channel.name}{' '}
-            <span className="text-cap font-normal text-muted-foreground">
-              {channelKindLabel(t, channel.kind)}
-            </span>
+            {channel.name}
+            {channel.name.toLowerCase() ===
+            channelKindLabel(t, channel.kind).toLowerCase() ? null : (
+              <>
+                {' '}
+                <span className="text-cap font-normal text-muted-foreground">
+                  {channelKindLabel(t, channel.kind)}
+                </span>
+              </>
+            )}
           </p>
           <p className="truncate text-cap text-muted-foreground">{destination(t, channel)}</p>
           <p className="text-cap text-muted-foreground tabular-nums">
@@ -409,6 +416,8 @@ export function ChannelsSection() {
   const remove = useRemoveChannel()
   const [editing, setEditing] = useState<ChannelConfig | 'new' | null>(null)
   const [removing, setRemoving] = useState<ChannelConfig | null>(null)
+  useReturnFocus(editing !== null)
+  useReturnFocus(removing !== null)
   const items = channels.data?.items ?? []
   return (
     <section aria-labelledby="sys-notifications" className="flex flex-col gap-6">

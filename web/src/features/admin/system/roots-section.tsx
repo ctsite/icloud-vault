@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 
 import { SectionHeading } from './parts'
 import { spaceTone } from './sections'
+import { useReturnFocus } from './use-return-focus'
 
 import { errorMessage, fieldMessage } from '@/api/errors'
 import { useRoots, useRootChange } from '@/api/system'
@@ -88,6 +89,7 @@ export function RootsSection() {
   const change = useRootChange()
   const [path, setPath] = useState('')
   const [removing, setRemoving] = useState<BackupRoot | null>(null)
+  useReturnFocus(removing !== null)
   const items = roots.data?.items ?? []
 
   function add(event: SubmitEvent<HTMLFormElement>) {

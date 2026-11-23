@@ -20,6 +20,7 @@ import {
 import { FileChooser } from './file-chooser'
 import { KeyValues, LabelWithBadge, SectionHeading } from './parts'
 import { RecoveryDialog } from './recovery-dialog'
+import { TwoSentences } from './two-sentences'
 
 import { errorMessage, isApiError, serverText } from '@/api/errors'
 import { useApplyNetwork, useNetwork, useValidateCertificate } from '@/api/system'
@@ -43,12 +44,13 @@ import { joinNames } from '@/i18n/labels'
 import { formatDate, formatDay } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-/** Server arguments named `date` are RFC 3339 times: show them as dates. */
+/** Server arguments as people read them here: ports as written, `date` (RFC 3339) as a date. */
 function withDates(args: MessageArgs): MessageArgs {
+  const out: MessageArgs = { ...args }
+  if (typeof args.port === 'number') out.port = String(args.port)
   const date = args.date
-  return typeof date === 'string' && !Number.isNaN(Date.parse(date))
-    ? { ...args, date: formatDate(date) }
-    : args
+  if (typeof date === 'string' && !Number.isNaN(Date.parse(date))) out.date = formatDate(date)
+  return out
 }
 
 function problemText(t: TFunction, problem: DraftProblem): string {
@@ -253,10 +255,10 @@ function ApplyOutcome({ outcome }: { outcome: Outcome }) {
         {newAddress ? (
           <p className="text-sm">
             <Trans
-              i18nKey="The new address is <link>{url}</link>; if the host's port mapping hasn't changed, remember to change it as well."
+              i18nKey="The new address is <address>{url}</address>; if the host's port mapping hasn't changed, remember to change it as well."
               values={{ url: newAddress }}
               components={{
-                link: (
+                address: (
                   // eslint-disable-next-line jsx-a11y-x/anchor-has-content -- filled by Trans
                   <a
                     href={movedLocation(newAddress, window.location)}
@@ -391,6 +393,9 @@ function NetworkForm({ view }: { view: NetworkView }) {
     setVerification(null)
   }
 
+  const applyNote = t(
+    'Applying reopens only the listeners, without restarting the service; if the new settings cannot start, the previous ones stay.',
+  )
   const portHint = (field: 'httpPort' | 'httpsPort') =>
     fieldHint(
       field,
@@ -500,6 +505,7 @@ function NetworkForm({ view }: { view: NetworkView }) {
               <div className="flex flex-col gap-3">
                 <div>
                   <Button
+                    className="max-md:h-11"
                     disabled={
                       validate.isPending ||
                       draft.certificatePath.trim() === '' ||
@@ -556,24 +562,31 @@ function NetworkForm({ view }: { view: NetworkView }) {
           <ApplyOutcome outcome={outcome} />
           <div className="flex flex-wrap items-center gap-3">
             <p className="flex-[1_1_280px] text-sm">
-              {changed.length > 0
-                ? `${t('{count} changes not applied yet.', {
+              {changed.length > 0 ? (
+                <TwoSentences
+                  first={t('{count} changes not applied yet.', {
                     count: changed.length,
                     defaultValue_one: '{count} change not applied yet.',
-                  })} `
-                : null}
-              <span className="text-muted-foreground">
-                {t(
-                  'Applying reopens only the listeners, without restarting the service; if the new settings cannot start, the previous ones stay.',
-                )}
-              </span>
+                  })}
+                  second={applyNote}
+                  secondClassName="text-muted-foreground"
+                />
+              ) : (
+                <span className="text-muted-foreground">{applyNote}</span>
+              )}
             </p>
-            <Button variant="ghost" disabled={changed.length === 0} onClick={discard}>
+            <Button
+              variant="ghost"
+              className="max-md:h-11"
+              disabled={changed.length === 0}
+              onClick={discard}
+            >
               {t('Discard changes')}
             </Button>
             <Button
               type="submit"
               variant="primary"
+              className="max-md:h-11"
               disabled={changed.length === 0 || apply.isPending}
             >
               {t('Apply')}
@@ -730,13 +743,14 @@ export function NetworkSection() {
         <KeyIcon size={16} className="mt-0.5 shrink-0" />
         <span>
           <Trans
-            i18nKey="If you can't reach the website, you can override or reset these settings on the host with environment variables or the <mono>icloud-vault</mono> command. <link>Recovery</link>"
+            i18nKey="If you can't reach the website, you can override or reset these settings on the host with environment variables or the <mono>icloud-vault</mono> command. <help>Recovery</help>"
             components={{
               mono: <span className="mono" />,
-              link: (
-                <Button
-                  variant="link"
-                  className="h-auto align-baseline text-cap underline"
+              help: (
+                // A native element: Trans fills it with the translated words.
+                <button
+                  type="button"
+                  className="cursor-pointer border-0 bg-transparent p-0 text-cap text-primary underline underline-offset-[3px]"
                   onClick={() => setRecovery(true)}
                 />
               ),

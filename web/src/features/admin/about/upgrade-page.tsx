@@ -33,6 +33,8 @@ import { joinNames } from '@/i18n/labels'
 import { productName } from '@/i18n'
 import { downloadText } from '@/lib/clipboard'
 import { formatBytes, formatTime } from '@/lib/format'
+import { TwoSentences } from '@/features/admin/system/two-sentences'
+import { useReturnFocus } from '@/features/admin/system/use-return-focus'
 
 /** The time now, updated every second while `live`. */
 function useNow(live: boolean): number {
@@ -104,8 +106,6 @@ function Running({
         return t('Restarting; this page comes back by itself when done')
       case 'checking':
         return t('Checking that the new version works')
-      case 'unreachable':
-        return t("Can't reach Vault for iCloud; this page tries again every 3 seconds")
     }
   })()
   const restartNote = stepIndex(shown) >= stepIndex('stop') || away
@@ -159,9 +159,15 @@ function Running({
                     size: formatBytes(download.totalBytes),
                     duration: formatDuration(t, download.seconds),
                   })
-                : t('{progress}, the website still works', {
-                    progress: bytesOfTotal(download.doneBytes, download.totalBytes, i18n.language),
-                  }),
+                : shown !== 'download'
+                  ? formatBytes(download.totalBytes)
+                  : t('{progress}, the website still works', {
+                      progress: bytesOfTotal(
+                        download.doneBytes,
+                        download.totalBytes,
+                        i18n.language,
+                      ),
+                    }),
             progress:
               shown === 'download' && download.totalBytes > 0
                 ? (download.doneBytes / download.totalBytes) * 100
@@ -222,6 +228,7 @@ function LogDialog({
 }) {
   const { t } = useTranslation()
   const log = useUpgradeLog(open)
+  useReturnFocus(open)
   const lines = log.data?.lines ?? []
   return (
     <ResponsiveDialog
@@ -273,6 +280,10 @@ function Succeeded({ upgrade }: { upgrade: Upgrade }) {
   usePageTitle(t('Upgraded to {version}', { version: upgrade.to }))
   const took = upgrade.finishedAt ? secondsBetween(upgrade.startedAt, upgrade.finishedAt) : 0
   const resumed = upgrade.pausedAccounts.map((a) => a.name)
+  const restarted = t('The service restarted at {time}, and the whole upgrade took {duration}.', {
+    time: formatTime(upgrade.restartedAt ?? upgrade.finishedAt ?? upgrade.startedAt),
+    duration: formatDuration(t, took),
+  })
   return (
     <>
       <div className="flex flex-col gap-5">
@@ -282,15 +293,16 @@ function Succeeded({ upgrade }: { upgrade: Upgrade }) {
         <div role="status" className="flex flex-col gap-2">
           <h1 className="text-display">{t('Upgraded to {version}', { version: upgrade.to })}</h1>
           <p className="text-body text-muted-foreground tabular-nums">
-            {t('The service restarted at {time}, and the whole upgrade took {duration}.', {
-              time: formatTime(upgrade.restartedAt ?? upgrade.finishedAt ?? upgrade.startedAt),
-              duration: formatDuration(t, took),
-            })}
-            {resumed.length > 0
-              ? ` ${t('Syncing of {accounts} has picked up again.', {
+            {resumed.length > 0 ? (
+              <TwoSentences
+                first={restarted}
+                second={t('Syncing of {accounts} has picked up again.', {
                   accounts: joinNames(i18n.language, resumed),
-                })}`
-              : null}
+                })}
+              />
+            ) : (
+              restarted
+            )}
           </p>
         </div>
       </div>

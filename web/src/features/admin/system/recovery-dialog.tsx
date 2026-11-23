@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 
+import { useReturnFocus } from './use-return-focus'
+
 const variables = [
   ['ICV_HTTP_PORT', '8484'],
   ['ICV_HTTPS', 'off'],
@@ -21,6 +23,7 @@ export function RecoveryDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
+  useReturnFocus(open)
   return (
     <ResponsiveDialog
       open={open}

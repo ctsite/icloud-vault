@@ -70,11 +70,17 @@ function GeneralForm({ settings }: { settings: InstanceSettings }) {
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="primary" disabled={!changed || update.isPending}>
+          <Button
+            type="submit"
+            variant="primary"
+            className="max-md:h-11"
+            disabled={!changed || update.isPending}
+          >
             {t('Save')}
           </Button>
           <Button
             variant="ghost"
+            className="max-md:h-11"
             disabled={!changed}
             onClick={() => {
               setName(settings.name)

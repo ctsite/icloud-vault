@@ -744,9 +744,9 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
   'upgrade-downloading': (db) => {
     startUpgrade(db, 23_560)
   },
-  /** An upgrade is about to restart the server (in 2 seconds). */
+  /** An upgrade is about to restart the server (in 8 seconds). */
   'upgrade-stopping': (db) => {
-    startUpgrade(db, upgradeTimeline.start - 2_000)
+    startUpgrade(db, upgradeTimeline.start - 8_000)
   },
   /** The upgrade to 1.4.0 finished a minute ago. */
   'upgrade-succeeded': (db) => {

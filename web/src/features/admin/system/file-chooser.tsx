@@ -9,6 +9,8 @@ import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { Skeleton } from '@/components/ui/states'
 import { formatBytes, formatDay } from '@/lib/format'
 
+import { useReturnFocus } from './use-return-focus'
+
 /** The folder to open first: the chosen file's, when there is one. */
 function startFolder(path: string): string | null {
   const trimmed = path.trim()
@@ -34,6 +36,7 @@ export function FileChooser({
   onChoose: (path: string) => void
 }) {
   const { t } = useTranslation()
+  useReturnFocus(open)
   return (
     <ResponsiveDialog
       open={open}

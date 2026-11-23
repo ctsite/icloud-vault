@@ -12,6 +12,8 @@ import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { joinNames } from '@/i18n/labels'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { TwoSentences } from '@/features/admin/system/two-sentences'
+import { useReturnFocus } from '@/features/admin/system/use-return-focus'
 
 import { runnerLine } from './upgrade-logic'
 
@@ -57,6 +59,7 @@ export function UpgradeConfirm({
     .filter((a) => a.sync?.state === 'running')
     .map((a) => a.name)
   const runner = runnerLine(t, mode)
+  useReturnFocus(open)
   const label = t('Upgrade to {version}', { version })
 
   function confirm() {
@@ -94,44 +97,51 @@ export function UpgradeConfirm({
     >
       <ul className="m-0 flex list-none flex-col gap-3.5 p-0">
         <Item icon={<SyncIcon size={18} />}>
-          <span className="font-semibold">
-            {t("The service restarts, and the website can't be reached for about 1 minute.")}
-          </span>{' '}
-          <span className="text-muted-foreground">
-            {t("Others in the household can't open the albums during that time either.")}
-          </span>
+          <TwoSentences
+            firstClassName="font-semibold"
+            secondClassName="text-muted-foreground"
+            first={t("The service restarts, and the website can't be reached for about 1 minute.")}
+            second={t("Others in the household can't open the albums during that time either.")}
+          />
         </Item>
         <Item icon={<PauseIcon size={18} />}>
-          <span className="font-semibold">
-            {t('Syncs in progress pause, and continue by themselves after the upgrade.')}
-          </span>{' '}
-          <span className="text-muted-foreground">
-            {syncing.length > 0
-              ? t("Right now {accounts} are syncing; files already downloaded won't start over.", {
-                  accounts: joinNames(i18n.language, syncing),
-                  count: syncing.length,
-                  defaultValue_one:
-                    "Right now {accounts} is syncing; files already downloaded won't start over.",
-                })
-              : t('No sync is running right now.')}
-          </span>
+          <TwoSentences
+            firstClassName="font-semibold"
+            secondClassName="text-muted-foreground"
+            first={t('Syncs in progress pause, and continue by themselves after the upgrade.')}
+            second={
+              syncing.length > 0
+                ? t(
+                    "Right now {accounts} are syncing; files already downloaded won't start over.",
+                    {
+                      accounts: joinNames(i18n.language, syncing),
+                      count: syncing.length,
+                      defaultValue_one:
+                        "Right now {accounts} is syncing; files already downloaded won't start over.",
+                    },
+                  )
+                : t('No sync is running right now.')
+            }
+          />
         </Item>
         <Item icon={<ServerIcon size={18} />}>
-          <span className="font-semibold">{t('The database is backed up first.')}</span>{' '}
-          <span className="text-muted-foreground">{t("Photo files aren't touched.")}</span>
+          <TwoSentences
+            firstClassName="font-semibold"
+            secondClassName="text-muted-foreground"
+            first={t('The database is backed up first.')}
+            second={t("Photo files aren't touched.")}
+          />
         </Item>
         <Item icon={<RetryIcon size={18} />} ok>
-          <span className="font-semibold">
-            {t(
+          <TwoSentences
+            firstClassName="font-semibold"
+            secondClassName="text-muted-foreground"
+            first={t(
               "If the new version doesn't start properly, it switches back to {version} by itself.",
-              {
-                version: current,
-              },
+              { version: current },
             )}
-          </span>{' '}
-          <span className="text-muted-foreground">
-            {t("You don't need to do anything; you'll see why when you come back.")}
-          </span>
+            second={t("You don't need to do anything; you'll see why when you come back.")}
+          />
         </Item>
       </ul>
       {desktop ? null : <p className="text-cap text-muted-foreground">{runner}</p>}
