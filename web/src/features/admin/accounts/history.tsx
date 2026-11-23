@@ -224,7 +224,7 @@ export function SyncHistory({
         </EmptyState>
       ) : desktop ? (
         <TableScroll label={t('Runs')} className="relative rounded-xl border border-border bg-card">
-          <Table className="min-w-[720px]">
+          <Table className="min-w-[680px]">
             <thead>
               <tr>
                 <Th>{t('Started')}</Th>
@@ -232,7 +232,9 @@ export function SyncHistory({
                 <Th>{t('Result')}</Th>
                 <Th numeric>{t('Added')}</Th>
                 <Th numeric>{t('Updated')}</Th>
-                <Th numeric>{t('Now only in the vault')}</Th>
+                <Th numeric className="w-[110px] whitespace-normal">
+                  {t('Now only in the vault')}
+                </Th>
                 <Th numeric>{t('Failed', { context: 'count' })}</Th>
                 <Th numeric>{t('Took')}</Th>
               </tr>
