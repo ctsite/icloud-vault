@@ -257,6 +257,12 @@
     outline-offset: 2px;
   }
 
+  /* Headings and the main region receive focus after a navigation; no ring there. */
+  h1[tabindex='-1']:focus,
+  main[tabindex='-1']:focus {
+    outline: none;
+  }
+
   input::placeholder,
   textarea::placeholder {
     color: var(--faint-foreground);

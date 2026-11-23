@@ -1,0 +1,469 @@
+{
+  "meta": {
+    "nativeName": "繁體中文"
+  },
+  "app": {
+    "name": "Vault for iCloud",
+    "disclaimer": "Vault for iCloud 與 Apple 無關。iCloud 是 Apple Inc. 的商標。",
+    "documentTitle": "{{page}} · Vault for iCloud",
+    "skipToContent": "跳到主要內容",
+    "loading": "載入中…",
+    "unreachableTitle": "連不上 Vault for iCloud",
+    "unreachableBody": "服務可能正在重新啟動，或網路暫時中斷。稍後再試一次。"
+  },
+  "common": {
+    "cancel": "取消",
+    "close": "關閉",
+    "continue": "繼續",
+    "save": "儲存",
+    "back": "返回",
+    "retry": "再試一次",
+    "details": "詳細資訊",
+    "copy": "複製",
+    "copied": "已複製",
+    "done": "完成",
+    "showPassword": "顯示密碼",
+    "hidePassword": "隱藏密碼",
+    "digit": "第 {{n}} 位",
+    "enabled": "已啟用",
+    "disabled": "未啟用",
+    "none": "沒有",
+    "listSeparator": "、",
+    "clauseSeparator": "，"
+  },
+  "time": {
+    "today": "今天 {{time}}",
+    "yesterday": "昨天 {{time}}"
+  },
+  "role": {
+    "super_admin": "最高管理者",
+    "admin": "管理者",
+    "user": "使用者"
+  },
+  "status": {
+    "new": "等待第一次同步",
+    "ok": "正常",
+    "syncing": "同步中",
+    "needs_reauth": "需要重新驗證",
+    "error": "錯誤",
+    "disabled": "已停用"
+  },
+  "nav": {
+    "main": "主要",
+    "admin": "管理",
+    "tabs": "分頁",
+    "photos": "照片",
+    "albums": "相簿",
+    "search": "搜尋",
+    "me": "我的",
+    "overview": "總覽",
+    "accounts": "iCloud 帳號",
+    "users": "使用者與權限",
+    "integrations": "整合",
+    "system": "系統設定",
+    "audit": "稽核紀錄",
+    "about": "關於與更新",
+    "signOut": "登出",
+    "accountsNeedAction_other": "{{count}} 個需要處理",
+    "systemNeedsAttention": "需要注意",
+    "updateAvailable": "有新版本",
+    "meWithCount_other": "我的，{{count}} 則通知",
+    "adminPages": "管理的頁面",
+    "breadcrumb": "位置"
+  },
+  "shell": {
+    "searchLabel": "搜尋",
+    "searchPlaceholder": "搜尋照片、相簿、地點、相機",
+    "accountFilterLabel": "依 iCloud 帳號篩選",
+    "allAccounts": "全部 iCloud 帳號",
+    "allAccountsShort": "全部帳號",
+    "all": "全部",
+    "bell": "通知",
+    "bellWithCount_other": "通知，{{count}} 則需要處理",
+    "attentionTitle_other": "{{count}} 個 iCloud 帳號需要處理",
+    "attentionNeedsReauth": "{{account}} 需要重新驗證",
+    "attentionError": "{{account}} 同步失敗",
+    "userMenu": "{{name}}的選單",
+    "appearance": "外觀",
+    "language": "語言",
+    "toasts": "通知訊息"
+  },
+  "notifications": {
+    "title": "通知",
+    "markAllRead": "全部標為已讀",
+    "settings": "通知設定",
+    "show": "顯示",
+    "needsAction": "需要處理",
+    "all": "全部",
+    "unread": "未讀",
+    "emptyAll": "沒有通知",
+    "emptyAllBody": "同步、驗證與系統的消息會出現在這裡。",
+    "emptyAction": "沒有需要處理的事",
+    "emptyActionBody": "需要重新驗證或同步失敗時，會在這裡提醒你。",
+    "alsoSentTo": "也會送到 {{channels}}",
+    "noChannels": "還沒有開啟外部通知管道",
+    "channelsLink": "通知管道",
+    "loadFailed": "通知載入失敗",
+    "action": {
+      "account": "查看帳號",
+      "network": "網路與 HTTPS",
+      "security": "登入與安全",
+      "storage": "儲存空間",
+      "notifications": "通知管道",
+      "about": "關於與更新"
+    },
+    "kind": {
+      "account": {
+        "needs_reauth": {
+          "title": "{{account}} 需要重新驗證",
+          "body": "Apple 的登入已失效，同步已暫停。驗證碼會送到{{owner}}的受信任裝置。"
+        },
+        "deletions_held": {
+          "title": "{{account}} 先停下來了",
+          "body": "iCloud 上一次刪除了 {{count}} 張，鏡像模式先暫停，等你確認。"
+        }
+      },
+      "sync": {
+        "failed": {
+          "title": "{{account}} 連續失敗而暫停",
+          "body": "同步連續失敗 {{failures}} 次，已暫停。查看帳號裡的原因後再重試。",
+          "body_disk_full": "備份目錄的磁碟只剩 {{free}}，連續 {{failures}} 次寫入失敗。"
+        },
+        "completed": {
+          "title": "{{account}} 同步完成",
+          "body": "新增 {{added}} 項、更新 {{updated}} 項。"
+        },
+        "started": {
+          "title": "{{account}} 開始第一次同步",
+          "body": "{{owner}}剛連結這個帳號，照片會陸續出現。"
+        }
+      },
+      "tls": {
+        "expiring": {
+          "title": "HTTPS 憑證 {{days}} 天後到期",
+          "body": "{{domain}} 的憑證在 {{date}}到期，更新檔案後會自動重新載入。"
+        }
+      },
+      "update": {
+        "available": {
+          "title": "有新版本 {{version}}",
+          "body": "可以在「關於與更新」查看更新內容。"
+        }
+      },
+      "unknown": {
+        "title": "通知",
+        "body": ""
+      }
+    }
+  },
+  "auth": {
+    "signIn": {
+      "title": "登入",
+      "username": "帳號",
+      "password": "密碼",
+      "submit": "登入",
+      "forgot": "忘記密碼？",
+      "forgotBody": "請網站的管理者替你重設。管理者自己忘記時，在主機上執行 <cmd>icloud-vault user reset-password</cmd>。",
+      "usernameRequired": "請輸入帳號。",
+      "passwordRequired": "請輸入密碼。"
+    },
+    "totp": {
+      "title": "兩步驟驗證",
+      "back": "換一個帳號",
+      "body": "打開驗證器 App，輸入「Vault for iCloud（{{username}}）」目前顯示的 6 位數字。",
+      "legend": "驗證碼",
+      "pasteHint": "可以直接貼上整串數字。",
+      "useRecovery": "改用復原碼",
+      "useCode": "改用驗證碼",
+      "recoveryLabel": "復原碼",
+      "recoveryHint": "每組復原碼只能用一次，用過就失效。",
+      "submit": "驗證"
+    }
+  },
+  "setup": {
+    "stepsLabel": "設定步驟",
+    "steps": {
+      "code": "設定碼",
+      "admin": "最高管理者",
+      "totp": "兩步驟驗證",
+      "icloud": "iCloud 帳號"
+    },
+    "code": {
+      "title": "歡迎使用 Vault for iCloud",
+      "lead": "先花兩分鐘完成設定：確認你是這台主機的管理者，再建立第一個帳號。",
+      "label": "設定碼",
+      "hint": "設定碼只在第一次啟動時產生，用來確認你能存取這台主機，避免服務開在網路上時被別人搶先設定。",
+      "whereTitle": "在哪裡找設定碼",
+      "qnap": "以 QPKG 安裝時，QTS 上的 Vault for iCloud 管理頁會直接顯示設定碼。",
+      "docker": "在主機上查看容器的記錄，找到「setup code」那一行：",
+      "submit": "繼續"
+    },
+    "admin": {
+      "title": "建立最高管理者",
+      "seesAllTitle": "這個帳號看得到所有人的照片",
+      "seesAllBody": "最高管理者只有一位，不需要授權就看得到每個 iCloud 帳號的照片；其他人連結 iCloud 帳號時，畫面上會告訴他們這件事。之後可以把這個身分轉給另一位使用者。",
+      "username": "帳號",
+      "usernameHint": "登入時使用",
+      "displayName": "顯示名稱",
+      "displayNameHint": "其他人看到的名字",
+      "password": "密碼",
+      "confirm": "再輸入一次密碼",
+      "match": "兩次輸入相同",
+      "mismatch": "兩次輸入的密碼不一樣",
+      "submit": "建立並繼續",
+      "nextTitle": "接下來",
+      "nextTotpTitle": "設定兩步驟驗證",
+      "nextTotpBody": "（建議）相簿網站常會開到外網，用驗證器 App 多一層保護。",
+      "nextIcloudTitle": "新增第一個 iCloud 帳號",
+      "nextIcloudBody": "（可以跳過）之後也能在「管理 › iCloud 帳號」新增。",
+      "nextDoneTitle": "完成後到「照片」",
+      "nextDoneBody": "第一次同步時，照片會陸續出現。"
+    },
+    "totp": {
+      "title": "設定兩步驟驗證",
+      "lead": "建議現在就設定：相簿網站常會開到外網，登入時多一道驗證器 App 的驗證碼。",
+      "skip": "先略過，之後在「我的」設定"
+    },
+    "icloud": {
+      "title": "新增第一個 iCloud 帳號",
+      "lead": "連結 iCloud 帳號後，照片會開始同步到這台主機。也可以先略過，之後在「管理 › iCloud 帳號」新增。",
+      "notBuiltTitle": "連結 iCloud 帳號的步驟還沒做好",
+      "notBuiltBody": "這個版本還不能在網站上連結 iCloud 帳號。完成設定後，等之後的版本在「管理 › iCloud 帳號」新增。",
+      "finish": "完成設定，前往照片"
+    }
+  },
+  "password": {
+    "hint": "至少 12 個字元。用幾個不相關的詞組成的長句子最好記也最安全。",
+    "strength": "強度：{{level}}",
+    "level": {
+      "tooShort": "太短",
+      "weak": "弱",
+      "fair": "普通",
+      "good": "好",
+      "strong": "很好"
+    }
+  },
+  "totp": {
+    "scanTitle": "用驗證器 App 掃描",
+    "scanBody": "在手機的驗證器 App（例如 Google Authenticator、1Password、Bitwarden）新增帳號，掃描這個 QR code。",
+    "qrLabel": "兩步驟驗證的 QR code",
+    "manual": "無法掃描時，手動輸入這組金鑰：",
+    "codeLegend": "輸入 App 顯示的 6 位數字",
+    "enable": "啟用兩步驟驗證",
+    "recoveryTitle": "保存復原碼",
+    "recoveryBody": "手機遺失時，可以用一組復原碼登入。每組只能用一次，這是唯一一次顯示，請存到安全的地方。",
+    "recoveryList": "復原碼",
+    "copyAll": "複製全部",
+    "download": "下載成文字檔",
+    "saved": "我已經保存好了",
+    "copiedToast": "已複製 {{count}} 組復原碼",
+    "enabledToast": "已啟用兩步驟驗證",
+    "disabledToast": "已關閉兩步驟驗證",
+    "manageTitle": "兩步驟驗證",
+    "manageBody": "登入時要輸入驗證器 App 上的 6 位數字。還剩 {{count}} 組復原碼。",
+    "newCodes": "產生新的復原碼",
+    "newCodesBody": "舊的復原碼會全部失效。輸入密碼確認是你本人。",
+    "turnOff": "關閉兩步驟驗證",
+    "turnOffBody": "關閉後登入只需要密碼。輸入密碼確認是你本人。",
+    "passwordLabel": "目前的密碼",
+    "fileHeader": "Vault for iCloud 復原碼（{{username}}）"
+  },
+  "me": {
+    "title": "我的",
+    "identity": "{{username}}，{{role}}",
+    "admin": {
+      "title": "管理",
+      "accounts_other": "{{count}} 個 iCloud 帳號需要處理",
+      "update": "有新版本 {{version}}",
+      "allGood": "帳號、使用者與系統設定"
+    },
+    "accounts": {
+      "title": "我的 iCloud 帳號",
+      "empty": "還沒有連結 iCloud 帳號",
+      "emptyBody": "連結後，照片會開始同步到這台主機。",
+      "since_needs_reauth": "從 {{date}}起暫停同步，已備份的 {{items}} 項不受影響。",
+      "since_error": "從 {{date}}起連續失敗而暫停，已備份的 {{items}} 項不受影響。",
+      "since_ok": "{{items}} 項，最後成功 {{when}}。",
+      "since_syncing": "正在同步，已備份 {{items}} 項。",
+      "since_new": "等待第一次同步。",
+      "since_disabled": "已停用，已備份的 {{items}} 項保留在保管庫。",
+      "reauth": "重新驗證",
+      "viewers": "檢視者：",
+      "superAdminSees": "最高管理者{{name}}看得到這個帳號的照片。",
+      "manageViewers": "管理檢視者",
+      "link": "連結 iCloud 帳號",
+      "linkAnother": "連結另一個 iCloud 帳號"
+    },
+    "vault": {
+      "title": "保管庫",
+      "freed": "已為 iCloud 釋出",
+      "onlyHere": "只存放在這裡",
+      "photos_other": "{{n}} 張",
+      "free": "釋出 iCloud 空間",
+      "fromIcloud": "最近從 iCloud 刪除的",
+      "trash": "垃圾桶",
+      "items_other": "{{n}} 項"
+    },
+    "shared": {
+      "title": "別人授權給我看的",
+      "viewer": "檢視者",
+      "all": "最高管理者",
+      "empty": "目前沒有別人授權給你看的帳號。"
+    },
+    "security": {
+      "title": "登入與安全",
+      "password": "變更密碼",
+      "totp": "兩步驟驗證（TOTP）",
+      "totpOn_other": "驗證器 App，剩 {{count}} 組復原碼",
+      "totpOff": "建議開啟：登入時多一道驗證器 App 的驗證碼"
+    },
+    "preferences": {
+      "title": "語言與外觀",
+      "language": "語言",
+      "followBrowser": "跟隨瀏覽器",
+      "followBrowserCurrent": "跟隨瀏覽器（{{name}}）",
+      "appearance": "外觀",
+      "system": "跟隨系統",
+      "light": "淺色",
+      "dark": "深色"
+    },
+    "notifications": {
+      "title": "通知",
+      "ntfy": "需要處理的事送到手機",
+      "none": "管理者還沒有設定外部通知管道。",
+      "toggle": "{{name}} 通知"
+    },
+    "signOut": "登出",
+    "changePassword": {
+      "title": "變更密碼",
+      "current": "目前的密碼",
+      "new": "新密碼",
+      "confirm": "再輸入一次新密碼",
+      "submit": "變更密碼",
+      "done": "已變更密碼"
+    }
+  },
+  "placeholder": {
+    "title": "這一頁還沒做好",
+    "body": "「{{page}}」還在製作中，之後的版本會加入。現在可以先到「照片」或「我的」。",
+    "toPhotos": "回到照片",
+    "pages": {
+      "trash": "垃圾桶",
+      "fromIcloud": "最近從 iCloud 刪除的",
+      "freeSpace": "釋出 iCloud 空間",
+      "linkAccount": "連結 iCloud 帳號",
+      "reauth": "重新驗證",
+      "viewers": "管理檢視者"
+    }
+  },
+  "notFound": {
+    "title": "找不到這一頁",
+    "body": "網址可能打錯了，或這一頁已經移走。",
+    "action": "回到照片"
+  },
+  "forbidden": {
+    "title": "只有管理者能看這一頁",
+    "body": "需要調整設定時，請管理者替你處理。",
+    "action": "回到照片"
+  },
+  "version": {
+    "label": "版本",
+    "current": "目前使用",
+    "new": "新版本"
+  },
+  "stepper": {
+    "done": "已完成"
+  },
+  "errors": {
+    "unknown": "發生了沒有預期的錯誤。再試一次；一直發生時，請把詳細資訊交給管理者。",
+    "auth": {
+      "unauthenticated": "登入已經過期，請重新登入。",
+      "invalid_credentials_other": "帳號或密碼不正確。再錯 {{count}} 次會暫時鎖定 {{lockMinutes}} 分鐘。",
+      "invalid_credentials_plain": "帳號或密碼不正確。",
+      "locked": "登入失敗太多次，已暫時鎖定。{{minutes}} 分鐘後再試，或請管理者協助。",
+      "totp_required": "請先完成兩步驟驗證。",
+      "totp_invalid": "驗證碼不正確或已經過期。看一下 App 上目前的數字再試一次。",
+      "recovery_code_invalid": "這組復原碼不正確，或已經用過了。",
+      "password_incorrect": "密碼不正確。",
+      "forbidden": "你沒有權限做這件事。"
+    },
+    "csrf": {
+      "invalid": "頁面已經過期，重新整理後再試一次。"
+    },
+    "setup": {
+      "code_invalid": "設定碼不正確。照著容器記錄或 QTS 管理頁上的設定碼再輸入一次。",
+      "code_required": "請先輸入設定碼。",
+      "already_complete": "這台主機已經設定好了，請直接登入。"
+    },
+    "validation": {
+      "failed": "有些欄位需要修正。"
+    },
+    "username": {
+      "taken": "這個帳號已經有人使用。",
+      "invalid": "帳號只能用小寫英文字母、數字與 . _ -，2 到 32 個字元。"
+    },
+    "display_name": {
+      "required": "請輸入顯示名稱。"
+    },
+    "password": {
+      "too_short": "密碼至少要 {{min}} 個字元。",
+      "too_long": "密碼太長了。",
+      "same_as_current": "新密碼和目前的密碼相同。"
+    },
+    "totp": {
+      "not_enabled": "兩步驟驗證沒有開啟。",
+      "already_enabled": "兩步驟驗證已經開啟。",
+      "setup_expired": "設定已經過期，請重新開始。"
+    },
+    "not_found": "找不到這個項目。",
+    "rate_limited": "嘗試太多次了。{{minutes}} 分鐘後再試。",
+    "server": {
+      "error": "伺服器發生錯誤。稍後再試；一直發生時，請查看服務的記錄。",
+      "unavailable": "服務暫時無法使用，可能正在重新啟動。稍後再試。"
+    },
+    "network": {
+      "unreachable": "連不上 Vault for iCloud。檢查網路連線後再試一次。"
+    }
+  },
+  "photos": {
+    "summary_other": "{{n}} 個 iCloud 帳號，共 {{items}} 項",
+    "reauthTitle": "{{account}} 需要重新驗證",
+    "reauthBody": "同步已暫停。驗證後會自動繼續，已備份的照片不受影響。",
+    "firstSync": "{{account}} 正在第一次同步，照片會陸續出現在時間軸上。",
+    "notBuiltTitle": "時間軸還沒做好",
+    "notBuiltBody": "照片的時間軸會在之後的版本加入。同步與備份照常進行，不受影響。"
+  },
+  "albums": {
+    "description": "iCloud 上的相簿與資料夾。相簿要在 iCloud 上建立，下次同步後出現在這裡。",
+    "notBuiltTitle": "相簿還沒做好",
+    "notBuiltBody": "相簿清單會在之後的版本加入。",
+    "other": "其他"
+  },
+  "search": {
+    "notBuiltTitle": "搜尋還沒做好",
+    "notBuiltBody": "搜尋與篩選會在之後的版本加入。"
+  },
+  "admin": {
+    "overview": {
+      "description": "備份是否正常、需要處理的事、保管庫與儲存空間。"
+    },
+    "accounts": {
+      "description": "每個 iCloud 帳號有一位擁有者，可以另外加入檢視者。"
+    },
+    "users": {
+      "description": "誰能看哪個 iCloud 帳號的照片，以帳號為單位設定。"
+    },
+    "integrations": {
+      "description": "有新照片時通知分析服務，並讓它們把結果寫回來。"
+    },
+    "system": {
+      "description": "網路與 HTTPS、登入與安全、允許的備份根目錄、通知管道。"
+    },
+    "audit": {
+      "description": "登入、權限與設定的變更紀錄。"
+    },
+    "about": {
+      "description": "版本、更新與這台主機的資訊。"
+    }
+  }
+}

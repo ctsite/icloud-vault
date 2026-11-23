@@ -27,6 +27,10 @@ export default defineConfig([
     },
     rules: {
       '@typescript-eslint/consistent-type-definitions': ['error', 'interface'],
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { ignoreRestSiblings: true, argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
       '@typescript-eslint/no-confusing-void-expression': ['error', { ignoreArrowShorthand: true }],
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
       '@typescript-eslint/no-misused-promises': [
@@ -43,7 +47,10 @@ export default defineConfig([
     },
   },
   {
-    files: ['src/**/*.tsx'],
+    // Pages and app wiring keep hot reload intact. The component library and
+    // the shell export class names, variants and hooks next to components, as
+    // shadcn/ui does; a change there reloads the page instead.
+    files: ['src/features/**/*.tsx', 'src/app/**/*.tsx'],
     extends: [reactRefresh.configs.vite()],
   },
   {

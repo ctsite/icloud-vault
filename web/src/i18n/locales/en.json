@@ -1,0 +1,481 @@
+{
+  "meta": {
+    "nativeName": "English"
+  },
+  "app": {
+    "name": "Vault for iCloud",
+    "disclaimer": "Vault for iCloud is not affiliated with Apple. iCloud is a trademark of Apple Inc.",
+    "documentTitle": "{{page}} · Vault for iCloud",
+    "skipToContent": "Skip to main content",
+    "loading": "Loading…",
+    "unreachableTitle": "Can't reach Vault for iCloud",
+    "unreachableBody": "The service may be restarting, or the network dropped for a moment. Try again shortly."
+  },
+  "common": {
+    "cancel": "Cancel",
+    "close": "Close",
+    "continue": "Continue",
+    "save": "Save",
+    "back": "Back",
+    "retry": "Try again",
+    "details": "Details",
+    "copy": "Copy",
+    "copied": "Copied",
+    "done": "Done",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "digit": "Digit {{n}}",
+    "enabled": "On",
+    "disabled": "Off",
+    "none": "None",
+    "listSeparator": ", ",
+    "clauseSeparator": "; "
+  },
+  "time": {
+    "today": "Today {{time}}",
+    "yesterday": "Yesterday {{time}}"
+  },
+  "role": {
+    "super_admin": "Super administrator",
+    "admin": "Administrator",
+    "user": "User"
+  },
+  "status": {
+    "new": "Waiting for first sync",
+    "ok": "OK",
+    "syncing": "Syncing",
+    "needs_reauth": "Needs sign-in",
+    "error": "Error",
+    "disabled": "Disabled"
+  },
+  "nav": {
+    "main": "Main",
+    "admin": "Administration",
+    "tabs": "Tabs",
+    "photos": "Photos",
+    "albums": "Albums",
+    "search": "Search",
+    "me": "Me",
+    "overview": "Overview",
+    "accounts": "iCloud accounts",
+    "users": "Users and access",
+    "integrations": "Integrations",
+    "system": "System settings",
+    "audit": "Audit log",
+    "about": "About and updates",
+    "signOut": "Sign out",
+    "accountsNeedAction_one": "{{count}} needs attention",
+    "accountsNeedAction_other": "{{count}} need attention",
+    "systemNeedsAttention": "Needs attention",
+    "updateAvailable": "New version available",
+    "meWithCount_one": "Me, {{count}} notification",
+    "meWithCount_other": "Me, {{count}} notifications",
+    "adminPages": "Administration pages",
+    "breadcrumb": "Breadcrumb"
+  },
+  "shell": {
+    "searchLabel": "Search",
+    "searchPlaceholder": "Search photos, albums, places, cameras",
+    "accountFilterLabel": "Filter by iCloud account",
+    "allAccounts": "All iCloud accounts",
+    "allAccountsShort": "All accounts",
+    "all": "All",
+    "bell": "Notifications",
+    "bellWithCount_one": "Notifications, {{count}} needs attention",
+    "bellWithCount_other": "Notifications, {{count}} need attention",
+    "attentionTitle_one": "{{count}} iCloud account needs attention",
+    "attentionTitle_other": "{{count}} iCloud accounts need attention",
+    "attentionNeedsReauth": "{{account}} needs sign-in",
+    "attentionError": "{{account}} failed to sync",
+    "userMenu": "Menu for {{name}}",
+    "appearance": "Appearance",
+    "language": "Language",
+    "toasts": "Notifications"
+  },
+  "notifications": {
+    "title": "Notifications",
+    "markAllRead": "Mark all as read",
+    "settings": "Notification settings",
+    "show": "Show",
+    "needsAction": "Needs attention",
+    "all": "All",
+    "unread": "Unread",
+    "emptyAll": "No notifications",
+    "emptyAllBody": "News about syncs, sign-ins and the system shows up here.",
+    "emptyAction": "Nothing needs attention",
+    "emptyActionBody": "When an account needs sign-in or a sync fails, you'll see it here.",
+    "alsoSentTo": "Also sent to {{channels}}",
+    "noChannels": "No outside channels turned on",
+    "channelsLink": "Channels",
+    "loadFailed": "Notifications didn't load",
+    "action": {
+      "account": "View account",
+      "network": "Network and HTTPS",
+      "security": "Sign-in and security",
+      "storage": "Storage",
+      "notifications": "Channels",
+      "about": "About and updates"
+    },
+    "kind": {
+      "account": {
+        "needs_reauth": {
+          "title": "{{account}} needs sign-in",
+          "body": "Apple's sign-in expired and syncing is paused. The code will go to {{owner}}'s trusted devices."
+        },
+        "deletions_held": {
+          "title": "{{account}} is on hold",
+          "body": "{{count}} photos were deleted in iCloud at once, so mirror mode paused until you decide."
+        }
+      },
+      "sync": {
+        "failed": {
+          "title": "{{account}} stopped after repeated failures",
+          "body": "Syncing failed {{failures}} times in a row and is paused. See the reason on the account, then retry.",
+          "body_disk_full": "Only {{free}} is left on the backup folder's disk; {{failures}} writes in a row failed."
+        },
+        "completed": {
+          "title": "{{account}} finished syncing",
+          "body": "{{added}} added, {{updated}} updated."
+        },
+        "started": {
+          "title": "{{account}} started its first sync",
+          "body": "{{owner}} just linked this account. Photos will appear as they arrive."
+        }
+      },
+      "tls": {
+        "expiring": {
+          "title": "HTTPS certificate expires in {{days}} days",
+          "body": "The certificate for {{domain}} expires on {{date}}. Replace the files and it reloads by itself."
+        }
+      },
+      "update": {
+        "available": {
+          "title": "Version {{version}} is available",
+          "body": "See what's new in About and updates."
+        }
+      },
+      "unknown": {
+        "title": "Notification",
+        "body": ""
+      }
+    }
+  },
+  "auth": {
+    "signIn": {
+      "title": "Sign in",
+      "username": "Username",
+      "password": "Password",
+      "submit": "Sign in",
+      "forgot": "Forgot your password?",
+      "forgotBody": "Ask an administrator of this site to reset it. Administrators who forget theirs run <cmd>icloud-vault user reset-password</cmd> on the host.",
+      "usernameRequired": "Enter your username.",
+      "passwordRequired": "Enter your password."
+    },
+    "totp": {
+      "title": "Two-step verification",
+      "back": "Use another account",
+      "body": "Open your authenticator app and enter the 6 digits it shows for “Vault for iCloud ({{username}})”.",
+      "legend": "Verification code",
+      "pasteHint": "You can paste the whole code.",
+      "useRecovery": "Use a recovery code",
+      "useCode": "Use the app instead",
+      "recoveryLabel": "Recovery code",
+      "recoveryHint": "Each recovery code works once.",
+      "submit": "Verify"
+    }
+  },
+  "setup": {
+    "stepsLabel": "Setup steps",
+    "steps": {
+      "code": "Setup code",
+      "admin": "Super administrator",
+      "totp": "Two-step verification",
+      "icloud": "iCloud account"
+    },
+    "code": {
+      "title": "Welcome to Vault for iCloud",
+      "lead": "Two minutes of setup: confirm you manage this host, then create the first account.",
+      "label": "Setup code",
+      "hint": "The setup code is made only on the first start. It proves you can reach this host, so nobody else can set the service up first if it is open to the internet.",
+      "whereTitle": "Where to find the setup code",
+      "qnap": "Installed as a QPKG: the Vault for iCloud page in QTS shows the setup code.",
+      "docker": "Look at the container's log on the host and find the “setup code” line:",
+      "submit": "Continue"
+    },
+    "admin": {
+      "title": "Create the super administrator",
+      "seesAllTitle": "This account sees everyone's photos",
+      "seesAllBody": "There is one super administrator, who sees the photos of every iCloud account without being given access. Everyone who links an iCloud account is told so on screen. You can hand this role to another user later.",
+      "username": "Username",
+      "usernameHint": "Used to sign in",
+      "displayName": "Display name",
+      "displayNameHint": "The name other people see",
+      "password": "Password",
+      "confirm": "Enter the password again",
+      "match": "The passwords match",
+      "mismatch": "The passwords don't match",
+      "submit": "Create and continue",
+      "nextTitle": "Next",
+      "nextTotpTitle": "Set up two-step verification",
+      "nextTotpBody": " (recommended) Photo sites are often reachable from the internet; an authenticator app adds a layer.",
+      "nextIcloudTitle": "Add the first iCloud account",
+      "nextIcloudBody": " (can be skipped) You can also add it later under Administration › iCloud accounts.",
+      "nextDoneTitle": "Then go to Photos",
+      "nextDoneBody": " Photos appear as the first sync runs."
+    },
+    "totp": {
+      "title": "Set up two-step verification",
+      "lead": "Recommended now: photo sites are often reachable from the internet, and signing in will also need the code from an authenticator app.",
+      "skip": "Skip for now, set it up later under Me"
+    },
+    "icloud": {
+      "title": "Add the first iCloud account",
+      "lead": "Once an iCloud account is linked, its photos start syncing to this host. You can skip this and add one later under Administration › iCloud accounts.",
+      "notBuiltTitle": "Linking an iCloud account isn't ready yet",
+      "notBuiltBody": "This version can't link iCloud accounts from the website yet. Finish setup now and add accounts under Administration › iCloud accounts in a later version.",
+      "finish": "Finish setup and go to Photos"
+    }
+  },
+  "password": {
+    "hint": "At least 12 characters. A long sentence of unrelated words is easiest to remember and hardest to guess.",
+    "strength": "Strength: {{level}}",
+    "level": {
+      "tooShort": "too short",
+      "weak": "weak",
+      "fair": "fair",
+      "good": "good",
+      "strong": "strong"
+    }
+  },
+  "totp": {
+    "scanTitle": "Scan with an authenticator app",
+    "scanBody": "Add an account in an authenticator app on your phone (Google Authenticator, 1Password, Bitwarden…) and scan this QR code.",
+    "qrLabel": "QR code for two-step verification",
+    "manual": "Can't scan it? Enter this key instead:",
+    "codeLegend": "Enter the 6 digits the app shows",
+    "enable": "Turn on two-step verification",
+    "recoveryTitle": "Save your recovery codes",
+    "recoveryBody": "If you lose your phone, sign in with a recovery code. Each works once, and they are shown only now, so keep them somewhere safe.",
+    "recoveryList": "Recovery codes",
+    "copyAll": "Copy all",
+    "download": "Download as text",
+    "saved": "I've saved them",
+    "copiedToast_one": "Copied {{count}} recovery code",
+    "copiedToast_other": "Copied {{count}} recovery codes",
+    "enabledToast": "Two-step verification is on",
+    "disabledToast": "Two-step verification is off",
+    "manageTitle": "Two-step verification",
+    "manageBody_one": "Signing in asks for the 6 digits from your authenticator app. {{count}} recovery code left.",
+    "manageBody_other": "Signing in asks for the 6 digits from your authenticator app. {{count}} recovery codes left.",
+    "newCodes": "Make new recovery codes",
+    "newCodesBody": "All old recovery codes stop working. Enter your password to confirm it's you.",
+    "turnOff": "Turn off two-step verification",
+    "turnOffBody": "Signing in will need only your password. Enter your password to confirm it's you.",
+    "passwordLabel": "Current password",
+    "fileHeader": "Vault for iCloud recovery codes ({{username}})"
+  },
+  "me": {
+    "title": "Me",
+    "identity": "{{username}}, {{role}}",
+    "admin": {
+      "title": "Administration",
+      "accounts_one": "{{count}} iCloud account needs attention",
+      "accounts_other": "{{count}} iCloud accounts need attention",
+      "update": "version {{version}} is available",
+      "allGood": "Accounts, users and system settings"
+    },
+    "accounts": {
+      "title": "My iCloud accounts",
+      "empty": "No iCloud account linked yet",
+      "emptyBody": "Once linked, photos start syncing to this host.",
+      "since_needs_reauth": "Syncing paused since {{date}}. The {{items}} items already backed up are safe.",
+      "since_error": "Paused after repeated failures since {{date}}. The {{items}} items already backed up are safe.",
+      "since_ok": "{{items}} items, last synced {{when}}.",
+      "since_syncing": "Syncing, {{items}} items backed up.",
+      "since_new": "Waiting for the first sync.",
+      "since_disabled": "Disabled. The {{items}} items backed up stay in the vault.",
+      "reauth": "Sign in again",
+      "viewers": "Viewers: ",
+      "superAdminSees": "The super administrator, {{name}}, can see this account's photos.",
+      "manageViewers": "Manage viewers",
+      "link": "Link an iCloud account",
+      "linkAnother": "Link another iCloud account"
+    },
+    "vault": {
+      "title": "Vault",
+      "freed": "freed in iCloud",
+      "onlyHere": "kept only here",
+      "photos_one": "{{n}} photo",
+      "photos_other": "{{n}} photos",
+      "free": "Free up iCloud storage",
+      "fromIcloud": "Recently deleted in iCloud",
+      "trash": "Trash",
+      "items_one": "{{n}} item",
+      "items_other": "{{n}} items"
+    },
+    "shared": {
+      "title": "Shared with me",
+      "viewer": "Viewer",
+      "all": "Super administrator",
+      "empty": "Nobody has shared an account with you."
+    },
+    "security": {
+      "title": "Sign-in and security",
+      "password": "Change password",
+      "totp": "Two-step verification (TOTP)",
+      "totpOn_one": "Authenticator app, {{count}} recovery code left",
+      "totpOn_other": "Authenticator app, {{count}} recovery codes left",
+      "totpOff": "Recommended: also ask for a code from an authenticator app"
+    },
+    "preferences": {
+      "title": "Language and appearance",
+      "language": "Language",
+      "followBrowser": "Follow the browser",
+      "followBrowserCurrent": "Follow the browser ({{name}})",
+      "appearance": "Appearance",
+      "system": "System",
+      "light": "Light",
+      "dark": "Dark"
+    },
+    "notifications": {
+      "title": "Notifications",
+      "ntfy": "Things that need attention, on your phone",
+      "none": "An administrator hasn't set up any outside channels yet.",
+      "toggle": "{{name}} notifications"
+    },
+    "signOut": "Sign out",
+    "changePassword": {
+      "title": "Change password",
+      "current": "Current password",
+      "new": "New password",
+      "confirm": "Enter the new password again",
+      "submit": "Change password",
+      "done": "Password changed"
+    }
+  },
+  "placeholder": {
+    "title": "This page isn't ready yet",
+    "body": "“{{page}}” is still being built and comes in a later version. Meanwhile, go to Photos or Me.",
+    "toPhotos": "Back to Photos",
+    "pages": {
+      "trash": "Trash",
+      "fromIcloud": "Recently deleted in iCloud",
+      "freeSpace": "Free up iCloud storage",
+      "linkAccount": "Link an iCloud account",
+      "reauth": "Sign in again",
+      "viewers": "Manage viewers"
+    }
+  },
+  "notFound": {
+    "title": "Page not found",
+    "body": "The address may be mistyped, or the page has moved.",
+    "action": "Back to Photos"
+  },
+  "forbidden": {
+    "title": "Only administrators can see this page",
+    "body": "Ask an administrator when a setting needs changing.",
+    "action": "Back to Photos"
+  },
+  "version": {
+    "label": "Version",
+    "current": "In use",
+    "new": "New version"
+  },
+  "stepper": {
+    "done": "Done"
+  },
+  "errors": {
+    "unknown": "Something unexpected went wrong. Try again; if it keeps happening, give the details to an administrator.",
+    "auth": {
+      "unauthenticated": "Your sign-in has expired. Please sign in again.",
+      "invalid_credentials_one": "Wrong username or password. {{count}} more wrong try locks sign-in for {{lockMinutes}} minutes.",
+      "invalid_credentials_other": "Wrong username or password. {{count}} more wrong tries lock sign-in for {{lockMinutes}} minutes.",
+      "invalid_credentials_plain": "Wrong username or password.",
+      "locked": "Too many failed sign-ins, so sign-in is locked for now. Try again in {{minutes}} minutes, or ask an administrator.",
+      "totp_required": "Finish two-step verification first.",
+      "totp_invalid": "That code is wrong or has expired. Check the current digits in the app and try again.",
+      "recovery_code_invalid": "That recovery code is wrong or has been used.",
+      "password_incorrect": "That password is wrong.",
+      "forbidden": "You don't have permission to do that."
+    },
+    "csrf": {
+      "invalid": "This page has expired. Reload it and try again."
+    },
+    "setup": {
+      "code_invalid": "That setup code is wrong. Copy it again from the container log or the QTS page.",
+      "code_required": "Enter the setup code first.",
+      "already_complete": "This host is already set up. Sign in instead."
+    },
+    "validation": {
+      "failed": "Some fields need fixing."
+    },
+    "username": {
+      "taken": "That username is taken.",
+      "invalid": "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens."
+    },
+    "display_name": {
+      "required": "Enter a display name."
+    },
+    "password": {
+      "too_short": "Use at least {{min}} characters.",
+      "too_long": "That password is too long.",
+      "same_as_current": "The new password is the same as the current one."
+    },
+    "totp": {
+      "not_enabled": "Two-step verification is off.",
+      "already_enabled": "Two-step verification is already on.",
+      "setup_expired": "Setup timed out. Start again."
+    },
+    "not_found": "That item wasn't found.",
+    "rate_limited": "Too many tries. Try again in {{minutes}} minutes.",
+    "server": {
+      "error": "The server ran into an error. Try again later; if it keeps happening, check the service log.",
+      "unavailable": "The service is unavailable for the moment, perhaps restarting. Try again shortly."
+    },
+    "network": {
+      "unreachable": "Can't reach Vault for iCloud. Check the network connection and try again."
+    }
+  },
+  "photos": {
+    "summary_one": "{{n}} iCloud account, {{items}} items",
+    "summary_other": "{{n}} iCloud accounts, {{items}} items",
+    "reauthTitle": "{{account}} needs sign-in",
+    "reauthBody": "Syncing is paused. It resumes once you sign in again; photos already backed up are safe.",
+    "firstSync": "{{account}} is running its first sync. Photos will appear on the timeline as they arrive.",
+    "notBuiltTitle": "The timeline isn't ready yet",
+    "notBuiltBody": "The photo timeline comes in a later version. Syncing and backups run as usual."
+  },
+  "albums": {
+    "description": "Albums and folders from iCloud. Create albums in iCloud; they show up here after the next sync.",
+    "notBuiltTitle": "Albums aren't ready yet",
+    "notBuiltBody": "The album list comes in a later version.",
+    "other": "Other"
+  },
+  "search": {
+    "notBuiltTitle": "Search isn't ready yet",
+    "notBuiltBody": "Search and filters come in a later version."
+  },
+  "admin": {
+    "overview": {
+      "description": "Whether backups are healthy, what needs attention, the vault and storage."
+    },
+    "accounts": {
+      "description": "Each iCloud account has one owner and can have viewers."
+    },
+    "users": {
+      "description": "Who can see which iCloud account, set per account."
+    },
+    "integrations": {
+      "description": "Tell analysis services about new photos and let them write results back."
+    },
+    "system": {
+      "description": "Network and HTTPS, sign-in and security, backup folders, notification channels."
+    },
+    "audit": {
+      "description": "A record of sign-ins and changes to access and settings."
+    },
+    "about": {
+      "description": "Version, updates and this host."
+    }
+  }
+}
