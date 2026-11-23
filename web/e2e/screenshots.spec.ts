@@ -82,7 +82,7 @@ const screens: [
   ['trash', '/albums/trash', 'admin'],
   [
     'notifications',
-    '/',
+    '/me',
     'admin',
     async (page) => {
       await page
@@ -122,8 +122,13 @@ for (const size of sizes) {
           mkdirSync(out, { recursive: true })
           // Full page on desktop; the phone view as the screen shows it, plus the full scroll.
           await page.screenshot({ path: join(out, `${name}.png`), fullPage: size.width > 400 })
-          if (size.width <= 400)
-            await page.screenshot({ path: join(out, `${name}-full.png`), fullPage: true })
+          if (size.width <= 400) {
+            // A viewport as tall as the page, so the fixed tab bar sits at the bottom.
+            const height = await page.evaluate(() => document.documentElement.scrollHeight)
+            await page.setViewportSize({ width: size.width, height: Math.max(size.height, height) })
+            await page.waitForTimeout(100)
+            await page.screenshot({ path: join(out, `${name}-full.png`) })
+          }
         })
       }
     })

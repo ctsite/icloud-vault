@@ -60,7 +60,8 @@ export function Component() {
                 </p>
                 <p className="text-cap text-muted-foreground">{t('photos.reauthBody')}</p>
               </div>
-              <Button variant="primary" asChild className="h-11 md:h-10">
+              {/* On phones the button wraps under the text and lines up with it. */}
+              <Button variant="primary" asChild className="h-11 max-md:ml-8 md:h-10">
                 <Link to={`/me/link-account?account=${encodeURIComponent(account.id)}`}>
                   {t('me.accounts.reauth')}
                 </Link>

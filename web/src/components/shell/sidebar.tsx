@@ -127,106 +127,104 @@ export function Sidebar({ className }: { className?: string }) {
   const systemWarnings = attention?.systemWarnings ?? 0
 
   return (
-    <aside
-      className={cn(
-        'sticky top-0 flex h-dvh w-[232px] shrink-0 flex-col gap-1 overflow-y-auto border-r border-border bg-card px-4 py-5',
-        className,
-      )}
-    >
-      <Link
-        to="/"
-        className="flex items-center gap-2.5 px-2 pt-1 pb-[18px] text-[16px] font-semibold tracking-[-0.005em] whitespace-nowrap"
-      >
-        <ProductMark size={28} />
-        <span>{t('app.name')}</span>
-      </Link>
-      <nav aria-label={t('nav.main')} className="flex flex-col gap-0.5">
-        {mainNav.map((entry) => (
-          <SidebarLink key={entry.key} entry={entry} />
-        ))}
-      </nav>
-      {admin ? (
-        <>
-          <p className={navLabelClass} id="nav-admin-label">
-            {t('nav.admin')}
-          </p>
-          <nav aria-labelledby="nav-admin-label" className="flex flex-col gap-0.5">
-            {adminNav.map((entry) => {
-              if (entry.key === 'accounts' && accountsNeedingAction > 0) {
-                return (
-                  <SidebarLink
-                    key={entry.key}
-                    entry={entry}
-                    srExtra={t('nav.accountsNeedAction', { count: accountsNeedingAction })}
-                    trailing={
-                      <Count aria-hidden="true" className="ml-auto">
-                        {formatNumber(accountsNeedingAction)}
-                      </Count>
-                    }
-                  />
-                )
-              }
-              if (entry.key === 'system' && systemWarnings > 0) {
-                return (
-                  <SidebarLink
-                    key={entry.key}
-                    entry={entry}
-                    srExtra={t('nav.systemNeedsAttention')}
-                    trailing={<Dot tone="warn" className="ml-auto" aria-hidden="true" />}
-                  />
-                )
-              }
-              if (entry.key === 'about' && updateVersion) {
-                return (
-                  <SidebarLink
-                    key={entry.key}
-                    entry={entry}
-                    srExtra={t('nav.updateAvailable')}
-                    trailing={<Dot className="ml-auto bg-primary" aria-hidden="true" />}
-                  />
-                )
-              }
-              return <SidebarLink key={entry.key} entry={entry} />
-            })}
-          </nav>
-        </>
-      ) : null}
-      <div className="mt-auto flex flex-col gap-3 pt-6">
-        {accountsNeedingAction > 0 && attention ? (
-          <Link
-            to={admin ? '/admin' : '/me'}
-            className="flex items-start gap-2.5 rounded-xl border border-border bg-card p-3 hover:bg-muted"
-          >
-            <Dot tone="warn" className="mt-[7px]" aria-hidden="true" />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-semibold">
-                {t('shell.attentionTitle', { count: accountsNeedingAction })}
-              </span>
-              <span className="text-cap text-muted-foreground">
-                {attention.accounts
-                  .map((account) =>
-                    account.status === 'needs_reauth'
-                      ? t('shell.attentionNeedsReauth', { account: account.name })
-                      : t('shell.attentionError', { account: account.name }),
+    // The column runs the full height of the page; its contents stay in view while the page scrolls.
+    <aside className={cn('w-[232px] shrink-0 border-r border-border bg-card', className)}>
+      <div className="sticky top-0 flex h-dvh flex-col gap-1 overflow-y-auto px-4 py-5">
+        <Link
+          to="/"
+          className="flex items-center gap-2.5 px-2 pt-1 pb-[18px] text-[16px] font-semibold tracking-[-0.005em] whitespace-nowrap"
+        >
+          <ProductMark size={28} />
+          <span>{t('app.name')}</span>
+        </Link>
+        <nav aria-label={t('nav.main')} className="flex flex-col gap-0.5">
+          {mainNav.map((entry) => (
+            <SidebarLink key={entry.key} entry={entry} />
+          ))}
+        </nav>
+        {admin ? (
+          <>
+            <p className={navLabelClass} id="nav-admin-label">
+              {t('nav.admin')}
+            </p>
+            <nav aria-labelledby="nav-admin-label" className="flex flex-col gap-0.5">
+              {adminNav.map((entry) => {
+                if (entry.key === 'accounts' && accountsNeedingAction > 0) {
+                  return (
+                    <SidebarLink
+                      key={entry.key}
+                      entry={entry}
+                      srExtra={t('nav.accountsNeedAction', { count: accountsNeedingAction })}
+                      trailing={
+                        <Count aria-hidden="true" className="ml-auto">
+                          {formatNumber(accountsNeedingAction)}
+                        </Count>
+                      }
+                    />
                   )
-                  .join(t('common.clauseSeparator'))}
-              </span>
-            </span>
-          </Link>
+                }
+                if (entry.key === 'system' && systemWarnings > 0) {
+                  return (
+                    <SidebarLink
+                      key={entry.key}
+                      entry={entry}
+                      srExtra={t('nav.systemNeedsAttention')}
+                      trailing={<Dot tone="warn" className="ml-auto" aria-hidden="true" />}
+                    />
+                  )
+                }
+                if (entry.key === 'about' && updateVersion) {
+                  return (
+                    <SidebarLink
+                      key={entry.key}
+                      entry={entry}
+                      srExtra={t('nav.updateAvailable')}
+                      trailing={<Dot className="ml-auto bg-primary" aria-hidden="true" />}
+                    />
+                  )
+                }
+                return <SidebarLink key={entry.key} entry={entry} />
+              })}
+            </nav>
+          </>
         ) : null}
-        <div className="flex items-center gap-1 pt-1 pr-1">
-          <UserMenu />
-          <Tooltip content={t('nav.signOut')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="ni-host"
-              aria-label={t('nav.signOut')}
-              onClick={() => signOut.mutate()}
+        <div className="mt-auto flex flex-col gap-3 pt-6">
+          {accountsNeedingAction > 0 && attention ? (
+            <Link
+              to={admin ? '/admin' : '/me'}
+              className="flex items-start gap-2.5 rounded-xl border border-border bg-card p-3 hover:bg-muted"
             >
-              <NavSignOutIcon />
-            </Button>
-          </Tooltip>
+              <Dot tone="warn" className="mt-[7px]" aria-hidden="true" />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-sm font-semibold">
+                  {t('shell.attentionTitle', { count: accountsNeedingAction })}
+                </span>
+                <span className="text-cap text-muted-foreground">
+                  {attention.accounts
+                    .map((account) =>
+                      account.status === 'needs_reauth'
+                        ? t('shell.attentionNeedsReauth', { account: account.name })
+                        : t('shell.attentionError', { account: account.name }),
+                    )
+                    .join(t('common.clauseSeparator'))}
+                </span>
+              </span>
+            </Link>
+          ) : null}
+          <div className="flex items-center gap-1 pt-1 pr-1">
+            <UserMenu />
+            <Tooltip content={t('nav.signOut')}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="ni-host"
+                aria-label={t('nav.signOut')}
+                onClick={() => signOut.mutate()}
+              >
+                <NavSignOutIcon />
+              </Button>
+            </Tooltip>
+          </div>
         </div>
       </div>
     </aside>
