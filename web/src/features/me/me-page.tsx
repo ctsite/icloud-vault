@@ -5,8 +5,10 @@ import { Link } from 'react-router'
 
 import { ChangePasswordDialog } from './change-password-dialog'
 import { LanguageDialog } from './language-dialog'
+import { NotificationChoices } from './notification-choices'
 import { TotpDialog } from './totp-dialog'
 
+import { useSessions } from '@/api/personal'
 import {
   useAccounts,
   useAttention,
@@ -323,6 +325,27 @@ function SharedWithMe() {
   )
 }
 
+/** The way to the signed-in browsers, with how many there are. */
+function SignedInBrowsersRow() {
+  const { t } = useTranslation()
+  const browsers = useSessions().data?.items.length
+  return (
+    <RowLink to="/me/sessions">
+      <span className="flex flex-1 flex-col">
+        <span>{t('Signed-in browsers')}</span>
+        {browsers === undefined ? null : (
+          <span className="text-cap text-muted-foreground tabular-nums">
+            {t('Signed in on {count} browsers', {
+              defaultValue_one: 'Signed in on {count} browser',
+              count: browsers,
+            })}
+          </span>
+        )}
+      </span>
+    </RowLink>
+  )
+}
+
 function Security() {
   const { t } = useTranslation()
   const user = useCurrentUser()
@@ -354,6 +377,7 @@ function Security() {
               </span>
             </span>
           </RowButton>
+          <SignedInBrowsersRow />
         </>,
       )}
       <ChangePasswordDialog
@@ -420,6 +444,8 @@ function NotificationChannels() {
   const items = channels.data?.items ?? []
   return (
     <Section id="me-notifications" title={t('Notifications')}>
+      <NotificationChoices />
+      <h3 className="mt-2 px-1 text-sm font-semibold text-muted-foreground">{t('Channels')}</h3>
       {channels.isPending ? (
         <Skeleton className="h-28 rounded-xl" />
       ) : items.length === 0 ? (
