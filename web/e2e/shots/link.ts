@@ -203,6 +203,7 @@ export const linkShots: ShotList = {
     ['link-verify-refused', '/accounts/a_ming/verify?tweak=hua-sees-ming', 'user'],
   ],
   overlays: ['link-options-versions', 'link-options-filters'],
+  main: ['link-intro', 'link-options', 'link-summary', 'link-verify'],
   english: [
     'link-intro',
     'link-intro-admin',

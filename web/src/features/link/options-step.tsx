@@ -266,7 +266,12 @@ export function OptionsStep({
         </Button>
       }
     >
-      <form id={stepFormId} noValidate onSubmit={submit} className="flex flex-col gap-[18px]">
+      <form
+        id={stepFormId}
+        noValidate
+        onSubmit={submit}
+        className="flex flex-col gap-[18px] max-md:-mt-1.5"
+      >
         <div className="flex flex-col gap-1">
           <h1 className="text-xl">{t('Sync settings')}</h1>
           <p className="text-sm text-muted-foreground">

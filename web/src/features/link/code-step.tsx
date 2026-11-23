@@ -156,7 +156,7 @@ export function useCodeStep({
 
   return {
     content: (
-      <form id={formId} noValidate className="flex flex-col" onSubmit={onSubmit}>
+      <form id={formId} noValidate className="flex flex-col max-md:pt-1" onSubmit={onSubmit}>
         <div className="flex flex-col gap-2.5">
           <span className="grid size-14 place-items-center rounded-2xl bg-primary-soft text-primary-soft-foreground">
             <PhoneIcon size={28} />
