@@ -39,7 +39,7 @@ import { TwoSentences } from '@/features/admin/system/two-sentences'
 import { navLabel } from '@/i18n/labels'
 import { copyText } from '@/lib/clipboard'
 import { formatDate, formatDay, formatWhen } from '@/lib/format'
-import { useIsDesktop } from '@/lib/hooks'
+import { useIsDesktop, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 const composeCommands = 'docker compose pull\ndocker compose up -d'
@@ -246,6 +246,7 @@ function ManualUpgrade({ status }: { status: UpdateStatus }) {
 /** A new version: the comparison, the upgrade and the quiet alternatives. */
 function VersionCard({ status, onUpgrade }: { status: UpdateStatus; onUpgrade: () => void }) {
   const { t } = useTranslation()
+  const wide = useMediaQuery('(min-width: 1024px)')
   const offer = status.available
   if (!offer) return null
   const running = status.upgrade?.state === 'running'
@@ -255,16 +256,31 @@ function VersionCard({ status, onUpgrade }: { status: UpdateStatus; onUpgrade: (
         <h2 id="about-version" className="sr-only">
           {t('New version available')}
         </h2>
-        <VersionCompare
-          current={status.current.version}
-          currentNote={t('Built on {date}', { date: formatDate(status.current.builtAt) })}
-          next={offer.version}
-          channel={channelLabel(t, offer)}
-          nextNote={t('Released on {date}. {summary}', {
-            date: formatDay(offer.publishedAt),
-            summary: offer.summary,
-          })}
-        />
+        {wide ? (
+          <VersionCompare
+            current={status.current.version}
+            currentNote={t('Built on {date}', { date: formatDate(status.current.builtAt) })}
+            next={offer.version}
+            channel={channelLabel(t, offer)}
+            nextNote={t('Released on {date}. {summary}', {
+              date: formatDay(offer.publishedAt),
+              summary: offer.summary,
+            })}
+          />
+        ) : (
+          // Too narrow for the two big numbers side by side: one row, as on phones.
+          <VersionCompare
+            compact
+            className="rounded-none border-0"
+            current={status.current.version}
+            next={offer.version}
+            nextNote={
+              offer.prerelease
+                ? t('Released on {date}; preview', { date: formatDay(offer.publishedAt) })
+                : t('Released on {date}; stable', { date: formatDay(offer.publishedAt) })
+            }
+          />
+        )}
         <div className="flex flex-col gap-3.5 border-t border-border px-7 pt-[18px] pb-[22px]">
           <ReminderNote status={status} />
           {running ? (
