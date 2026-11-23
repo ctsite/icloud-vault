@@ -46,7 +46,9 @@ export function SessionGate() {
     [client],
   )
   if (session.isPending) return <BootSplash />
-  if (session.isError) {
+  // Only when there is no session yet: a refetch that fails later (the server
+  // restarting during an upgrade) leaves the page that is open in place.
+  if (session.isError && session.data === undefined) {
     return (
       <div className="grid min-h-dvh place-items-center px-4">
         <div className="flex w-full max-w-[460px] flex-col items-center gap-6">
