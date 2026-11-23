@@ -360,8 +360,15 @@ test.describe('removing from the vault', () => {
     await remove.click()
     const dialog = page.getByRole('alertdialog')
     await expect(dialog).toBeVisible()
+    // Over the black viewer, the dialog takes the viewer's dark look.
+    await expect(dialog).toHaveClass(/(^|\s)dark(\s|$)/)
     await scan(page)
     await dialog.getByRole('button', { name: zhT('Move to the trash') }).click()
+    await expect(
+      page
+        .getByText(zhT('{count} items moved to the trash', { count: 1 }), { exact: true })
+        .first(),
+    ).toBeVisible()
     await expect(page).toHaveURL(at(next?.id ?? '', list))
     const trash = await listItems(page, 'area=trash', 50)
     expect(trash.map((i) => i.id)).toContain(item?.id)

@@ -36,6 +36,7 @@ import {
 import { usePageTitle } from '@/components/shell/page-title'
 import { Button } from '@/components/ui/button'
 import { EmptyState, ErrorState } from '@/components/ui/states'
+import { toast } from '@/components/ui/toast'
 import {
   rememberViewed,
   sourceFromKey,
@@ -417,7 +418,20 @@ export function Component() {
       items={[current]}
       open={removeOpen}
       onOpenChange={setRemoveOpen}
-      onRemoved={() => {
+      className="dark"
+      onRemoved={(result) => {
+        // The dialog leaves the report to its caller: as the timeline says it.
+        toast({
+          title: t('{count} items moved to the trash', {
+            count: result.removed,
+            defaultValue_one: '{count} item moved to the trash',
+          }),
+          action: {
+            label: t('Open the trash'),
+            altText: t('Open the trash'),
+            onClick: () => void navigate('/trash'),
+          },
+        })
         const target = next ?? prev
         if (target) {
           setAnchor(target.id)
