@@ -20,7 +20,7 @@ import { fit, pickWidth, type Size } from './zoom'
 
 import { isApiError } from '@/api/errors'
 import { useBuckets } from '@/api/library'
-import { useAccounts } from '@/api/queries'
+import { useAccounts, useCurrentUser } from '@/api/queries'
 import { canRemove } from '@/api/trash'
 import type { AssetDetail, AssetSummary } from '@/api/types'
 import { useAssetDetail, useNeighbours, viewerApi, viewerKeys } from '@/api/viewer'
@@ -167,6 +167,23 @@ export function Component() {
     [navigate, source],
   )
 
+  // Where the viewer is, ahead of the next render: a second key press steps on from the first.
+  const where = useRef({ items, id })
+  useEffect(() => {
+    where.current = { items, id }
+  }, [items, id])
+  const step = useCallback(
+    (delta: 1 | -1) => {
+      const { items: list, id: at } = where.current
+      const index = list.findIndex((item) => item.id === at)
+      const target = index < 0 ? undefined : list[index + delta]
+      if (!target) return
+      where.current = { items: list, id: target.id }
+      go(target)
+    },
+    [go],
+  )
+
   const close = useCallback(() => {
     if (canGoBack()) void navigate(-1)
     else void navigate(listHref(source), { replace: true })
@@ -214,9 +231,9 @@ export function Component() {
   const overlayOpen = downloadOpen || moreOpen || removeOpen
 
   // Keys: arrows move, Escape closes, I opens or closes the info.
-  const keys = useRef({ prev, next, go, close, infoOpen, setInfoOpen, overlayOpen })
+  const keys = useRef({ step, close, infoOpen, setInfoOpen, overlayOpen })
   useEffect(() => {
-    keys.current = { prev, next, go, close, infoOpen, setInfoOpen, overlayOpen }
+    keys.current = { step, close, infoOpen, setInfoOpen, overlayOpen }
   })
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -231,8 +248,8 @@ export function Component() {
       ) {
         return
       }
-      if (event.key === 'ArrowLeft') k.go(k.prev)
-      else if (event.key === 'ArrowRight') k.go(k.next)
+      if (event.key === 'ArrowLeft') k.step(-1)
+      else if (event.key === 'ArrowRight') k.step(1)
       else if (event.key === 'Escape') k.close()
       else if (event.key === 'i' || event.key === 'I') k.setInfoOpen(!k.infoOpen)
       else return
@@ -244,18 +261,19 @@ export function Component() {
 
   const onSwipe = useCallback(
     (direction: 'left' | 'right' | 'up' | 'down') => {
-      if (direction === 'left') go(next)
-      else if (direction === 'right') go(prev)
+      if (direction === 'left') step(1)
+      else if (direction === 'right') step(-1)
       else if (direction === 'up') setInfoOpen(true)
       else if (infoOpen && !desktop) setInfoOpen(false)
       else close()
     },
-    [go, next, prev, setInfoOpen, infoOpen, desktop, close],
+    [step, setInfoOpen, infoOpen, desktop, close],
   )
 
   const accounts = useAccounts()
   const account = accounts.data?.items.find((a) => a.id === current?.accountId)
-  const allowed = canRemove(account?.access)
+  const user = useCurrentUser()
+  const allowed = canRemove(account?.access, user.role)
   const removable = current !== null && current.area !== 'trash'
 
   const title = current
@@ -457,7 +475,7 @@ export function Component() {
             className="sr-only rounded-full focus:not-sr-only focus:absolute focus:top-1/2 focus:left-2"
             aria-label={t('Previous item')}
             disabled={!prev}
-            onClick={() => go(prev)}
+            onClick={() => step(-1)}
           >
             <ChevronLeftIcon />
           </Button>
@@ -467,7 +485,7 @@ export function Component() {
             className="sr-only rounded-full focus:not-sr-only focus:absolute focus:top-1/2 focus:right-2"
             aria-label={t('Next item')}
             disabled={!next}
-            onClick={() => go(next)}
+            onClick={() => step(1)}
           >
             <ChevronRightIcon />
           </Button>
@@ -544,7 +562,7 @@ export function Component() {
             className="size-12 shrink-0 rounded-full px-0"
             aria-label={t('Previous item')}
             disabled={!prev}
-            onClick={() => go(prev)}
+            onClick={() => step(-1)}
           >
             <ChevronLeftIcon />
           </Button>
@@ -554,7 +572,7 @@ export function Component() {
             className="size-12 shrink-0 rounded-full px-0"
             aria-label={t('Next item')}
             disabled={!next}
-            onClick={() => go(next)}
+            onClick={() => step(1)}
           >
             <ChevronRightIcon />
           </Button>

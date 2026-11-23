@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from './client'
 import { libraryKeys } from './library'
 import { queryKeys } from './queries'
-import type { AccountAccess, RemoveResult } from './types'
+import type { AccountAccess, RemoveResult, Role } from './types'
 
 export const trashApi = {
   remove: (ids: readonly string[]) => apiRequest<RemoveResult>('POST', '/library/remove', { ids }),
@@ -24,7 +24,11 @@ export function useRemoveFromVault() {
   })
 }
 
-/** Who may remove an account's photos from the vault: its owner and the super administrator. */
-export function canRemove(access: AccountAccess | undefined): boolean {
-  return access === 'owner' || access === 'all'
+/**
+ * Who may remove an account's photos from the vault: its owner and the super
+ * administrator. Give the role too: the super administrator who is also a
+ * viewer of the account has `access: 'viewer'`.
+ */
+export function canRemove(access: AccountAccess | undefined, role?: Role): boolean {
+  return access === 'owner' || access === 'all' || (role === 'super_admin' && access !== undefined)
 }
