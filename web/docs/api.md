@@ -5,6 +5,18 @@ This is the contract the website is written against. The in-browser mock
 in `src/api/types.ts`. The server should implement the same; where it has to
 differ, change this file, the types and the mock together.
 
+The server (`crates/icv-server`) implements sessions, first-run setup, Me,
+notifications, attention, the event stream and the administration of users,
+settings, network and the audit log; its OpenAPI description
+(`icloud-vault openapi`, or `GET /api/v1/openapi.json`) is the reference for
+those. `npm run api:types` turns it into `src/api/generated/server.ts`
+(committed, so the website builds without the Rust toolchain), and
+`src/api/generated/compat.ts` fails the type check when the website's own
+types stop matching it. Not on the server yet, written against this
+document: `/accounts`, `/vault/summary`, `/me/notification-channels`, and
+syncing, updates, integrations, freeing iCloud space and the photo album
+(see "By area" below).
+
 ## Conventions
 
 - Base path `/api/v1`, same origin as the website. The website never calls any
@@ -65,13 +77,19 @@ Every error response is `application/problem+json` (RFC 9457):
 ```json
 {
   "type": "about:blank",
-  "title": "auth.invalid_credentials",
+  "title": "The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes.",
   "status": 401,
   "code": "auth.invalid_credentials",
   "message": "The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes.",
-  "args": { "remainingAttempts": 4, "lockMinutes": 15 }
+  "args": { "remainingAttempts": 4, "lockMinutes": 15 },
+  "requestId": "…"
 }
 ```
+
+- `title`: the message key, as RFC 9457 wants a title (the website reads
+  `message`).
+- `requestId`: the request's id, also in the `X-Request-Id` header and the log.
+- A `429` also has `retryAfterSeconds` in `args`, beside `minutes`.
 
 - `code`: machine-readable; the website decides what to do with it (mark the
   password field, start TOTP setup again…).
@@ -87,7 +105,7 @@ Every error response is `application/problem+json` (RFC 9457):
 | `auth.unauthenticated`          | 401                          | No signed-in session (or the second step was not done)                                                 | Your sign-in has expired. Please sign in again.                                                                                                                                                                                                                                                           |                                    |
 | `auth.invalid_credentials`      | 401                          | Wrong user name or password                                                                            | The user name or password is not right. — or, with tries left before a lock: The user name or password is not right. One more failed try locks sign-in for {lockMinutes} minutes. / The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes. | `remainingAttempts`, `lockMinutes` |
 | `auth.locked`                   | 429                          | Too many failed sign-ins                                                                               | Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator.                                                                                                                                                                                          | `minutes`                          |
-| `auth.totp_required`            | 403                          | An endpoint needs the second step first                                                                | Finish two-step verification first.                                                                                                                                                                                                                                                                       |                                    |
+| `auth.reauth_required`          | 403                          | `POST /me/totp/setup` without a recent proof of the password                                           | Enter your password again to continue.                                                                                                                                                                                                                                                                    |                                    |
 | `auth.totp_invalid`             | 401 (sign-in) or field (422) | Wrong or expired TOTP code                                                                             | That code is wrong or has expired. Check the current digits in the app and try again.                                                                                                                                                                                                                     |                                    |
 | `auth.recovery_code_invalid`    | 401                          | Unknown or already used recovery code                                                                  | That recovery code is wrong or has been used.                                                                                                                                                                                                                                                             |                                    |
 | `auth.password_incorrect`       | field (422)                  | The current password confirming an action is wrong                                                     | That password is not right.                                                                                                                                                                                                                                                                               |                                    |
@@ -155,8 +173,19 @@ website then reloads the session and shows the page for what is due
 (`/required`), which every other page leads to until it is done.
 
 `setup_required` means no administrator exists yet; until then every endpoint
-except `GET /session` and `/setup*` answers `403 setup.code_required` (signing
-in included).
+except `GET /session`, `/setup*`, `GET /health`, `GET /openapi.json`,
+`GET /instance` and `POST /password/strength` answers `403
+setup.code_required` (signing in included).
+
+A half-signed-in session (state `totp_required`) counts as signed out: other
+endpoints answer `401 auth.unauthenticated`.
+
+`POST /session/elevate` `{ password }` → `200 Session` with `elevatedUntil`
+set (15 minutes; the session cookie is renewed). Errors: `422` with
+`fields.password.code` `auth.password_incorrect`, `429 auth.locked`. It opens
+hidden photos and counts as a recent proof of the password.
+
+`GET /instance` → `200 { name, defaultLanguage: string | null, version, setupRequired }`.
 
 `POST /session` `{ username, password }` → `200 Session` with state
 `authenticated`, or `totp_required` when the user has TOTP.
@@ -200,7 +229,10 @@ below.
   id, username, displayName, avatarColor: 0 | 1 | 2 | 3,
   role: 'super_admin' | 'admin' | 'user',
   totp: { enabled: boolean, recoveryCodesRemaining: number | null },
-  preferences: { language: string | null, theme: 'system' | 'light' | 'dark' },
+  preferences: {
+    language: string | null, theme: 'system' | 'light' | 'dark',
+    notifications: { accountProblems: boolean, syncReports: boolean, system: boolean }  // what to be told about
+  },
   mustChangePassword: boolean
 }
 ```
@@ -209,7 +241,7 @@ below.
 website has a translation for (`en`, `zh-TW`). The server stores it without
 judging it.
 
-`PATCH /me/preferences` `{ language?, theme? }` → `200 Preferences`.
+`PATCH /me/preferences` `{ language?, theme?, notifications? }` → `200 Preferences`.
 
 `POST /me/password` `{ currentPassword, newPassword }` → `204`. The session is
 renewed (new cookie and CSRF token: read `GET /session` again), other sessions
@@ -220,7 +252,13 @@ Errors: `422` with `fields.currentPassword.code` `auth.password_incorrect`,
 `POST /me/totp/setup` → `200 { secret, otpauthUri }`. Starts (or restarts)
 enrolment; `secret` is base32, `otpauthUri` is
 `otpauth://totp/Vault%20for%20iCloud:<username>?secret=…&issuer=Vault%20for%20iCloud&algorithm=SHA1&digits=6&period=30`.
-The website draws the QR code itself. Error: `409 totp.already_enabled`.
+The website draws the QR code itself. It needs a recent proof of the
+password: a sign-in or `POST /session/elevate` within the last 15 minutes,
+otherwise `{ password }` in the body; without either it answers `403
+auth.reauth_required`, and the website asks for the password and sends it
+(first-run setup has just signed in, so it never asks there). Errors: `409
+totp.already_enabled`, `403 auth.reauth_required`, `422` with
+`fields.password.code` `auth.password_incorrect`.
 
 `POST /me/totp/enable` `{ code }` → `200 { recoveryCodes: string[] }` (8 codes,
 shown once). Errors: `422` with `fields.code.code` `auth.totp_invalid`, `409
@@ -250,7 +288,7 @@ The channels an administrator set up, and whether this user receives them.
 {
   items: Notification[],      // unread items that need action first, oldest first; then the rest, newest first
   unreadCount: number,
-  needsActionCount: number    // the number on the bell and on Me in the tab bar
+  needsActionCount: number    // unread items that need action: the number on the bell and on Me in the tab bar
 }
 Notification = {
   id,
@@ -327,7 +365,9 @@ Used for the badges in the navigation.
 an `id`; after a dropped connection the browser sends `Last-Event-ID`, and
 after the website reconnects on its own it passes `?lastEventId=<id>`. Events
 are named and carry JSON in `data`. The website opens one stream while signed
-in (`src/api/events.ts`), reconnecting with backoff (`src/api/sse.ts`).
+in (`src/api/events.ts`), reconnecting with backoff (`src/api/sse.ts`). The
+server does not replay missed events yet: after reconnecting, the website
+reloads what it shows (as after `lagged`).
 
 | Event             | `data`                                          | Who gets it                                                                      | The website                         |
 | ----------------- | ----------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------- |
@@ -373,8 +413,9 @@ The same string is in `csp.ts`; `vite preview` sends it and the end-to-end
 tests fail on any violation. `style-src-elem` allows inline `<style>` elements
 because the dialogs' scroll lock inserts one whose content depends on the
 scrollbar width; style attributes in markup stay blocked. Also send
-`X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and, over
-HTTPS, `Strict-Transport-Security`.
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. No
+`Strict-Transport-Security`: on a NAS other services share the host name, and
+HSTS would force them all to HTTPS.
 
 Serving the bundle: `index.html` and `theme-init.js` with `Cache-Control:
 no-cache`; files under `/assets/` (hashed names) with `Cache-Control: public,

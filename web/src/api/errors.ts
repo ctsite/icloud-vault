@@ -22,7 +22,7 @@ export class ApiError extends Error {
     this.serverMessage = problem.message
     this.args = problem.args ?? {}
     this.fields = problem.fields ?? {}
-    this.detail = problem.detail
+    this.detail = problem.detail ?? undefined
   }
 
   /** What is wrong with one field, for validation errors. */

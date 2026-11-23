@@ -80,8 +80,15 @@ export function useServerEvents() {
     // Unit tests run without EventSource; the website always has it.
     if (typeof EventSource === 'undefined') return undefined
     const removers = coreHandlers(client).map(([name, handler]) => onServerEvent(name, handler))
+    let openedBefore = false
     const subscription = subscribe('/events', {
       handlers: Object.fromEntries([...handlers.keys()].map((name) => [name, dispatch(name)])),
+      onStateChange: (state) => {
+        if (state !== 'open') return
+        // The server does not replay what was missed while away: reload what is shown.
+        if (openedBefore) void client.invalidateQueries()
+        openedBefore = true
+      },
     })
     current = subscription
     return () => {

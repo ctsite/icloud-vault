@@ -1,4 +1,4 @@
-import { enT, expect, open, test, zhT } from './fixtures'
+import { enT, expect, mock, open, test, zhT } from './fixtures'
 
 test.describe('preferences', () => {
   test('the theme follows the system, can be switched, and stays after a reload', async ({
@@ -93,6 +93,14 @@ test.describe('preferences', () => {
     await expect(row).toContainText(zhT('Off'))
     await row.click()
     const dialog = page.getByRole('dialog')
+    // Signed in a while ago: the server wants the password again first.
+    await expect(dialog.getByText(zhT('Enter your password again to continue.'))).toBeVisible()
+    const password = dialog.getByLabel(zhT('Password'), { exact: true })
+    await password.fill('not my password')
+    await dialog.getByRole('button', { name: zhT('Continue') }).click()
+    await expect(password).toHaveAttribute('aria-invalid', 'true')
+    await password.fill(mock.password)
+    await dialog.getByRole('button', { name: zhT('Continue') }).click()
     await expect(
       dialog.getByRole('img', { name: zhT('QR code for two-step verification') }),
     ).toBeVisible()

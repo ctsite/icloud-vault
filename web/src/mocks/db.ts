@@ -47,6 +47,7 @@ export interface MockUser {
   recoveryCodes: string[]
   language: Language | null
   theme: ThemePreference
+  notifications: { accountProblems: boolean; syncReports: boolean; system: boolean }
   failedSignIns: number
   lockedUntil: number | null
   mustChangePassword: boolean
@@ -100,7 +101,7 @@ export interface MockAuditEntry {
   actorName: string | null
   action: string
   message: string
-  args: Record<string, string | number>
+  args: Record<string, unknown>
   accountId: string | null
   targetType: string | null
   targetId: string | null
@@ -114,6 +115,10 @@ export interface MockSession {
   /** First-run setup: the setup code was accepted in this session. */
   setupCodeAccepted: boolean
   setupFailures: number
+  /** When this session signed in (a recent sign-in proves the password, as the server counts it). */
+  signedInAt: number
+  /** Until when the password was confirmed again (`POST /session/elevate`). */
+  elevatedUntil: number
 }
 
 export interface MockDb {
@@ -172,6 +177,7 @@ function user(
     recoveryCodes: [],
     language: null,
     theme: 'system',
+    notifications: { accountProblems: true, syncReports: false, system: true },
     failedSignIns: 0,
     lockedUntil: null,
     mustChangePassword: false,
@@ -415,6 +421,9 @@ export function createDb(scenario: Scenario, now = new Date()): MockDb {
       csrfToken: token(),
       setupCodeAccepted: false,
       setupFailures: 0,
+      // The scenarios start signed in for a while: not recent enough to skip the password.
+      signedInAt: userId ? Date.now() - 60 * 60_000 : 0,
+      elevatedUntil: 0,
     },
     nextId: 100,
   }

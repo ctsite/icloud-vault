@@ -1,0 +1,77 @@
+/**
+ * Type-level check that the website's own types (types.ts) accept what the
+ * server sends and that the server accepts what the website sends. A
+ * mismatch is a type error here, so `npm run typecheck` catches it when the
+ * generated types change. Optional server fields are read as present (the
+ * server writes `null` for them).
+ */
+import type * as Server from './server'
+
+import type * as Web from '@/api/types'
+
+/** Optional server fields are always written (as null when empty). */
+type Present<T> = T extends readonly (infer U)[]
+  ? Present<U>[]
+  : T extends object
+    ? { [K in keyof T]-?: Present<Exclude<T[K], undefined>> }
+    : T
+/**
+ * The website's types with their word enums widened to `string`: the server
+ * documents enums as strings, so only names, nesting and base types are
+ * compared.
+ */
+type Widen<T> = T extends string
+  ? string
+  : T extends number
+    ? number
+    : T extends boolean
+      ? boolean
+      : T extends readonly (infer U)[]
+        ? Widen<U>[]
+        : T extends object
+          ? { [K in keyof T]: Widen<T[K]> }
+          : T
+/** Fails to compile unless `From` can be used where `To` is expected. */
+type Fits<From, To> = [Present<From>] extends [Widen<To>] ? true : false
+
+// What the server sends, as the website reads it.
+export const responses: {
+  session: Fits<Server.SessionView, Web.Session>
+  currentUser: Fits<Server.CurrentUser, Web.CurrentUser>
+  notificationList: Fits<Server.NotificationList, Web.NotificationList>
+  attention: Fits<Server.Attention, Web.Attention>
+  problem: Fits<Server.Problem, Web.Problem>
+  setupStatus: Fits<Server.SetupStatus, Web.SetupStatus>
+  totpSetup: Fits<Server.TotpSetup, Web.TotpSetup>
+  recoveryCodes: Fits<Server.RecoveryCodes, Web.RecoveryCodes>
+  preferences: Fits<Server.Preferences, Web.Preferences>
+} = {
+  session: true,
+  currentUser: true,
+  notificationList: true,
+  attention: true,
+  problem: true,
+  setupStatus: true,
+  totpSetup: true,
+  recoveryCodes: true,
+  preferences: true,
+}
+
+// What the website sends, as the server reads it.
+export const requests: {
+  signIn: Fits<Web.SignInRequest, Server.SignInRequest>
+  totp: Fits<Web.TotpRequest, Server.TotpRequest>
+  setupCode: Fits<Web.SetupCodeRequest, Server.SetupCodeRequest>
+  createAdmin: Fits<Web.CreateFirstAdminRequest, Server.CreateFirstAdminRequest>
+  changePassword: Fits<Web.ChangePasswordRequest, Server.ChangePasswordRequest>
+  totpEnable: Fits<Web.TotpEnableRequest, Server.TotpEnableRequest>
+  password: Fits<Web.PasswordConfirmation, Server.PasswordConfirmation>
+} = {
+  signIn: true,
+  totp: true,
+  setupCode: true,
+  createAdmin: true,
+  changePassword: true,
+  totpEnable: true,
+  password: true,
+}

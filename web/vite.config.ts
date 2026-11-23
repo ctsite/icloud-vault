@@ -23,7 +23,7 @@ const src = fileURLToPath(new URL('./src', import.meta.url))
 export default defineConfig(({ mode }) => {
   const mock = mode === 'development' || mode === 'e2e' || mode === 'test'
   const extras = mock || mode === 'api'
-  const apiTarget = process.env.ICV_API_TARGET ?? 'http://127.0.0.1:8080'
+  const apiTarget = process.env.ICV_API_TARGET ?? 'http://127.0.0.1:8484'
 
   return {
     plugins: [react(), tailwindcss(), mock && msw(), preloadLatinFont(), fontLicences()],

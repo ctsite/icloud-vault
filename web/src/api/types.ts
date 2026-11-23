@@ -39,10 +39,21 @@ export interface UserSummary {
   avatarColor: AvatarColor
 }
 
+/** What a user wants to be told about (the channels are chosen separately). */
+export interface NotificationPreferences {
+  /** An iCloud account needs signing in again, or its syncs keep failing. */
+  accountProblems: boolean
+  /** Each finished sync. */
+  syncReports: boolean
+  /** Administrators: certificates, disk space, updates. */
+  system: boolean
+}
+
 export interface Preferences {
   /** null: follow the browser. Otherwise a supported language tag. */
   language: Language | null
   theme: ThemePreference
+  notifications: NotificationPreferences
 }
 
 export interface TotpStatus {
@@ -173,7 +184,7 @@ export type NotificationLink =
   | { kind: 'about' }
 
 /** Values for a message's {placeholders}. */
-export type MessageArgs = Record<string, string | number>
+export type MessageArgs = Record<string, unknown>
 
 /**
  * A notification. `title` and `body` are English messages with {placeholders}
@@ -275,10 +286,12 @@ export interface Problem {
   type: string
   title: string
   status: number
-  detail?: string
+  detail?: string | null
   code: string
   message: string
   args?: MessageArgs
   /** Validation: field name → what is wrong with it. */
-  fields?: Record<string, FieldProblem>
+  fields?: Record<string, FieldProblem> | null
+  /** The request's id (also in the `X-Request-Id` header), for the log. */
+  requestId?: string | null
 }

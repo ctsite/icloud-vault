@@ -24,7 +24,7 @@ export const errorMessages = {
   'auth.locked': msg(
     'Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator.',
   ),
-  'auth.totp_required': msg('Finish two-step verification first.'),
+  'auth.reauth_required': msg('Enter your password again to continue.'),
   'auth.totp_invalid': msg(
     'That code is wrong or has expired. Check the current digits in the app and try again.',
   ),

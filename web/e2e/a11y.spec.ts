@@ -71,6 +71,11 @@ for (const dark of [false, true]) {
           name: new RegExp(zhT('Two-step verification (TOTP)').replace(/[()（）]/g, '.')),
         })
         .click()
+      // The password prompt first (the sign-in is not recent), then the QR code.
+      await expect(page.getByText(zhT('Enter your password again to continue.'))).toBeVisible()
+      await scan(page)
+      await page.getByLabel(zhT('Password'), { exact: true }).fill(mock.password)
+      await page.getByRole('button', { name: zhT('Continue') }).click()
       await expect(
         page.getByRole('img', { name: zhT('QR code for two-step verification') }),
       ).toBeVisible()

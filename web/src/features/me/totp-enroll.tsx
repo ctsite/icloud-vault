@@ -1,13 +1,14 @@
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { errorMessage, fieldMessage, isApiError } from '@/api/errors'
+import { errorMessage, fieldMessage, hasCode, isApiError } from '@/api/errors'
 import { useEnableTotp, useStartTotp } from '@/api/queries'
 import { CopyIcon, DownloadIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { errorClass, hintClass, labelClass } from '@/components/ui/field'
+import { errorClass, Field, hintClass, labelClass } from '@/components/ui/field'
 import { OtpInput } from '@/components/ui/otp-input'
+import { PasswordInput } from '@/components/ui/password-input'
 import { QrCode } from '@/components/ui/qr-code'
 import { Skeleton } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
@@ -36,18 +37,54 @@ export function TotpEnroll({
   const legendId = useId()
   const errorId = useId()
   const { mutate: startMutate } = start
+  const [password, setPassword] = useState('')
 
   useEffect(() => {
-    startMutate()
+    startMutate(undefined)
   }, [startMutate])
 
+  // The server wants the password again when the sign-in is not recent.
+  const needsPassword =
+    hasCode(start.error, 'auth.reauth_required') ||
+    (isApiError(start.error) && !!start.error.field('password'))
+  const passwordError = fieldMessage(dt, start.error, 'password')
   const codeError = fieldMessage(dt, enable.error, 'code')
   const otherError =
     enable.error && !codeError
       ? errorMessage(dt, enable.error)
-      : start.error
+      : start.error && !needsPassword
         ? errorMessage(dt, start.error)
         : null
+
+  if (needsPassword) {
+    return (
+      <form
+        noValidate
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (password) start.mutate(password)
+        }}
+      >
+        <p className="text-sm">{t('Enter your password again to continue.')}</p>
+        <Field label={t('Password')} error={passwordError}>
+          <PasswordInput
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </Field>
+        <Button
+          type="submit"
+          variant="primary"
+          className={submitClassName}
+          disabled={!password || start.isPending}
+        >
+          {t('Continue')}
+        </Button>
+      </form>
+    )
+  }
 
   function submit(value = code) {
     if (value.length !== 6) return
@@ -58,7 +95,8 @@ export function TotpEnroll({
       },
       onError: (error) => {
         setCode('')
-        if (isApiError(error) && error.code === 'totp.setup_expired') start.mutate()
+        if (isApiError(error) && error.code === 'totp.setup_expired')
+          start.mutate(password || undefined)
       },
     })
   }

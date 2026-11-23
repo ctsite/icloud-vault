@@ -19,7 +19,7 @@ There is no server yet, so `npm run dev` answers `/api/v1` from a mock (MSW,
 `src/mocks/`). To work against a running server instead:
 
 ```sh
-ICV_API_TARGET=http://127.0.0.1:8080 npm run dev:api   # proxies /api to it
+ICV_API_TARGET=http://127.0.0.1:8484 npm run dev:api   # proxies /api to it
 ```
 
 ### The mock API

@@ -118,10 +118,17 @@ export function formatArgs(args: MessageArgs, language?: Language): Record<strin
       out[name] = name.endsWith('Bytes')
         ? formatBytes(value, language)
         : formatNumber(value, language)
-    } else if (name.endsWith('At') && !Number.isNaN(Date.parse(value))) {
+    } else if (
+      typeof value === 'string' &&
+      name.endsWith('At') &&
+      !Number.isNaN(Date.parse(value))
+    ) {
       out[name] = formatDay(value, language)
-    } else {
+    } else if (typeof value === 'string') {
       out[name] = value
+    } else {
+      // The server may send other JSON values; show them plainly.
+      out[name] = value === null || value === undefined ? '' : JSON.stringify(value)
     }
   }
   return out

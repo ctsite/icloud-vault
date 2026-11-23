@@ -173,7 +173,8 @@ export const api = {
     updatePreferences: (body: Partial<Preferences>) =>
       send<Preferences>('PATCH', '/me/preferences', body),
     changePassword: (body: ChangePasswordRequest) => send<undefined>('POST', '/me/password', body),
-    startTotp: () => send<TotpSetup>('POST', '/me/totp/setup'),
+    // The password is needed when the session is not recent (403 auth.reauth_required).
+    startTotp: (body?: PasswordConfirmation) => send<TotpSetup>('POST', '/me/totp/setup', body),
     enableTotp: (body: TotpEnableRequest) => send<RecoveryCodes>('POST', '/me/totp/enable', body),
     disableTotp: (body: PasswordConfirmation) => send<undefined>('POST', '/me/totp/disable', body),
     newRecoveryCodes: (body: PasswordConfirmation) =>

@@ -173,7 +173,9 @@ function useRefreshSession() {
 }
 
 export function useStartTotp() {
-  return useMutation({ mutationFn: () => api.me.startTotp() })
+  return useMutation({
+    mutationFn: (password?: string) => api.me.startTotp(password ? { password } : undefined),
+  })
 }
 
 export function useEnableTotp() {

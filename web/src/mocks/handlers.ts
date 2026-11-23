@@ -61,7 +61,8 @@ function problem(
   return HttpResponse.json<Problem>(
     {
       type: 'about:blank',
-      title: code,
+      // As the server: the message key, as RFC 9457 wants a title.
+      title: message,
       status,
       code,
       message,
@@ -102,7 +103,7 @@ function currentUser(user: MockUser): CurrentUser {
       enabled: user.totpEnabled,
       recoveryCodesRemaining: user.totpEnabled ? user.recoveryCodes.length : null,
     },
-    preferences: { language: user.language, theme: user.theme },
+    preferences: { language: user.language, theme: user.theme, notifications: user.notifications },
     mustChangePassword: user.mustChangePassword,
   }
 }
@@ -375,8 +376,17 @@ export function createHandlers(store: MockStore) {
     // Before first-run setup only the session and the setup endpoints answer.
     http.all(`${base}/*`, ({ request }) => {
       const path = new URL(request.url).pathname
+      // As the server: also the health check, the API description, the instance and the strength check.
       const open =
-        path === `${base}/session` || path === `${base}/setup` || path.startsWith(`${base}/setup/`)
+        path === `${base}/session` ||
+        path === `${base}/setup` ||
+        path.startsWith(`${base}/setup/`) ||
+        [
+          `${base}/health`,
+          `${base}/openapi.json`,
+          `${base}/instance`,
+          `${base}/password/strength`,
+        ].includes(path)
       if (open || setupDone(store.get())) return undefined
       return problem(403, 'setup.code_required')
     }),
@@ -397,6 +407,19 @@ export function createHandlers(store: MockStore) {
       route(() => HttpResponse.json(sessionBody(store.get()))),
     ),
 
+    // The instance's name and version, also before setup (as the server).
+    http.get(
+      `${base}/instance`,
+      route(() =>
+        HttpResponse.json({
+          name: 'Vault for iCloud',
+          defaultLanguage: null,
+          version: '1.3.2',
+          setupRequired: !setupDone(store.get()),
+        }),
+      ),
+    ),
+
     http.post(
       `${base}/session`,
       route(async ({ request }) => {
@@ -407,8 +430,9 @@ export function createHandlers(store: MockStore) {
         const user = db.users.find((u) => u.username === username)
         const now = Date.now()
         if (user?.lockedUntil && user.lockedUntil > now) {
+          const seconds = Math.max(1, Math.ceil((user.lockedUntil - now) / 1000))
           return problem(429, 'auth.locked', {
-            args: { minutes: Math.max(1, Math.ceil((user.lockedUntil - now) / 60_000)) },
+            args: { minutes: Math.ceil(seconds / 60), retryAfterSeconds: seconds },
           })
         }
         if (!user || body.password !== user.password) {
@@ -417,7 +441,9 @@ export function createHandlers(store: MockStore) {
           if (user.failedSignIns >= maxFailedSignIns) {
             user.failedSignIns = 0
             user.lockedUntil = now + lockMinutes * 60_000
-            return problem(429, 'auth.locked', { args: { minutes: lockMinutes } })
+            return problem(429, 'auth.locked', {
+              args: { minutes: lockMinutes, retryAfterSeconds: lockMinutes * 60 },
+            })
           }
           const remainingAttempts = maxFailedSignIns - user.failedSignIns
           return problem(401, 'auth.invalid_credentials', {
@@ -432,6 +458,8 @@ export function createHandlers(store: MockStore) {
         user.lockedUntil = null
         db.session.userId = user.id
         db.session.state = user.totpEnabled ? 'totp_required' : 'authenticated'
+        db.session.signedInAt = Date.now()
+        db.session.elevatedUntil = 0
         rotate(db)
         return HttpResponse.json(sessionBody(db))
       }),
@@ -535,6 +563,7 @@ export function createHandlers(store: MockStore) {
           failedSignIns: 0,
           lockedUntil: null,
           mustChangePassword: false,
+          notifications: { accountProblems: true, syncReports: false, system: true },
           channels: [],
         }
         db.users.push(user)
@@ -544,6 +573,8 @@ export function createHandlers(store: MockStore) {
           csrfToken: newToken(),
           setupCodeAccepted: false,
           setupFailures: 0,
+          signedInAt: Date.now(),
+          elevatedUntil: 0,
         }
         return HttpResponse.json(sessionBody(db), { status: 201 })
       }),
@@ -576,7 +607,13 @@ export function createHandlers(store: MockStore) {
           }
           user.theme = body.theme
         }
-        return HttpResponse.json<Preferences>({ language: user.language, theme: user.theme })
+        if (body.notifications)
+          user.notifications = { ...user.notifications, ...body.notifications }
+        return HttpResponse.json<Preferences>({
+          language: user.language,
+          theme: user.theme,
+          notifications: user.notifications,
+        })
       }),
     ),
 
@@ -604,10 +641,20 @@ export function createHandlers(store: MockStore) {
 
     http.post(
       `${base}/me/totp/setup`,
-      route(() => {
-        const user = signedIn(store.get())
+      route(async ({ request }) => {
+        const db = store.get()
+        const user = signedIn(db)
         if (!user) return problem(401, 'auth.unauthenticated')
         if (user.totpEnabled) return problem(409, 'totp.already_enabled')
+        // A recent proof of the password: a sign-in or an elevation within 15 minutes, or the password now.
+        const body = await readJson<{ password: string }>(request)
+        const now = Date.now()
+        if (body.password !== undefined) {
+          if (body.password !== user.password)
+            return validation({ password: 'auth.password_incorrect' })
+        } else if (db.session.signedInAt < now - 15 * 60_000 && db.session.elevatedUntil <= now) {
+          return problem(403, 'auth.reauth_required')
+        }
         const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
         const bytes = new Uint8Array(32)
         crypto.getRandomValues(bytes)
@@ -618,6 +665,21 @@ export function createHandlers(store: MockStore) {
           secret,
           otpauthUri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent('Vault for iCloud')}&algorithm=SHA1&digits=6&period=30`,
         })
+      }),
+    ),
+
+    http.post(
+      `${base}/session/elevate`,
+      route(async ({ request }) => {
+        const db = store.get()
+        const user = signedIn(db)
+        if (!user) return problem(401, 'auth.unauthenticated')
+        const body = await readJson<{ password: string }>(request)
+        if (body.password !== user.password)
+          return validation({ password: 'auth.password_incorrect' })
+        db.session.elevatedUntil = Date.now() + 15 * 60_000
+        rotate(db)
+        return HttpResponse.json(sessionBody(db))
       }),
     ),
 
@@ -715,7 +777,8 @@ export function createHandlers(store: MockStore) {
         return HttpResponse.json<NotificationList>({
           items: items.map((n) => notificationBody(db, n)),
           unreadCount: mine.filter((n) => n.readAt === null).length,
-          needsActionCount: mine.filter((n) => n.needsAction).length,
+          // Unread items that need action (the number on the bell).
+          needsActionCount: mine.filter((n) => n.needsAction && n.readAt === null).length,
         })
       }),
     ),
