@@ -10,7 +10,7 @@ Vault for iCloud (`icloud-vault`) is planned as a single Docker service:
 - **Everything about each photo.** Keeps iCloud's albums, favorites, titles, captions, keywords, locations and edits next to the files' own metadata, in a searchable catalog.
 - **A web album.** A complete photo website for the household. Each person sees only the iCloud accounts they own or were given access to.
 - **Integrations.** Tells other services when new photos arrive, and lets them add their own information (tags, descriptions, faces) back to the catalog.
-- **Easy to run.** A Docker image for amd64 and arm64, and an app for QNAP NAS that installs and manages it.
+- **Easy to run.** A Docker image for amd64 and arm64, and [an app for QNAP NAS](https://github.com/ctsite/icloud-vault-qnap) that installs and manages it.
 
 The service is written in Rust and the website in React.
 
