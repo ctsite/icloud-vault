@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+
+import { sourceKey } from '@/features/library/list-source'
+
+import {
+  emptySearch,
+  filterCount,
+  isSearching,
+  nextDay,
+  readSearch,
+  searchSource,
+  writeSearch,
+} from './search-state'
+
+describe('the search in the address', () => {
+  it('reads what it writes', () => {
+    const state = {
+      ...emptySearch,
+      q: 'beach',
+      from: '2025-06-01',
+      to: '2026-11-23',
+      media: ['video' as const, 'photo' as const],
+      accounts: ['a_meiling', 'a_ming'],
+      favorite: true,
+      location: 'with' as const,
+      place: 'Taipei',
+      storage: 'vault' as const,
+      camera: 'iPhone 15 Pro',
+      album: 'al_1',
+      source: 'scene-tags',
+    }
+    const written = writeSearch(state)
+    expect(readSearch(written)).toEqual({ ...state, media: ['photo', 'video'] })
+    expect(written.get('media')).toBe('photo,video')
+  })
+
+  it('leaves out what is not set, and ignores what it does not know', () => {
+    expect(writeSearch(emptySearch).toString()).toBe('')
+    expect(isSearching(emptySearch)).toBe(false)
+    const odd = readSearch(
+      new URLSearchParams('from=yesterday&media=photo,gif&hasLocation=maybe&inIcloud=x'),
+    )
+    expect(odd).toEqual({ ...emptySearch, media: ['photo'] })
+  })
+
+  it('drops the place when looking for items without a location', () => {
+    const state = { ...emptySearch, location: 'without' as const, place: 'Taipei' }
+    expect(writeSearch(state).has('place')).toBe(false)
+    expect(searchSource(state).params.place).toBeUndefined()
+    expect(searchSource(state).params.hasLocation).toBe('false')
+  })
+
+  it('counts the filters, not the words', () => {
+    expect(filterCount({ ...emptySearch, q: 'cat' })).toBe(0)
+    expect(filterCount({ ...emptySearch, from: '2025-01-01', to: '2025-02-01' })).toBe(1)
+    expect(filterCount({ ...emptySearch, to: '2025-02-01' })).toBe(0)
+    expect(filterCount({ ...emptySearch, favorite: true, storage: 'icloud' })).toBe(2)
+  })
+})
+
+describe('the list a search reads', () => {
+  it('ends the day after the inclusive "to"', () => {
+    expect(nextDay('2026-11-23')).toBe('2026-11-24')
+    expect(nextDay('2024-02-28')).toBe('2024-02-29')
+    expect(nextDay('2025-12-31')).toBe('2026-01-01')
+    const source = searchSource({ ...emptySearch, from: '2025-06-01', to: '2025-06-30' })
+    expect(source.params).toEqual({ from: '2025-06-01', until: '2025-07-01' })
+  })
+
+  it('keeps an album filter in capture order', () => {
+    expect(searchSource({ ...emptySearch, album: 'al_1' }).params).toEqual({
+      album: 'al_1',
+      order: 'taken',
+    })
+  })
+
+  it('names the same list the same way, whatever the order things were chosen in', () => {
+    const a = searchSource({ ...emptySearch, accounts: ['b', 'a'], media: ['video', 'photo'] })
+    const b = searchSource({ ...emptySearch, accounts: ['a', 'b'], media: ['photo', 'video'] })
+    expect(sourceKey(a)).toBe(sourceKey(b))
+    expect(a.params).toEqual({ accounts: 'a,b', media: 'photo,video' })
+  })
+
+  it('turns the storage and location choices into the list filters', () => {
+    expect(searchSource({ ...emptySearch, storage: 'vault' }).params).toEqual({
+      inIcloud: 'false',
+    })
+    expect(searchSource({ ...emptySearch, storage: 'icloud', location: 'with' }).params).toEqual({
+      inIcloud: 'true',
+      hasLocation: 'true',
+    })
+    expect(searchSource({ ...emptySearch, favorite: true, q: '  cat ' }).params).toEqual({
+      favorite: 'true',
+      q: 'cat',
+    })
+  })
+})

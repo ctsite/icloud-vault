@@ -1,16 +1,204 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 
-import { PageBody, PageHeader } from '@/components/shell/page'
-import { NotBuilt } from '@/features/system/not-built'
+import { elevatedUntil, useElevate } from '@/api/albums'
+import { errorMessage, fieldMessage, hasCode } from '@/api/errors'
+import { libraryApi, libraryKeys } from '@/api/library'
+import { useSession } from '@/api/queries'
+import { ChevronLeftIcon, EyeOffIcon } from '@/components/icons/icons'
+import { PageBody, TopBar } from '@/components/shell/page'
+import { usePageTitle } from '@/components/shell/page-title'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Field } from '@/components/ui/field'
+import { PasswordInput } from '@/components/ui/password-input'
+import { EmptyState } from '@/components/ui/states'
+import { PhotoGrid } from '@/features/library/photo-grid'
+import { listSource, sourceKey } from '@/features/library/list-source'
+import { formatTime } from '@/lib/format'
+import { useIsDesktop } from '@/lib/hooks'
 
-/** Placeholder: the hidden photos, behind the password. */
+import { Breadcrumb } from './album-parts'
+
+const hidden = listSource({ area: 'hidden' })
+
+/** The current time, read again when `until` comes, so the page closes on time. */
+function useNowUntil(until: number): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const left = Math.max(0, until - Date.now())
+    const timer = window.setTimeout(() => setNow(Date.now()), left + 50)
+    return () => window.clearTimeout(timer)
+  }, [until])
+  return now
+}
+
+/**
+ * Hidden: the photos hidden in iCloud, behind the site's password confirmed
+ * again (`POST /session/elevate`, no two-step code). They stay open for 15
+ * minutes (the session's `elevatedUntil`); then the password step comes back.
+ */
 export function Component() {
+  const client = useQueryClient()
+  const session = useSession().data
+  const until = elevatedUntil(session)
+  const now = useNowUntil(until)
+  // The server may close the area before the time we know of (another tab, a restart).
+  const [refusedAt, setRefusedAt] = useState(0)
+  const open = until > now && until > refusedAt
+  useEffect(() => {
+    if (open) return
+    // Nothing of the hidden area stays in memory once it is closed.
+    client.removeQueries({
+      predicate: (query) => JSON.stringify(query.queryKey).includes(sourceKey(hidden)),
+    })
+  }, [open, client])
+  return open ? <HiddenPhotos until={until} onRefused={() => setRefusedAt(until)} /> : <Gate />
+}
+
+function Gate() {
   const { t } = useTranslation()
-  const title = t('Albums')
+  const desktop = useIsDesktop()
+  const elevate = useElevate()
+  const [password, setPassword] = useState('')
+  usePageTitle(t('Hidden'))
+  const passwordError = fieldMessage(t, elevate.error, 'password')
+  const otherError = elevate.error && !passwordError ? errorMessage(t, elevate.error) : null
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!password) return
+    elevate.mutate(password, { onSettled: () => setPassword('') })
+  }
+
   return (
-    <PageBody>
-      <PageHeader title={title} back={{ to: '/albums', label: t('Albums') }} bell={false} />
-      <NotBuilt page={title} />
-    </PageBody>
+    // On phones the form fills the screen above the tab bar, so its button sits at the bottom.
+    <div className="flex flex-1 flex-col max-md:min-h-[calc(100dvh-78px-env(safe-area-inset-bottom))]">
+      {desktop ? (
+        <TopBar />
+      ) : (
+        <div className="flex items-center px-1 pt-1.5">
+          <Button variant="ghost" asChild className="h-11 gap-0.5 pr-3 pl-1.5">
+            <Link to="/albums">
+              <ChevronLeftIcon size={24} />
+              {t('Albums')}
+            </Link>
+          </Button>
+        </div>
+      )}
+      <form
+        noValidate
+        onSubmit={submit}
+        className="flex flex-1 flex-col px-5 pt-8 pb-5 md:mx-auto md:w-full md:max-w-[440px] md:flex-none md:px-0 md:pt-16"
+      >
+        <div className="flex flex-col items-center gap-3.5 px-2 pt-6 pb-8 text-center">
+          <span className="grid size-[72px] place-items-center rounded-full bg-muted text-foreground">
+            <EyeOffIcon size={28} />
+          </span>
+          <h1 className="text-xl">{t('Hidden')}</h1>
+          <p className="max-w-[300px] text-body text-muted-foreground">
+            {t(
+              'These are the photos you hid in iCloud. Enter your sign-in password again to see them.',
+            )}
+          </p>
+        </div>
+        <Field
+          label={t('Vault for iCloud password')}
+          error={passwordError}
+          hint={t(
+            "The password you sign in to this site with, not your Apple ID's. For 15 minutes after, you won't be asked again.",
+          )}
+        >
+          <PasswordInput
+            size="lg"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </Field>
+        {otherError ? (
+          <Alert
+            tone={hasCode(elevate.error, 'auth.locked') ? 'warn' : 'err'}
+            role="alert"
+            className="mt-4"
+          >
+            <p>{otherError}</p>
+          </Alert>
+        ) : null}
+        <div className="mt-auto pt-6 md:mt-6">
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            block
+            disabled={!password || elevate.isPending}
+          >
+            {t('Show hidden photos')}
+          </Button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+function HiddenPhotos({ until, onRefused }: { until: number; onRefused: () => void }) {
+  const { t, i18n } = useTranslation()
+  const desktop = useIsDesktop()
+  const heading = useRef<HTMLHeadingElement>(null)
+  // The list's size; a refusal here means the area closed on the server.
+  const size = useQuery({
+    queryKey: libraryKeys.buckets(hidden, 'none'),
+    queryFn: ({ signal }) => libraryApi.buckets(hidden, 'none', { signal }),
+    retry: false,
+  })
+  useEffect(() => {
+    if (hasCode(size.error, 'auth.reauth_required')) onRefused()
+  }, [size.error, onRefused])
+  useEffect(() => {
+    // Opening comes from the password form on the same address: take focus to the page.
+    heading.current?.focus()
+  }, [])
+  const title = t('Hidden')
+  usePageTitle(title)
+  const description = t('Open until {time}. After that, enter your password again to see them.', {
+    time: formatTime(until, i18n.language),
+  })
+  return (
+    <>
+      {desktop ? <TopBar /> : null}
+      <PageBody className="md:pt-6">
+        <div className="flex flex-col gap-3">
+          {desktop ? (
+            <Breadcrumb trail={[{ to: '/albums', label: t('Albums') }]} current={title} />
+          ) : (
+            <div className="-mx-3 -mt-1.5 flex items-center">
+              <Button variant="ghost" asChild className="h-11 gap-0.5 pr-3 pl-1.5">
+                <Link to="/albums">
+                  <ChevronLeftIcon size={24} />
+                  {t('Albums')}
+                </Link>
+              </Button>
+            </div>
+          )}
+          <div>
+            <h1 ref={heading} tabIndex={-1} className="text-xl outline-none">
+              {title}
+            </h1>
+            <p className="text-sm text-muted-foreground">{description}</p>
+          </div>
+        </div>
+        <PhotoGrid
+          source={hidden}
+          label={title}
+          empty={
+            <EmptyState icon={<EyeOffIcon />} title={t('No hidden photos')} as="h2">
+              {t('Photos you hide in iCloud show up here, behind your password.')}
+            </EmptyState>
+          }
+        />
+      </PageBody>
+    </>
   )
 }

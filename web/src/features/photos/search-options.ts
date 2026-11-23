@@ -1,0 +1,116 @@
+/**
+ * What the search field offers and what choosing it does: suggestions in
+ * the order they are shown, a suggestion applied to a search, and a recent
+ * search in words.
+ */
+import type { TFunction } from 'i18next'
+
+import type { MediaType, SearchSuggestions } from '@/api/types'
+import { formatNumber } from '@/lib/format'
+
+import { filterCount, readSearch, type SearchState } from './search-state'
+
+export type SearchOption =
+  | {
+      kind: 'album'
+      id: string
+      name: string
+      count: number
+      cover: SearchSuggestions['albums'][number]['cover']
+    }
+  | { kind: 'keyword'; text: string; count: number }
+  | { kind: 'place'; name: string; count: number }
+  | { kind: 'camera'; model: string; count: number }
+  | { kind: 'label'; name: string; source: string; count: number }
+  | { kind: 'recent'; query: string }
+
+export type Group = 'albums' | 'keywords' | 'places' | 'cameras' | 'labels' | 'recent'
+
+/** The suggestions in the order they are shown and moved through. */
+export function suggestionGroups(
+  suggestions: SearchSuggestions | undefined,
+): { group: Group; options: SearchOption[] }[] {
+  if (!suggestions) return []
+  const groups: { group: Group; options: SearchOption[] }[] = [
+    {
+      group: 'albums',
+      options: suggestions.albums.map((a) => ({ kind: 'album' as const, ...a })),
+    },
+    {
+      group: 'keywords',
+      options: suggestions.keywords.map((k) => ({ kind: 'keyword' as const, ...k })),
+    },
+    {
+      group: 'places',
+      options: suggestions.places.map((p) => ({ kind: 'place' as const, ...p })),
+    },
+    {
+      group: 'cameras',
+      options: suggestions.cameras.map((c) => ({ kind: 'camera' as const, ...c })),
+    },
+    {
+      group: 'labels',
+      options: suggestions.labels.map((l) => ({
+        kind: 'label' as const,
+        name: l.name,
+        source: l.source.name,
+        count: l.count,
+      })),
+    },
+  ]
+  return groups.filter((g) => g.options.length > 0)
+}
+
+/** What choosing a suggestion searches for. */
+export function applyOption(state: SearchState, option: SearchOption): SearchState {
+  switch (option.kind) {
+    case 'album':
+      return { ...state, q: '', album: option.id }
+    case 'keyword':
+      return { ...state, q: option.text }
+    case 'label':
+      return { ...state, q: option.name }
+    case 'place':
+      return {
+        ...state,
+        q: '',
+        place: option.name,
+        location: state.location === 'without' ? 'any' : state.location,
+      }
+    case 'camera':
+      return { ...state, q: '', camera: option.model }
+    case 'recent':
+      return readSearch(new URLSearchParams(option.query))
+  }
+}
+
+/** A recent search in words: its text, or that it was filters only, and how many filters. */
+export function recentLabel(t: TFunction, query: string): { text: string; detail: string } {
+  const state = readSearch(new URLSearchParams(query))
+  const filters = filterCount(state)
+  return {
+    text: state.q || t('Filters only'),
+    detail: filters
+      ? t('{n} filters', {
+          count: filters,
+          n: formatNumber(filters),
+          defaultValue_one: '{n} filter',
+        })
+      : '',
+  }
+}
+
+export const mediaTypes: readonly MediaType[] = ['photo', 'video', 'live', 'screenshot']
+
+export function mediaName(t: TFunction, type: MediaType): string {
+  switch (type) {
+    case 'photo':
+      return t('Photos')
+    case 'video':
+      return t('Videos')
+    case 'live':
+      return t('Live Photos')
+    case 'screenshot':
+      return t('Screenshots')
+  }
+}

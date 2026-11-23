@@ -1,0 +1,129 @@
+/**
+ * A search as the search page keeps it in its address: the words and the
+ * filters. The address uses an inclusive "to" day, as people read a date
+ * range; the list it becomes uses the list's exclusive `until`.
+ */
+import type { MediaType } from '@/api/types'
+import { listSource, type ListSource } from '@/features/library/list-source'
+
+export type LocationFilter = 'any' | 'with' | 'without'
+export type StorageFilter = 'all' | 'vault' | 'icloud'
+
+export interface SearchState {
+  q: string
+  /** Capture days, `YYYY-MM-DD`, both inclusive; empty when open. */
+  from: string
+  to: string
+  media: MediaType[]
+  accounts: string[]
+  favorite: boolean
+  location: LocationFilter
+  place: string
+  storage: StorageFilter
+  camera: string
+  album: string
+  source: string
+}
+
+export const emptySearch: SearchState = {
+  q: '',
+  from: '',
+  to: '',
+  media: [],
+  accounts: [],
+  favorite: false,
+  location: 'any',
+  place: '',
+  storage: 'all',
+  camera: '',
+  album: '',
+  source: '',
+}
+
+const mediaOrder: readonly MediaType[] = ['photo', 'video', 'live', 'screenshot']
+const day = /^\d{4}-\d{2}-\d{2}$/
+
+const list = (text: string | null) => (text ?? '').split(',').filter(Boolean)
+
+/** The search in an address's query (unknown or malformed values are ignored). */
+export function readSearch(params: URLSearchParams): SearchState {
+  const from = params.get('from') ?? ''
+  const to = params.get('to') ?? ''
+  const location = params.get('hasLocation')
+  const storage = params.get('inIcloud')
+  return {
+    q: params.get('q') ?? '',
+    from: day.test(from) ? from : '',
+    to: day.test(to) ? to : '',
+    media: mediaOrder.filter((m) => list(params.get('media')).includes(m)),
+    accounts: [...new Set(list(params.get('accounts')))].sort(),
+    favorite: params.get('favorite') === 'true',
+    location: location === 'true' ? 'with' : location === 'false' ? 'without' : 'any',
+    place: location === 'false' ? '' : (params.get('place') ?? ''),
+    storage: storage === 'false' ? 'vault' : storage === 'true' ? 'icloud' : 'all',
+    camera: params.get('camera') ?? '',
+    album: params.get('album') ?? '',
+    source: params.get('annotationSource') ?? '',
+  }
+}
+
+/** The address's query for a search: only what is set, in a stable order. */
+export function writeSearch(state: SearchState): URLSearchParams {
+  const params = new URLSearchParams()
+  const set = (name: string, value: string) => {
+    if (value) params.set(name, value)
+  }
+  set('q', state.q.trim())
+  set('from', state.from)
+  set('to', state.to)
+  set('media', mediaOrder.filter((m) => state.media.includes(m)).join(','))
+  set('accounts', [...state.accounts].sort().join(','))
+  if (state.favorite) params.set('favorite', 'true')
+  if (state.location !== 'any') params.set('hasLocation', String(state.location === 'with'))
+  if (state.location !== 'without') set('place', state.place.trim())
+  if (state.storage !== 'all') params.set('inIcloud', String(state.storage === 'icloud'))
+  set('camera', state.camera)
+  set('album', state.album)
+  set('annotationSource', state.source)
+  return params
+}
+
+/** The day after a `YYYY-MM-DD` day. */
+export function nextDay(text: string): string {
+  const date = new Date(`${text}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + 1)
+  return date.toISOString().slice(0, 10)
+}
+
+/** Whether there is anything to search for: words or a filter. */
+export function isSearching(state: SearchState): boolean {
+  return writeSearch(state).toString() !== ''
+}
+
+/** How many filters are set (the words are not a filter). */
+export function filterCount(state: SearchState): number {
+  return [...writeSearch({ ...state, q: '' }).keys()].filter((name) => name !== 'to').length
+}
+
+/**
+ * The list a search reads (docs/api/albums.md): newest first by capture
+ * time, also with an album filter (`order=taken`), `until` the day after
+ * the inclusive "to".
+ */
+export function searchSource(state: SearchState): ListSource {
+  return listSource({
+    q: state.q.trim(),
+    from: state.from,
+    until: state.to ? nextDay(state.to) : undefined,
+    media: mediaOrder.filter((m) => state.media.includes(m)).join(','),
+    accounts: state.accounts,
+    favorite: state.favorite ? true : undefined,
+    hasLocation: state.location === 'any' ? undefined : state.location === 'with',
+    place: state.location === 'without' ? undefined : state.place.trim(),
+    inIcloud: state.storage === 'all' ? undefined : state.storage === 'icloud',
+    camera: state.camera,
+    album: state.album,
+    order: state.album ? 'taken' : undefined,
+    annotationSource: state.source,
+  })
+}

@@ -137,6 +137,11 @@ function sessionBody(db: MockDb): Session {
         : null,
       pendingUsername: null,
       restriction: restrictionOf(db, user),
+      // Until when the hidden photos are open (POST /session/elevate).
+      elevatedUntil:
+        db.session.elevatedUntil > Date.now()
+          ? new Date(db.session.elevatedUntil).toISOString()
+          : null,
     }
   }
   if (db.session.state === 'totp_required' && user) {
