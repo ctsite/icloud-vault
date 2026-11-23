@@ -318,6 +318,13 @@ export function createHandlers(store: MockStore) {
         Symbol.for('kClientEmitter')
       ]
       connection?.on('close', stop)
+      // The browser closed the stream (another page opened its own): stop sending to it.
+      // MSW closes its client then, without telling the resolver.
+      const close = client.close.bind(client)
+      client.close = () => {
+        stop()
+        close()
+      }
       // Event names are open-ended (each area adds its own); MSW types them as a closed set.
       // Sending fails once the browser has closed the stream: then this stream stops.
       const send = (event: string, data: unknown, id?: string) => {
