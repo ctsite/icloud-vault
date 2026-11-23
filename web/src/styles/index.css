@@ -1,0 +1,280 @@
+@import 'tailwindcss';
+@import './fonts.css';
+@import './nav-icons.css';
+
+/* Dark mode is a class on <html>, set before the first paint by /theme-init.js. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokens. Names follow the shadcn/ui CSS variables; --faint-foreground,
+ * --muted-2, --primary-hover, --primary-soft*, --scrim and the --st-* status
+ * colours are this project's additions.
+ */
+:root {
+  --background: #f7f8f8;
+  --foreground: #161a1b;
+  --card: #ffffff;
+  --card-foreground: #161a1b;
+  --popover: #ffffff;
+  --popover-foreground: #161a1b;
+  --muted: #eef1f1;
+  --muted-2: #e3e7e7;
+  --muted-foreground: #576064;
+  --faint-foreground: #616b6e;
+  --border: #dde2e2;
+  --input: #868f92;
+  --primary: #1d6b65;
+  --primary-hover: #16564f;
+  --primary-foreground: #ffffff;
+  --primary-soft: #e2efed;
+  --primary-soft-foreground: #134c48;
+  --ring: #2a8a82;
+  --destructive: #b42820;
+  --destructive-foreground: #ffffff;
+  --st-ok: #1d6b65;
+  --st-ok-bg: #e2efed;
+  --st-ok-dot: #2a8a82;
+  --st-sync: #1f5ea6;
+  --st-sync-bg: #e5eef9;
+  --st-sync-dot: #3478c8;
+  --st-warn: #874a00;
+  --st-warn-bg: #fbeed7;
+  --st-warn-dot: #c27c06;
+  --st-err: #a1221b;
+  --st-err-bg: #fbe7e5;
+  --st-err-dot: #d23b30;
+  --st-off: #576064;
+  --st-off-bg: #ecefef;
+  --st-off-dot: #8c9598;
+  --count-foreground: #ffffff;
+  --scrim: rgba(12, 16, 17, 0.48);
+  --shadow-1: 0 1px 2px rgba(15, 23, 25, 0.06), 0 1px 1px rgba(15, 23, 25, 0.04);
+  --shadow-2: 0 6px 20px rgba(15, 23, 25, 0.1), 0 1px 3px rgba(15, 23, 25, 0.08);
+  --shadow-3: 0 18px 50px rgba(15, 23, 25, 0.22), 0 2px 6px rgba(15, 23, 25, 0.1);
+  --avatar-1: #2f6e9e;
+  --avatar-2: #a9533a;
+  --avatar-3: #6b5ca5;
+  --avatar-4: #58753a;
+  --photo-placeholder: #c9d1d3;
+  --photo-badge: rgba(10, 12, 13, 0.58);
+  color-scheme: light;
+}
+
+.dark {
+  --background: #131617;
+  --foreground: #e8eced;
+  --card: #1a1e1f;
+  --card-foreground: #e8eced;
+  --popover: #1f2425;
+  --popover-foreground: #e8eced;
+  --muted: #22272a;
+  --muted-2: #2c3235;
+  --muted-foreground: #a1abae;
+  --faint-foreground: #8a9497;
+  --border: #2c3235;
+  --input: #6b7478;
+  --primary: #5bbdb2;
+  --primary-hover: #77cbc1;
+  --primary-foreground: #062320;
+  --primary-soft: #16332f;
+  --primary-soft-foreground: #9edad2;
+  --ring: #5bbdb2;
+  --destructive: #e0574c;
+  --destructive-foreground: #1a0605;
+  --st-ok: #7dd0c5;
+  --st-ok-bg: #16302d;
+  --st-ok-dot: #5bbdb2;
+  --st-sync: #8db7f0;
+  --st-sync-bg: #172a40;
+  --st-sync-dot: #5d97e0;
+  --st-warn: #f0b562;
+  --st-warn-bg: #382912;
+  --st-warn-dot: #e19a2a;
+  --st-err: #f39a90;
+  --st-err-bg: #3b1b18;
+  --st-err-dot: #e0574c;
+  --st-off: #a1abae;
+  --st-off-bg: #24292b;
+  --st-off-dot: #6b7478;
+  --count-foreground: #1a0605;
+  --scrim: rgba(0, 0, 0, 0.62);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --shadow-3: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  color-scheme: dark;
+}
+
+/* The photo viewer is always black, whatever the theme. */
+.viewer {
+  --background: #000000;
+  --card: #161919;
+  --popover: #1c2021;
+  --muted: #1c2021;
+  --border: #2a3032;
+  --foreground: #f2f4f4;
+  --muted-foreground: #a7afb2;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-2: var(--muted-2);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint-foreground: var(--faint-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-scrim: var(--scrim);
+  --color-count-foreground: var(--count-foreground);
+  --color-st-ok: var(--st-ok);
+  --color-st-ok-bg: var(--st-ok-bg);
+  --color-st-ok-dot: var(--st-ok-dot);
+  --color-st-sync: var(--st-sync);
+  --color-st-sync-bg: var(--st-sync-bg);
+  --color-st-sync-dot: var(--st-sync-dot);
+  --color-st-warn: var(--st-warn);
+  --color-st-warn-bg: var(--st-warn-bg);
+  --color-st-warn-dot: var(--st-warn-dot);
+  --color-st-err: var(--st-err);
+  --color-st-err-bg: var(--st-err-bg);
+  --color-st-err-dot: var(--st-err-dot);
+  --color-st-off: var(--st-off);
+  --color-st-off-bg: var(--st-off-bg);
+  --color-st-off-dot: var(--st-off-dot);
+  --color-avatar-1: var(--avatar-1);
+  --color-avatar-2: var(--avatar-2);
+  --color-avatar-3: var(--avatar-3);
+  --color-avatar-4: var(--avatar-4);
+  --color-photo-placeholder: var(--photo-placeholder);
+  --color-photo-badge: var(--photo-badge);
+  /* shadcn/ui names used by copied components. */
+  --color-secondary: var(--muted);
+  --color-secondary-foreground: var(--foreground);
+  --color-accent: var(--muted);
+  --color-accent-foreground: var(--foreground);
+}
+
+@theme {
+  --font-sans:
+    'Instrument Sans Variable', 'Noto Sans TC Variable', system-ui, -apple-system, 'PingFang TC',
+    'Microsoft JhengHei', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* The eight type levels replace Tailwind's text-* scale. */
+  --text-*: initial;
+  --text-display: 32px;
+  --text-display--line-height: 40px;
+  --text-display--font-weight: 600;
+  --text-xl: 26px;
+  --text-xl--line-height: 34px;
+  --text-xl--font-weight: 600;
+  --text-lg: 20px;
+  --text-lg--line-height: 28px;
+  --text-lg--font-weight: 600;
+  --text-md: 17px;
+  --text-md--line-height: 26px;
+  --text-md--font-weight: 600;
+  --text-body: 15px;
+  --text-body--line-height: 24px;
+  --text-sm: 14px;
+  --text-sm--line-height: 22px;
+  --text-cap: 13px;
+  --text-cap--line-height: 20px;
+  --text-micro: 12px;
+  --text-micro--line-height: 16px;
+  --text-micro--font-weight: 500;
+
+  --radius-photo: 4px;
+  --radius: 0.5rem;
+
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Elevation: only floating things have shadows; cards use a border. */
+@utility shadow-e1 {
+  box-shadow: var(--shadow-1);
+}
+@utility shadow-e2 {
+  box-shadow: var(--shadow-2);
+}
+@utility shadow-e3 {
+  box-shadow: var(--shadow-3);
+}
+
+/* Machine strings only: file names, paths, tokens, URLs, checksums. */
+@utility mono {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  letter-spacing: 0;
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--foreground);
+    background: var(--background);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Negative tracking only for Latin text; Chinese is never tightened. */
+  :lang(en) .text-display {
+    letter-spacing: -0.01em;
+  }
+  :lang(en) .text-xl {
+    letter-spacing: -0.005em;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--faint-foreground);
+    opacity: 1;
+  }
+
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
+  }
+}

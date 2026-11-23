@@ -1,0 +1,299 @@
+/*
+ * Navigation icon motion. Each icon is an inline SVG; the parts that move have
+ * the class `ap` and one `k-*` class naming the keyframes (--a), the delay
+ * (--d) and, for rotations, the centre. Coordinates are the icon's 24-unit
+ * view box (transform-box: view-box).
+ *
+ * A part plays once, only when a person asks for it: hover on pointer devices,
+ * :focus-visible from the keyboard, or a tap in the phone tab bar
+ * (`is-tapped`, removed again by React). Never on load, never looping; the
+ * last keyframe is the resting pose. The current item (aria-current="page")
+ * shows the settled "active" look instead and does not play on hover.
+ */
+:root {
+  --ni-dur: 420ms;
+  --ni-ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.ni.ni-slow {
+  --ni-dur: 520ms;
+}
+.ni .ap {
+  transform-box: view-box;
+}
+.ni .k-sun {
+  --a: ni-rise;
+}
+.ni .k-back {
+  --a: ni-lift;
+}
+.ni .k-front {
+  --a: ni-lift-s;
+  --d: 40ms;
+}
+.ni .k-lens {
+  --a: ni-nudge;
+}
+.ni .k-head {
+  --a: ni-bob;
+}
+.ni .k-needle {
+  --a: ni-sweep;
+  transform-origin: 12px 16.5px;
+}
+.ni .k-l1 {
+  --a: ni-draw;
+}
+.ni .k-l2 {
+  --a: ni-draw;
+  --d: 70ms;
+}
+.ni .k-l3 {
+  --a: ni-draw;
+  --d: 140ms;
+}
+.ni .k-second {
+  --a: ni-join;
+}
+.ni .k-plug {
+  --a: ni-plug;
+}
+.ni .k-gear {
+  --a: ni-gear;
+  transform-origin: 12px 12px;
+}
+.ni .k-dial {
+  --a: ni-dial;
+  transform-origin: 12px 12px;
+}
+.ni .k-bell {
+  --a: ni-ring;
+  transform-origin: 12px 4.5px;
+}
+.ni .k-clap {
+  --a: ni-clap;
+}
+.ni .k-exit {
+  --a: ni-exit;
+}
+
+@media (hover: hover) {
+  .nav-item:not([aria-current='page']):hover .ni .ap,
+  .tabbar a:not([aria-current='page']):hover .ni .ap,
+  .ni-host:hover .ni .ap {
+    animation: var(--a) var(--ni-dur) var(--ni-ease) var(--d, 0ms) 1 both;
+  }
+  .tabbar a:not([aria-current='page']):hover {
+    color: var(--foreground);
+  }
+}
+
+.nav-item:not([aria-current='page']):focus-visible .ni .ap,
+.tabbar a:not([aria-current='page']):focus-visible .ni .ap,
+.ni-host:focus-visible .ni .ap,
+.tabbar a.is-tapped .ni .ap,
+.ni.is-playing .ap {
+  animation: var(--a) var(--ni-dur) var(--ni-ease) var(--d, 0ms) 1 both;
+}
+
+.nav-item[aria-current='page'] .ni,
+.tabbar a[aria-current='page'] .ni,
+svg.ni.is-active {
+  stroke-width: 2;
+}
+.nav-item[aria-current='page'] .ni .p-fill,
+.tabbar a[aria-current='page'] .ni .p-fill,
+.ni.is-active .p-fill {
+  fill: currentColor;
+  fill-opacity: 0.16;
+}
+.nav-item[aria-current='page'] .ni .p-solid,
+.tabbar a[aria-current='page'] .ni .p-solid,
+.ni.is-active .p-solid {
+  fill: currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ni .ap {
+    animation: none !important;
+  }
+}
+
+@keyframes ni-rise {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-2.5px);
+  }
+}
+@keyframes ni-lift {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-2.5px);
+  }
+}
+@keyframes ni-lift-s {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-1px);
+  }
+}
+@keyframes ni-nudge {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  40% {
+    transform: translate(-1.6px, -1.6px);
+  }
+  70% {
+    transform: translate(0.5px, 0.5px);
+  }
+}
+@keyframes ni-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-1.8px);
+  }
+  70% {
+    transform: translateY(0.4px);
+  }
+}
+@keyframes ni-sweep {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  40% {
+    transform: rotate(-95deg);
+  }
+  75% {
+    transform: rotate(10deg);
+  }
+}
+@keyframes ni-draw {
+  0% {
+    stroke-dasharray: 14;
+    stroke-dashoffset: 14;
+  }
+  100% {
+    stroke-dasharray: 14;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes ni-join {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  45% {
+    transform: translateX(2px);
+  }
+  75% {
+    transform: translateX(-0.4px);
+  }
+}
+@keyframes ni-plug {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-2.5px);
+  }
+  70% {
+    transform: translateY(0.4px);
+  }
+}
+@keyframes ni-gear {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(45deg);
+  }
+}
+@keyframes ni-dial {
+  0% {
+    transform: rotate(0deg);
+  }
+  70% {
+    transform: rotate(380deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ni-ring {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  20% {
+    transform: rotate(14deg);
+  }
+  45% {
+    transform: rotate(-11deg);
+  }
+  70% {
+    transform: rotate(6deg);
+  }
+  85% {
+    transform: rotate(-2deg);
+  }
+}
+@keyframes ni-clap {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(1.4px);
+  }
+  50% {
+    transform: translateX(-1.2px);
+  }
+  75% {
+    transform: translateX(0.5px);
+  }
+}
+@keyframes ni-exit {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  45% {
+    transform: translateX(-2.2px);
+  }
+}
+
+/*
+ * The only continuous animation in the product: the dial of the mark turns
+ * while an upgrade runs. It stops under reduced motion like everything else.
+ */
+.mark-dial-spin {
+  transform-box: view-box;
+  transform-origin: 16px 16px;
+  animation: icv-dial-spin 1.6s linear infinite;
+}
+@keyframes icv-dial-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark-dial-spin {
+    animation: none !important;
+  }
+}

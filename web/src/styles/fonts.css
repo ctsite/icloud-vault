@@ -1,0 +1,15 @@
+/*
+ * Self-hosted fonts (SIL Open Font License 1.1, see /licenses/fonts.txt in the
+ * build). Nothing is fetched from a third party.
+ *
+ * - Instrument Sans: Latin letters and digits, one variable file per subset.
+ * - Noto Sans TC: Chinese, split by unicode-range into small files; a browser
+ *   downloads only the slices for the characters a page shows.
+ * - IBM Plex Mono: machine strings only (Latin subsets, 400 and 500).
+ */
+@import '@fontsource-variable/instrument-sans/wght.css';
+@import '@fontsource-variable/noto-sans-tc/wght.css';
+@import '@fontsource/ibm-plex-mono/latin-400.css';
+@import '@fontsource/ibm-plex-mono/latin-ext-400.css';
+@import '@fontsource/ibm-plex-mono/latin-500.css';
+@import '@fontsource/ibm-plex-mono/latin-ext-500.css';
