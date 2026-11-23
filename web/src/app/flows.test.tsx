@@ -170,3 +170,25 @@ describe('first-run setup', () => {
     await waitFor(() => expect(screen.getByText('Super administrator')).toBeInTheDocument())
   })
 })
+
+describe('when the session ends', () => {
+  it("sends the person to sign in and shows the next user none of the previous user's data", async () => {
+    mock.reset('user')
+    await renderAt('/me')
+    expect(await screen.findAllByText("Hua's iCloud")).not.toHaveLength(0)
+    // The session expires on the server; the next request finds it gone.
+    mock.db.session.state = 'anonymous'
+    mock.db.session.userId = null
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('switch', { name: /ntfy/ }))
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Username'), 'qiang')
+    await user.type(screen.getByLabelText('Password'), mockPassword)
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('heading', { name: 'Me', level: 1 })).toBeInTheDocument()
+    // Not even for a moment from the cache.
+    expect(screen.queryByText("Hua's iCloud")).toBeNull()
+    expect(await screen.findAllByText("Dad's iCloud")).not.toHaveLength(0)
+    expect(screen.queryByText("Hua's iCloud")).toBeNull()
+  })
+})

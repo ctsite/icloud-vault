@@ -1,6 +1,4 @@
-import AxeBuilder from '@axe-core/playwright'
-
-import { expect, mock, open, signIn, test, zhT } from './fixtures'
+import { expect, mock, open, scan, signIn, test, zhT } from './fixtures'
 
 const screens: [string, string, 'signed-out' | 'first-run' | 'user' | 'admin', string][] = [
   ['sign-in', '/login', 'signed-out', 'auth.signIn.title'],
@@ -12,20 +10,6 @@ const screens: [string, string, 'signed-out' | 'first-run' | 'user' | 'admin', s
   ['overview', '/admin', 'admin', 'nav.overview'],
   ['design system', '/design-system', 'signed-out', 'nav.photos'],
 ]
-
-async function scan(page: import('@playwright/test').Page) {
-  const results = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
-    .analyze()
-  const summary = results.violations.map(
-    (v) =>
-      `${v.id} (${v.impact}): ${v.nodes
-        .map((n) => n.target.join(' '))
-        .slice(0, 4)
-        .join(' | ')}`,
-  )
-  expect(summary).toEqual([])
-}
 
 for (const dark of [false, true]) {
   test.describe(`accessibility, ${dark ? 'dark' : 'light'}`, () => {
@@ -83,3 +67,67 @@ for (const dark of [false, true]) {
     })
   })
 }
+
+test.describe('accessibility of open menus, dialogs and the remaining pages', () => {
+  test('the user menu', async ({ page }) => {
+    await open(page, '/', 'admin')
+    await page.getByRole('button', { name: /Meiling Chen/ }).click()
+    await expect(page.getByRole('menu')).toBeVisible()
+    await scan(page)
+  })
+
+  test('the account filter', async ({ page }) => {
+    await open(page, '/', 'super-admin')
+    await page.getByRole('button', { name: new RegExp(zhT('shell.accountFilterLabel')) }).click()
+    await expect(page.getByRole('menu')).toBeVisible()
+    await scan(page)
+  })
+
+  test('the language dialog', async ({ page }) => {
+    await open(page, '/me', 'admin')
+    await page.getByRole('button', { name: new RegExp(zhT('me.preferences.language')) }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await scan(page)
+  })
+
+  test('setup steps 3 and 4', async ({ page }) => {
+    await open(page, '/setup', 'first-run')
+    await page.getByLabel(zhT('setup.code.label')).fill(mock.setupCode)
+    await page.getByRole('button', { name: zhT('setup.code.submit') }).click()
+    await page.getByLabel(zhT('setup.admin.username'), { exact: true }).fill('ming')
+    await page.getByLabel(zhT('setup.admin.displayName')).fill('Ming Wang')
+    await page.getByLabel(zhT('setup.admin.password'), { exact: true }).fill(mock.password)
+    await page.getByLabel(zhT('setup.admin.confirm')).fill(mock.password)
+    await page.getByRole('button', { name: zhT('setup.admin.submit') }).click()
+    await expect(page.getByRole('img', { name: zhT('totp.qrLabel') })).toBeVisible()
+    await scan(page)
+    await page.getByRole('button', { name: zhT('setup.totp.skip') }).click()
+    await expect(
+      page.getByRole('heading', { name: zhT('setup.icloud.notBuiltTitle') }),
+    ).toBeVisible()
+    await scan(page)
+  })
+
+  test('the forbidden and not-found pages', async ({ page }) => {
+    await open(page, '/admin', 'user')
+    await expect(
+      page.getByRole('heading', { level: 1, name: zhT('forbidden.title') }),
+    ).toBeVisible()
+    await scan(page)
+    await page.goto('/nowhere')
+    await expect(page.getByRole('heading', { level: 1, name: zhT('notFound.title') })).toBeVisible()
+    await scan(page)
+  })
+
+  test('an opened select on the design-system page, under the policy', async ({ page }) => {
+    await open(page, '/design-system')
+    const select = page.getByRole('combobox').first()
+    await select.click()
+    const listbox = page.getByRole('listbox')
+    await expect(listbox).toBeVisible()
+    await scan(page, { modalListbox: true })
+    await listbox.getByRole('option').nth(1).click()
+    await expect(listbox).toBeHidden()
+    await expect(select).not.toHaveText('')
+  })
+})

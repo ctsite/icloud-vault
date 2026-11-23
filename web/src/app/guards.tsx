@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router'
 
+import { useForgetPreviousUser } from './forget-previous-user'
 import { safeNext } from './next'
 import { usePreferenceSync } from './preferences'
 
@@ -33,6 +34,7 @@ export function SessionGate() {
   const session = useSession()
   const client = useQueryClient()
   usePreferenceSync()
+  useForgetPreviousUser(session.data?.user?.id ?? null)
   useEffect(
     () =>
       onUnauthenticated(() => {

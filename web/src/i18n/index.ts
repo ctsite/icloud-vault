@@ -24,6 +24,11 @@ export function matchLanguage(tags: readonly string[]): Language | null {
   return null
 }
 
+/** The language saved on this device, if any. */
+export function storedLanguage(): Language | null {
+  return readStored()
+}
+
 function readStored(): Language | null {
   try {
     const value = window.localStorage.getItem(storageKey)

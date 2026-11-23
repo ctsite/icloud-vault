@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { test as base, expect, type Page } from '@playwright/test'
 
 import en from '../src/i18n/locales/en.json' with { type: 'json' }
@@ -13,12 +14,14 @@ export const test = base.extend<{ problems: string[] }>({
       const problems: string[] = []
       page.on('console', (message) => {
         if (message.type() !== 'error' && message.type() !== 'warning') return
-        // The browser logs every 4xx answer; the tests cause those on purpose
-        // (wrong password, invalid fields). Anything else fails the test.
+        // The browser logs every 4xx answer of the API; the tests cause those on
+        // purpose (wrong password, invalid fields). A 4xx on anything else (a
+        // font, an icon, a chunk) still fails the test.
         if (
           /^Failed to load resource: the server responded with a status of 4\d\d/.test(
             message.text(),
-          )
+          ) &&
+          message.location().url.includes('/api/v1/')
         ) {
           return
         }
@@ -92,4 +95,30 @@ export async function expectNoHorizontalScroll(page: Page) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   )
   expect(overflow, 'horizontal overflow in px').toBeLessThanOrEqual(0)
+}
+
+/** Runs axe (WCAG 2.2 A and AA, best practices) and fails on any finding. */
+export async function scan(page: Page, { modalListbox = false } = {}) {
+  let builder = new AxeBuilder({ page })
+  if (modalListbox) {
+    // An open select hides the rest of the page from assistive technology and
+    // traps focus in its list, so the page behind has no reachable landmarks.
+    builder = builder.disableRules([
+      'aria-hidden-focus',
+      'landmark-one-main',
+      'page-has-heading-one',
+      'region',
+    ])
+  }
+  const results = await builder
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
+    .analyze()
+  const summary = results.violations.map(
+    (v) =>
+      `${v.id} (${v.impact}): ${v.nodes
+        .map((n) => n.target.join(' '))
+        .slice(0, 4)
+        .join(' | ')}`,
+  )
+  expect(summary).toEqual([])
 }

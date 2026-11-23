@@ -6,24 +6,32 @@ import { menuClass, menuItemClass, menuLabelClass, menuSeparatorClass } from './
 import { CheckIcon } from '@/components/icons/icons'
 import { cn } from '@/lib/utils'
 
-export const DropdownMenu = MenuPrimitive.Root
+/**
+ * Menus are not modal: the page stays available to assistive technology while
+ * one is open (focus moves into the menu; Escape or a click outside closes it).
+ */
+export function DropdownMenu(props: ComponentProps<typeof MenuPrimitive.Root>) {
+  return <MenuPrimitive.Root modal={false} {...props} />
+}
 export const DropdownMenuTrigger = MenuPrimitive.Trigger
 export const DropdownMenuGroup = MenuPrimitive.Group
 export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup
 
+/**
+ * Rendered in place rather than in a portal, so the menu stays inside the
+ * landmark of its trigger (it is positioned fixed, so nothing clips it).
+ */
 export function DropdownMenuContent({
   className,
   sideOffset = 6,
   ...props
 }: ComponentProps<typeof MenuPrimitive.Content>) {
   return (
-    <MenuPrimitive.Portal>
-      <MenuPrimitive.Content
-        sideOffset={sideOffset}
-        className={cn(menuClass, 'z-50 min-w-[200px]', className)}
-        {...props}
-      />
-    </MenuPrimitive.Portal>
+    <MenuPrimitive.Content
+      sideOffset={sideOffset}
+      className={cn(menuClass, 'z-50 min-w-[200px]', className)}
+      {...props}
+    />
   )
 }
 

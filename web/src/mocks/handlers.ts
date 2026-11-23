@@ -216,6 +216,15 @@ export function createHandlers(store: MockStore) {
   }
 
   return [
+    // Before first-run setup only the session and the setup endpoints answer.
+    http.all(`${base}/*`, ({ request }) => {
+      const path = new URL(request.url).pathname
+      const open =
+        path === `${base}/session` || path === `${base}/setup` || path.startsWith(`${base}/setup/`)
+      if (open || setupDone(store.get())) return undefined
+      return problem(403, 'setup.code_required')
+    }),
+
     http.get(
       `${base}/session`,
       route(() => HttpResponse.json(sessionBody(store.get()))),

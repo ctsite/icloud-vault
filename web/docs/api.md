@@ -99,8 +99,9 @@ any answer. Responses without a JSON body get a code from their status
 }
 ```
 
-`setup_required` means no administrator exists yet; until then every other
-endpoint except `/setup*` answers `403 setup.code_required`.
+`setup_required` means no administrator exists yet; until then every endpoint
+except `GET /session` and `/setup*` answers `403 setup.code_required` (signing
+in included).
 
 `POST /session` `{ username, password }` → `200 Session` with state
 `authenticated`, or `totp_required` when the user has TOTP.

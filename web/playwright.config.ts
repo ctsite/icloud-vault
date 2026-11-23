@@ -30,7 +30,7 @@ export default defineConfig({
         channel: 'chrome',
         viewport: { width: 1440, height: 900 },
       },
-      testIgnore: /phone\.spec\.ts/,
+      testIgnore: /phone(-[\w-]+)?\.spec\.ts/,
     },
     {
       name: 'phone',
@@ -41,7 +41,7 @@ export default defineConfig({
         isMobile: true,
         hasTouch: true,
       },
-      testMatch: /(phone|smoke)\.spec\.ts/,
+      testMatch: /(phone(-[\w-]+)?|smoke)\.spec\.ts/,
     },
   ],
   webServer: {
