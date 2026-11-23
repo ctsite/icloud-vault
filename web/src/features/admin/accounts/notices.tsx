@@ -7,7 +7,6 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { daysUntil } from './format'
-import { useReturnFocus } from './hooks'
 
 import { useHeldDecision, useSyncControl, useUpdateAccount } from '@/api/accounts'
 import { errorMessage, serverText } from '@/api/errors'
@@ -26,7 +25,6 @@ export function HeldNotice({ account, held }: { account: AccountDetail; held: He
   const { t, i18n } = useTranslation()
   const decide = useHeldDecision(account.id)
   const [confirming, setConfirming] = useState(false)
-  const focus = useReturnFocus()
   const n = formatNumber(held.count)
   const today = daysUntil(held.heldAt) === 0
   const time = formatTime(held.heldAt)
@@ -52,7 +50,6 @@ export function HeldNotice({ account, held }: { account: AccountDetail; held: He
   const decideAndSay = (decision: 'confirm' | 'keep') =>
     decide.mutate(decision, {
       onSuccess: () => {
-        if (confirming) focus.restore()
         setConfirming(false)
         toast({
           title:
@@ -97,7 +94,6 @@ export function HeldNotice({ account, held }: { account: AccountDetail; held: He
               className="border-st-err-dot"
               disabled={decide.isPending}
               onClick={() => {
-                focus.remember()
                 setConfirming(true)
               }}
             >
@@ -124,7 +120,6 @@ export function HeldNotice({ account, held }: { account: AccountDetail; held: He
           setConfirming(open)
           if (open) return
           decide.reset()
-          focus.restore()
         }}
         title={t('Delete these {n} photos here too?', { n })}
         description={t(

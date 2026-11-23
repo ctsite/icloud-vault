@@ -12,7 +12,7 @@ import {
   SyncModeDialog,
 } from './dialogs'
 import { SyncHistory } from './history'
-import { useDialogs, useReturnFocus } from './hooks'
+import { useDialogs } from './hooks'
 import { HeldNotice, StatusNotice } from './notices'
 import { RemoveAccountDialog, TurnOffDialog } from './shared'
 import { CurrentSyncCard } from './sync-card'
@@ -257,7 +257,6 @@ function Loaded({ account }: { account: AccountDetail }) {
   const dialogs = useDialogs<DialogName>()
   const { opening } = dialogs
   const [removing, setRemoving] = useState<UserSummary | null>(null)
-  const removeFocus = useReturnFocus()
   const hash = location.hash.slice(1)
   const tab: Tab = tabs.includes(hash as Tab) ? (hash as Tab) : 'overview'
   const setTab = (next: string) =>
@@ -297,7 +296,6 @@ function Loaded({ account }: { account: AccountDetail }) {
             account={account}
             onAdd={() => openDialog('viewer')}
             onRemove={(viewer) => {
-              removeFocus.remember()
               setRemoving(viewer)
             }}
             onSelfGrant={() => openDialog('self')}
@@ -330,7 +328,6 @@ function Loaded({ account }: { account: AccountDetail }) {
         onOpenChange={(open) => {
           if (open) return
           setRemoving(null)
-          removeFocus.restore()
         }}
       />
     </>

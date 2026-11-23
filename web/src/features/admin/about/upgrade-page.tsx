@@ -34,7 +34,6 @@ import { productName } from '@/i18n'
 import { downloadText } from '@/lib/clipboard'
 import { formatBytes, formatTime } from '@/lib/format'
 import { TwoSentences } from '@/features/admin/system/two-sentences'
-import { useReturnFocus } from '@/features/admin/system/use-return-focus'
 
 /** The time now, updated every second while `live`. */
 function useNow(live: boolean): number {
@@ -228,7 +227,6 @@ function LogDialog({
 }) {
   const { t } = useTranslation()
   const log = useUpgradeLog(open)
-  useReturnFocus(open)
   const lines = log.data?.lines ?? []
   return (
     <ResponsiveDialog

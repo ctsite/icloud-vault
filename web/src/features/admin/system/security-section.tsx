@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionHeading } from './parts'
-import { useReturnFocus } from './use-return-focus'
 
 import { errorMessage } from '@/api/errors'
 import { useCurrentUser } from '@/api/queries'
@@ -23,7 +22,6 @@ export function SecuritySection() {
   const summary = useSecuritySummary()
   const update = useUpdateSettings()
   const [confirming, setConfirming] = useState(false)
-  useReturnFocus(confirming)
 
   const without = summary.data?.withoutTotp ?? []
   const iHaveNone = without.some((u) => u.id === me.id)

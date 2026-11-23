@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from './button'
+import { useFocusReturn } from './focus-return'
 
 import { CloseIcon } from '@/components/icons/icons'
 import { cn } from '@/lib/utils'
@@ -27,13 +28,20 @@ export function DialogContent({
   className,
   children,
   showClose = false,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: DialogContentProps) {
   const { t } = useTranslation()
+  const returnFocus = useFocusReturn(onOpenAutoFocus, onCloseAutoFocus)
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className={overlayClass} />
-      <DialogPrimitive.Content className={cn(dialogSurfaceClass, className)} {...props}>
+      <DialogPrimitive.Content
+        className={cn(dialogSurfaceClass, className)}
+        {...returnFocus}
+        {...props}
+      >
         {children}
         {showClose ? (
           <DialogPrimitive.Close asChild>
@@ -114,11 +122,12 @@ export function ConfirmDialog({
   children,
 }: ConfirmDialogProps) {
   const { t } = useTranslation()
+  const returnFocus = useFocusReturn()
   return (
     <AlertPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <AlertPrimitive.Portal>
         <AlertPrimitive.Overlay className={overlayClass} />
-        <AlertPrimitive.Content className={dialogSurfaceClass}>
+        <AlertPrimitive.Content className={dialogSurfaceClass} {...returnFocus}>
           <div className="flex flex-col gap-1.5 px-[22px] pt-5 pb-2">
             <AlertPrimitive.Title className="text-lg">{title}</AlertPrimitive.Title>
             <AlertPrimitive.Description className="text-sm text-muted-foreground">

@@ -379,17 +379,7 @@ export function UserPanel({
   const accounts = useManagedAccounts()
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const menuRef = useRef<HTMLButtonElement>(null)
-  // A dialog opened from the menu gives focus back to the menu's button when it closes.
-  const hadDialog = useRef(false)
-  useEffect(() => {
-    if (dialog) hadDialog.current = true
-    else if (hadDialog.current) {
-      hadDialog.current = false
-      requestAnimationFrame(() => {
-        if (document.activeElement === document.body) menuRef.current?.focus()
-      })
-    }
-  }, [dialog])
+
   const [granted, setGranted] = useState<string | null>(null)
   const update = useUpdateUser(user.id)
   const remove = useDeleteUser()

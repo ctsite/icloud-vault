@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 
 import { SectionHeading } from './parts'
 import { channelKindLabel } from './sections'
-import { useReturnFocus } from './use-return-focus'
 
 import { errorMessage, fieldMessage, isApiError, serverText } from '@/api/errors'
 import {
@@ -416,8 +415,6 @@ export function ChannelsSection() {
   const remove = useRemoveChannel()
   const [editing, setEditing] = useState<ChannelConfig | 'new' | null>(null)
   const [removing, setRemoving] = useState<ChannelConfig | null>(null)
-  useReturnFocus(editing !== null)
-  useReturnFocus(removing !== null)
   const items = channels.data?.items ?? []
   return (
     <section aria-labelledby="sys-notifications" className="flex flex-col gap-6">

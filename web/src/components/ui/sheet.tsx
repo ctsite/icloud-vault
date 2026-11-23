@@ -2,6 +2,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import type { ComponentProps } from 'react'
 
 import { overlayClass } from './dialog'
+import { useFocusReturn } from './focus-return'
 
 import { cn } from '@/lib/utils'
 
@@ -15,8 +16,11 @@ export const SheetDescription = DialogPrimitive.Description
 export function SheetContent({
   className,
   children,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content>) {
+  const returnFocus = useFocusReturn(onOpenAutoFocus, onCloseAutoFocus)
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className={overlayClass} />
@@ -26,6 +30,7 @@ export function SheetContent({
           'pb-[max(16px,env(safe-area-inset-bottom))]',
           className,
         )}
+        {...returnFocus}
         {...props}
       >
         <div

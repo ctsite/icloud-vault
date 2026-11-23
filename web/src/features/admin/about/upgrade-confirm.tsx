@@ -13,7 +13,6 @@ import { joinNames } from '@/i18n/labels'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { TwoSentences } from '@/features/admin/system/two-sentences'
-import { useReturnFocus } from '@/features/admin/system/use-return-focus'
 
 import { runnerLine } from './upgrade-logic'
 
@@ -59,7 +58,6 @@ export function UpgradeConfirm({
     .filter((a) => a.sync?.state === 'running')
     .map((a) => a.name)
   const runner = runnerLine(t, mode)
-  useReturnFocus(open)
   const label = t('Upgrade to {version}', { version })
 
   function confirm() {
