@@ -1,9 +1,13 @@
 import { callApi, morning } from './admin-api'
 import { expect, expectNoHorizontalScroll, open, scan, test, zhT, enT } from './fixtures'
 import {
+  choose,
   dayBuckets,
   dayHeading,
   emptyFlow,
+  grid,
+  removeFromReviewFlow,
+  restoreAndClearFlow,
   itemIds,
   leftFlow,
   listedFlow,
@@ -207,7 +211,7 @@ test.describe('the trash and who may change it', () => {
       await expect(page.getByRole('heading', { level: 1, name: zhT('Trash') })).toBeVisible()
       await expectNoHorizontalScroll(page)
       await open(page, '/left-icloud', 'super-admin')
-      await expect(page.getByRole('button', { name: zhT('Select') })).toBeVisible()
+      await expect(page.getByRole('button', { name: zhT('Select'), exact: true })).toBeVisible()
       await expectNoHorizontalScroll(page)
     }
   })
@@ -250,7 +254,7 @@ test.describe('recently deleted in iCloud', () => {
         name: zhT('No photos left iCloud in the last {days} days', { days: 30 }),
       }),
     ).toBeVisible()
-    await expect(page.getByRole('button', { name: zhT('Select') })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: zhT('Select'), exact: true })).toHaveCount(0)
     await scan(page)
   })
 
@@ -285,6 +289,123 @@ test.describe('recently deleted in iCloud', () => {
   })
 })
 
+test.describe('choosing in the trash and the review', () => {
+  test('restores chosen items, and clears others after the question in the bar', async ({
+    page,
+  }) => {
+    await restoreAndClearFlow(page, zhT)
+  })
+
+  test('removes chosen photos that left iCloud, which then wait in the trash', async ({ page }) => {
+    await removeFromReviewFlow(page, zhT)
+  })
+
+  test("a viewer's choice of an account they only view cannot be restored, cleared or removed", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: morning })
+    await open(page, '/trash', 'admin', 'trash-filled')
+    await expect(dayHeading(page, zhT('Removed today'))).toBeVisible()
+    // Ming's photos come first (removed today); Meiling only views his account.
+    await choose(page, zhT, zhT('Trash'), [0, 5])
+    const reason = zhT(
+      '{n} of the chosen items belong to iCloud accounts you only view. Only the owner or the super administrator can restore or clear them.',
+      { n: 1 },
+    )
+    for (const name of [zhT('Restore'), zhT('Clear now')]) {
+      const button = page.getByRole('button', { name })
+      await expect(button).toBeDisabled()
+      await expect(button).toHaveAccessibleDescription(reason)
+    }
+    await scan(page)
+    // Escape leaves selection mode; the page's button is back.
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: zhT('Select'), exact: true })).toBeVisible()
+
+    await open(page, '/left-icloud?account=a_ming', 'admin')
+    await choose(page, zhT, zhT('Recently deleted in iCloud'), [0, 1])
+    const remove = page.getByRole('button', { name: zhT('Remove from the vault') })
+    await expect(remove).toBeDisabled()
+    await expect(remove).toHaveAccessibleDescription(
+      zhT(
+        '{n} of the chosen photos belong to iCloud accounts you only view. Only the owner or the super administrator can remove them from the vault.',
+        { n: 2 },
+      ),
+    )
+    await scan(page)
+  })
+
+  test('works by keyboard: choosing and restoring in the trash', async ({ page }) => {
+    await page.clock.install({ time: morning })
+    await open(page, '/trash', 'super-admin', 'trash-filled')
+    await expect(dayHeading(page, zhT('Removed today'))).toBeVisible()
+    const select = page.getByRole('button', { name: zhT('Select'), exact: true })
+    await select.focus()
+    await page.keyboard.press('Enter')
+    // Choosing starts on the grid's current photo.
+    const first = grid(page, zhT('Trash')).locator('[data-index="0"]')
+    await expect(first).toBeFocused()
+    await page.keyboard.press('Space')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Space')
+    await expect(page.getByText(zhT('{n} items selected', { n: 2 }))).toBeVisible()
+    const restore = page.getByRole('button', { name: zhT('Restore') })
+    for (
+      let i = 0;
+      i < 8 && !(await restore.evaluate((el) => el === document.activeElement));
+      i += 1
+    ) {
+      await page.keyboard.press('Shift+Tab')
+    }
+    await expect(restore).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(page.getByRole('button', { name: zhT('Clear now') })).toBeFocused()
+    await page.keyboard.press('Enter')
+    const question = page.getByRole('alertdialog')
+    await expect(question.getByRole('button', { name: zhT('Cancel') })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(question).toHaveCount(0)
+    await expect(page.getByRole('button', { name: zhT('Clear now') })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(restore).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(toastText(page, zhT('Restored {n} items', { n: 2 }))).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Trash') })).toBeFocused()
+  })
+
+  test('works by keyboard: removing from the review', async ({ page }) => {
+    await page.clock.install({ time: morning })
+    await open(page, '/left-icloud?account=a_ming', 'super-admin')
+    const title = zhT('Recently deleted in iCloud')
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+    await page.getByRole('button', { name: zhT('Select'), exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await expect(grid(page, title).locator('[data-index="0"]')).toBeFocused()
+    await page.keyboard.press('Space')
+    const remove = page.getByRole('button', { name: zhT('Remove from the vault') })
+    for (
+      let i = 0;
+      i < 8 && !(await remove.evaluate((el) => el === document.activeElement));
+      i += 1
+    ) {
+      await page.keyboard.press('Shift+Tab')
+    }
+    await expect(remove).toBeFocused()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('alertdialog', {
+      name: zhT('Remove {n} items from the vault?', { n: 1 }),
+    })
+    await expect(dialog.getByRole('button', { name: zhT('Cancel') })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByRole('button', { name: zhT('Move to the trash') })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(
+      toastText(page, zhT('{count} items moved to the trash', { count: 1 })),
+    ).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeFocused()
+  })
+})
+
 for (const scheme of ['light', 'dark'] as const) {
   test.describe(`the trash pages, ${scheme}`, () => {
     test.use({ colorScheme: scheme })
@@ -293,8 +414,12 @@ for (const scheme of ['light', 'dark'] as const) {
       await open(page, '/trash', 'super-admin', 'trash-filled')
       await expect(dayHeading(page, zhT('Removed today'))).toBeVisible()
       await scan(page)
-      await page.getByRole('button', { name: zhT('Select') }).click()
+      await page.getByRole('button', { name: zhT('Select'), exact: true }).click()
       await expect(page.getByText(zhT('{n} items selected', { n: 0 }))).toBeVisible()
+      await scan(page)
+      await grid(page, zhT('Trash')).locator('[data-index="0"]').click()
+      await page.getByRole('button', { name: zhT('Clear now') }).click()
+      await expect(page.getByRole('alertdialog')).toBeVisible()
       await scan(page)
       await open(page, '/trash', 'super-admin', 'trash-empty')
       await expect(page.getByRole('heading', { name: zhT('The trash is empty') })).toBeVisible()
@@ -304,8 +429,12 @@ for (const scheme of ['light', 'dark'] as const) {
         page.getByText(zhT('Showing {account} only.', { account: "Ming's iCloud" })),
       ).toBeVisible()
       await scan(page)
-      await page.getByRole('button', { name: zhT('Select') }).click()
+      await page.getByRole('button', { name: zhT('Select'), exact: true }).click()
       await expect(page.getByRole('button', { name: zhT('Remove from the vault') })).toBeDisabled()
+      await scan(page)
+      await grid(page, zhT('Recently deleted in iCloud')).locator('[data-index="0"]').click()
+      await page.getByRole('button', { name: zhT('Remove from the vault') }).click()
+      await expect(page.getByRole('alertdialog')).toBeVisible()
       await scan(page)
     })
   })
@@ -326,5 +455,13 @@ test.describe('the trash in English', () => {
   test('reviews what left iCloud', async ({ page }) => {
     await leftFlow(page, enT)
     await scan(page)
+  })
+
+  test('restores and clears chosen items', async ({ page }) => {
+    await restoreAndClearFlow(page, enT)
+  })
+
+  test('removes chosen photos that left iCloud', async ({ page }) => {
+    await removeFromReviewFlow(page, enT)
   })
 })

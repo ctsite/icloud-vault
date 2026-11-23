@@ -42,9 +42,26 @@ export function toastText(page: Page, text: string) {
   return page.getByText(text, { exact: true }).first()
 }
 
-/** A day's heading in the trash or the review. */
+/** A day's heading in the trash or the review (its title; the line follows in the same heading). */
 export function dayHeading(page: Page, name: string) {
-  return page.getByRole('heading', { level: 2, name, exact: true })
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return page.getByRole('heading', { level: 2, name: new RegExp(`^${escaped}`) })
+}
+
+/** The grid of a page, by its name (the page's title). */
+export function grid(page: Page, name: string) {
+  return page.getByRole('region', { name, exact: true })
+}
+
+/** Turns selection on from the page's button and chooses photos by their place in the list. */
+export async function choose(page: Page, tr: Translate, name: string, indexes: number[]) {
+  await page.getByRole('button', { name: tr('Select'), exact: true }).click()
+  for (const index of indexes) {
+    const tile = grid(page, name).locator(`[data-index="${index}"]`)
+    await expect(tile).toHaveAttribute('aria-pressed', 'false')
+    await tile.click()
+    await expect(tile).toHaveAttribute('aria-pressed', 'true')
+  }
 }
 
 /**
@@ -81,10 +98,7 @@ export async function listedFlow(page: Page, tr: Translate) {
   await expect(page.getByText(tr('{n} days left', { n: 30 }), { exact: true })).toHaveCount(6)
   await expect(page.getByText(tr('{n} days left', { n: 17 }), { exact: true })).toHaveCount(10)
   // A photo opens the viewer within the trash.
-  const photo = page
-    .getByRole('link', { name: /./ })
-    .filter({ has: page.locator('img') })
-    .first()
+  const photo = grid(page, tr('Trash')).getByRole('link').first()
   await expect(photo).toHaveAttribute('href', /^\/photo\/.+\?in=area%3Dtrash/)
 }
 
@@ -145,12 +159,10 @@ export async function leftFlow(page: Page, tr: Translate) {
   expect(first).toBeDefined()
   const [y, m, d] = (first?.key ?? '').split('-').map(Number)
   const day = dayText(tr, new Date(y ?? 0, (m ?? 1) - 1, d))
-  await expect(dayHeading(page, day)).toBeVisible()
+  // The day, its account, and (from the grid) how many.
+  await expect(dayHeading(page, day)).toContainText("Ming's iCloud")
   await expect(
-    page.getByText(
-      tr('{accounts}, {n} items', { accounts: "Ming's iCloud", n: first?.count ?? 0 }),
-      { exact: true },
-    ),
+    page.getByText(tr('{n} items', { n: first?.count ?? 0 }), { exact: true }).first(),
   ).toBeVisible()
   await expect(
     page.getByText(
@@ -160,11 +172,83 @@ export async function leftFlow(page: Page, tr: Translate) {
       ),
     ),
   ).toBeVisible()
-  await expect(page.getByRole('button', { name: tr('Select') })).toBeVisible()
+  await expect(page.getByRole('button', { name: tr('Select'), exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: tr('Show all iCloud accounts') }).click()
   await expect(page).toHaveURL(/\/left-icloud$/)
   const [all] = await dayBuckets(page, `order=left&inIcloud=false&from=${reviewFrom}`)
   await expect(page.getByText(new RegExp(`Meiling's iCloud`)).first()).toBeVisible()
   expect(all?.count).toBeGreaterThan(first?.count ?? 0)
+}
+
+/**
+ * Restoring two of Ming's photos, then clearing three of Meiling's after
+ * the question in the bar, as the super administrator.
+ */
+export async function restoreAndClearFlow(page: Page, tr: Translate) {
+  await page.clock.install({ time: morning })
+  await open(page, '/trash', 'super-admin', 'trash-filled')
+  await expect(dayHeading(page, tr('Removed today'))).toBeVisible()
+  await choose(page, tr, tr('Trash'), [0, 1])
+  await expect(page.getByText(tr('{n} items selected', { n: 2 }))).toBeVisible()
+  await page.getByRole('button', { name: tr('Restore') }).click()
+  await expect(toastText(page, tr('Restored {n} items', { n: 2 }))).toBeVisible()
+  await expect(page.getByText(tr('{n} items', { n: 3 }), { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: tr('Select'), exact: true })).toBeVisible()
+
+  // Meiling's photos follow the three of Ming's that are left.
+  await choose(page, tr, tr('Trash'), [3, 4, 5])
+  const clearNow = page.getByRole('button', { name: tr('Clear now') })
+  await clearNow.click()
+  await expect(clearNow).toHaveAttribute('aria-expanded', 'true')
+  const question = page.getByRole('alertdialog', {
+    name: tr('Clear these {n} items now?', { n: 3 }),
+  })
+  await expect(question).toContainText(
+    tr(
+      "Clearing deletes their files from the NAS, and they can't be restored. Photos in iCloud aren't affected.",
+    ),
+  )
+  await scan(page)
+  await question.getByRole('button', { name: tr('Clear {n} items', { n: 3 }) }).click()
+  await expect(toastText(page, tr('Cleared {n} items', { n: 3 }))).toBeVisible()
+  await expect(page.getByText(tr('{n} items', { n: 6 }), { exact: true })).toBeVisible()
+}
+
+/** Removing three photos that left iCloud, from the review narrowed to Ming's account. */
+export async function removeFromReviewFlow(page: Page, tr: Translate) {
+  await page.clock.install({ time: morning })
+  await open(page, '/left-icloud?account=a_ming', 'super-admin')
+  const title = tr('Recently deleted in iCloud')
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+  await choose(page, tr, title, [0, 1, 2])
+  await page.getByRole('button', { name: tr('Remove from the vault') }).click()
+  const dialog = page.getByRole('alertdialog', {
+    name: tr('Remove {n} items from the vault?', { n: 3 }),
+  })
+  await expect(dialog).toContainText(
+    tr(
+      'They go to the trash first and can be restored for {days} days; only then are they deleted from the NAS.',
+      { days: 30 },
+    ),
+  )
+  await expect(dialog).toContainText(
+    tr('{n} of them are only in the vault; once cleared from the trash, there is no other copy.', {
+      n: 3,
+    }),
+  )
+  await expect(dialog).toContainText(tr('Recorded in the audit log'))
+  await scan(page)
+  await dialog.getByRole('button', { name: tr('Move to the trash') }).click()
+  await expect(toastText(page, tr('{count} items moved to the trash', { count: 3 }))).toBeVisible()
+  await page.goto('/trash')
+  await expect(dayHeading(page, tr('Removed today'))).toBeVisible()
+  await expect(
+    page.getByText(tr('{people}, {accounts}', { people: 'Ming Wang', accounts: "Ming's iCloud" })),
+  ).toBeVisible()
+  // The figures follow: Me counts Ming's trash.
+  await page.goto('/me')
+  await expect(page.getByRole('link', { name: new RegExp(`^${tr('Trash')}`) })).toContainText(
+    tr('{n} items', { n: 3 }),
+  )
 }

@@ -20,7 +20,7 @@ async function trashOnPhone(page: import('@playwright/test').Page, tr: Translate
   await expect(dayHeading(page, tr('Removed today'))).toBeVisible()
   await expectNoHorizontalScroll(page)
   for (const name of [tr('Select'), tr('Empty the trash')]) {
-    const box = await page.getByRole('button', { name }).boundingBox()
+    const box = await page.getByRole('button', { name, exact: true }).boundingBox()
     expect(box?.height).toBeGreaterThanOrEqual(44)
   }
   await scan(page)
@@ -64,7 +64,7 @@ test.describe('the trash on a phone', () => {
     ).toBeVisible()
     const showAll = page.getByRole('button', { name: zhT('Show all iCloud accounts') })
     expect((await showAll.boundingBox())?.height).toBeGreaterThanOrEqual(44)
-    await page.getByRole('button', { name: zhT('Select') }).tap()
+    await page.getByRole('button', { name: zhT('Select'), exact: true }).tap()
     await expect(page.getByRole('button', { name: zhT('Remove from the vault') })).toBeDisabled()
     await expectNoHorizontalScroll(page)
     await scan(page)
