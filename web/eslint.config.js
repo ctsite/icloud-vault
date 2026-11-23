@@ -54,7 +54,7 @@ export default defineConfig([
     extends: [reactRefresh.configs.vite()],
   },
   {
-    files: ['e2e/**/*.ts', '*.config.ts', 'csp.ts', 'scripts/**/*.mjs'],
+    files: ['e2e/**/*.ts', 'fullstack/**/*.ts', '*.config.ts', 'csp.ts', 'scripts/**/*.mjs'],
     languageOptions: { globals: globals.node },
   },
   {

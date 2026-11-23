@@ -67,6 +67,26 @@ axe in light and dark in a Traditional Chinese browser; `e2e/english.ts` runs
 the same scan, the layout check and the text checks in an English browser at
 1440, 1024, 768 and 390 px.
 
+### Full-stack tests
+
+`npm run test:fullstack` runs the website against the real server, without
+the mock: it builds the website, builds the server with it embedded
+(`ICV_WEB_DIST`, debug build in `CARGO_TARGET_DIR`, default the repository's
+`target/`), checks that `src/api/generated/server.ts` matches the server's
+OpenAPI description, and runs `fullstack/*.spec.ts` in Chrome. Each test
+starts its own `icloud-vault serve` on a free port with a temporary data
+folder, reads the first-run setup code from the server's log as an operator
+would, and stops the server afterwards. They need Rust and Google Chrome;
+the mock-based `npm run test:e2e` stays the everyday suite.
+
+```sh
+CARGO_TARGET_DIR=~/some/target npm run test:fullstack            # everything
+CARGO_TARGET_DIR=~/some/target npm run test:fullstack -- -g users # some tests
+```
+
+`npm run api:types` regenerates the server types from a built server (or from
+a saved description: `npm run api:types -- openapi.json`).
+
 ## Stack
 
 | Package                                                         | Why                                                                                                               |

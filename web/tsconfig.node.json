@@ -19,5 +19,12 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true
   },
-  "include": ["vite.config.ts", "csp.ts", "playwright.config.ts", "e2e"]
+  "include": [
+    "vite.config.ts",
+    "csp.ts",
+    "playwright.config.ts",
+    "playwright.fullstack.config.ts",
+    "e2e",
+    "fullstack"
+  ]
 }
