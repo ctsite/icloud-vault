@@ -97,7 +97,7 @@ export function Conditions({
       : rangeError
   const count = (n: number) => formatNumber(n)
   return (
-    <div className="flex flex-col gap-5">
+    <div className="@container flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
         <span id={`${ids}-taken`} className={labelClass}>
           {t('Taken')}
@@ -106,7 +106,7 @@ export function Conditions({
           aria-labelledby={`${ids}-taken`}
           value={criteria.taken}
           options={takenOptions}
-          className="max-w-full flex-wrap self-start max-md:self-stretch max-md:[&>*]:flex-1"
+          className="max-w-full flex-wrap self-start max-md:self-stretch [&>*]:grow"
           size="touch"
           onValueChange={(taken) =>
             set(
@@ -117,7 +117,7 @@ export function Conditions({
           }
         />
         {criteria.taken === 'range' ? (
-          <div className="mt-2 grid grid-cols-2 gap-3">
+          <div className="mt-2 grid grid-cols-1 gap-3 @xs:grid-cols-2">
             <Field label={t('From', { context: 'date' })}>
               <Input
                 type="date"

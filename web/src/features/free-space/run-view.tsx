@@ -129,7 +129,7 @@ function Countdown({ run }: { run: FreeSpaceRun }) {
         </svg>
         <span
           aria-hidden="true"
-          className="absolute inset-0 grid place-items-center text-[44px] leading-none font-semibold tabular-nums"
+          className="absolute inset-0 grid place-items-center text-[58px] leading-none font-semibold tabular-nums"
         >
           {left}
         </span>
@@ -582,11 +582,11 @@ function LogDialog({
       })}
       footer={
         <Button variant="secondary" onClick={() => onOpenChange(false)}>
-          {t('Close')}
+          {t('Done')}
         </Button>
       }
     >
-      <ol className="m-0 flex max-h-[360px] list-none flex-col overflow-y-auto rounded-xl border border-border p-0">
+      <ol className="m-0 flex list-none flex-col rounded-xl border border-border p-0">
         {lines.map((line, index) => (
           <li
             // Lines are positional.

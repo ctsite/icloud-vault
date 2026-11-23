@@ -74,7 +74,7 @@ export function FlowFrame({
           )}
         >
           {step !== null ? (
-            <StepBar steps={steps} current={step} label={t('Steps')} minWidth={150} />
+            <StepBar steps={steps} current={step} label={t('Steps')} minWidth={120} />
           ) : null}
           {children}
         </main>
@@ -120,15 +120,16 @@ export function FlowFrame({
       ) : null}
       <main
         id="main"
-        className={cn('flex w-full flex-1 flex-col gap-5 px-4 pt-5', phoneFooter ? 'pb-4' : 'pb-8')}
+        className={cn('flex w-full flex-1 flex-col gap-5 px-4 pt-5', phoneFooter ? 'pb-0' : 'pb-8')}
       >
         {children}
+        {phoneFooter ? (
+          // The step's main button, at the bottom where the thumb is.
+          <div className="sticky bottom-0 z-10 -mx-4 mt-auto flex flex-col gap-2 border-t border-border bg-background px-4 pt-3 pb-[max(20px,env(safe-area-inset-bottom))]">
+            {phoneFooter}
+          </div>
+        ) : null}
       </main>
-      {phoneFooter ? (
-        <div className="sticky bottom-0 z-10 flex flex-col gap-2 border-t border-border bg-background px-4 pt-3 pb-[max(20px,env(safe-area-inset-bottom))]">
-          {phoneFooter}
-        </div>
-      ) : null}
     </div>
   )
 }

@@ -989,6 +989,10 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     account.status = 'ok'
     account.detail.statusDetail = null
   },
+  /** Ming hands his two accounts over to Hua: he owns none any more. */
+  'free-no-own-accounts': (db) => {
+    for (const account of db.accounts) if (account.ownerId === 'u_ming') account.ownerId = 'u_hua'
+  },
   /** The next run: iCloud keeps answering busy at batch 9, and 8 items are no longer in iCloud. */
   'free-busy': (db) => {
     const state = area(db)

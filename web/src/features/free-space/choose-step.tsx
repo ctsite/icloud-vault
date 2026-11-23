@@ -469,7 +469,7 @@ function DryRunDialog({
       }
       footer={
         <Button variant="secondary" onClick={() => onOpenChange(false)}>
-          {t('Close')}
+          {t('Done')}
         </Button>
       }
     >
@@ -482,7 +482,7 @@ function DryRunDialog({
       ) : plan ? (
         <ul
           aria-label={t('By year')}
-          className="m-0 flex max-h-[320px] list-none flex-col overflow-y-auto rounded-xl border border-border p-0"
+          className="m-0 flex list-none flex-col rounded-xl border border-border p-0"
         >
           {plan.byYear.map((row) => (
             <li

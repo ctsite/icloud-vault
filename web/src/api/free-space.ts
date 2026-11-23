@@ -205,6 +205,18 @@ export function useDismissRun() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => freeSpaceApi.dismiss(id),
-    onSuccess: () => void client.invalidateQueries({ queryKey: freeSpaceKeys.runs }),
+    // At once, so returning to the page does not show the result again.
+    onMutate: (id) => {
+      client.setQueryData<FreeSpaceRunList>(freeSpaceKeys.runs, (list) =>
+        list
+          ? {
+              items: list.items.map((item) =>
+                item.id === id ? { ...item, dismissed: true } : item,
+              ),
+            }
+          : list,
+      )
+    },
+    onSettled: () => void client.invalidateQueries({ queryKey: freeSpaceKeys.runs }),
   })
 }

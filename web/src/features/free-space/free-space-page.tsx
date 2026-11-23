@@ -46,8 +46,12 @@ export function Component() {
   const owned = (accounts.data?.items ?? []).filter((account) => account.access === 'owner')
   const accountId =
     accountParam ?? (accounts.data && runs.data ? startingAccount(owned, runs.data.items) : null)
+  // Inside steps 2–4 (or trying a run's rest again) the person is choosing: no redirect.
+  const choosing = params.has('step') || params.has('retry')
   const restored =
-    !runParam && accountId && runs.data ? runToShow(runs.data.items, accountId, openedAt) : null
+    !runParam && !choosing && accountId && runs.data
+      ? runToShow(runs.data.items, accountId, openedAt)
+      : null
   const backTo = accountParam ? `/me/accounts/${encodeURIComponent(accountParam)}` : '/me'
 
   // A run counting down, moving, or just finished: show it.
