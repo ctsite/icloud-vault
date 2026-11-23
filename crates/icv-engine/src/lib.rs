@@ -200,8 +200,10 @@ impl Engine {
             .inner
             .db(move |c| c.writer()?.recover_after_restart(now))
             .await?;
-        if self.inner.media.is_some() {
-            media::requeue_for_tools(self).await?;
+        if self.inner.media.is_some()
+            && let Err(e) = media::requeue_for_tools(self).await
+        {
+            tracing::warn!(error = %e, "cannot queue the media jobs that waited for tools");
         }
         Ok(r)
     }

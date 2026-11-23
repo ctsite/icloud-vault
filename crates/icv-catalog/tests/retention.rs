@@ -497,3 +497,79 @@ fn unowned_accounts_are_for_the_service_only() {
     assert_eq!(acc.owner, None);
     assert_eq!(acc.retention, Retention::default());
 }
+
+#[test]
+fn jobs_waiting_for_a_tool_are_queued_again_once() {
+    let w = world();
+    let job = |key: &'static str| NewJob {
+        kind: "media.still",
+        account: Some(w.acc_a),
+        asset: None,
+        payload: serde_json::json!({}),
+        priority: 0,
+        run_after: T0,
+        max_attempts: 3,
+        dedupe_key: Some(key),
+    };
+    let fail = |cat: &Catalog| {
+        let j = cat
+            .writer()
+            .unwrap()
+            .claim_job(&["media.still"], 60_000, T0)
+            .unwrap()
+            .unwrap();
+        cat.writer()
+            .unwrap()
+            .fail_job(
+                j.id,
+                "missing tool: vips",
+                false,
+                &RetryPolicy::default(),
+                T0,
+            )
+            .unwrap();
+    };
+    // Failed twice under one key, then queued a third time.
+    for _ in 0..2 {
+        w.cat
+            .writer()
+            .unwrap()
+            .enqueue_job(&job("k"), T0)
+            .unwrap()
+            .unwrap();
+        fail(&w.cat);
+    }
+    w.cat
+        .writer()
+        .unwrap()
+        .enqueue_job(&job("k"), T0)
+        .unwrap()
+        .unwrap();
+    // Another key failed once, alone.
+    w.cat
+        .writer()
+        .unwrap()
+        .enqueue_job(&job("other"), T0 + 1)
+        .unwrap()
+        .unwrap();
+    let n = w
+        .cat
+        .writer()
+        .unwrap()
+        .requeue_failed_jobs(&["media.still"], Some("missing tool: "), T0)
+        .unwrap();
+    assert_eq!(n, 0, "nothing failed under \"other\" yet; \"k\" is queued");
+    fail(&w.cat);
+    let n = w
+        .cat
+        .writer()
+        .unwrap()
+        .requeue_failed_jobs(&["media.still"], Some("missing tool: "), T0)
+        .unwrap();
+    assert_eq!(
+        n, 1,
+        "one of the failed rows of a key, and only when none waits"
+    );
+    let queued = w.cat.reader().unwrap().jobs(JobState::Queued, 10).unwrap();
+    assert_eq!(queued.len(), 2);
+}

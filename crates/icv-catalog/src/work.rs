@@ -469,9 +469,11 @@ impl Writer<'_> {
         let tx = self.tx()?;
         let mut n = 0;
         for kind in kinds {
+            // A job whose key is queued or running again (or twice among
+            // the failed ones) stays failed: the newer one does its work.
             n += tx.execute(
-                "UPDATE jobs SET state = 'queued', attempts = 0, run_after = ?3, error = NULL,
-                     finished_at = NULL, updated_at = ?3
+                "UPDATE OR IGNORE jobs SET state = 'queued', attempts = 0, run_after = ?3,
+                     error = NULL, finished_at = NULL, updated_at = ?3
                  WHERE kind = ?1 AND state = 'failed'
                    AND (?2 IS NULL OR substr(coalesce(error, ''), 1, length(?2)) = ?2)",
                 params![kind, error_prefix, now],
