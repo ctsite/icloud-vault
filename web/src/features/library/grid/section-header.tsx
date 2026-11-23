@@ -95,7 +95,7 @@ export function SectionHeader({
         : null
     const heading = (
       <span className="flex min-w-0 items-baseline gap-2">
-        <span className="shrink-0 text-md">
+        <span className={cn('text-md', custom ? 'min-w-0' : 'shrink-0')}>
           {custom ?? lead ?? (kind === 'month' ? title : name)}
         </span>
         {custom || !sub ? null : (
@@ -137,7 +137,7 @@ export function SectionHeader({
   )
   return (
     <div className="flex h-8 items-center gap-3.5">
-      <h2 className="flex min-w-0 shrink-0 items-baseline">
+      <h2 className={cn('flex min-w-0 items-baseline', custom ? 'shrink' : 'shrink-0')}>
         {checkbox ? (
           <label className="flex min-w-0 cursor-pointer items-center gap-2.5">
             {checkbox}

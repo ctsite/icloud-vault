@@ -30,6 +30,8 @@ export interface TileProps {
   images: boolean
   /** Phones: square cells without rounding, smaller markers. */
   compact: boolean
+  /** A label in the bottom-right corner, in place of a video's length (the grid's `corner`). */
+  corner?: string | null
 }
 
 function srcSet(thumb: NonNullable<AssetSummary['thumb']>): string {
@@ -49,6 +51,7 @@ export const Tile = memo(function Tile({
   focusable,
   images,
   compact,
+  corner = null,
 }: TileProps) {
   const live = item.flags.includes('live')
   const burst = item.flags.includes('burst')
@@ -92,16 +95,20 @@ export const Tile = memo(function Tile({
           <HeartIcon size={compact ? 14 : 16} className="fill-white" strokeWidth={1.5} />
         </span>
       ) : null}
-      {item.kind === 'video' && item.durationMs !== null ? (
+      {corner !== null || (item.kind === 'video' && item.durationMs !== null) ? (
         <span
           aria-hidden="true"
           className={cn(
-            'absolute inline-flex items-center gap-1 rounded-[5px] bg-photo-badge text-[12px] leading-none font-semibold text-white tabular-nums',
+            'absolute inline-flex items-center gap-1 rounded-[5px] bg-photo-badge text-[12px] leading-none font-semibold whitespace-nowrap text-white tabular-nums',
             compact ? 'right-1 bottom-1 h-[18px] px-[5px]' : 'right-1.5 bottom-1.5 h-5 px-1.5',
           )}
         >
-          {compact ? null : <PlayIcon size={12} />}
-          {duration(item.durationMs)}
+          {corner ?? (
+            <>
+              {compact ? null : <PlayIcon size={12} />}
+              {duration(item.durationMs ?? 0)}
+            </>
+          )}
         </span>
       ) : null}
       <span

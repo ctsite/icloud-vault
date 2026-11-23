@@ -1805,6 +1805,7 @@
   "{path} overlaps {other}, which is already allowed.": "{path}和已經允許的{other}互相重疊。",
   "{path}: {used} used, {free} left": "{path}：已用{used}，剩{free}",
   "{people}, {accounts}": "{people}，{accounts}",
+  "{photo}, {corner}": "{photo}，{corner}",
   "{place}, item {n} of {total}": "{place}，第{n}項，共{total}項",
   "{progress}, the website still works": "{progress}，網站照常可以使用",
   "{relative} ({date})": "{relative}（{date}）",

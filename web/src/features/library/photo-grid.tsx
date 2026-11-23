@@ -107,6 +107,12 @@ export interface PhotoGridProps {
   top?: ReactNode
   /** The month scrubber (dated lists only; default on). */
   scrubber?: boolean
+  /**
+   * A short label in an item's bottom-right corner, in place of a video's
+   * length (the trash: days left). Give the same in the group's heading for
+   * screen readers: tiles are named by their kind and date.
+   */
+  corner?: (item: AssetSummary) => string | null
 }
 
 const rowTargets: Record<GridSize, number> = { small: 120, medium: 172, large: 240 }
@@ -173,6 +179,7 @@ function GridView({
   onSizeChange,
   top,
   scrubber = true,
+  corner,
 }: PhotoGridProps & { list: string }) {
   const { t, i18n } = useTranslation()
   const language: Language = i18n.language === 'zh-TW' ? 'zh-TW' : 'en'
@@ -182,6 +189,13 @@ function GridView({
   const navigationType = useNavigationType()
   const desktop = useIsDesktop()
   useLibraryEvents()
+
+  /** A tile's name; a corner label is on the photo, so it is in the name too. */
+  const tileName = (item: AssetSummary) => {
+    const name = tileLabel(t, item, language)
+    const label = corner?.(item)
+    return label ? t('{photo}, {corner}', { photo: name, corner: label }) : name
+  }
 
   const dated = grouping === 'day'
   const buckets = useListBuckets(source, dated)
@@ -952,7 +966,7 @@ function GridView({
                   item={item}
                   index={index}
                   href={itemHref ? itemHref(item) : viewerHref(item.id, source)}
-                  label={tileLabel(t, item, language)}
+                  label={tileName(item)}
                   x={x}
                   width={w}
                   height={row.height}
@@ -961,6 +975,7 @@ function GridView({
                   focusable={index === focusIndex}
                   images={engine.showImage(item.id, !fast)}
                   compact={compact}
+                  corner={corner ? corner(item) : null}
                 />
               )
             })}
