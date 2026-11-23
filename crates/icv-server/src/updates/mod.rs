@@ -1214,12 +1214,33 @@ async fn settle(state: &AppState, req: &Request, outcome: Outcome) {
     if req.handed_over_at.is_some() {
         resume_paused(state, req, false).await;
         if let (Runner::DockerSocket, Some(t)) = (req.runner, req.target.as_ref()) {
+            // The helper may still be exiting: wait for it, a little.
             let d = Docker::new(&opts(state).docker_socket);
-            if let Ok(Some(h)) = d.inspect_container(&t.helper).await
-                && h.pointer("/State/Running").and_then(Value::as_bool) != Some(true)
-            {
-                let _ = d.remove(&t.helper).await;
-            }
+            let helper = t.helper.clone();
+            let upgrade = req.id.clone();
+            tokio::spawn(async move {
+                for _ in 0..120 {
+                    match d.inspect_container(&helper).await {
+                        Ok(Some(h)) => {
+                            let mine = h
+                                .pointer("/Config/Labels/icloud-vault.upgrade")
+                                .and_then(Value::as_str)
+                                == Some(upgrade.as_str());
+                            if !mine {
+                                return;
+                            }
+                            if h.pointer("/State/Running").and_then(Value::as_bool) != Some(true) {
+                                let _ = d.remove(&helper).await;
+                                return;
+                            }
+                        }
+                        Ok(None) => return,
+                        Err(_) => {}
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                tracing::warn!(container = %helper, "the upgrade helper did not end; remove it by hand");
+            });
         }
     }
     // A finished upgrade may change what to remind about.
