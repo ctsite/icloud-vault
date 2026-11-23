@@ -39,6 +39,26 @@ type Listener = (error: ApiError) => void
 const restrictionCodes = new Set(['auth.password_change_required', 'auth.totp_enrollment_required'])
 const unauthenticatedListeners = new Set<Listener>()
 
+let reachable = true
+const reachabilityListeners = new Set<() => void>()
+
+function setReachable(value: boolean): void {
+  if (reachable === value) return
+  reachable = value
+  for (const listener of reachabilityListeners) listener()
+}
+
+/** Whether the last request reached the server: false after a network failure, until one gets through. */
+export function isReachable(): boolean {
+  return reachable
+}
+
+/** Called when the server becomes unreachable or reachable again. */
+export function onReachability(listener: () => void): () => void {
+  reachabilityListeners.add(listener)
+  return () => reachabilityListeners.delete(listener)
+}
+
 /**
  * Called when a request finds the session gone (401) or restricted (403 with
  * a restriction code), so the app reloads the session and shows what is due.
@@ -107,8 +127,10 @@ async function send<T>(
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
+    setReachable(false)
     throw new ApiError({ status: 0, code: 'network.unreachable' })
   }
+  setReachable(true)
 
   if (!response.ok) {
     const error = await readError(response)
