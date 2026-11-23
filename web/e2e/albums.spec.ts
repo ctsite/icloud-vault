@@ -134,6 +134,10 @@ test.describe('albums', () => {
     const japan = list.albums.find((a) => a.name === 'Japan 2024')
     const [first] = await firstIds(page, `album=${japan?.id}`, 1)
     await open(page, viewerPath(first ?? '', { album: japan?.id ?? '' }), 'super-admin')
+    // The info lists the albums the item is really in, with the folders above them.
+    const link = page.locator(`a[href="/albums/${japan?.id}"]`).first()
+    await expect(link).toContainText('Japan 2024')
+    await expect(link).toContainText('Trips')
     await page
       .getByRole('button', { name: zhT('Close the viewer') })
       .first()
