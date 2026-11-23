@@ -33,11 +33,12 @@ export interface Extraction {
 
 const allowedDynamic = new Set(['serverText'])
 
-function sourceFiles(dir: string): string[] {
+function sourceFiles(dir: string, skip: readonly string[]): string[] {
   const out: string[] = []
   for (const name of readdirSync(dir)) {
     const path = join(dir, name)
-    if (statSync(path).isDirectory()) out.push(...sourceFiles(path))
+    if (skip.includes(path)) continue
+    if (statSync(path).isDirectory()) out.push(...sourceFiles(path, skip))
     else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) && !name.endsWith('.d.ts')) {
       out.push(path)
     }
@@ -66,10 +67,14 @@ function isTranslateCall(call: ts.CallExpression): 't' | 'msg' | null {
   return null
 }
 
-export function extractKeys(srcDir: string): Extraction {
+/**
+ * Keys under `srcDir`, leaving out the directories in `skip` (absolute
+ * paths): the development-only pages, whose own text stays English.
+ */
+export function extractKeys(srcDir: string, skip: readonly string[] = []): Extraction {
   const keys: ExtractedKey[] = []
   const dynamic: string[] = []
-  for (const file of sourceFiles(srcDir)) {
+  for (const file of sourceFiles(srcDir, skip)) {
     const text = readFileSync(file, 'utf8')
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
     const where = (node: ts.Node) =>

@@ -1,4 +1,5 @@
 /// <reference types="node" />
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
@@ -15,7 +16,11 @@ import i18n, { languages, matchLanguage, nativeName } from '@/i18n'
  * computes its text.
  */
 const catalog = zhTW as Record<string, string>
-const { keys, dynamic } = extractKeys(join(process.cwd(), 'src'))
+const srcDir = join(process.cwd(), 'src')
+// The development-only pages (src/dev) are English and never translated, so
+// their text neither ships nor needs translating; they are checked below.
+const devDir = join(srcDir, 'dev')
+const { keys, dynamic } = extractKeys(srcDir, [devDir])
 const byKey = new Map(keys.map((entry) => [entry.key, entry]))
 const pluralForms = /_(zero|one|two|few|many|other)$/
 
@@ -70,6 +75,26 @@ describe('translations', () => {
 
   it('has no empty translations', () => {
     expect(Object.entries(catalog).filter(([, text]) => text.trim() === '')).toEqual([])
+  })
+})
+
+describe('the development-only pages', () => {
+  it('write their own text in English, through a fixed English t', () => {
+    const files = readdirSync(devDir, { recursive: true, encoding: 'utf8' })
+      .filter((name) => /\.tsx?$/.test(name))
+      .map((name) => readFileSync(join(devDir, name), 'utf8'))
+    expect(files.length).toBeGreaterThan(0)
+    // The app's translating t would make their text need translations.
+    const translating = /const \{ t\b[^}]*\} = useTranslation\(\)|return useTranslation\(\)/
+    expect(files.filter((text) => translating.test(text))).toEqual([])
+    expect(files.some((text) => text.includes('getFixedT(sourceLanguage)'))).toBe(true)
+  })
+
+  it('need no entry in the translation file', () => {
+    const dev = extractKeys(devDir)
+    const devOnly = dev.keys.filter((entry) => !byKey.has(entry.key)).map((entry) => entry.key)
+    expect(devOnly.length).toBeGreaterThan(0)
+    expect(devOnly.filter((key) => key in catalog)).toEqual([])
   })
 })
 

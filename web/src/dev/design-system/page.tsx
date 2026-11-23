@@ -55,14 +55,22 @@ import { toast } from '@/components/ui/toast'
 import { Tooltip } from '@/components/ui/tooltip'
 import { VersionCompare } from '@/components/ui/version-compare'
 import { usePageTitle } from '@/components/shell/page-title'
-import { languages, nativeName, productName } from '@/i18n'
+import i18n, { languages, nativeName, productName, sourceLanguage } from '@/i18n'
 import { contrastRatio } from '@/lib/contrast'
 import { useThemePreference } from '@/lib/theme'
 import { navLabel } from '@/i18n/labels'
 import { cn } from '@/lib/utils'
 
+/**
+ * The page's own text is English and never translated, so none of it ships
+ * or needs translating; the components it shows still use the app's
+ * translations and follow the chosen language.
+ */
+const english = i18n.getFixedT(sourceLanguage)
+
 function useDs() {
-  return useTranslation()
+  const { i18n: instance } = useTranslation()
+  return { t: english, i18n: instance }
 }
 
 /** What each colour token is for. */

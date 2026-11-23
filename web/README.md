@@ -111,9 +111,10 @@ src/
 ```
 
 `@/dev/extras` resolves to `src/dev/none.ts` in production builds, so neither
-the mock nor the design-system page's code reaches `dist/`. The page's
-translations do: they share the one translation file, about a third of its
-entries (12 of 33 kB), and a new language translates them too.
+the mock nor the design-system page reaches `dist/`. The design-system page's
+own text is English and goes through a fixed English `t`, so it has no
+entries in the translation files; the translation check reads `src/dev`
+separately.
 
 ## Conventions
 
