@@ -1,0 +1,208 @@
+//! One account's connection to iCloud for one run: every request goes
+//! through here, so the account's concurrency limit, throttling and the
+//! handling of a rejected session are in one place.
+//!
+//! * At most `concurrency` requests (CloudKit calls and downloads
+//!   together) are in flight.
+//! * Throttling (HTTP 429/503 or a throttling code, also inside an HTTP
+//!   200 body) pauses every request of the account for `retryAfter` (or a
+//!   growing backoff); too many pauses, or any with `stop_on_throttle`,
+//!   stop the run.
+//! * A rejected session (HTTP 421 and the like) is checked once with
+//!   `/validate`, which needs no password; if that fails, or the session is
+//!   rejected again, the run stops. Nothing here ever signs in.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use icv_icloud::AuthClient;
+use icv_icloud::auth::{Exchange, Observer};
+use icv_icloud::photos::{PhotosClient, PhotosError};
+use serde::Serialize;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use crate::error::{EngineError, Result};
+use crate::progress::Cancel;
+
+/// How many requests of each kind went out, and their outcomes.
+#[derive(Debug, Default)]
+pub struct RequestCounter {
+    by_step: Mutex<BTreeMap<String, u64>>,
+    by_status: Mutex<BTreeMap<u16, u64>>,
+    pub bytes: AtomicU64,
+}
+
+/// A snapshot of a [`RequestCounter`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RequestCounts {
+    pub total: u64,
+    pub by_step: BTreeMap<String, u64>,
+    pub by_status: BTreeMap<u16, u64>,
+    pub bytes_downloaded: u64,
+}
+
+impl RequestCounter {
+    pub fn observer(self: &Arc<Self>) -> Observer {
+        let me = self.clone();
+        Arc::new(move |x: &Exchange<'_>| me.record(x.step, x.status.as_u16()))
+    }
+
+    fn record(&self, step: &str, status: u16) {
+        if let Ok(mut m) = self.by_step.lock() {
+            *m.entry(step.to_owned()).or_default() += 1;
+        }
+        if let Ok(mut m) = self.by_status.lock() {
+            *m.entry(status).or_default() += 1;
+        }
+    }
+
+    pub fn snapshot(&self) -> RequestCounts {
+        let by_step = self.by_step.lock().map(|m| m.clone()).unwrap_or_default();
+        let by_status = self.by_status.lock().map(|m| m.clone()).unwrap_or_default();
+        RequestCounts {
+            total: by_step.values().sum(),
+            by_step,
+            by_status,
+            bytes_downloaded: self.bytes.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// Limits of the connection.
+#[derive(Debug, Clone)]
+pub(crate) struct ApiLimits {
+    pub concurrency: usize,
+    pub stop_on_throttle: bool,
+    pub max_throttle_waits: u32,
+    pub max_throttle_wait: Duration,
+}
+
+pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+pub(crate) struct Api {
+    pub client: PhotosClient,
+    auth: tokio::sync::Mutex<AuthClient>,
+    permits: Arc<Semaphore>,
+    limits: ApiLimits,
+    throttled_until: Mutex<Option<Instant>>,
+    throttle_waits: AtomicU32,
+    revalidated: AtomicBool,
+    pub counter: Arc<RequestCounter>,
+    pub cancel: Cancel,
+}
+
+impl Api {
+    pub fn new(
+        client: PhotosClient,
+        auth: AuthClient,
+        limits: ApiLimits,
+        counter: Arc<RequestCounter>,
+        cancel: Cancel,
+    ) -> Self {
+        Self {
+            client,
+            auth: tokio::sync::Mutex::new(auth),
+            permits: Arc::new(Semaphore::new(limits.concurrency.max(1))),
+            limits,
+            throttled_until: Mutex::new(None),
+            throttle_waits: AtomicU32::new(0),
+            revalidated: AtomicBool::new(false),
+            counter,
+            cancel,
+        }
+    }
+
+    /// The session as it is now, to save.
+    pub async fn session_state(&self) -> icv_icloud::SessionState {
+        self.auth.lock().await.state()
+    }
+
+    /// Waits out a throttling pause (or a cancellation) and takes a
+    /// request slot.
+    pub async fn permit(&self) -> Result<OwnedSemaphorePermit> {
+        loop {
+            if self.cancel.is_cancelled() {
+                return Err(EngineError::Cancelled);
+            }
+            let wait = self
+                .throttled_until
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .and_then(|until| until.checked_duration_since(Instant::now()));
+            match wait {
+                Some(d) if !d.is_zero() => {
+                    tokio::select! {
+                        () = tokio::time::sleep(d) => {}
+                        () = self.cancel.cancelled() => return Err(EngineError::Cancelled),
+                    }
+                }
+                _ => break,
+            }
+        }
+        tokio::select! {
+            p = self.permits.clone().acquire_owned() => {
+                p.map_err(|_| EngineError::Cancelled)
+            }
+            () = self.cancel.cancelled() => Err(EngineError::Cancelled),
+        }
+    }
+
+    /// Records a throttling answer: pauses the account, or fails when the
+    /// run should stop.
+    pub fn on_throttle(&self, retry_after: Option<u64>) -> Result<()> {
+        let waits = self.throttle_waits.fetch_add(1, Ordering::SeqCst) + 1;
+        tracing::warn!(retry_after, waits, "iCloud is throttling requests");
+        if self.limits.stop_on_throttle || waits > self.limits.max_throttle_waits {
+            return Err(EngineError::Throttled { retry_after });
+        }
+        let backoff = Duration::from_secs(30u64.saturating_mul(1 << waits.min(6)));
+        let wait = retry_after
+            .map(Duration::from_secs)
+            .unwrap_or(backoff)
+            .min(self.limits.max_throttle_wait);
+        if let Ok(mut g) = self.throttled_until.lock() {
+            let until = Instant::now() + wait;
+            *g = Some(g.map_or(until, |old| old.max(until)));
+        }
+        Ok(())
+    }
+
+    /// A rejected session: checks it once with `/validate`.
+    pub async fn on_session_rejected(&self) -> Result<()> {
+        if self.revalidated.swap(true, Ordering::SeqCst) {
+            return Err(EngineError::SessionRejected);
+        }
+        tracing::warn!("iCloud rejected the session; checking it once");
+        let mut auth = self.auth.lock().await;
+        match auth.validate().await? {
+            Some(login) if login.is_trusted() => Ok(()),
+            _ => Err(EngineError::NeedsReauth),
+        }
+    }
+
+    /// Runs one CloudKit call with the account's rules.
+    pub async fn call<T: Send>(
+        &self,
+        f: impl for<'c> Fn(&'c PhotosClient) -> BoxFuture<'c, Result<T, PhotosError>> + Send + Sync,
+    ) -> Result<T> {
+        loop {
+            let permit = self.permit().await?;
+            let r = f(&self.client).await;
+            drop(permit);
+            match r {
+                Ok(v) => {
+                    self.throttle_waits.store(0, Ordering::SeqCst);
+                    return Ok(v);
+                }
+                Err(PhotosError::Throttled { retry_after, .. }) => self.on_throttle(retry_after)?,
+                Err(e) if e.is_session_problem() => self.on_session_rejected().await?,
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}

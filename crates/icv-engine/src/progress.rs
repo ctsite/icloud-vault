@@ -1,0 +1,123 @@
+//! Cancellation and the in-process events a server forwards to browsers.
+//!
+//! The catalog's events (the outbox) are the durable record for third
+//! parties; [`EngineEvent`]s are only for live progress and are dropped
+//! when nobody listens.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use icv_catalog::{AccountId, SyncRunId};
+use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
+
+/// Asks work to stop at its next safe point. Clones share the request.
+#[derive(Debug, Clone, Default)]
+pub struct Cancel {
+    inner: Arc<CancelInner>,
+}
+
+#[derive(Debug, Default)]
+struct CancelInner {
+    flag: AtomicBool,
+    notify: Notify,
+}
+
+impl Cancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.inner.flag.store(true, Ordering::SeqCst);
+        self.inner.notify.notify_waiters();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.flag.load(Ordering::SeqCst)
+    }
+
+    /// Resolves once [`Self::cancel`] was called.
+    pub async fn cancelled(&self) {
+        loop {
+            let notified = self.inner.notify.notified();
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+/// What a sync is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Connecting,
+    Listing,
+    Downloading,
+    Deletions,
+    Media,
+    Done,
+}
+
+impl Phase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Connecting => "connecting",
+            Self::Listing => "listing",
+            Self::Downloading => "downloading",
+            Self::Deletions => "deletions",
+            Self::Media => "media",
+            Self::Done => "done",
+        }
+    }
+}
+
+/// Live counters of a run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counters {
+    pub pages: u64,
+    pub records: u64,
+    pub assets_new: u64,
+    pub assets_changed: u64,
+    pub deletions_held: u64,
+    pub files_downloaded: u64,
+    pub bytes_downloaded: u64,
+    pub files_failed: u64,
+    pub files_adopted: u64,
+}
+
+/// An event for live displays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum EngineEvent {
+    SyncStarted {
+        account: AccountId,
+        run: SyncRunId,
+    },
+    Progress {
+        account: AccountId,
+        run: SyncRunId,
+        phase: Phase,
+        counters: Counters,
+    },
+    SyncFinished {
+        account: AccountId,
+        run: SyncRunId,
+        ok: bool,
+        error: Option<String>,
+    },
+    NeedsReauth {
+        account: AccountId,
+    },
+    DeletionsHeld {
+        account: AccountId,
+        held: i64,
+    },
+    MediaJobDone {
+        account: Option<AccountId>,
+        kind: String,
+        ok: bool,
+    },
+}

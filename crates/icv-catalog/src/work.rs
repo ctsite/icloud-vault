@@ -437,6 +437,30 @@ impl Writer<'_> {
         Ok(state)
     }
 
+    /// Queues failed jobs of these kinds again, those whose error starts
+    /// with `error_prefix` (all when `None`): for example the jobs that
+    /// failed because a tool was missing, once it is there.
+    pub fn requeue_failed_jobs(
+        &mut self,
+        kinds: &[&str],
+        error_prefix: Option<&str>,
+        now: i64,
+    ) -> Result<usize> {
+        let tx = self.tx()?;
+        let mut n = 0;
+        for kind in kinds {
+            n += tx.execute(
+                "UPDATE jobs SET state = 'queued', attempts = 0, run_after = ?3, error = NULL,
+                     finished_at = NULL, updated_at = ?3
+                 WHERE kind = ?1 AND state = 'failed'
+                   AND (?2 IS NULL OR substr(coalesce(error, ''), 1, length(?2)) = ?2)",
+                params![kind, error_prefix, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
     /// Cancels a queued or running job.
     pub fn cancel_job(&mut self, job: JobId, now: i64) -> Result<bool> {
         let tx = self.tx()?;

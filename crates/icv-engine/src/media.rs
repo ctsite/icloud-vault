@@ -1,0 +1,598 @@
+//! Media work after files land: metadata from the files themselves, and
+//! the derivatives the website shows.
+//!
+//! Planning ([`Engine::plan_media`]) looks at each item whose files changed
+//! and asks `icv_media::policy::plan` what to use for each purpose: one of
+//! Apple's renditions or a file browsers show as it is (recorded at once as
+//! a derivative pointing to that file), or something to make here, which
+//! becomes a job in the catalog's queue. The original's metadata is read
+//! by a job too (pure Rust, so it works without the media tools).
+//!
+//! The queue ([`Engine::run_media_jobs`]) runs with bounded concurrency on
+//! the blocking pool. A job that needs a missing tool fails at once with a
+//! message saying which ("missing tool: ..."), and such jobs are queued
+//! again when the engine starts with the tools present.
+
+use std::path::{Path, PathBuf};
+
+use icv_catalog::{
+    AccountId, AssetId, DerivativeInput, DerivativeSource, DerivativeState, Destination, Exif,
+    FileId, FileKind, FileState, MediaFlags, MediaInputs, MediaKind, NewJob, Purpose, RetryPolicy,
+};
+use icv_media::policy::{
+    self, AssetKind, AssetResources, Choice, Operation, PolicyOptions, Rendition, Resource,
+};
+use icv_media::{CacheLayout, FileType, JobOutput, MediaJob, MediaProcessor, WebVideoAction};
+use serde::{Deserialize, Serialize};
+
+use crate::Engine;
+use crate::error::{EngineError, Result};
+use crate::fsx;
+use crate::progress::{Cancel, EngineEvent};
+
+/// The kinds of media jobs.
+pub const JOB_KINDS: &[&str] = &[
+    "media.metadata",
+    "media.still",
+    "media.poster",
+    "media.video_thumb",
+    "media.web_video",
+];
+
+/// Errors of jobs that wait for a tool start with this.
+const MISSING_TOOL: &str = "missing tool: ";
+
+/// What the media step did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct MediaReport {
+    pub assets_planned: u64,
+    pub apple_derivatives: u64,
+    pub jobs_queued: u64,
+    pub jobs_done: u64,
+    pub jobs_failed: u64,
+    pub jobs_waiting_for_tools: u64,
+    pub metadata_read: u64,
+}
+
+/// A job's payload: the media job and what to record its result against.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Payload {
+    job: MediaJob,
+    /// The input file.
+    file: FileId,
+    /// `None` for metadata.
+    purpose: Option<Purpose>,
+}
+
+fn rendition_of(kind: FileKind) -> Option<Rendition> {
+    Some(match kind {
+        FileKind::Original => Rendition::Original,
+        FileKind::OriginalAlt => Rendition::OriginalAlt,
+        FileKind::LiveVideo => Rendition::LiveVideo,
+        FileKind::Full => Rendition::Full,
+        FileKind::Large => Rendition::Large,
+        FileKind::Medium => Rendition::Medium,
+        FileKind::Thumb => Rendition::Thumb,
+        FileKind::VideoFull => Rendition::VideoFull,
+        FileKind::VideoMedium => Rendition::VideoMedium,
+        FileKind::VideoSmall => Rendition::VideoSmall,
+        FileKind::LiveVideoEdited => Rendition::LiveVideoEdited,
+        FileKind::Sidecar => return None,
+    })
+}
+
+fn purpose_of(p: policy::Purpose) -> Purpose {
+    match p {
+        policy::Purpose::Thumb => Purpose::Thumb,
+        policy::Purpose::Preview => Purpose::Preview,
+        policy::Purpose::Video => Purpose::Video,
+        policy::Purpose::Poster => Purpose::Poster,
+    }
+}
+
+fn written(state: FileState) -> bool {
+    matches!(state, FileState::Downloaded | FileState::Verified)
+}
+
+/// The policy's view of an item.
+fn resources(inputs: &MediaInputs, processor: &MediaProcessor) -> AssetResources {
+    let caps = processor.capabilities();
+    let kind = match (
+        inputs.media_kind,
+        inputs.flags.contains(MediaFlags::LIVE_PHOTO),
+    ) {
+        (MediaKind::Video, _) => AssetKind::Video,
+        (_, true) => AssetKind::LivePhoto,
+        _ => AssetKind::Photo,
+    };
+    let resources = inputs
+        .files
+        .iter()
+        .filter_map(|f| {
+            let rendition = rendition_of(f.kind)?;
+            let file_type = f.uti.as_deref().and_then(FileType::from_uti);
+            let decodable = match file_type {
+                Some(t) if t.is_video() => caps.ffmpeg.is_some(),
+                Some(t) => caps.require_still(t).is_ok(),
+                None => false,
+            };
+            let dim = |v: Option<i64>| v.and_then(|x| u32::try_from(x).ok());
+            Some(Resource {
+                kind: rendition,
+                owner: if f.on_asset {
+                    policy::Owner::Asset
+                } else {
+                    policy::Owner::Master
+                },
+                available: written(f.state),
+                file_type,
+                width: dim(f.width),
+                height: dim(f.height),
+                size_bytes: f.size.and_then(|s| u64::try_from(s).ok()),
+                decodable,
+                video: None,
+            })
+        })
+        .collect();
+    AssetResources {
+        kind,
+        edited: inputs.edited,
+        resources,
+    }
+}
+
+/// The written file of a rendition (the asset's own first).
+fn file_of(inputs: &MediaInputs, r: Rendition) -> Option<&icv_catalog::MediaFile> {
+    let mut found = inputs
+        .files
+        .iter()
+        .filter(|f| rendition_of(f.kind) == Some(r) && written(f.state) && f.local_path.is_some());
+    let first = found.next()?;
+    Some(
+        std::iter::once(first)
+            .chain(found)
+            .find(|f| f.on_asset)
+            .unwrap_or(first),
+    )
+}
+
+impl Engine {
+    fn file_path(&self, backup_dir: &Path, f: &icv_catalog::MediaFile) -> Option<PathBuf> {
+        let root = match f.destination {
+            Destination::Backup => backup_dir.to_path_buf(),
+            Destination::Cache => self.inner.config.cache_dir.clone(),
+        };
+        fsx::check_no_links(&root, f.local_path.as_deref()?).ok()
+    }
+
+    /// Plans the media work of an account's items whose files changed.
+    pub async fn plan_media(&self, account: AccountId) -> Result<MediaReport> {
+        let mut report = MediaReport::default();
+        let Some(processor) = self.inner.media.clone() else {
+            return Ok(report);
+        };
+        let inner = &self.inner;
+        let acct = inner
+            .db(move |c| c.reader()?.account(account))
+            .await?
+            .ok_or_else(|| EngineError::Invalid("no such account".into()))?;
+        let backup = PathBuf::from(&acct.backup_dir);
+        let layout = CacheLayout::new(&inner.config.cache_dir);
+        let opts = PolicyOptions {
+            browser: processor.config().browser,
+            ..PolicyOptions::default()
+        };
+        let mut after = None;
+        loop {
+            let ids = inner
+                .db(move |c| c.writer()?.assets_due_for_media(account, after, 200))
+                .await?;
+            let Some(last) = ids.last().copied() else {
+                break;
+            };
+            after = Some(last);
+            for asset in ids {
+                let Some(inputs) = inner.db(move |c| c.writer()?.media_inputs(asset)).await? else {
+                    continue;
+                };
+                let res = resources(&inputs, &processor);
+                let plan = policy::plan(&res, &opts);
+                let out_dir = layout.asset_dir(account.get(), asset.get());
+                for (p, choice) in plan.entries {
+                    let purpose = purpose_of(p);
+                    match choice {
+                        Choice::Apple { rendition } | Choice::Direct { rendition } => {
+                            if let Some(f) = file_of(&inputs, rendition) {
+                                let file = f.file;
+                                let (w, h, size) = (f.width, f.height, f.size);
+                                inner
+                                    .db(move |c| {
+                                        c.writer()?.put_derivative(
+                                            asset,
+                                            &DerivativeInput {
+                                                purpose,
+                                                source: DerivativeSource::Apple,
+                                                file: Some(file),
+                                                path: None,
+                                                format: None,
+                                                width: w,
+                                                height: h,
+                                                size,
+                                                content_hash: None,
+                                                state: DerivativeState::Ready,
+                                                error: None,
+                                            },
+                                            icv_catalog::time::now_ms(),
+                                        )
+                                    })
+                                    .await?;
+                                report.apple_derivatives += 1;
+                            }
+                        }
+                        Choice::Generate { from, op } => {
+                            let Some(f) = file_of(&inputs, from) else {
+                                continue;
+                            };
+                            let Some(input) = self.file_path(&backup, f) else {
+                                continue;
+                            };
+                            let job = match op {
+                                Operation::Still => MediaJob::Still {
+                                    input,
+                                    output_dir: out_dir.clone(),
+                                    purpose: p,
+                                    name_hint: inputs.filename.clone(),
+                                },
+                                Operation::VideoThumb => MediaJob::VideoThumb {
+                                    input,
+                                    output_dir: out_dir.clone(),
+                                },
+                                Operation::Poster => MediaJob::Poster {
+                                    input,
+                                    output_dir: out_dir.clone(),
+                                },
+                                Operation::WebVideo | Operation::Remux | Operation::Transcode => {
+                                    MediaJob::WebVideo {
+                                        input,
+                                        output_dir: out_dir.clone(),
+                                        action: match op {
+                                            Operation::Remux => Some(WebVideoAction::Remux),
+                                            Operation::Transcode => Some(WebVideoAction::Transcode),
+                                            _ => None,
+                                        },
+                                    }
+                                }
+                            };
+                            if self
+                                .enqueue(account, asset, f.file, Some(purpose), job, 10)
+                                .await?
+                            {
+                                report.jobs_queued += 1;
+                            }
+                        }
+                        Choice::Unavailable { .. } => {}
+                    }
+                }
+                // The original's own metadata.
+                if !inputs.has_exif
+                    && let Some(f) = file_of(&inputs, Rendition::Original)
+                    && let Some(input) = self.file_path(&backup, f)
+                {
+                    let job = MediaJob::Metadata {
+                        input,
+                        name_hint: inputs.filename.clone(),
+                    };
+                    if self.enqueue(account, asset, f.file, None, job, 5).await? {
+                        report.jobs_queued += 1;
+                    }
+                }
+                let now = icv_catalog::time::now_ms();
+                inner
+                    .db(move |c| c.writer()?.mark_media_planned(asset, now))
+                    .await?;
+                report.assets_planned += 1;
+            }
+        }
+        Ok(report)
+    }
+
+    async fn enqueue(
+        &self,
+        account: AccountId,
+        asset: AssetId,
+        file: FileId,
+        purpose: Option<Purpose>,
+        job: MediaJob,
+        priority: i64,
+    ) -> Result<bool> {
+        let kind = job.kind();
+        let key = format!(
+            "media:{}:{}",
+            asset.get(),
+            purpose.map_or("metadata", Purpose::as_str)
+        );
+        let payload = serde_json::to_value(Payload { job, file, purpose })
+            .map_err(|e| EngineError::Invalid(e.to_string()))?;
+        let now = icv_catalog::time::now_ms();
+        let id = self
+            .inner
+            .db(move |c| {
+                c.writer()?.enqueue_job(
+                    &NewJob {
+                        kind,
+                        account: Some(account),
+                        asset: Some(asset),
+                        payload,
+                        priority,
+                        run_after: now,
+                        max_attempts: 4,
+                        dedupe_key: Some(&key),
+                    },
+                    now,
+                )
+            })
+            .await?;
+        Ok(id.is_some())
+    }
+
+    /// Runs queued media jobs until none is due (at most `max`, all when
+    /// `None`), `media_concurrency` at a time.
+    pub async fn run_media_jobs(&self, max: Option<usize>, cancel: Cancel) -> Result<MediaReport> {
+        let mut report = MediaReport::default();
+        let Some(processor) = self.inner.media.clone() else {
+            return Ok(report);
+        };
+        let workers = self.inner.config.media_concurrency.max(1);
+        let mut set = tokio::task::JoinSet::new();
+        let mut started = 0usize;
+        let mut exhausted = false;
+        loop {
+            while !exhausted && set.len() < workers && max.is_none_or(|m| started < m) {
+                if cancel.is_cancelled() {
+                    exhausted = true;
+                    break;
+                }
+                let now = icv_catalog::time::now_ms();
+                let job = self
+                    .inner
+                    .db(move |c| c.writer()?.claim_job(JOB_KINDS, 3_600_000, now))
+                    .await?;
+                let Some(job) = job else {
+                    exhausted = true;
+                    break;
+                };
+                started += 1;
+                let me = self.clone();
+                let p = processor.clone();
+                set.spawn(async move { me.run_job(p, job).await });
+            }
+            match set.join_next().await {
+                None => break,
+                Some(r) => match r? {
+                    Ok(JobResult::Done { metadata }) => {
+                        report.jobs_done += 1;
+                        if metadata {
+                            report.metadata_read += 1;
+                        }
+                    }
+                    Ok(JobResult::Failed) => report.jobs_failed += 1,
+                    Ok(JobResult::NeedsTool) => report.jobs_waiting_for_tools += 1,
+                    Err(e) => return Err(e),
+                },
+            }
+            if max.is_some_and(|m| started >= m) && set.is_empty() {
+                break;
+            }
+        }
+        Ok(report)
+    }
+
+    async fn run_job(
+        &self,
+        processor: std::sync::Arc<MediaProcessor>,
+        job: icv_catalog::Job,
+    ) -> Result<JobResult> {
+        let inner = &self.inner;
+        let id = job.id;
+        let kind = job.kind.clone();
+        let payload: Payload = match serde_json::from_value(job.payload.clone()) {
+            Ok(p) => p,
+            Err(e) => {
+                let msg = format!("unreadable job: {e}");
+                let now = icv_catalog::time::now_ms();
+                inner
+                    .db(move |c| {
+                        c.writer()?
+                            .fail_job(id, &msg, false, &RetryPolicy::default(), now)
+                    })
+                    .await?;
+                return Ok(JobResult::Failed);
+            }
+        };
+        let Some(asset) = job.asset else {
+            return Ok(JobResult::Failed);
+        };
+        let media_job = payload.job.clone();
+        let output =
+            tokio::task::spawn_blocking(move || processor.run(&media_job, &mut |_| {})).await?;
+        let now = icv_catalog::time::now_ms();
+        let result = match output {
+            Ok(JobOutput::Metadata(m)) => {
+                let exif = Exif {
+                    file: Some(payload.file),
+                    camera_make: m.camera_make.clone(),
+                    camera_model: m.camera_model.clone(),
+                    lens: m.lens.clone(),
+                    focal_length: m.focal_length,
+                    focal_length_35mm: m.focal_length_35mm,
+                    f_number: m.f_number,
+                    exposure_time: m.exposure_time,
+                    iso: m.iso,
+                    taken_at: m.taken_at,
+                    tz_offset: m.tz_offset,
+                    latitude: m.latitude,
+                    longitude: m.longitude,
+                    altitude: m.altitude,
+                    width: m.width,
+                    height: m.height,
+                    duration_ms: m.duration_ms,
+                    video_codec: m.video_codec.clone(),
+                    frame_rate: m.frame_rate,
+                    extra: m.extra_json(),
+                };
+                inner
+                    .db(move |c| {
+                        c.writer()?.put_exif(asset, &exif, now)?;
+                        c.writer()?.complete_job(id, now)
+                    })
+                    .await?;
+                JobResult::Done { metadata: true }
+            }
+            Ok(JobOutput::Derivative(d)) => {
+                let purpose = payload.purpose.unwrap_or(Purpose::Thumb);
+                let layout = CacheLayout::new(&inner.config.cache_dir);
+                let rel = layout
+                    .relative(&d.path)
+                    .ok_or_else(|| EngineError::Invalid("a derivative outside the cache".into()))?;
+                let old = inner
+                    .db(move |c| {
+                        c.writer()?
+                            .derivative_path(asset, purpose, DerivativeSource::Local)
+                    })
+                    .await?;
+                let (rel2, format, hash) = (rel.clone(), d.format.clone(), d.content_hash.clone());
+                let (w, h, size) = (
+                    i64::from(d.width),
+                    i64::from(d.height),
+                    i64::try_from(d.size).ok(),
+                );
+                inner
+                    .db(move |c| {
+                        c.writer()?.put_derivative(
+                            asset,
+                            &DerivativeInput {
+                                purpose,
+                                source: DerivativeSource::Local,
+                                file: None,
+                                path: Some(&rel2),
+                                format: Some(&format),
+                                width: Some(w),
+                                height: Some(h),
+                                size,
+                                content_hash: Some(&hash),
+                                state: DerivativeState::Ready,
+                                error: None,
+                            },
+                            now,
+                        )?;
+                        c.writer()?.complete_job(id, now)
+                    })
+                    .await?;
+                if let Some(old) = old
+                    && old != rel
+                    && let Some(p) = layout.resolve(&old)
+                {
+                    let _ = fsx::remove_if_exists(&p);
+                }
+                JobResult::Done { metadata: false }
+            }
+            Ok(JobOutput::UseSource) => {
+                let purpose = payload.purpose.unwrap_or(Purpose::Video);
+                let file = payload.file;
+                inner
+                    .db(move |c| {
+                        c.writer()?.put_derivative(
+                            asset,
+                            &DerivativeInput {
+                                purpose,
+                                source: DerivativeSource::Apple,
+                                file: Some(file),
+                                path: None,
+                                format: None,
+                                width: None,
+                                height: None,
+                                size: None,
+                                content_hash: None,
+                                state: DerivativeState::Ready,
+                                error: None,
+                            },
+                            now,
+                        )?;
+                        c.writer()?.complete_job(id, now)
+                    })
+                    .await?;
+                JobResult::Done { metadata: false }
+            }
+            Err(e) => {
+                let missing = matches!(e, icv_media::Error::Unsupported { .. })
+                    || matches!(&e, icv_media::Error::Spawn { source, .. }
+                        if source.kind() == std::io::ErrorKind::NotFound);
+                let retryable = e.is_retryable();
+                let msg = if missing {
+                    format!("{MISSING_TOOL}{e}")
+                } else {
+                    e.to_string()
+                };
+                tracing::warn!(job = id.get(), kind = %kind, error = %msg, "media job failed");
+                let retry = RetryPolicy {
+                    max_attempts: 4,
+                    base_delay_ms: 60_000,
+                    max_delay_ms: 3_600_000,
+                };
+                inner
+                    .db(move |c| {
+                        c.writer()?
+                            .fail_job(id, &msg, retryable && !missing, &retry, now)
+                    })
+                    .await?;
+                if missing {
+                    JobResult::NeedsTool
+                } else {
+                    JobResult::Failed
+                }
+            }
+        };
+        self.emit(EngineEvent::MediaJobDone {
+            account: job.account,
+            kind,
+            ok: matches!(result, JobResult::Done { .. }),
+        });
+        Ok(result)
+    }
+}
+
+enum JobResult {
+    Done { metadata: bool },
+    Failed,
+    NeedsTool,
+}
+
+/// Queues again the jobs that failed for a missing tool, when the tools
+/// they need are now present.
+pub(crate) async fn requeue_for_tools(engine: &Engine) -> Result<usize> {
+    let Some(p) = &engine.inner.media else {
+        return Ok(0);
+    };
+    let caps = p.capabilities();
+    let mut kinds: Vec<&'static str> = Vec::new();
+    if caps.vips.is_some() {
+        kinds.push("media.still");
+    }
+    if caps.ffmpeg.is_some() {
+        kinds.extend(["media.poster", "media.video_thumb", "media.web_video"]);
+    }
+    if caps.ffprobe.is_some() {
+        kinds.push("media.metadata");
+    }
+    if kinds.is_empty() {
+        return Ok(0);
+    }
+    let now = icv_catalog::time::now_ms();
+    engine
+        .inner
+        .db(move |c| {
+            c.writer()?
+                .requeue_failed_jobs(&kinds, Some(MISSING_TOOL), now)
+        })
+        .await
+}

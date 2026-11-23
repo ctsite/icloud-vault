@@ -1,0 +1,35 @@
+[package]
+name = "icv-engine"
+description = "Sync engine of icloud-vault: plans and runs full and incremental syncs of iCloud photo libraries into a catalog and backup folders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+getrandom = { version = "0.3", features = ["std"] }
+icv-catalog = { path = "../icv-catalog" }
+icv-icloud = { path = "../icv-icloud" }
+icv-media = { path = "../icv-media" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
+tracing = "0.1"
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+base64 = "0.22"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+sha1 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net"] }
+
+[lints]
+workspace = true

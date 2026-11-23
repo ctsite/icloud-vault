@@ -1,0 +1,1100 @@
+//! A sync run of one account: check the session, find the libraries, take
+//! in their changes (or list them in full), download, then decide about
+//! the deletions it found.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use icv_catalog::{
+    Account, AccountId, ApplyStats, ChangeBatch, CkDatabase, Destination, EnumerationCoverage,
+    Library, LibraryId, LibraryKind, RecordChange, RunCause, RunKind, RunStatus, SyncRunId,
+    ZoneInput,
+};
+use icv_icloud::photos::{Database, PhotosError, ZoneCursor, ZoneId, ZoneKind};
+use icv_icloud::{AuthClient, AuthError, SessionState};
+use serde::Serialize;
+use tokio::sync::watch;
+
+use crate::api::{Api, ApiLimits, RequestCounter, RequestCounts};
+use crate::config::AccountSettings;
+use crate::deletions::{self, DeletionReport};
+use crate::download::{DownloadReport, Downloader, FilterState, UrlCache};
+use crate::error::{EngineError, Result};
+use crate::hooks::{HookPoint, reach};
+use crate::layout::FileFacts;
+use crate::mapping::{EXTRACT_VERSION, Mapped, map_record};
+use crate::progress::{Cancel, Counters, EngineEvent, Phase};
+use crate::{Engine, Inner};
+
+/// What kind of run is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncMode {
+    /// Changes since the last run; a full listing where none was made yet,
+    /// where the change token was refused, or when the periodic one is due.
+    Auto,
+    /// A full listing of every library, compared with the catalog.
+    Full,
+    /// Lists what a sync would do without writing anything.
+    DryRun,
+}
+
+/// A request for a sync.
+#[derive(Debug, Clone)]
+pub struct SyncRequest {
+    pub cause: RunCause,
+    pub mode: SyncMode,
+    /// Download files (otherwise only the catalog is brought up to date).
+    pub download: bool,
+    pub cancel: Option<Cancel>,
+}
+
+impl SyncRequest {
+    pub fn new(mode: SyncMode) -> Self {
+        Self {
+            cause: RunCause::Manual,
+            mode,
+            download: true,
+            cancel: None,
+        }
+    }
+}
+
+/// How one library was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WalkKind {
+    Incremental,
+    Full,
+    /// A full listing that an earlier run left unfinished, continued.
+    Resumed,
+    /// The database said the zone did not change.
+    Unchanged,
+    DryRun,
+}
+
+/// One library's part of a run.
+#[derive(Debug, Clone, Serialize)]
+pub struct LibraryReport {
+    pub library: LibraryId,
+    pub kind: LibraryKind,
+    pub database: CkDatabase,
+    pub walk: WalkKind,
+    /// The change token was refused and the library was listed in full.
+    pub token_rejected: bool,
+    pub pages: u64,
+    pub records: u64,
+    /// Records of types the copy does not keep.
+    pub ignored: u64,
+    pub apply: ApplyStats,
+}
+
+/// What a dry run would do.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DryRunPlan {
+    pub records: u64,
+    pub assets_new: u64,
+    pub assets_changed: u64,
+    pub assets_unchanged: u64,
+    /// New items that arrive already in Recently Deleted or deleted.
+    pub new_in_deleted_states: u64,
+    /// Items in the library that would leave it.
+    pub deletions: u64,
+    pub files_to_download: u64,
+    pub bytes_to_download: u64,
+    /// Files already waiting in the queue.
+    pub already_pending: i64,
+    /// Where a few new originals would go (relative paths).
+    pub sample_paths: Vec<String>,
+}
+
+/// What a run did.
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncReport {
+    pub account: AccountId,
+    pub run: Option<SyncRunId>,
+    pub status: RunStatus,
+    pub error: Option<String>,
+    pub libraries: Vec<LibraryReport>,
+    pub downloads: DownloadReport,
+    pub deletions: DeletionReport,
+    pub requests: RequestCounts,
+    pub dry_run: Option<DryRunPlan>,
+    pub elapsed_ms: u64,
+}
+
+impl SyncReport {
+    pub fn totals(&self) -> ApplyStats {
+        let mut t = ApplyStats::default();
+        for l in &self.libraries {
+            let a = &l.apply;
+            t.assets_new += a.assets_new;
+            t.assets_changed += a.assets_changed;
+            t.assets_unchanged += a.assets_unchanged;
+            t.assets_trashed += a.assets_trashed;
+            t.assets_restored += a.assets_restored;
+            t.assets_gone += a.assets_gone;
+            t.masters += a.masters;
+            t.albums += a.albums;
+            t.memberships += a.memberships;
+            t.people += a.people;
+            t.face_crops += a.face_crops;
+            t.gone_unknown += a.gone_unknown;
+            t.deletions_held += a.deletions_held;
+            t.purged_skipped += a.purged_skipped;
+            t.events += a.events;
+        }
+        t
+    }
+}
+
+fn add_stats(t: &mut ApplyStats, a: &ApplyStats) {
+    t.assets_new += a.assets_new;
+    t.assets_changed += a.assets_changed;
+    t.assets_unchanged += a.assets_unchanged;
+    t.assets_trashed += a.assets_trashed;
+    t.assets_restored += a.assets_restored;
+    t.assets_gone += a.assets_gone;
+    t.masters += a.masters;
+    t.albums += a.albums;
+    t.memberships += a.memberships;
+    t.people += a.people;
+    t.face_crops += a.face_crops;
+    t.gone_unknown += a.gone_unknown;
+    t.deletions_held += a.deletions_held;
+    t.purged_skipped += a.purged_skipped;
+    t.events += a.events;
+}
+
+fn database_of(db: CkDatabase) -> Database {
+    match db {
+        CkDatabase::Private => Database::Private,
+        CkDatabase::Shared => Database::Shared,
+    }
+}
+
+fn ck_of(db: Database) -> CkDatabase {
+    match db {
+        Database::Private => CkDatabase::Private,
+        Database::Shared => CkDatabase::Shared,
+    }
+}
+
+struct Body {
+    libraries: Vec<LibraryReport>,
+    downloads: DownloadReport,
+    deletions: DeletionReport,
+    dry_run: Option<DryRunPlan>,
+}
+
+enum Walk {
+    Incremental(Option<String>),
+    Full,
+    Resume {
+        generation: i64,
+        token: Option<String>,
+    },
+    Unchanged,
+    DryRun(Option<String>),
+}
+
+impl Engine {
+    /// Runs one sync of an account. Only one runs per account at a time
+    /// (in this process, and across processes through the catalog).
+    pub async fn sync_account(&self, account: AccountId, req: SyncRequest) -> Result<SyncReport> {
+        let cancel = req.cancel.clone().unwrap_or_default();
+        let _active = self.activate(account, cancel.clone())?;
+        let started = Instant::now();
+        let inner = self.inner.clone();
+        let acct = inner
+            .db(move |c| c.reader()?.account(account))
+            .await?
+            .ok_or_else(|| EngineError::Invalid("no such account".into()))?;
+        let settings = AccountSettings::of(&acct)?;
+        inner
+            .config
+            .check_backup_dir(std::path::Path::new(&acct.backup_dir))?;
+        if !acct.enabled && req.cause == RunCause::Schedule {
+            return Err(EngineError::Invalid("the account is disabled".into()));
+        }
+        let libraries = inner.db(move |c| c.reader()?.libraries(account)).await?;
+        let kind = match req.mode {
+            SyncMode::DryRun => RunKind::DryRun,
+            SyncMode::Full => RunKind::Full,
+            SyncMode::Auto
+                if libraries.is_empty()
+                    || libraries.iter().any(|l| {
+                        l.removed_at.is_none()
+                            && (l.sync_token.is_none() || self.reconcile_due(l, &acct, &settings))
+                    }) =>
+            {
+                RunKind::Full
+            }
+            SyncMode::Auto => RunKind::Incremental,
+        };
+        let cause = req.cause;
+        let now = icv_catalog::time::now_ms();
+        let run = match inner
+            .db(move |c| c.writer()?.start_sync_run(account, kind, cause, now))
+            .await
+        {
+            Ok(r) => r,
+            Err(EngineError::Catalog(icv_catalog::Error::Conflict(_))) => {
+                return Err(EngineError::Busy);
+            }
+            Err(e) => return Err(e),
+        };
+        self.emit(EngineEvent::SyncStarted { account, run });
+        tracing::info!(
+            account = account.get(),
+            run = run.get(),
+            kind = kind.as_str(),
+            "sync started"
+        );
+
+        let counter = Arc::new(RequestCounter::default());
+        let (body, state) = match inner.sessions.load(account) {
+            Ok(Some(state)) => {
+                self.run_account(&acct, &settings, run, &req, cancel, state, counter.clone())
+                    .await
+            }
+            Ok(None) => (Err(EngineError::NoSession), None),
+            Err(e) => (Err(e), None),
+        };
+        // The session is saved whatever happened: Apple renews cookies.
+        if let Some(state) = state
+            && let Err(e) = inner.sessions.save(account, &state)
+        {
+            tracing::error!(error = %e, "cannot save the session");
+        }
+        let requests = counter.snapshot();
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let needs_reauth = matches!(body, Err(EngineError::NeedsReauth));
+        let (status, error, body) = match body {
+            Ok(b) => (RunStatus::Succeeded, None, Some(b)),
+            Err(EngineError::Cancelled) => {
+                (RunStatus::Cancelled, Some("cancelled".to_owned()), None)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "sync failed");
+                (RunStatus::Failed, Some(e.to_string()), None)
+            }
+        };
+        let mut report = SyncReport {
+            account,
+            run: Some(run),
+            status,
+            error: error.clone(),
+            libraries: Vec::new(),
+            downloads: DownloadReport::default(),
+            deletions: DeletionReport::default(),
+            requests,
+            dry_run: None,
+            elapsed_ms,
+        };
+        if let Some(b) = body {
+            report.libraries = b.libraries;
+            report.downloads = b.downloads;
+            report.deletions = b.deletions;
+            report.dry_run = b.dry_run;
+        }
+        if needs_reauth {
+            let now = icv_catalog::time::now_ms();
+            let detail = "the iCloud session ended; sign in again".to_owned();
+            inner
+                .db(move |c| {
+                    c.writer()?.set_account_status(
+                        account,
+                        icv_catalog::AccountStatus::NeedsReauth,
+                        Some(&detail),
+                        now,
+                    )
+                })
+                .await?;
+            self.emit(EngineEvent::NeedsReauth { account });
+        }
+        let counts = serde_json::json!({
+            "apply": report.totals(),
+            "downloads": report.downloads,
+            "deletions": report.deletions,
+            "requests": report.requests.total,
+            "bytes": report.requests.bytes_downloaded,
+            "dry_run": report.dry_run,
+        });
+        let now = icv_catalog::time::now_ms();
+        let e2 = error.clone();
+        inner
+            .db(move |c| {
+                c.writer()?
+                    .finish_sync_run(run, status, &counts, e2.as_deref(), now)
+            })
+            .await?;
+        self.emit(EngineEvent::SyncFinished {
+            account,
+            run,
+            ok: status == RunStatus::Succeeded,
+            error,
+        });
+        tracing::info!(
+            account = account.get(),
+            run = run.get(),
+            status = status.as_str(),
+            requests = report.requests.total,
+            elapsed_ms,
+            "sync finished"
+        );
+        Ok(report)
+    }
+
+    pub(crate) fn reconcile_due(&self, lib: &Library, acct: &Account, s: &AccountSettings) -> bool {
+        let now = icv_catalog::time::now_ms();
+        let interval = s
+            .options
+            .reconcile_days
+            .map(|d| i64::from(d) * 86_400_000)
+            .unwrap_or_else(|| {
+                i64::try_from(self.inner.config.reconcile_interval.as_millis()).unwrap_or(i64::MAX)
+            });
+        let stale = i64::try_from(self.inner.config.stale_after.as_millis()).unwrap_or(i64::MAX);
+        lib.full_sync_at.is_none_or(|t| now - t >= interval)
+            || acct.last_success_at.is_some_and(|t| now - t >= stale)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_account(
+        &self,
+        acct: &Account,
+        settings: &AccountSettings,
+        run: SyncRunId,
+        req: &SyncRequest,
+        cancel: Cancel,
+        state: SessionState,
+        counter: Arc<RequestCounter>,
+    ) -> (Result<Body>, Option<SessionState>) {
+        let inner = &self.inner;
+        let realm = inner.config.realm(acct);
+        let mut auth = match AuthClient::new(realm, state) {
+            Ok(a) => a.with_observer(counter.observer()),
+            Err(e) => return (Err(e.into()), None),
+        };
+        self.progress(acct.id, run, Phase::Connecting, Counters::default());
+        let login = match auth.validate().await {
+            Ok(Some(l)) if l.is_trusted() => l,
+            Ok(_) => return (Err(EngineError::NeedsReauth), Some(auth.state())),
+            Err(AuthError::Throttled { retry_after }) => {
+                return (
+                    Err(EngineError::Throttled { retry_after }),
+                    Some(auth.state()),
+                );
+            }
+            Err(e) => return (Err(e.into()), Some(auth.state())),
+        };
+        let client = match auth.photos_client(&login) {
+            Ok(c) => c.with_observer(counter.observer()),
+            Err(e) => return (Err(e.into()), Some(auth.state())),
+        };
+        let concurrency = settings
+            .options
+            .concurrency
+            .unwrap_or(inner.config.account_concurrency)
+            .clamp(1, inner.config.account_concurrency.max(1));
+        let api = Arc::new(Api::new(
+            client,
+            auth,
+            ApiLimits {
+                concurrency,
+                stop_on_throttle: inner.config.stop_on_throttle,
+                max_throttle_waits: inner.config.max_throttle_waits,
+                max_throttle_wait: inner.config.max_throttle_wait,
+            },
+            counter,
+            cancel,
+        ));
+        let body = self.run_with_api(acct, settings, run, req, &api).await;
+        let state = api.session_state().await;
+        (body, Some(state))
+    }
+
+    async fn run_with_api(
+        &self,
+        acct: &Account,
+        settings: &AccountSettings,
+        run: SyncRunId,
+        req: &SyncRequest,
+        api: &Arc<Api>,
+    ) -> Result<Body> {
+        let inner = &self.inner;
+        let account = acct.id;
+        self.progress(account, run, Phase::Listing, Counters::default());
+        let libraries = self.discover(api, account).await?;
+
+        // Which zones changed, per database.
+        let mut changed: HashMap<CkDatabase, Option<HashSet<String>>> = HashMap::new();
+        let mut db_tokens: Vec<(CkDatabase, Option<String>)> = Vec::new();
+        let dbs: HashSet<CkDatabase> = libraries.iter().map(|(l, _)| l.database).collect();
+        for db in dbs {
+            let stored = inner
+                .db(move |c| c.reader()?.database_token(account, db))
+                .await?
+                .filter(|t| !t.is_empty());
+            let token = stored.clone().map(icv_icloud::photos::SyncToken::new);
+            let database = database_of(db);
+            let r = api
+                .call(|c| {
+                    let t = token.clone();
+                    Box::pin(async move { c.database_changes(database, t.as_ref()).await })
+                })
+                .await;
+            match r {
+                Ok(ch) => {
+                    let names: HashSet<String> = ch
+                        .zones
+                        .iter()
+                        .map(|z| z.zone_id.zone_name.clone())
+                        .collect();
+                    changed.insert(db, (stored.is_some() && !ch.more_coming).then_some(names));
+                    db_tokens.push((db, ch.sync_token.map(|t| t.as_str().to_owned())));
+                }
+                Err(EngineError::Photos(PhotosError::InvalidSyncToken { .. })) => {
+                    changed.insert(db, None);
+                    db_tokens.push((db, None));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+
+        let dry = req.mode == SyncMode::DryRun;
+        let urls = Arc::new(UrlCache::default());
+        let (done_tx, done_rx) = watch::channel(false);
+        let downloader = if !dry && req.download {
+            let recent_from = match settings.filters.recent {
+                Some(n) if n > 0 => {
+                    inner
+                        .db(move |c| c.writer()?.recent_cutoff(account, n))
+                        .await?
+                }
+                _ => None,
+            };
+            let filter = FilterState::new(&settings.filters, recent_from)?;
+            Some(Arc::new(Downloader::new(
+                inner.clone(),
+                api.clone(),
+                acct.clone(),
+                settings.clone(),
+                Some(run),
+                urls.clone(),
+                filter,
+            )))
+        } else {
+            None
+        };
+        let handle = downloader
+            .as_ref()
+            .map(|d| tokio::spawn(d.clone().run(done_rx)));
+        let ticker = self.spawn_ticker(account, run, downloader.clone());
+
+        let mut reports = Vec::new();
+        let mut plan = dry.then(DryRunPlan::default);
+        let mut walk_error = None;
+        for (lib, zone) in &libraries {
+            let walk = self.choose_walk(lib, acct, settings, req.mode, &changed);
+            let r = self
+                .walk_library(
+                    api,
+                    acct,
+                    settings,
+                    lib,
+                    zone,
+                    walk,
+                    run,
+                    &urls,
+                    downloader.as_ref(),
+                    plan.as_mut(),
+                )
+                .await;
+            match r {
+                Ok(rep) => reports.push(rep),
+                Err(e) => {
+                    walk_error = Some(e);
+                    break;
+                }
+            }
+        }
+        let _ = done_tx.send(true);
+        if walk_error.is_some() {
+            api.cancel.cancel();
+        }
+        let dl_result = match handle {
+            Some(h) => h.await.map_err(EngineError::from).and_then(|r| r),
+            None => Ok(()),
+        };
+        ticker.abort();
+        if let Some(e) = walk_error {
+            return Err(e);
+        }
+        dl_result?;
+        if let Some(d) = &downloader {
+            d.sweep_partials().await?;
+        }
+
+        if let Some(p) = plan.as_mut() {
+            p.already_pending = inner
+                .db(move |c| c.reader()?.download_counts(account))
+                .await?
+                .pending;
+        }
+        let mut deletions = DeletionReport::default();
+        if !dry {
+            // The listing is complete: the zones' database tokens can move on.
+            for (db, token) in db_tokens {
+                let now = icv_catalog::time::now_ms();
+                inner
+                    .db(move |c| {
+                        c.writer()?
+                            .set_database_token(account, db, token.as_deref(), now)
+                    })
+                    .await?;
+            }
+            self.progress(account, run, Phase::Deletions, Counters::default());
+            deletions = deletions::after_sync(self, acct, settings, Some(run)).await?;
+        }
+        let downloads = downloader.map(|d| d.report()).unwrap_or_default();
+        Ok(Body {
+            libraries: reports,
+            downloads,
+            deletions,
+            dry_run: plan,
+        })
+    }
+
+    /// Lists the account's zones and records its photo libraries.
+    async fn discover(&self, api: &Api, account: AccountId) -> Result<Vec<(Library, ZoneId)>> {
+        let inner = &self.inner;
+        let mut out = Vec::new();
+        let mut seen: HashSet<(CkDatabase, String)> = HashSet::new();
+        for database in [Database::Private, Database::Shared] {
+            let zones = match api
+                .call(|c| Box::pin(async move { c.list_zones(database).await }))
+                .await
+            {
+                Ok(z) => z,
+                // A database without zones may answer with an error rather
+                // than an empty list; the private one must work.
+                Err(EngineError::Photos(e))
+                    if database == Database::Shared
+                        && !e.is_session_problem()
+                        && !e.is_throttling() =>
+                {
+                    tracing::warn!(error = %e, "cannot list the shared database");
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            for z in zones {
+                let kind = match z.zone_id.kind() {
+                    ZoneKind::PrimaryLibrary => LibraryKind::Primary,
+                    ZoneKind::SharedLibrary => LibraryKind::Shared,
+                    ZoneKind::Other => continue,
+                };
+                if z.deleted {
+                    continue;
+                }
+                let db = ck_of(database);
+                let zid = z.zone_id.clone();
+                let name = zid.zone_name.clone();
+                let owner = zid.owner_record_name.clone();
+                let ztype = zid.zone_type.clone();
+                let now = icv_catalog::time::now_ms();
+                let id = inner
+                    .db(move |c| {
+                        c.writer()?.upsert_library(
+                            account,
+                            &ZoneInput {
+                                database: db,
+                                zone_name: &name,
+                                zone_owner: owner.as_deref(),
+                                zone_type: ztype.as_deref(),
+                                kind,
+                            },
+                            now,
+                        )
+                    })
+                    .await?;
+                let lib = inner
+                    .db(move |c| c.reader()?.library(id))
+                    .await?
+                    .ok_or_else(|| EngineError::Invalid("library vanished".into()))?;
+                seen.insert((db, zid.zone_name.clone()));
+                out.push((lib, zid));
+            }
+        }
+        // Libraries no longer listed keep their photos.
+        let known = inner.db(move |c| c.reader()?.libraries(account)).await?;
+        for l in known {
+            if l.removed_at.is_none() && !seen.contains(&(l.database, l.zone_name.clone())) {
+                let (id, now) = (l.id, icv_catalog::time::now_ms());
+                inner
+                    .db(move |c| c.writer()?.mark_library_removed(id, now))
+                    .await?;
+            }
+        }
+        Ok(out)
+    }
+
+    fn choose_walk(
+        &self,
+        lib: &Library,
+        acct: &Account,
+        settings: &AccountSettings,
+        mode: SyncMode,
+        changed: &HashMap<CkDatabase, Option<HashSet<String>>>,
+    ) -> Walk {
+        let token = lib.sync_token.clone().filter(|t| !t.is_empty());
+        match mode {
+            SyncMode::DryRun => Walk::DryRun(token),
+            SyncMode::Full => Walk::Full,
+            SyncMode::Auto => {
+                if lib.enumerating {
+                    Walk::Resume {
+                        generation: lib.enumeration,
+                        token,
+                    }
+                } else if token.is_none() || self.reconcile_due(lib, acct, settings) {
+                    Walk::Full
+                } else if changed
+                    .get(&lib.database)
+                    .and_then(|c| c.as_ref())
+                    .is_some_and(|names| !names.contains(&lib.zone_name))
+                {
+                    Walk::Unchanged
+                } else {
+                    Walk::Incremental(token)
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn walk_library(
+        &self,
+        api: &Api,
+        acct: &Account,
+        settings: &AccountSettings,
+        lib: &Library,
+        zone: &ZoneId,
+        walk: Walk,
+        run: SyncRunId,
+        urls: &UrlCache,
+        downloader: Option<&Arc<Downloader>>,
+        plan: Option<&mut DryRunPlan>,
+    ) -> Result<LibraryReport> {
+        let inner = &self.inner;
+        let library = lib.id;
+        let mut report = LibraryReport {
+            library,
+            kind: lib.kind,
+            database: lib.database,
+            walk: WalkKind::Unchanged,
+            token_rejected: false,
+            pages: 0,
+            records: 0,
+            ignored: 0,
+            apply: ApplyStats::default(),
+        };
+        let now = icv_catalog::time::now_ms();
+        let (mut token, mut generation, kind) = match walk {
+            Walk::Unchanged => return Ok(report),
+            Walk::Incremental(t) => (t, None, WalkKind::Incremental),
+            Walk::DryRun(t) => (t, None, WalkKind::DryRun),
+            Walk::Resume { generation, token } => (token, Some(generation), WalkKind::Resumed),
+            Walk::Full => {
+                let g = inner
+                    .db(move |c| c.writer()?.begin_enumeration(library, now))
+                    .await?;
+                (None, Some(g), WalkKind::Full)
+            }
+        };
+        report.walk = kind;
+        let database = database_of(lib.database);
+        if let Some(plan) = plan {
+            self.dry_walk(api, acct, settings, lib, zone, token, &mut report, plan)
+                .await?;
+            return Ok(report);
+        }
+        loop {
+            match self
+                .walk_pages(
+                    api,
+                    settings,
+                    lib,
+                    zone,
+                    database,
+                    token.clone(),
+                    generation,
+                    run,
+                    urls,
+                    downloader,
+                    &mut report,
+                )
+                .await
+            {
+                Err(EngineError::Photos(PhotosError::InvalidSyncToken { .. }))
+                    if generation.is_none() =>
+                {
+                    // The token was refused: list the library in full.
+                    tracing::warn!(
+                        library = library.get(),
+                        "the change token was refused; listing in full"
+                    );
+                    report.token_rejected = true;
+                    let now = icv_catalog::time::now_ms();
+                    inner
+                        .db(move |c| c.writer()?.reset_library_token(library, now))
+                        .await?;
+                    let g = inner
+                        .db(move |c| c.writer()?.begin_enumeration(library, now))
+                        .await?;
+                    generation = Some(g);
+                    token = None;
+                    report.walk = WalkKind::Full;
+                }
+                Err(EngineError::Photos(PhotosError::InvalidSyncToken { .. })) => {
+                    // A resumed listing whose token went stale: start over.
+                    report.token_rejected = true;
+                    let now = icv_catalog::time::now_ms();
+                    let g = inner
+                        .db(move |c| c.writer()?.begin_enumeration(library, now))
+                        .await?;
+                    generation = Some(g);
+                    token = None;
+                    report.walk = WalkKind::Full;
+                }
+                Err(e) => return Err(e),
+                Ok(final_token) => {
+                    if let Some(g) = generation {
+                        let run = Some(run);
+                        let stats = inner
+                            .db(move |c| {
+                                c.writer()?.finish_enumeration(
+                                    library,
+                                    g,
+                                    &EnumerationCoverage::all(),
+                                    final_token.as_deref(),
+                                    run,
+                                    true,
+                                    icv_catalog::time::now_ms(),
+                                )
+                            })
+                            .await?;
+                        add_stats(&mut report.apply, &stats);
+                        if let Some(d) = downloader {
+                            d.wake.notify_one();
+                        }
+                    }
+                    return Ok(report);
+                }
+            }
+        }
+    }
+
+    /// Takes in every page after `token`; returns the final token.
+    #[allow(clippy::too_many_arguments)]
+    async fn walk_pages(
+        &self,
+        api: &Api,
+        settings: &AccountSettings,
+        lib: &Library,
+        zone: &ZoneId,
+        database: Database,
+        token: Option<String>,
+        generation: Option<i64>,
+        run: SyncRunId,
+        urls: &UrlCache,
+        downloader: Option<&Arc<Downloader>>,
+        report: &mut LibraryReport,
+    ) -> Result<Option<String>> {
+        let inner = &self.inner;
+        let library = lib.id;
+        let mut cursor =
+            ZoneCursor::new(zone.clone(), token.map(icv_icloud::photos::SyncToken::new));
+        let mut pages_here = 0u64;
+        let mut last_progress = Instant::now();
+        while let Some(query) = cursor.next_query() {
+            if api.cancel.is_cancelled() {
+                return Err(EngineError::Cancelled);
+            }
+            let page = api
+                .call(|c| {
+                    let q = query.clone();
+                    Box::pin(async move { c.zone_changes(database, q).await })
+                })
+                .await?;
+            let records = cursor.apply(page)?;
+            let mut changes = Vec::with_capacity(records.len());
+            for r in &records {
+                urls.add_record(r);
+                match map_record(r, &settings.options.versions) {
+                    Mapped::Change(c) => changes.push(c),
+                    Mapped::Ignored | Mapped::Unavailable => report.ignored += 1,
+                }
+            }
+            report.pages += 1;
+            report.records += records.len() as u64;
+            pages_here += 1;
+            let sync_token = cursor.token().map(|t| t.as_str().to_owned());
+            let now = icv_catalog::time::now_ms();
+            let stats = inner
+                .db(move |c| {
+                    c.writer()?.apply_changes(
+                        &ChangeBatch {
+                            library,
+                            changes: &changes,
+                            sync_token: sync_token.as_deref(),
+                            run: Some(run),
+                            extract_version: EXTRACT_VERSION,
+                            enumeration: generation,
+                            hold_deletions: true,
+                        },
+                        now,
+                    )
+                })
+                .await?;
+            add_stats(&mut report.apply, &stats);
+            if let Some(d) = downloader {
+                d.wake.notify_one();
+            }
+            if last_progress.elapsed() >= Duration::from_secs(1) {
+                last_progress = Instant::now();
+                self.progress(
+                    lib.account,
+                    run,
+                    Phase::Listing,
+                    Counters {
+                        pages: report.pages,
+                        records: report.records,
+                        assets_new: report.apply.assets_new,
+                        assets_changed: report.apply.assets_changed,
+                        deletions_held: report.apply.deletions_held,
+                        ..Counters::default()
+                    },
+                );
+            }
+            reach(
+                &inner.config.hooks,
+                HookPoint::PageApplied { pages: pages_here },
+            )
+            .await;
+        }
+        Ok(cursor.token().map(|t| t.as_str().to_owned()))
+    }
+
+    /// Reads the changes a sync would take in and counts what it would do,
+    /// writing nothing.
+    #[allow(clippy::too_many_arguments)]
+    async fn dry_walk(
+        &self,
+        api: &Api,
+        acct: &Account,
+        settings: &AccountSettings,
+        lib: &Library,
+        zone: &ZoneId,
+        token: Option<String>,
+        report: &mut LibraryReport,
+        plan: &mut DryRunPlan,
+    ) -> Result<()> {
+        let inner = &self.inner;
+        let library = lib.id;
+        let database = database_of(lib.database);
+        let mut cursor =
+            ZoneCursor::new(zone.clone(), token.map(icv_icloud::photos::SyncToken::new));
+        while let Some(query) = cursor.next_query() {
+            if api.cancel.is_cancelled() {
+                return Err(EngineError::Cancelled);
+            }
+            let page = api
+                .call(|c| {
+                    let q = query.clone();
+                    Box::pin(async move { c.zone_changes(database, q).await })
+                })
+                .await?;
+            let records = cursor.apply(page)?;
+            report.pages += 1;
+            report.records += records.len() as u64;
+            plan.records += records.len() as u64;
+            let mut changes = Vec::new();
+            for r in &records {
+                match map_record(r, &settings.options.versions) {
+                    Mapped::Change(c) => changes.push(c),
+                    _ => report.ignored += 1,
+                }
+            }
+            let names: Vec<String> = changes
+                .iter()
+                .filter_map(|c| match c {
+                    RecordChange::Asset(a) => Some(a.record_name.clone()),
+                    RecordChange::Master(m) => Some(m.record_name.clone()),
+                    RecordChange::Gone { record_name } => Some(record_name.clone()),
+                    _ => None,
+                })
+                .collect();
+            let states = inner
+                .db(move |c| {
+                    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                    c.reader()?.record_states(library, &refs)
+                })
+                .await?;
+            let by_name: HashMap<&str, &icv_catalog::RecordState> =
+                states.iter().map(|s| (s.record_name.as_str(), s)).collect();
+            let dates: HashMap<&str, (Option<i64>, Option<i64>)> = changes
+                .iter()
+                .filter_map(|c| match c {
+                    RecordChange::Asset(a) => a.master_record.as_deref().map(|m| {
+                        (
+                            m,
+                            (
+                                a.taken_at.map(|t| t + a.tz_offset.unwrap_or(0) * 1000),
+                                None,
+                            ),
+                        )
+                    }),
+                    _ => None,
+                })
+                .collect();
+            for c in &changes {
+                match c {
+                    RecordChange::Asset(a) => match by_name.get(a.record_name.as_str()) {
+                        None => {
+                            plan.assets_new += 1;
+                            if a.trashed || a.expunged {
+                                plan.new_in_deleted_states += 1;
+                            }
+                        }
+                        Some(s) => {
+                            if s.change_tag == a.change_tag {
+                                plan.assets_unchanged += 1;
+                            } else {
+                                plan.assets_changed += 1;
+                                if (a.trashed || a.expunged)
+                                    && matches!(
+                                        s.area,
+                                        Some(
+                                            icv_catalog::Area::Library | icv_catalog::Area::Hidden
+                                        )
+                                    )
+                                {
+                                    plan.deletions += 1;
+                                }
+                            }
+                        }
+                    },
+                    RecordChange::Master(m) => {
+                        let fresh = by_name
+                            .get(m.record_name.as_str())
+                            .is_none_or(|s| s.files_written == 0);
+                        if fresh {
+                            for f in m.files.iter().filter(|f| f.wanted) {
+                                plan.files_to_download += 1;
+                                plan.bytes_to_download +=
+                                    f.size.and_then(|s| u64::try_from(s).ok()).unwrap_or(0);
+                                if f.destination == Destination::Backup
+                                    && f.kind == icv_catalog::FileKind::Original
+                                    && plan.sample_paths.len() < 5
+                                {
+                                    let local = dates.get(m.record_name.as_str()).and_then(|d| d.0);
+                                    plan.sample_paths.push(settings.template.render(&FileFacts {
+                                        local_ms: local,
+                                        filename: m.filename.as_deref(),
+                                        kind: f.kind,
+                                        uti: f.uti.as_deref(),
+                                        album: None,
+                                        account: &acct.display_name,
+                                        media: m.media_kind,
+                                        live: false,
+                                        item: &m.record_name,
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                    RecordChange::Gone { record_name }
+                        if by_name.get(record_name.as_str()).is_some_and(|s| {
+                            matches!(
+                                s.area,
+                                Some(icv_catalog::Area::Library | icv_catalog::Area::Hidden)
+                            )
+                        }) =>
+                    {
+                        plan.deletions += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn spawn_ticker(
+        &self,
+        account: AccountId,
+        run: SyncRunId,
+        downloader: Option<Arc<Downloader>>,
+    ) -> tokio::task::JoinHandle<()> {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(2));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                if let Some(d) = &downloader {
+                    let r = d.report();
+                    me.progress(
+                        account,
+                        run,
+                        Phase::Downloading,
+                        Counters {
+                            files_downloaded: r.files,
+                            bytes_downloaded: r.bytes,
+                            files_failed: r.failed,
+                            files_adopted: r.adopted,
+                            ..Counters::default()
+                        },
+                    );
+                }
+            }
+        })
+    }
+
+    pub(crate) fn progress(
+        &self,
+        account: AccountId,
+        run: SyncRunId,
+        phase: Phase,
+        counters: Counters,
+    ) {
+        let counts = serde_json::to_value(&counters).unwrap_or_default();
+        let cat = self.inner.catalog.clone();
+        let now = icv_catalog::time::now_ms();
+        // Best effort, off the runtime: the sync history shows it live.
+        tokio::task::spawn_blocking(move || {
+            if let Ok(mut w) = cat.writer() {
+                let _ = w.update_sync_run(run, Some(phase.as_str()), &counts, now);
+            }
+        });
+        self.emit(EngineEvent::Progress {
+            account,
+            run,
+            phase,
+            counters,
+        });
+    }
+}
+
+impl Inner {
+    pub(crate) fn library_root(&self, acct: &Account, dest: Destination) -> std::path::PathBuf {
+        match dest {
+            Destination::Backup => std::path::PathBuf::from(&acct.backup_dir),
+            Destination::Cache => self.config.cache_dir.clone(),
+        }
+    }
+}

@@ -1,0 +1,206 @@
+//! The sync engine of icloud-vault: it brings each iCloud account's photo
+//! libraries into the catalog and its backup folder, and keeps them there.
+//!
+//! # A run
+//!
+//! [`Engine::sync_account`] checks the saved session with `/validate` (it
+//! never signs in), finds the account's libraries (`PrimarySync` and any
+//! `SharedSync-*` zone, in both CloudKit databases), and takes in their
+//! changes with `changes/zone` from the stored token. The first run of a
+//! library, a refused token, and the periodic reconciliation list the
+//! whole zone instead (`changes/zone` without a token, which returns every
+//! live record and the deletions it still remembers); whatever such a
+//! listing does not return is deleted in iCloud. Each page and the token
+//! after it are written in one transaction, so a run that stops resumes
+//! where it was, also in the middle of a full listing.
+//!
+//! Downloads run while the listing goes on ([`download`]); deletions are
+//! staged and decided at the end ([`deletions`]); media work is planned and
+//! run afterwards ([`media`]).
+//!
+//! # Concurrency and safety
+//!
+//! One run per account at a time; the catalog refuses a second across
+//! processes and the engine within one. Requests per account and downloads
+//! overall are bounded ([`EngineConfig`]). Catalog calls block and run on
+//! the blocking pool. Every file reaches its final name only complete and
+//! verified; a run killed at any point leaves nothing that a later run
+//! does not finish or clean up.
+
+pub mod api;
+pub mod config;
+pub mod deletions;
+pub mod download;
+mod error;
+pub mod fsx;
+pub mod hooks;
+pub mod layout;
+pub mod mapping;
+pub mod media;
+pub mod progress;
+pub mod rearrange;
+pub mod schedule;
+pub mod session;
+pub mod sync;
+pub mod verify;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use icv_catalog::{AccountId, Catalog};
+use icv_media::MediaProcessor;
+use tokio::sync::{Semaphore, broadcast};
+
+pub use api::RequestCounts;
+pub use config::{
+    AccountOptions, AccountSettings, EngineConfig, Filters, MassDeletionGuard, Versions,
+};
+pub use deletions::{DeletionReport, PurgeSelection};
+pub use download::DownloadReport;
+pub use error::{EngineError, Result};
+pub use layout::{DEFAULT_TEMPLATE, Template};
+pub use media::MediaReport;
+pub use progress::{Cancel, Counters, EngineEvent, Phase};
+pub use rearrange::RearrangeReport;
+pub use schedule::{Cron, Schedule, Window};
+pub use session::{FileSessionStore, SessionStore};
+pub use sync::{DryRunPlan, LibraryReport, SyncMode, SyncReport, SyncRequest, WalkKind};
+pub use verify::VerifyReport;
+
+/// The engine. Cheap to clone; clones share everything.
+#[derive(Clone)]
+pub struct Engine {
+    pub(crate) inner: Arc<Inner>,
+}
+
+pub(crate) struct Inner {
+    pub catalog: Catalog,
+    pub config: EngineConfig,
+    pub sessions: Arc<dyn SessionStore>,
+    pub media: Option<Arc<MediaProcessor>>,
+    pub events: broadcast::Sender<EngineEvent>,
+    pub global_downloads: Arc<Semaphore>,
+    pub active: Mutex<HashMap<AccountId, Cancel>>,
+}
+
+impl Inner {
+    /// Runs a catalog call on the blocking pool.
+    pub(crate) async fn db<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Catalog) -> icv_catalog::Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let cat = self.catalog.clone();
+        Ok(tokio::task::spawn_blocking(move || f(&cat)).await??)
+    }
+}
+
+/// Removes an account from the running set when dropped.
+pub(crate) struct Active {
+    inner: Arc<Inner>,
+    account: AccountId,
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        if let Ok(mut a) = self.inner.active.lock() {
+            a.remove(&self.account);
+        }
+    }
+}
+
+impl Engine {
+    /// An engine over `catalog`. `media` runs the media jobs; without it
+    /// none are planned.
+    pub fn new(
+        catalog: Catalog,
+        config: EngineConfig,
+        sessions: Arc<dyn SessionStore>,
+        media: Option<MediaProcessor>,
+    ) -> Self {
+        let (events, _) = broadcast::channel(256);
+        let global = config.global_downloads.max(1);
+        Self {
+            inner: Arc::new(Inner {
+                catalog,
+                config,
+                sessions,
+                media: media.map(Arc::new),
+                events,
+                global_downloads: Arc::new(Semaphore::new(global)),
+                active: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    pub fn catalog(&self) -> &Catalog {
+        &self.inner.catalog
+    }
+
+    pub fn config(&self) -> &EngineConfig {
+        &self.inner.config
+    }
+
+    /// Live events (progress, finished runs). Slow receivers miss some.
+    pub fn subscribe(&self) -> broadcast::Receiver<EngineEvent> {
+        self.inner.events.subscribe()
+    }
+
+    pub(crate) fn emit(&self, e: EngineEvent) {
+        let _ = self.inner.events.send(e);
+    }
+
+    /// Asks a running sync (or other work) of an account to stop at its
+    /// next safe point. Returns whether something was running.
+    pub fn cancel(&self, account: AccountId) -> bool {
+        match self.inner.active.lock() {
+            Ok(a) => match a.get(&account) {
+                Some(c) => {
+                    c.cancel();
+                    true
+                }
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+
+    /// Whether work on the account runs in this process.
+    pub fn is_running(&self, account: AccountId) -> bool {
+        self.inner
+            .active
+            .lock()
+            .map(|a| a.contains_key(&account))
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn activate(&self, account: AccountId, cancel: Cancel) -> Result<Active> {
+        let mut a = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| EngineError::Task("poisoned".into()))?;
+        if a.contains_key(&account) {
+            return Err(EngineError::Busy);
+        }
+        a.insert(account, cancel);
+        Ok(Active {
+            inner: self.inner.clone(),
+            account,
+        })
+    }
+
+    /// Call once at startup, before any work, while no other process works
+    /// on the same catalog: puts back what a killed process left claimed
+    /// and marks its runs as interrupted.
+    pub async fn recover(&self) -> Result<icv_catalog::Recovery> {
+        let now = icv_catalog::time::now_ms();
+        let r = self
+            .inner
+            .db(move |c| c.writer()?.recover_after_restart(now))
+            .await?;
+        if self.inner.media.is_some() {
+            media::requeue_for_tools(self).await?;
+        }
+        Ok(r)
+    }
+}

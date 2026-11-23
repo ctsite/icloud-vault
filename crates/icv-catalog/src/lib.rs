@@ -71,7 +71,10 @@ pub use events::{
     Delivery, DeliveryResult, DeliveryTask, Event, Integration, NewIntegration, SYNC_COMPLETED,
     SYNC_FAILED,
 };
-pub use files::{DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif, LocalFile};
+pub use files::{
+    DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif, LocalFile, MediaFile,
+    MediaInputs,
+};
 pub use ids::*;
 pub use ingest::{
     AlbumRecord, ApplyStats, AssetRecord, ChangeBatch, EnumerationCoverage, FaceCropRecord,

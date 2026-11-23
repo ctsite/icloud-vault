@@ -1,0 +1,1108 @@
+//! A fake of the iCloud web services the engine uses: `/validate`,
+//! CloudKit's `zones/list`, `changes/database`, `changes/zone` and
+//! `records/lookup` for the photo container, and a download host.
+//!
+//! The behaviour follows what a real account showed:
+//! * records are `{"type", "value"}` field maps; masters are named after
+//!   their original's `fileChecksum` (0x01 + SHA-1 of a salt and the
+//!   content); deleted items are full records with `isDeleted` (and
+//!   `isExpunged` once removed for good, with a top-level
+//!   `expirationTime`); records deleted for good are `{recordName,
+//!   deleted: true}` only;
+//! * a walk without a token returns every live record and the deletions
+//!   still remembered; a walk from a token returns what changed after it,
+//!   once each, in change order, and not the deletions of records created
+//!   after that token; pages hold at most 200 records and may be empty
+//!   with `moreComing`; every response carries a new token string, also
+//!   for the same position;
+//! * a refused zone token is HTTP 200 with `BAD_REQUEST` in the zone; a
+//!   refused database token is HTTP 400; an empty token is HTTP 500;
+//! * download URLs are pre-signed, expire 900 s after the response that
+//!   carried them (an expired one answers 410), accept `Range` (`bytes=0-`
+//!   answers 200 with `Content-Range`, others 206).
+//!
+//! Guessed (not seen on a real account): the shapes of edited items, Live
+//! Photos, videos and album memberships; what a restore looks like (the
+//! deletion fields absent again); empty pages in the middle of a walk.
+
+#![allow(dead_code)]
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use hyper::body::{Bytes, Frame, Incoming};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
+
+const SALT: &[u8] = b"com.apple.XattrObjectSalt\0com.apple.DataObjectSalt\0";
+const OWNER: &str = "_0123456789abcdef0123456789abcdef";
+
+/// iCloud's `fileChecksum` of some content.
+pub fn file_checksum(content: &[u8]) -> String {
+    let mut h = Sha1::new();
+    h.update(SALT);
+    h.update(content);
+    let mut out = vec![0x01u8];
+    out.extend_from_slice(&h.finalize());
+    B64.encode(out)
+}
+
+/// Content with the right signature for its type, deterministic per seed.
+pub fn content(uti: &str, size: usize, seed: u64) -> Vec<u8> {
+    let head: &[u8] = match uti {
+        "public.jpeg" => b"\xFF\xD8\xFF\xE0\x00\x10JFIF\x00",
+        "public.png" => b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR",
+        "public.heic" => b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic",
+        "com.apple.quicktime-movie" => b"\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00qt  ",
+        _ => b"",
+    };
+    let mut v = Vec::with_capacity(size.max(head.len()));
+    v.extend_from_slice(head);
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    while v.len() < size {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+    v.truncate(size.max(head.len()));
+    v
+}
+
+/// The state of an item in iCloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemState {
+    Live,
+    Trashed,
+    Expunged,
+    /// Deleted for good; only a bare deletion record is left.
+    Purged,
+}
+
+/// A photo or video in the fake library.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub asset: String,
+    pub master: String,
+    pub filename: String,
+    pub uti: String,
+    pub taken_ms: i64,
+    pub tz: i64,
+    pub favorite: bool,
+    pub hidden: bool,
+    pub state: ItemState,
+    pub original: String,
+    pub thumb: Option<String>,
+    pub live: Option<String>,
+    pub edited: Option<String>,
+    pub video: bool,
+    pub asset_tag: u64,
+    pub master_tag: u64,
+}
+
+#[derive(Debug, Clone)]
+struct Rec {
+    seq: u64,
+    created: u64,
+    /// `None`: deleted for good.
+    kind: RecKind,
+}
+
+#[derive(Debug, Clone)]
+enum RecKind {
+    Asset(String),
+    Master(String),
+    Album {
+        name: String,
+        tag: u64,
+    },
+    Membership {
+        asset: String,
+        album: String,
+        tag: u64,
+    },
+    Info,
+    JobStatus,
+    Person,
+    Gone,
+}
+
+#[derive(Default)]
+struct Zone {
+    records: BTreeMap<String, Rec>,
+}
+
+/// A fault for the next request to an endpoint.
+#[derive(Debug, Clone)]
+pub enum Fault {
+    /// An HTTP status with a CloudKit error body.
+    Status(u16, &'static str, Option<u64>),
+    /// HTTP 200 whose body (or the zone in it) says THROTTLED.
+    ThrottledInBody(u64),
+    /// HTTP 421.
+    Misdirected,
+    /// Downloads: send this many bytes, then break the connection.
+    Truncate(usize),
+    /// Downloads: answer 410 (the URL expired).
+    Gone,
+    /// Downloads: flip bytes (the checksum will not match).
+    Corrupt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Endpoint {
+    Validate,
+    Zones,
+    DbChanges,
+    ZoneChanges,
+    Lookup,
+    Download,
+}
+
+#[derive(Default)]
+pub struct Counters {
+    pub by_endpoint: Mutex<HashMap<Endpoint, u64>>,
+    pub ranges: AtomicU64,
+    pub empty_tokens: AtomicU64,
+    pub bytes: AtomicU64,
+    pub empty_pages: AtomicU64,
+}
+
+impl Counters {
+    pub fn get(&self, e: Endpoint) -> u64 {
+        *self.by_endpoint.lock().unwrap().get(&e).unwrap_or(&0)
+    }
+}
+
+pub struct State {
+    pub items: BTreeMap<String, Item>,
+    zones: BTreeMap<String, Zone>,
+    seq: u64,
+    db_seq: u64,
+    pub files: HashMap<String, Arc<Vec<u8>>>,
+    pub file_uti: HashMap<String, String>,
+    faults: VecDeque<(Endpoint, Fault)>,
+    /// Faults for every download of a file.
+    file_faults: HashMap<String, Fault>,
+    token_generation: u64,
+    pub session_valid: bool,
+    /// Insert an empty page every N pages of a walk.
+    pub empty_page_every: Option<u64>,
+    pub page_limit: usize,
+    next_file: u64,
+    pub url_ttl: i64,
+}
+
+#[derive(Clone)]
+pub struct Fake {
+    pub state: Arc<Mutex<State>>,
+    pub counters: Arc<Counters>,
+    pub addr: SocketAddr,
+}
+
+fn now_s() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+fn t(kind: &str, v: Value) -> Value {
+    json!({"type": kind, "value": v})
+}
+
+fn b64(s: &str) -> Value {
+    t("ENCRYPTED_BYTES", json!(B64.encode(s.as_bytes())))
+}
+
+fn uuid(n: u64) -> String {
+    let h = format!(
+        "{:032X}",
+        (n as u128).wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835)
+    );
+    format!(
+        "{}-{}-4{}-8{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[13..16],
+        &h[17..20],
+        &h[20..32]
+    )
+}
+
+impl State {
+    fn bump(&mut self) -> u64 {
+        self.seq += 1;
+        self.db_seq += 1;
+        self.seq
+    }
+
+    fn zone(&mut self) -> &mut Zone {
+        self.zones.entry("PrimarySync".into()).or_default()
+    }
+
+    fn touch(&mut self, name: &str, kind: RecKind) {
+        let seq = self.bump();
+        let z = self.zone();
+        let created = z.records.get(name).map_or(seq, |r| r.created);
+        z.records
+            .insert(name.to_owned(), Rec { seq, created, kind });
+        // The library's counters change with every change.
+        let seq = self.bump();
+        let z = self.zone();
+        let created = z
+            .records
+            .get("PrimarySync-0000-LI")
+            .map_or(seq, |r| r.created);
+        z.records.insert(
+            "PrimarySync-0000-LI".into(),
+            Rec {
+                seq,
+                created,
+                kind: RecKind::Info,
+            },
+        );
+    }
+
+    fn add_file(&mut self, uti: &str, size: usize) -> String {
+        self.next_file += 1;
+        let key = format!("f{}", self.next_file);
+        let bytes = content(uti, size, self.next_file);
+        self.files.insert(key.clone(), Arc::new(bytes));
+        self.file_uti.insert(key.clone(), uti.to_owned());
+        key
+    }
+
+    fn checksum_of(&self, key: &str) -> String {
+        file_checksum(&self.files[key])
+    }
+
+    fn asset_json(&self, it: &Item, base: &str) -> Value {
+        let mut f = json!({
+            "masterRef": t("REFERENCE", json!({"recordName": it.master, "action": "DELETE_SELF",
+                "zoneID": {"zoneName": "PrimarySync", "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"}})),
+            "assetDate": t("TIMESTAMP", json!(it.taken_ms)),
+            "addedDate": t("TIMESTAMP", json!(it.taken_ms + 60_000)),
+            "timeZoneOffset": t("INT64", json!(it.tz)),
+            "timeZoneNameEnc": b64("Europe/Lisbon"),
+            "isFavorite": t("INT64", json!(i64::from(it.favorite))),
+            "isHidden": t("INT64", json!(i64::from(it.hidden))),
+            "trashReason": t("INT64", json!(0)),
+            "assetSubtypeV2": t("INT64", json!(if it.uti == "public.png" { 3 } else { 0 })),
+            "orientation": t("INT64", json!(1)),
+            "duration": if it.video { t("DOUBLE", json!(4.5)) } else { t("INT64", json!(0)) },
+            "adjustmentRenderType": t("INT64", json!(0)),
+            "people": t("UNKNOWN_LIST", json!([])),
+            "facesVersion": t("INT64", json!(0)),
+        });
+        if let Some(e) = &it.edited {
+            f["adjustmentType"] = t("STRING", json!("com.apple.photo"));
+            self.resource(&mut f, "resJPEGFull", e, 4000, 3000, base);
+        }
+        let mut rec = json!({
+            "recordName": it.asset,
+            "recordType": "CPLAsset",
+            "recordChangeTag": format!("a{}", it.asset_tag),
+            "deleted": false,
+            "created": {"timestamp": it.taken_ms, "userRecordName": OWNER, "deviceID": "1"},
+            "modified": {"timestamp": it.taken_ms, "userRecordName": OWNER, "deviceID": "1"},
+            "pluginFields": {},
+        });
+        match it.state {
+            ItemState::Trashed => {
+                f["isDeleted"] = t("INT64", json!(1));
+                f["isExpunged"] = t("INT64", json!(0));
+                f["trashReason"] = t("INT64", json!(1));
+                f["dateExpunged"] = t("TIMESTAMP", json!(now_s() * 1000 + 30 * 86_400_000));
+            }
+            ItemState::Expunged => {
+                f["isDeleted"] = t("INT64", json!(1));
+                f["isExpunged"] = t("INT64", json!(1));
+                f["trashReason"] = t("INT64", json!(1));
+                rec["expirationTime"] = json!(now_s() + 10 * 86_400);
+            }
+            _ => {}
+        }
+        rec["fields"] = f;
+        rec
+    }
+
+    fn resource(&self, f: &mut Value, prefix: &str, key: &str, w: i64, h: i64, base: &str) {
+        let bytes = &self.files[key];
+        let sum = self.checksum_of(key);
+        let uti = &self.file_uti[key];
+        f[format!("{prefix}Res")] = t(
+            "ASSETID",
+            json!({
+                "size": bytes.len(),
+                "downloadURL": format!("{base}/dl/{key}/${{f}}?o=AbC&v=1&e={}", now_s() + self.url_ttl),
+                "fileChecksum": sum,
+                "referenceChecksum": "AWZha2VyZWZlcmVuY2VjaGVja3N1bQ==",
+                "wrappingKey": "AAAAAAAAAAAAAAAAAAAAAA==",
+            }),
+        );
+        f[format!("{prefix}FileType")] = t("STRING", json!(uti));
+        f[format!("{prefix}Width")] = t("INT64", json!(w));
+        f[format!("{prefix}Height")] = t("INT64", json!(h));
+        f[format!("{prefix}Fingerprint")] = t("STRING", json!(sum));
+        f[format!("{prefix}FileSize")] = t("INT64", json!(bytes.len()));
+    }
+
+    fn master_json(&self, it: &Item, base: &str) -> Value {
+        let mut f = json!({
+            "filenameEnc": b64(&it.filename),
+            "itemType": t("STRING", json!(it.uti)),
+            "originalOrientation": t("INT64", json!(1)),
+            "dataClassType": t("INT64", json!(1)),
+            "importedByBundleIdentifierEnc": b64("com.apple.Photos"),
+        });
+        self.resource(&mut f, "resOriginal", &it.original, 4032, 3024, base);
+        if let Some(th) = &it.thumb {
+            self.resource(&mut f, "resJPEGThumb", th, 480, 360, base);
+        }
+        if let Some(l) = &it.live {
+            self.resource(&mut f, "resOriginalVidCompl", l, 1920, 1440, base);
+        }
+        match it.state {
+            ItemState::Trashed => {
+                f["isDeleted"] = t("INT64", json!(1));
+            }
+            ItemState::Expunged => {
+                f["isDeleted"] = t("INT64", json!(1));
+                f["isExpunged"] = t("INT64", json!(1));
+            }
+            _ => {}
+        }
+        json!({
+            "recordName": it.master,
+            "recordType": "CPLMaster",
+            "recordChangeTag": format!("m{}", it.master_tag),
+            "deleted": false,
+            "fields": f,
+        })
+    }
+
+    fn record_json(&self, name: &str, rec: &Rec, base: &str) -> Value {
+        match &rec.kind {
+            RecKind::Asset(id) => self.asset_json(&self.items[id], base),
+            RecKind::Master(id) => self.master_json(&self.items[id], base),
+            RecKind::Album { name: n, tag } => json!({
+                "recordName": name, "recordType": "CPLAlbum", "recordChangeTag": format!("al{tag}"),
+                "fields": {"albumNameEnc": b64(n), "albumType": t("INT64", json!(0)),
+                           "position": t("INT64", json!(1024)), "isDeleted": t("INT64", json!(0))},
+            }),
+            RecKind::Membership { asset, album, tag } => json!({
+                "recordName": name, "recordType": "CPLContainerRelation", "recordChangeTag": format!("r{tag}"),
+                "fields": {"containerId": t("STRING", json!(album)), "itemId": t("STRING", json!(asset)),
+                           "position": t("INT64", json!(1)), "isKeyAsset": t("INT64", json!(0))},
+            }),
+            RecKind::Info => json!({
+                "recordName": name, "recordType": "CPLLibraryInfo", "recordChangeTag": format!("li{}", rec.seq),
+                "fields": {"photosCount": t("INT64", json!(self.items.values().filter(|i| i.state == ItemState::Live).count())),
+                           "featureVersion": t("INT64", json!(21))},
+            }),
+            RecKind::JobStatus => json!({
+                "recordName": name, "recordType": "CPLJobStatus", "recordChangeTag": "js1",
+                "fields": {"result": t("BYTES", json!("CgA="))},
+            }),
+            RecKind::Person => json!({
+                "recordName": name, "recordType": "CPLPerson", "recordChangeTag": "p1",
+                "fields": {"displayName": t("ENCRYPTED_BYTES", json!("")), "personType": t("INT64", json!(0))},
+            }),
+            RecKind::Gone => json!({"recordName": name, "deleted": true}),
+        }
+    }
+}
+
+/// What to put in a new item.
+#[derive(Debug, Clone)]
+pub struct NewItem {
+    pub filename: String,
+    pub uti: &'static str,
+    pub size: usize,
+    pub taken_ms: i64,
+    pub thumb: bool,
+    pub live: bool,
+    pub video: bool,
+}
+
+impl NewItem {
+    pub fn photo(n: u64) -> Self {
+        Self {
+            filename: format!("IMG_{n:04}.HEIC"),
+            uti: "public.heic",
+            size: 2048 + (n as usize % 7) * 512,
+            // About one photo an hour from 2020 on.
+            taken_ms: 1_577_836_800_000 + n as i64 * 3_600_000,
+            thumb: true,
+            live: false,
+            video: false,
+        }
+    }
+}
+
+impl Fake {
+    pub fn start() -> Self {
+        let state = Arc::new(Mutex::new(State {
+            items: BTreeMap::new(),
+            zones: BTreeMap::new(),
+            seq: 0,
+            db_seq: 0,
+            files: HashMap::new(),
+            file_uti: HashMap::new(),
+            faults: VecDeque::new(),
+            file_faults: HashMap::new(),
+            token_generation: 1,
+            session_valid: true,
+            empty_page_every: None,
+            page_limit: 200,
+            next_file: 0,
+            url_ttl: 900,
+        }));
+        {
+            let mut s = state.lock().unwrap();
+            // Records a real zone has besides photos.
+            s.touch(
+                "----Root-Folder----",
+                RecKind::Album {
+                    name: String::new(),
+                    tag: 1,
+                },
+            );
+            s.touch("PrimarySync-0000-JS", RecKind::JobStatus);
+            s.touch(&uuid(999_999), RecKind::Person);
+            // Deletions remembered from before (never seen by the engine).
+            for n in 0..3 {
+                s.touch(&format!("GONE-{n}"), RecKind::Gone);
+            }
+        }
+        let counters = Arc::new(Counters::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let st = state.clone();
+        let co = counters.clone();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                tx.send(listener.local_addr().unwrap()).unwrap();
+                loop {
+                    let (stream, _) = match listener.accept().await {
+                        Ok(s) => s,
+                        Err(_) => continue,
+                    };
+                    let st = st.clone();
+                    let co = co.clone();
+                    let addr = stream.local_addr().unwrap();
+                    tokio::spawn(async move {
+                        let svc = service_fn(move |req| {
+                            let st = st.clone();
+                            let co = co.clone();
+                            async move { Ok::<_, Infallible>(handle(st, co, addr, req).await) }
+                        });
+                        let _ = http1::Builder::new()
+                            .serve_connection(TokioIo::new(stream), svc)
+                            .await;
+                    });
+                }
+            });
+        });
+        let addr = rx.recv().unwrap();
+        Self {
+            state,
+            counters,
+            addr,
+        }
+    }
+
+    pub fn base(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    pub fn realm(&self) -> icv_icloud::Realm {
+        icv_icloud::Realm {
+            auth: format!("{}/appleauth/auth", self.base()),
+            home: self.base(),
+            setup: format!("{}/setup/ws/1", self.base()),
+        }
+    }
+
+    pub fn add(&self, n: u64, new: NewItem) -> String {
+        let mut s = self.state.lock().unwrap();
+        let original = s.add_file(new.uti, new.size);
+        let thumb = new.thumb.then(|| s.add_file("public.jpeg", 600));
+        let live = new
+            .live
+            .then(|| s.add_file("com.apple.quicktime-movie", 1500));
+        let master = s.checksum_of(&original);
+        let asset = uuid(n + 1);
+        let item = Item {
+            asset: asset.clone(),
+            master: master.clone(),
+            filename: new.filename,
+            uti: new.uti.to_owned(),
+            taken_ms: new.taken_ms,
+            tz: 3600,
+            favorite: false,
+            hidden: false,
+            state: ItemState::Live,
+            original,
+            thumb,
+            live,
+            edited: None,
+            video: new.video,
+            asset_tag: 1,
+            master_tag: 1,
+        };
+        s.items.insert(asset.clone(), item);
+        s.touch(&master, RecKind::Master(asset.clone()));
+        s.touch(&asset, RecKind::Asset(asset.clone()));
+        asset
+    }
+
+    pub fn add_photos(&self, from: u64, count: u64) -> Vec<String> {
+        (from..from + count)
+            .map(|n| self.add(n, NewItem::photo(n)))
+            .collect()
+    }
+
+    fn change_asset(&self, asset: &str, master_too: bool, f: impl FnOnce(&mut Item)) {
+        let mut s = self.state.lock().unwrap();
+        let it = s.items.get_mut(asset).expect("no such item");
+        f(it);
+        it.asset_tag += 1;
+        if master_too {
+            it.master_tag += 1;
+        }
+        let master = it.master.clone();
+        let a = asset.to_owned();
+        if master_too {
+            s.touch(&master, RecKind::Master(a.clone()));
+        }
+        s.touch(&a, RecKind::Asset(a.clone()));
+    }
+
+    pub fn favorite(&self, asset: &str, on: bool) {
+        self.change_asset(asset, false, |i| i.favorite = on);
+    }
+
+    pub fn hide(&self, asset: &str, on: bool) {
+        self.change_asset(asset, false, |i| i.hidden = on);
+    }
+
+    pub fn trash(&self, asset: &str) {
+        self.change_asset(asset, true, |i| i.state = ItemState::Trashed);
+    }
+
+    pub fn restore(&self, asset: &str) {
+        self.change_asset(asset, true, |i| i.state = ItemState::Live);
+    }
+
+    pub fn expunge(&self, asset: &str) {
+        self.change_asset(asset, true, |i| i.state = ItemState::Expunged);
+    }
+
+    /// Edits an item: a new edited full-size rendition on the asset.
+    pub fn edit(&self, asset: &str) {
+        let key = {
+            let mut s = self.state.lock().unwrap();
+            s.add_file("public.jpeg", 3000)
+        };
+        self.change_asset(asset, false, |i| i.edited = Some(key));
+    }
+
+    /// Deletes an item for good: only bare deletion records are left.
+    pub fn purge(&self, asset: &str) {
+        let mut s = self.state.lock().unwrap();
+        let master = {
+            let it = s.items.get_mut(asset).unwrap();
+            it.state = ItemState::Purged;
+            it.master.clone()
+        };
+        s.touch(&master, RecKind::Gone);
+        s.touch(asset, RecKind::Gone);
+    }
+
+    /// Removes an item without leaving any trace in the change feed (as if
+    /// its deletion was forgotten): only a full listing notices.
+    pub fn vanish(&self, asset: &str) {
+        let mut s = self.state.lock().unwrap();
+        let master = s.items[asset].master.clone();
+        s.items.get_mut(asset).unwrap().state = ItemState::Purged;
+        let z = s.zone();
+        z.records.remove(asset);
+        z.records.remove(&master);
+    }
+
+    pub fn add_album(&self, name: &str) -> String {
+        let mut s = self.state.lock().unwrap();
+        let id = uuid(1_000_000 + s.seq);
+        s.touch(
+            &id,
+            RecKind::Album {
+                name: name.to_owned(),
+                tag: 1,
+            },
+        );
+        id
+    }
+
+    pub fn add_to_album(&self, asset: &str, album: &str) {
+        let mut s = self.state.lock().unwrap();
+        s.touch(
+            &format!("{asset}-IN-{album}"),
+            RecKind::Membership {
+                asset: asset.to_owned(),
+                album: album.to_owned(),
+                tag: 1,
+            },
+        );
+    }
+
+    pub fn remove_from_album(&self, asset: &str, album: &str) {
+        let mut s = self.state.lock().unwrap();
+        s.touch(&format!("{asset}-IN-{album}"), RecKind::Gone);
+    }
+
+    /// Makes every token handed out so far invalid.
+    pub fn reject_tokens(&self) {
+        self.state.lock().unwrap().token_generation += 1;
+    }
+
+    pub fn fail_next(&self, endpoint: Endpoint, fault: Fault) {
+        self.state
+            .lock()
+            .unwrap()
+            .faults
+            .push_back((endpoint, fault));
+    }
+
+    pub fn fail_file(&self, key: &str, fault: Fault) {
+        self.state
+            .lock()
+            .unwrap()
+            .file_faults
+            .insert(key.to_owned(), fault);
+    }
+
+    pub fn clear_file_faults(&self) {
+        self.state.lock().unwrap().file_faults.clear();
+    }
+
+    pub fn item(&self, asset: &str) -> Item {
+        self.state.lock().unwrap().items[asset].clone()
+    }
+
+    pub fn file(&self, key: &str) -> Arc<Vec<u8>> {
+        self.state.lock().unwrap().files[key].clone()
+    }
+
+    /// Replaces a file's content (a new version in iCloud).
+    pub fn replace_original(&self, asset: &str) {
+        let key = {
+            let mut s = self.state.lock().unwrap();
+            let uti = s.items[asset].uti.clone();
+            s.add_file(&uti, 4096)
+        };
+        self.change_asset(asset, true, |i| i.original = key);
+    }
+
+    pub fn count(&self, e: Endpoint) -> u64 {
+        self.counters.get(e)
+    }
+}
+
+fn take_fault(s: &mut State, e: Endpoint) -> Option<Fault> {
+    let i = s.faults.iter().position(|(x, _)| *x == e)?;
+    s.faults.remove(i).map(|(_, f)| f)
+}
+
+fn json_response(status: u16, v: Value) -> Response<Body> {
+    Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .header(
+            "set-cookie",
+            "X-APPLE-WEBAUTH-TOKEN=\"v=2:t=fake\"; Path=/; HttpOnly",
+        )
+        .body(Body::full(v.to_string().into_bytes()))
+        .unwrap()
+}
+
+fn ck_error(status: u16, code: &str, retry_after: Option<u64>) -> Response<Body> {
+    let mut v = json!({"serverErrorCode": code, "reason": code, "uuid": "x"});
+    if let Some(r) = retry_after {
+        v["retryAfter"] = json!(r);
+    }
+    json_response(status, v)
+}
+
+/// Parses `tok:<gen>:<seq>:<nonce>`.
+fn parse_token(t: &str, generation: u64) -> Option<u64> {
+    let mut p = t.split(':');
+    if p.next()? != "tok" {
+        return None;
+    }
+    let g: u64 = p.next()?.parse().ok()?;
+    let seq: u64 = p.next()?.parse().ok()?;
+    (g == generation).then_some(seq)
+}
+
+static NONCE: AtomicU64 = AtomicU64::new(1);
+
+fn token(generation: u64, seq: u64) -> String {
+    format!(
+        "tok:{generation}:{seq}:{}",
+        NONCE.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+async fn handle(
+    state: Arc<Mutex<State>>,
+    counters: Arc<Counters>,
+    addr: SocketAddr,
+    req: Request<Incoming>,
+) -> Response<Body> {
+    use http_body_util::BodyExt;
+    let path = req.uri().path().to_owned();
+    let base = format!("http://{addr}");
+    let range = req
+        .headers()
+        .get("range")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let body = req
+        .into_body()
+        .collect()
+        .await
+        .map(|b| b.to_bytes())
+        .unwrap_or_default();
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let endpoint = if path.ends_with("/validate") {
+        Endpoint::Validate
+    } else if path.ends_with("/zones/list") {
+        Endpoint::Zones
+    } else if path.ends_with("/changes/database") {
+        Endpoint::DbChanges
+    } else if path.ends_with("/changes/zone") {
+        Endpoint::ZoneChanges
+    } else if path.ends_with("/records/lookup") {
+        Endpoint::Lookup
+    } else if path.starts_with("/dl/") {
+        Endpoint::Download
+    } else {
+        return json_response(404, json!({"serverErrorCode": "NOT_FOUND"}));
+    };
+    *counters
+        .by_endpoint
+        .lock()
+        .unwrap()
+        .entry(endpoint)
+        .or_default() += 1;
+    let mut s = state.lock().unwrap();
+    let fault = take_fault(&mut s, endpoint);
+    match fault {
+        Some(Fault::Status(code, err, ra)) => return ck_error(code, err, ra),
+        Some(Fault::Misdirected) => return ck_error(421, "MISDIRECTED", None),
+        Some(Fault::ThrottledInBody(ra)) if endpoint != Endpoint::ZoneChanges => {
+            return ck_error(200, "THROTTLED", Some(ra));
+        }
+        _ => {}
+    }
+    let shared = path.contains("/shared/");
+    match endpoint {
+        Endpoint::Validate => {
+            if !s.session_valid {
+                return json_response(421, json!({}));
+            }
+            json_response(
+                200,
+                json!({
+                    "dsInfo": {"dsid": "1234567", "hsaVersion": 2, "isWebAccessAllowed": true},
+                    "hsaTrustedBrowser": true,
+                    "hsaChallengeRequired": false,
+                    "webservices": {"ckdatabasews": {"url": base, "status": "active", "pcsRequired": true}},
+                }),
+            )
+        }
+        Endpoint::Zones => {
+            let zones: Vec<Value> = if shared {
+                vec![]
+            } else {
+                vec![json!({
+                    "zoneID": {"zoneName": "PrimarySync", "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"},
+                    "syncToken": token(s.token_generation, s.seq), "atomic": true,
+                })]
+            };
+            json_response(200, json!({"zones": zones}))
+        }
+        Endpoint::DbChanges => {
+            let since = match body.get("syncToken").and_then(Value::as_str) {
+                None => Some(0),
+                Some("") => {
+                    counters.empty_tokens.fetch_add(1, Ordering::Relaxed);
+                    return ck_error(500, "INTERNAL_ERROR", None);
+                }
+                Some(tk) => {
+                    let mut p = tk.split(':');
+                    match (
+                        p.next(),
+                        p.next().and_then(|g| g.parse::<u64>().ok()),
+                        p.next().and_then(|q| q.parse::<u64>().ok()),
+                    ) {
+                        (Some("db"), Some(g), Some(q)) if g == s.token_generation => Some(q),
+                        _ => None,
+                    }
+                }
+            };
+            let Some(since) = since else {
+                return ck_error(400, "BAD_REQUEST", None);
+            };
+            let zones: Vec<Value> = if !shared && s.db_seq > since {
+                vec![
+                    json!({"zoneID": {"zoneName": "PrimarySync", "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"}}),
+                ]
+            } else {
+                vec![]
+            };
+            json_response(
+                200,
+                json!({"syncToken": format!("db:{}:{}:{}", s.token_generation, s.db_seq, NONCE.fetch_add(1, Ordering::Relaxed)),
+                       "moreComing": false, "zones": zones}),
+            )
+        }
+        Endpoint::ZoneChanges => {
+            let q = &body["zones"][0];
+            let zone = q["zoneID"]["zoneName"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let zone_id = json!({"zoneName": zone, "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"});
+            if let Some(Fault::ThrottledInBody(ra)) = fault {
+                return json_response(
+                    200,
+                    json!({"zones": [{"zoneID": zone_id,
+                    "serverErrorCode": "THROTTLED", "reason": "slow down", "retryAfter": ra}]}),
+                );
+            }
+            if shared || zone != "PrimarySync" {
+                return json_response(
+                    200,
+                    json!({"zones": [{"zoneID": zone_id,
+                    "serverErrorCode": "ZONE_NOT_FOUND", "reason": "Zone does not exist"}]}),
+                );
+            }
+            let since = match q.get("syncToken").and_then(Value::as_str) {
+                None => 0,
+                Some("") => {
+                    counters.empty_tokens.fetch_add(1, Ordering::Relaxed);
+                    return ck_error(500, "INTERNAL_ERROR", None);
+                }
+                Some(tk) => match parse_token(tk, s.token_generation) {
+                    Some(x) => x,
+                    None => {
+                        return json_response(
+                            200,
+                            json!({"zones": [{"zoneID": zone_id,
+                            "serverErrorCode": "BAD_REQUEST", "reason": "Unknown sync continuation type"}]}),
+                        );
+                    }
+                },
+            };
+            let limit = q["resultsLimit"]
+                .as_u64()
+                .unwrap_or(200)
+                .min(s.page_limit as u64) as usize;
+            // An empty page now and then, with more to come.
+            if let Some(every) = s.empty_page_every {
+                let n = counters.get(Endpoint::ZoneChanges);
+                if n.is_multiple_of(every) && s.seq > since {
+                    counters.empty_pages.fetch_add(1, Ordering::Relaxed);
+                    return json_response(
+                        200,
+                        json!({"zones": [{"zoneID": zone_id,
+                        "syncToken": token(s.token_generation, since), "moreComing": true, "records": []}]}),
+                    );
+                }
+            }
+            let mut changed: Vec<(&String, &Rec)> = s.zones["PrimarySync"]
+                .records
+                .iter()
+                .filter(|(_, r)| r.seq > since)
+                // Deletions of records the client never saw are not sent.
+                .filter(|(_, r)| {
+                    !(matches!(r.kind, RecKind::Gone) && since > 0 && r.created > since)
+                })
+                .collect();
+            changed.sort_by_key(|(_, r)| r.seq);
+            let page: Vec<(&String, &Rec)> = changed.iter().take(limit).copied().collect();
+            let more = changed.len() > page.len();
+            let next = if more {
+                page.last().map_or(since, |(_, r)| r.seq)
+            } else {
+                s.seq
+            };
+            let records: Vec<Value> = page
+                .iter()
+                .map(|(n, r)| s.record_json(n, r, &base))
+                .collect();
+            json_response(
+                200,
+                json!({"zones": [{"zoneID": zone_id,
+                "syncToken": token(s.token_generation, next), "moreComing": more, "records": records}]}),
+            )
+        }
+        Endpoint::Lookup => {
+            let names: Vec<String> = body["records"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|r| r["recordName"].as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let zone = &s.zones["PrimarySync"];
+            let records: Vec<Value> = names
+                .iter()
+                .map(|n| match zone.records.get(n) {
+                    Some(r) if !matches!(r.kind, RecKind::Gone) => {
+                        let mut v = s.record_json(n, r, &base);
+                        v["zoneID"] = json!({"zoneName": "PrimarySync"});
+                        v
+                    }
+                    _ => json!({"recordName": n, "serverErrorCode": "NOT_FOUND", "reason": "Record not found"}),
+                })
+                .collect();
+            json_response(200, json!({"records": records}))
+        }
+        Endpoint::Download => {
+            let rest = &path[4..];
+            let key = rest.split('/').next().unwrap_or_default().to_owned();
+            let Some(bytes) = s.files.get(&key).cloned() else {
+                return Response::builder()
+                    .status(400)
+                    .body(Body::full(vec![]))
+                    .unwrap();
+            };
+            if matches!(fault, Some(Fault::Gone)) {
+                return Response::builder()
+                    .status(410)
+                    .body(Body::full(vec![]))
+                    .unwrap();
+            }
+            let file_fault = s.file_faults.get(&key).cloned();
+            let fault = fault.or(file_fault);
+            drop(s);
+            let len = bytes.len();
+            let start = range
+                .as_deref()
+                .and_then(|r| r.strip_prefix("bytes="))
+                .and_then(|r| r.strip_suffix('-'))
+                .and_then(|r| r.parse::<usize>().ok());
+            let (status, from) = match start {
+                Some(0) => (200, 0),
+                Some(x) if x < len => {
+                    counters.ranges.fetch_add(1, Ordering::Relaxed);
+                    (206, x)
+                }
+                Some(_) => {
+                    return Response::builder()
+                        .status(416)
+                        .body(Body::full(vec![]))
+                        .unwrap();
+                }
+                None => (200, 0),
+            };
+            let mut data = bytes[from..].to_vec();
+            if matches!(fault, Some(Fault::Corrupt)) && !data.is_empty() {
+                let last = data.len() - 1;
+                data[last] ^= 0xFF;
+            }
+            let mut b = Response::builder()
+                .status(StatusCode::from_u16(status).unwrap())
+                .header("content-type", "application/octet-stream")
+                .header("accept-ranges", "bytes")
+                .header("content-length", data.len().to_string());
+            if start.is_some() {
+                b = b.header("content-range", format!("bytes {from}-{}/{len}", len - 1));
+            }
+            let body = match fault {
+                Some(Fault::Truncate(n)) => {
+                    let n = n.min(data.len());
+                    counters.bytes.fetch_add(n as u64, Ordering::Relaxed);
+                    Body::broken(data[..n].to_vec())
+                }
+                _ => {
+                    counters
+                        .bytes
+                        .fetch_add(data.len() as u64, Ordering::Relaxed);
+                    Body::full(data)
+                }
+            };
+            b.body(body).unwrap()
+        }
+    }
+}
+
+/// A response body that is either whole or breaks off after some bytes.
+pub struct Body {
+    data: Option<Bytes>,
+    broken: bool,
+}
+
+impl Body {
+    fn full(v: Vec<u8>) -> Self {
+        Self {
+            data: Some(Bytes::from(v)),
+            broken: false,
+        }
+    }
+
+    fn broken(v: Vec<u8>) -> Self {
+        Self {
+            data: Some(Bytes::from(v)),
+            broken: true,
+        }
+    }
+}
+
+impl hyper::body::Body for Body {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        if let Some(d) = self.data.take()
+            && !d.is_empty()
+        {
+            return Poll::Ready(Some(Ok(Frame::data(d))));
+        }
+        if self.broken {
+            self.broken = false;
+            return Poll::Ready(Some(Err(std::io::Error::other("connection broken"))));
+        }
+        Poll::Ready(None)
+    }
+}
+
+/// Waits a little (for tests that poll).
+pub fn pause(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
+}

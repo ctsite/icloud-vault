@@ -352,6 +352,37 @@ pub struct DownloadTask {
     pub album: Option<String>,
 }
 
+/// One file of an asset, for planning its media work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaFile {
+    pub file: FileId,
+    pub kind: FileKind,
+    /// On the asset (an edited version) rather than its master.
+    pub on_asset: bool,
+    pub destination: Destination,
+    pub uti: Option<String>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub size: Option<i64>,
+    pub state: FileState,
+    /// Relative to the destination root, once written.
+    pub local_path: Option<String>,
+}
+
+/// What the media planning needs to know about an asset.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaInputs {
+    pub asset: AssetId,
+    pub account: AccountId,
+    pub media_kind: MediaKind,
+    pub flags: crate::model::MediaFlags,
+    pub edited: bool,
+    pub filename: Option<String>,
+    pub area: Area,
+    pub has_exif: bool,
+    pub files: Vec<MediaFile>,
+}
+
 /// A written file, for checking it again or moving it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalFile {
@@ -685,6 +716,9 @@ impl Writer<'_> {
         .execute(params![file, now])?;
         let mut announced = Vec::new();
         for asset in owner_assets(&tx, owner, ctx.library)? {
+            // A new file: its media work is due again.
+            tx.prepare_cached("UPDATE assets SET media_planned_at = NULL WHERE id = ?1")?
+                .execute([asset])?;
             if announce_if_complete(&tx, &mut ctx, asset)? {
                 announced.push(asset);
             }
@@ -874,6 +908,178 @@ impl Writer<'_> {
             }
         }
         Ok(rows)
+    }
+
+    /// Assets of an account whose media work is due (never planned, or a
+    /// file of theirs was written since), in id order after `after`.
+    pub fn assets_due_for_media(
+        &mut self,
+        account: AccountId,
+        after: Option<AssetId>,
+        limit: usize,
+    ) -> Result<Vec<AssetId>> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT id FROM assets WHERE account_id = ?1 AND media_planned_at IS NULL
+                 AND id > ?2 ORDER BY id LIMIT ?3",
+            )?
+            .query_map(
+                params![
+                    account,
+                    after.map_or(0, AssetId::get),
+                    crate::audit::limit(limit)
+                ],
+                |r| r.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// An asset's kind and files, for planning its media work.
+    pub fn media_inputs(&mut self, asset: AssetId) -> Result<Option<MediaInputs>> {
+        let conn = self.conn();
+        let row: Option<(AccountId, i64, i64, bool, i64, Option<String>, Option<i64>, bool)> = conn
+            .prepare_cached(
+                "SELECT a.account_id, a.media_kind, a.flags, a.edited, a.area, m.filename, m.id,
+                        EXISTS (SELECT 1 FROM asset_exif e WHERE e.asset_id = a.id)
+                 FROM assets a
+                 LEFT JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
+                 WHERE a.id = ?1",
+            )?
+            .query_row([asset], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            })
+            .optional()?;
+        let Some((account, kind, flags, edited, area, filename, master, has_exif)) = row else {
+            return Ok(None);
+        };
+        let files = conn
+            .prepare_cached(
+                "SELECT id, kind, asset_id IS NOT NULL, destination, uti, width, height,
+                        coalesce(local_size, remote_size), state, local_path
+                 FROM asset_files WHERE asset_id = ?1 OR master_id = ?2 ORDER BY id",
+            )?
+            .query_map(params![asset, master], |r| {
+                let kind: String = r.get(1)?;
+                let dest: String = r.get(3)?;
+                let state: String = r.get(8)?;
+                Ok(MediaFile {
+                    file: r.get(0)?,
+                    kind: parse_word(&kind, FileKind::parse)?,
+                    on_asset: r.get(2)?,
+                    destination: parse_word(&dest, Destination::parse)?,
+                    uti: r.get(4)?,
+                    width: r.get(5)?,
+                    height: r.get(6)?,
+                    size: r.get(7)?,
+                    state: parse_word(&state, FileState::parse)?,
+                    local_path: r.get(9)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Some(MediaInputs {
+            asset,
+            account,
+            media_kind: MediaKind::from_code(kind),
+            flags: crate::model::MediaFlags(flags),
+            edited,
+            filename,
+            area: Area::from_code(area),
+            has_exif,
+            files,
+        }))
+    }
+
+    /// Records that an asset's media work was planned.
+    pub fn mark_media_planned(&mut self, asset: AssetId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        tx.prepare_cached("UPDATE assets SET media_planned_at = ?2 WHERE id = ?1")?
+            .execute(params![asset, now])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The path of an asset's derivative for a purpose and source.
+    pub fn derivative_path(
+        &mut self,
+        asset: AssetId,
+        purpose: Purpose,
+        source: DerivativeSource,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT path FROM derivatives WHERE asset_id = ?1 AND purpose = ?2 AND source = ?3",
+            )?
+            .query_row(params![asset, purpose, source], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// Leaves a claimed file undownloaded because the account's filter
+    /// excludes its item; a later change of the filter queues it again
+    /// ([`Writer::set_kind_wanted`]).
+    pub fn skip_download(&mut self, file: FileId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        tx.prepare_cached(
+            "UPDATE asset_files SET state = 'skipped', lease_until = NULL, updated_at = ?2
+             WHERE id = ?1 AND state IN ('pending', 'downloading')",
+        )?
+        .execute(params![file, now])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The partial file recorded for a file of `account` that is still
+    /// waiting to be downloaded, if any.
+    pub fn partial_of(&mut self, account: AccountId, file: FileId) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT partial_path FROM asset_files WHERE id = ?1 AND account_id = ?2
+                 AND state IN ('pending', 'downloading') AND partial_path IS NOT NULL",
+            )?
+            .query_row(params![file, account], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// The local capture time of the `n`-th most recent item of an account
+    /// in the library (the start of a "most recent N" filter); `None` when
+    /// it has fewer.
+    pub fn recent_cutoff(&mut self, account: AccountId, n: u64) -> Result<Option<i64>> {
+        let offset = i64::try_from(n.saturating_sub(1)).unwrap_or(i64::MAX);
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT sort_key FROM assets WHERE account_id = ?1 AND area IN (0, 1)
+                 ORDER BY sort_key DESC LIMIT 1 OFFSET ?2",
+            )?
+            .query_row(params![account, offset], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// The names of the albums an asset is in (user albums, not deleted).
+    pub fn asset_album_names(&mut self, asset: AssetId) -> Result<Vec<String>> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT DISTINCT b.name FROM assets a
+                 JOIN album_members m ON m.library_id = a.library_id AND m.asset_record = a.record_name
+                 JOIN albums b ON b.library_id = m.library_id AND b.record_name = m.album_record
+                 WHERE a.id = ?1 AND b.name IS NOT NULL AND b.internal = 0 AND b.icloud_state = 0
+                 ORDER BY b.name",
+            )?
+            .query_map([asset], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// Records that a written file was moved (re-arranged) to `new_path`.
