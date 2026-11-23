@@ -1,0 +1,1047 @@
+//! The permission boundary: who sees which photos. Every read API of the
+//! catalog is checked against a principal that must not see the object.
+
+mod common;
+
+use common::*;
+use icv_catalog::time::now_ms;
+use icv_catalog::*;
+use serde_json::json;
+
+/// Alice's account A and Bob's account B each get two photos, an album and
+/// downloaded files.
+fn populated() -> World {
+    let w = world();
+    let mut a = pair("a1", T0, "IMG_A1.HEIC");
+    a.extend(pair("a2", T0 + DAY, "IMG_A2.HEIC"));
+    a.push(RecordChange::Album(AlbumRecord {
+        record_name: "album-a".into(),
+        name: Some("Harbour trip".into()),
+        kind: Some(0),
+        ..AlbumRecord::default()
+    }));
+    a.push(RecordChange::Membership(MembershipRecord {
+        record_name: "a1-IN-album-a".into(),
+        album_record: "album-a".into(),
+        asset_record: "a1".into(),
+        position: Some(1),
+        ..MembershipRecord::default()
+    }));
+    apply(&w.cat, w.lib_a, &a);
+    let mut b = pair("b1", T0 + 2 * DAY, "IMG_B1.HEIC");
+    if let RecordChange::Asset(x) = &mut b[0] {
+        x.title = Some("Secret harbour".into());
+    }
+    b.push(RecordChange::Album(AlbumRecord {
+        record_name: "album-b".into(),
+        name: Some("Bravo album".into()),
+        kind: Some(0),
+        ..AlbumRecord::default()
+    }));
+    b.push(RecordChange::Membership(MembershipRecord {
+        record_name: "b1-IN-album-b".into(),
+        album_record: "album-b".into(),
+        asset_record: "b1".into(),
+        position: Some(1),
+        is_key: true,
+        ..MembershipRecord::default()
+    }));
+    apply(&w.cat, w.lib_b, &b);
+    download_all(&w.cat, w.acc_a, None);
+    download_all(&w.cat, w.acc_b, None);
+    w
+}
+
+/// Every read about one asset, by id, as the viewer.
+fn sees_asset(cat: &Catalog, v: &Viewer, asset: AssetId) -> bool {
+    let r = cat.reader().unwrap();
+    let detail = r.asset(v, asset).unwrap();
+    let raw = r.asset_records(v, asset).unwrap();
+    let ann = r.annotations(v, asset).unwrap();
+    let orig = r.asset_file_of_kind(v, asset, FileKind::Original).unwrap();
+    assert_eq!(detail.is_some(), raw.is_some());
+    assert_eq!(detail.is_some(), ann.is_some());
+    if detail.is_none() {
+        assert!(orig.is_none());
+    }
+    detail.is_some()
+}
+
+fn b1_id(w: &World) -> AssetId {
+    let bob = viewer(&w.cat, w.bob);
+    asset_id(&w.cat, &bob, Area::Library, "b1").unwrap()
+}
+
+#[test]
+fn users_see_only_their_own_accounts() {
+    let w = populated();
+    let alice = viewer(&w.cat, w.alice);
+    let bob = viewer(&w.cat, w.bob);
+    let r = w.cat.reader().unwrap();
+
+    assert_eq!(
+        timeline_ids(&w.cat, &alice, &AssetFilter::default()).len(),
+        2
+    );
+    assert_eq!(timeline_ids(&w.cat, &bob, &AssetFilter::default()).len(), 1);
+    let b1 = b1_id(&w);
+    assert!(sees_asset(&w.cat, &bob, b1));
+    assert!(!sees_asset(&w.cat, &alice, b1));
+
+    // The file of Bob's photo, by id, through Bob's asset and through one
+    // of Alice's.
+    let bob_detail = r.asset(&bob, b1).unwrap().unwrap();
+    let bob_file = bob_detail
+        .files
+        .iter()
+        .find(|f| f.kind == FileKind::Original)
+        .unwrap()
+        .id;
+    assert!(r.asset_file(&bob, b1, bob_file).unwrap().is_some());
+    assert!(r.asset_file(&alice, b1, bob_file).unwrap().is_none());
+    let a1 = asset_id(&w.cat, &alice, Area::Library, "a1").unwrap();
+    assert!(r.asset_file(&alice, a1, bob_file).unwrap().is_none());
+
+    // Search does not reach into Bob's titles.
+    let found = |v: &Viewer, text: &str| {
+        r.search(
+            v,
+            &SearchQuery {
+                text: Some(text),
+                ..SearchQuery::default()
+            },
+            None,
+            50,
+        )
+        .unwrap()
+        .items
+        .len()
+    };
+    assert_eq!(found(&bob, "secret"), 1);
+    assert_eq!(found(&alice, "secret"), 0);
+    assert_eq!(found(&alice, "harbour"), 1); // her album name
+    assert_eq!(found(&bob, "IMG_A1"), 0);
+
+    // Albums.
+    let alice_albums = r.albums(&alice, &Narrowing::default()).unwrap();
+    assert_eq!(alice_albums.len(), 1);
+    assert_eq!(alice_albums[0].name.as_deref(), Some("Harbour trip"));
+    let bob_albums = r.albums(&bob, &Narrowing::default()).unwrap();
+    let album_b = bob_albums[0].id;
+    assert_eq!(bob_albums[0].cover, Some(b1));
+    assert!(r.album(&alice, album_b).unwrap().is_none());
+    assert!(r.album_assets(&alice, album_b, None, 10).unwrap().is_none());
+    assert!(
+        r.search(
+            &alice,
+            &SearchQuery {
+                album: Some(album_b),
+                ..SearchQuery::default()
+            },
+            None,
+            10
+        )
+        .unwrap()
+        .items
+        .is_empty()
+    );
+
+    // Groups and counts.
+    let buckets = r
+        .timeline_buckets(&alice, &AssetFilter::default(), Granularity::Day)
+        .unwrap();
+    assert_eq!(buckets.iter().map(|b| b.count).sum::<i64>(), 2);
+    assert_eq!(r.counts(&alice, &Narrowing::default()).unwrap().library, 2);
+
+    // Asking for Bob's account explicitly gives nothing.
+    let only_b = [w.acc_b];
+    let narrowed = AssetFilter {
+        narrowing: Narrowing {
+            accounts: Some(&only_b),
+            ..Narrowing::default()
+        },
+        ..AssetFilter::default()
+    };
+    assert!(timeline_ids(&w.cat, &alice, &narrowed).is_empty());
+    assert_eq!(timeline_ids(&w.cat, &bob, &narrowed).len(), 1);
+
+    // Events.
+    let events = r.events(&alice, None, 100).unwrap();
+    assert!(!events.is_empty());
+    assert!(events.iter().all(|e| e.account == Some(w.acc_a)));
+
+    // The account list.
+    let accounts = r.visible_account_list(&alice).unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].role, Some(AccessRole::Owner));
+}
+
+#[test]
+fn administrators_see_nothing_without_a_grant_of_their_own() {
+    let w = populated();
+    let admin = viewer(&w.cat, w.admin);
+    let b1 = b1_id(&w);
+    assert!(timeline_ids(&w.cat, &admin, &AssetFilter::default()).is_empty());
+    assert!(!sees_asset(&w.cat, &admin, b1));
+    assert!(
+        w.cat
+            .reader()
+            .unwrap()
+            .events(&admin, None, 100)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Granting themselves access works and is audited.
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(
+            &Actor::user(w.admin),
+            w.acc_b,
+            w.admin,
+            AccessRole::Viewer,
+            T0,
+        )
+        .unwrap();
+    assert!(sees_asset(&w.cat, &admin, b1));
+    let log = w
+        .cat
+        .reader()
+        .unwrap()
+        .audit_log(&AuditFilter {
+            account: Some(w.acc_b),
+            action: Some("access.self_grant"),
+            ..AuditFilter::default()
+        })
+        .unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].actor_user, Some(w.admin));
+    assert_eq!(log[0].actor_name.as_deref(), Some("admin"));
+
+    // And taking it back closes the door again for the same viewer value.
+    w.cat
+        .writer()
+        .unwrap()
+        .revoke_access(&Actor::user(w.admin), w.acc_b, w.admin, T0)
+        .unwrap();
+    assert!(!sees_asset(&w.cat, &admin, b1));
+}
+
+#[test]
+fn shared_and_revoked_grants() {
+    let w = populated();
+    let alice = viewer(&w.cat, w.alice);
+    let b1 = b1_id(&w);
+
+    // Bob (the owner) lets Alice see his account.
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(
+            &Actor::user(w.bob),
+            w.acc_b,
+            w.alice,
+            AccessRole::Viewer,
+            T0,
+        )
+        .unwrap();
+    assert_eq!(
+        timeline_ids(&w.cat, &alice, &AssetFilter::default()).len(),
+        3
+    );
+    assert!(sees_asset(&w.cat, &alice, b1));
+
+    // A viewer may not grant others, nor make anyone owner.
+    let err = w
+        .cat
+        .writer()
+        .unwrap()
+        .grant_access(
+            &Actor::user(w.alice),
+            w.acc_b,
+            w.alice,
+            AccessRole::Owner,
+            T0,
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)));
+    let carol = user(&w.cat, "carol", Role::User);
+    let err = w
+        .cat
+        .writer()
+        .unwrap()
+        .grant_access(
+            &Actor::user(w.alice),
+            w.acc_b,
+            carol,
+            AccessRole::Viewer,
+            T0,
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)));
+
+    // Revoked: the next read of the same viewer value no longer sees it.
+    w.cat
+        .writer()
+        .unwrap()
+        .revoke_access(&Actor::user(w.admin), w.acc_b, w.alice, T0)
+        .unwrap();
+    assert_eq!(
+        timeline_ids(&w.cat, &alice, &AssetFilter::default()).len(),
+        2
+    );
+    assert!(!sees_asset(&w.cat, &alice, b1));
+
+    // The owner cannot be revoked; ownership moves instead.
+    let err = w
+        .cat
+        .writer()
+        .unwrap()
+        .revoke_access(&Actor::user(w.admin), w.acc_b, w.bob, T0)
+        .unwrap_err();
+    assert!(matches!(err, Error::Conflict(_)));
+    let actions: Vec<String> = w
+        .cat
+        .reader()
+        .unwrap()
+        .audit_log(&AuditFilter {
+            account: Some(w.acc_b),
+            ..AuditFilter::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|e| e.action)
+        .collect();
+    assert!(actions.contains(&"access.grant".to_string()));
+    assert!(actions.contains(&"access.revoke".to_string()));
+}
+
+#[test]
+fn disabled_users_and_ended_sessions_lose_access() {
+    let w = populated();
+    let alice = viewer(&w.cat, w.alice);
+    let alice_session = session_viewer(&w.cat, w.alice, b"alice-cookie", false);
+    w.cat
+        .writer()
+        .unwrap()
+        .set_user_disabled(&Actor::user(w.admin), w.alice, true, T0)
+        .unwrap();
+    let r = w.cat.reader().unwrap();
+    assert!(matches!(
+        r.timeline(&alice, &AssetFilter::default(), None, 10),
+        Err(Error::Unauthenticated)
+    ));
+    assert!(matches!(
+        r.timeline(&alice_session, &AssetFilter::default(), None, 10),
+        Err(Error::Unauthenticated)
+    ));
+    assert!(r.viewer_for_user(w.alice).unwrap().is_none());
+    assert!(r.viewer_for_session(b"alice-cookie").unwrap().is_none());
+    drop(r);
+
+    // A session still waiting for the second factor grants nothing.
+    let now = now_ms();
+    w.cat
+        .writer()
+        .unwrap()
+        .create_session(w.bob, b"half-way", true, now + HOUR, None, None, now)
+        .unwrap();
+    let r = w.cat.reader().unwrap();
+    assert!(r.viewer_for_session(b"half-way").unwrap().is_none());
+    assert!(
+        r.session_by_token(b"half-way")
+            .unwrap()
+            .unwrap()
+            .mfa_pending
+    );
+    // Nor does a session that does not exist.
+    assert!(r.viewer_for_session(b"made-up").unwrap().is_none());
+}
+
+/// Alice's photos: one normal, one hidden, one hidden and trashed, one
+/// trashed, one gone from iCloud.
+fn areas() -> World {
+    let w = world();
+    let mut changes = Vec::new();
+    for (name, t) in [("n", 1), ("h", 2), ("ht", 3), ("t", 4), ("g", 5)] {
+        let mut pair = pair(name, T0 + t * HOUR, &format!("{name}.HEIC"));
+        if let RecordChange::Asset(a) = &mut pair[0] {
+            a.title = Some(format!("lighthouse {name}"));
+            a.hidden = name.starts_with('h');
+            a.trashed = name.contains('t');
+        }
+        changes.extend(pair);
+    }
+    changes.push(RecordChange::Album(AlbumRecord {
+        record_name: "album".into(),
+        name: Some("Coast".into()),
+        kind: Some(0),
+        ..AlbumRecord::default()
+    }));
+    for name in ["n", "h", "t"] {
+        changes.push(RecordChange::Membership(MembershipRecord {
+            record_name: format!("{name}-IN-album"),
+            album_record: "album".into(),
+            asset_record: name.into(),
+            position: Some(1),
+            is_key: name == "h",
+            ..MembershipRecord::default()
+        }));
+    }
+    apply(&w.cat, w.lib_a, &changes);
+    apply(
+        &w.cat,
+        w.lib_a,
+        &[RecordChange::Gone {
+            record_name: "g".into(),
+        }],
+    );
+    download_all(&w.cat, w.acc_a, None);
+    w
+}
+
+fn names(cat: &Catalog, v: &Viewer, filter: &AssetFilter<'_>) -> Vec<String> {
+    let r = cat.reader().unwrap();
+    let mut out: Vec<String> = timeline_ids(cat, v, filter)
+        .into_iter()
+        .map(|id| r.asset(v, id).unwrap().unwrap().record_name)
+        .collect();
+    out.sort();
+    out
+}
+
+fn area(a: Area) -> AssetFilter<'static> {
+    AssetFilter {
+        area: Some(a),
+        ..AssetFilter::default()
+    }
+}
+
+#[test]
+fn hidden_photos_need_a_confirmed_password() {
+    let w = areas();
+    let plain = viewer(&w.cat, w.alice);
+    let session = session_viewer(&w.cat, w.alice, b"plain-cookie", false);
+    let elevated = session_viewer(&w.cat, w.alice, b"elevated-cookie", true);
+    let r = w.cat.reader().unwrap();
+
+    for v in [&plain, &session] {
+        assert_eq!(names(&w.cat, v, &AssetFilter::default()), ["n"]);
+        assert!(matches!(
+            r.timeline(v, &area(Area::Hidden), None, 10),
+            Err(Error::HiddenLocked)
+        ));
+        // Hidden and trashed is still hidden.
+        assert_eq!(names(&w.cat, v, &area(Area::RecentlyDeleted)), ["t"]);
+        // Not by id, not in search, not in albums, not in counts.
+        let all = r.counts(v, &Narrowing::default()).unwrap();
+        assert_eq!(
+            (all.library, all.hidden, all.recently_deleted),
+            (1, None, 1)
+        );
+        let hits = r
+            .search(
+                v,
+                &SearchQuery {
+                    text: Some("lighthouse"),
+                    filter: AssetFilter {
+                        area: Some(Area::RecentlyDeleted),
+                        ..AssetFilter::default()
+                    },
+                    ..SearchQuery::default()
+                },
+                None,
+                10,
+            )
+            .unwrap();
+        assert_eq!(hits.items.len(), 1);
+        let album = &r.albums(v, &Narrowing::default()).unwrap()[0];
+        assert_eq!(album.count, 1);
+        assert!(r.may_see_hidden(v).is_ok_and(|h| !h));
+    }
+    let h = asset_id(&w.cat, &elevated, Area::Hidden, "h").unwrap();
+    assert!(!sees_asset(&w.cat, &plain, h));
+    assert!(!sees_asset(&w.cat, &session, h));
+    assert!(sees_asset(&w.cat, &elevated, h));
+
+    // With the password confirmed: the hidden area opens; the timeline
+    // and albums still leave hidden photos out, as Photos does.
+    assert_eq!(names(&w.cat, &elevated, &area(Area::Hidden)), ["h"]);
+    assert_eq!(names(&w.cat, &elevated, &AssetFilter::default()), ["n"]);
+    assert_eq!(
+        names(&w.cat, &elevated, &area(Area::RecentlyDeleted)),
+        ["ht", "t"]
+    );
+    let album = &r.albums(&elevated, &Narrowing::default()).unwrap()[0];
+    assert_eq!(album.count, 1);
+    // The cover iCloud chose is hidden, so the first visible member is used.
+    assert_ne!(album.cover, Some(h));
+    let counts = r.counts(&elevated, &Narrowing::default()).unwrap();
+    assert_eq!(counts.hidden, Some(1));
+    drop(r);
+
+    // Elevation ends.
+    let now = now_ms();
+    let session_id = elevated.session().unwrap();
+    w.cat
+        .writer()
+        .unwrap()
+        .elevate_session(session_id, now - 1, now)
+        .unwrap();
+    assert!(!sees_asset(&w.cat, &elevated, h));
+}
+
+#[test]
+fn deleted_photos_have_their_own_areas() {
+    let w = areas();
+    let v = viewer(&w.cat, w.alice);
+    assert_eq!(names(&w.cat, &v, &area(Area::RecentlyDeleted)), ["t"]);
+    assert_eq!(names(&w.cat, &v, &area(Area::DeletedInIcloud)), ["g"]);
+    // A deleted photo's original stays downloadable.
+    let g = asset_id(&w.cat, &v, Area::DeletedInIcloud, "g").unwrap();
+    assert!(
+        w.cat
+            .reader()
+            .unwrap()
+            .asset_file_of_kind(&v, g, FileKind::Original)
+            .unwrap()
+            .is_some()
+    );
+    // Restored from Recently Deleted: back in the timeline.
+    let mut restored = asset("t", T0 + 4 * HOUR);
+    restored.change_tag = Some("t2".into());
+    restored.title = Some("lighthouse t".into());
+    apply(&w.cat, w.lib_a, &[RecordChange::Asset(Box::new(restored))]);
+    assert_eq!(names(&w.cat, &v, &AssetFilter::default()), ["n", "t"]);
+}
+
+#[test]
+fn a_master_shared_by_a_hidden_and_a_visible_asset() {
+    let w = world();
+    let mut visible = asset("vis", T0);
+    visible.master_record = Some("m-shared".into());
+    let mut hidden = asset("hid", T0 + HOUR);
+    hidden.master_record = Some("m-shared".into());
+    hidden.hidden = true;
+    let mut m = master("shared", "SHARED.HEIC");
+    m.record_name = "m-shared".into();
+    apply(
+        &w.cat,
+        w.lib_a,
+        &[
+            RecordChange::Asset(Box::new(visible)),
+            RecordChange::Asset(Box::new(hidden)),
+            RecordChange::Master(Box::new(m)),
+        ],
+    );
+    download_all(&w.cat, w.acc_a, None);
+    let plain = viewer(&w.cat, w.alice);
+    let elevated = session_viewer(&w.cat, w.alice, b"cookie", true);
+    let vis = asset_id(&w.cat, &plain, Area::Library, "vis").unwrap();
+    let hid = asset_id(&w.cat, &elevated, Area::Hidden, "hid").unwrap();
+    let r = w.cat.reader().unwrap();
+    let original = r
+        .asset(&plain, vis)
+        .unwrap()
+        .unwrap()
+        .files
+        .into_iter()
+        .find(|f| f.kind == FileKind::Original)
+        .unwrap()
+        .id;
+    assert!(r.asset_file(&plain, vis, original).unwrap().is_some());
+    assert!(r.asset_file(&plain, hid, original).unwrap().is_none());
+    assert!(r.asset_file(&elevated, hid, original).unwrap().is_some());
+}
+
+fn token(
+    w: &World,
+    hash: &[u8],
+    scopes: &[TokenScope],
+    accounts: &[AccountId],
+    namespace: Option<&str>,
+    expires_at: Option<i64>,
+) -> Result<TokenId> {
+    w.cat.writer().unwrap().create_api_token(
+        &Actor::user(w.admin),
+        &NewApiToken {
+            name: "analyser",
+            token_hash: hash,
+            hint: Some("icv_ab"),
+            scopes,
+            accounts,
+            namespace,
+            expires_at,
+        },
+        T0,
+    )
+}
+
+#[test]
+fn api_tokens_are_bounded_by_their_scopes_and_their_creator() {
+    let w = populated();
+    let actor = Actor::user(w.admin);
+    // Without a grant of their own, an administrator cannot mint a token.
+    let err = token(
+        &w,
+        b"t0",
+        &[TokenScope::CatalogRead],
+        &[w.acc_a],
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::Forbidden(_)));
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(&actor, w.acc_a, w.admin, AccessRole::Viewer, T0)
+        .unwrap();
+    let read_only = token(
+        &w,
+        b"t1",
+        &[TokenScope::CatalogRead],
+        &[w.acc_a],
+        None,
+        None,
+    )
+    .unwrap();
+    // Nor for an account they have no grant on, even next to one they do.
+    assert!(
+        token(
+            &w,
+            b"t2",
+            &[TokenScope::CatalogRead],
+            &[w.acc_a, w.acc_b],
+            None,
+            None
+        )
+        .is_err()
+    );
+
+    let r = w.cat.reader().unwrap();
+    let tv = r.viewer_for_api_token(b"t1").unwrap().unwrap();
+    assert_eq!(tv.token(), Some(read_only));
+    assert_eq!(timeline_ids(&w.cat, &tv, &AssetFilter::default()).len(), 2);
+    let a1 = asset_id(&w.cat, &tv, Area::Library, "a1").unwrap();
+    // catalog:read, not files:read.
+    assert!(matches!(
+        r.asset_file_of_kind(&tv, a1, FileKind::Original),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        r.derivative(&tv, a1, Purpose::Thumb),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(!sees_asset_by_detail(&w.cat, &tv, b1_id(&w)));
+    drop(r);
+
+    // A files-only token cannot read metadata.
+    token(&w, b"t3", &[TokenScope::FilesRead], &[w.acc_a], None, None).unwrap();
+    let fv = w
+        .cat
+        .reader()
+        .unwrap()
+        .viewer_for_api_token(b"t3")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        w.cat
+            .reader()
+            .unwrap()
+            .timeline(&fv, &AssetFilter::default(), None, 10),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(
+        w.cat
+            .reader()
+            .unwrap()
+            .asset_file_of_kind(&fv, a1, FileKind::Original)
+            .unwrap()
+            .is_some()
+    );
+
+    // The creator loses the grant: the token goes blind with them.
+    w.cat
+        .writer()
+        .unwrap()
+        .revoke_access(&actor, w.acc_a, w.admin, T0)
+        .unwrap();
+    assert!(timeline_ids(&w.cat, &tv, &AssetFilter::default()).is_empty());
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(&actor, w.acc_a, w.admin, AccessRole::Viewer, T0)
+        .unwrap();
+    assert_eq!(timeline_ids(&w.cat, &tv, &AssetFilter::default()).len(), 2);
+
+    // Revoked and expired tokens stop working, also as a held viewer.
+    w.cat
+        .writer()
+        .unwrap()
+        .revoke_api_token(&actor, read_only, T0)
+        .unwrap();
+    let r = w.cat.reader().unwrap();
+    assert!(r.viewer_for_api_token(b"t1").unwrap().is_none());
+    assert!(matches!(
+        r.timeline(&tv, &AssetFilter::default(), None, 10),
+        Err(Error::Unauthenticated)
+    ));
+    drop(r);
+    token(
+        &w,
+        b"t4",
+        &[TokenScope::CatalogRead],
+        &[w.acc_a],
+        None,
+        Some(now_ms() - 1),
+    )
+    .unwrap();
+    assert!(
+        w.cat
+            .reader()
+            .unwrap()
+            .viewer_for_api_token(b"t4")
+            .unwrap()
+            .is_none()
+    );
+
+    // Tokens never see hidden photos.
+    let mut hidden = asset("a3", T0 + 5 * DAY);
+    hidden.hidden = true;
+    apply(
+        &w.cat,
+        w.lib_a,
+        &[
+            RecordChange::Asset(Box::new(hidden)),
+            RecordChange::Master(Box::new(master("a3", "HIDDEN.HEIC"))),
+        ],
+    );
+    download_all(&w.cat, w.acc_a, None);
+    token(
+        &w,
+        b"t5",
+        &[TokenScope::CatalogRead],
+        &[w.acc_a],
+        None,
+        None,
+    )
+    .unwrap();
+    let hv = w
+        .cat
+        .reader()
+        .unwrap()
+        .viewer_for_api_token(b"t5")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        w.cat
+            .reader()
+            .unwrap()
+            .timeline(&hv, &area(Area::Hidden), None, 10),
+        Err(Error::HiddenLocked)
+    ));
+    let events = w.cat.reader().unwrap().events(&hv, None, 1000).unwrap();
+    assert!(
+        events
+            .iter()
+            .all(|e| e.payload["filename"] != "HIDDEN.HEIC")
+    );
+    let alice_elevated = session_viewer(&w.cat, w.alice, b"cookie", true);
+    let events = w
+        .cat
+        .reader()
+        .unwrap()
+        .events(&alice_elevated, None, 1000)
+        .unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.payload["filename"] == "HIDDEN.HEIC")
+    );
+}
+
+fn sees_asset_by_detail(cat: &Catalog, v: &Viewer, asset: AssetId) -> bool {
+    cat.reader().unwrap().asset(v, asset).unwrap().is_some()
+}
+
+#[test]
+fn annotations_stay_in_their_namespace() {
+    let w = populated();
+    let actor = Actor::user(w.admin);
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(&actor, w.acc_a, w.admin, AccessRole::Viewer, T0)
+        .unwrap();
+    // annotations:write needs a namespace.
+    assert!(matches!(
+        token(
+            &w,
+            b"x",
+            &[TokenScope::AnnotationsWrite],
+            &[w.acc_a],
+            None,
+            None
+        ),
+        Err(Error::Invalid(_))
+    ));
+    token(
+        &w,
+        b"tagger",
+        &[TokenScope::CatalogRead, TokenScope::AnnotationsWrite],
+        &[w.acc_a],
+        Some("org.example.tagger"),
+        None,
+    )
+    .unwrap();
+    token(
+        &w,
+        b"reader",
+        &[TokenScope::CatalogRead],
+        &[w.acc_a],
+        None,
+        None,
+    )
+    .unwrap();
+    let r = w.cat.reader().unwrap();
+    let tagger = r.viewer_for_api_token(b"tagger").unwrap().unwrap();
+    let reader = r.viewer_for_api_token(b"reader").unwrap().unwrap();
+    drop(r);
+    let alice = viewer(&w.cat, w.alice);
+    let a1 = asset_id(&w.cat, &alice, Area::Library, "a1").unwrap();
+    let b1 = b1_id(&w);
+    let body = json!({"tags": ["sailboat", "pier"], "description": "a boat at the pier"});
+    let mut wr = w.cat.writer().unwrap();
+    wr.put_annotation(&tagger, a1, "org.example.tagger", &body, T0)
+        .unwrap();
+    assert!(matches!(
+        wr.put_annotation(&tagger, a1, "org.example.other", &body, T0),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        wr.put_annotation(&reader, a1, "org.example.tagger", &body, T0),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        wr.put_annotation(&alice, a1, "org.example.tagger", &body, T0),
+        Err(Error::Forbidden(_))
+    ));
+    // Bob's photo is out of the token's reach: it reads as absent.
+    assert!(matches!(
+        wr.put_annotation(&tagger, b1, "org.example.tagger", &body, T0),
+        Err(Error::NotFound(_))
+    ));
+    drop(wr);
+
+    let r = w.cat.reader().unwrap();
+    let anns = r.annotations(&alice, a1).unwrap().unwrap();
+    assert_eq!(anns.len(), 1);
+    assert_eq!(anns[0].body["tags"][0], "sailboat");
+    // Written text is searchable for those who may see the photo.
+    let hits = r
+        .search(
+            &alice,
+            &SearchQuery {
+                text: Some("sailboat"),
+                ..SearchQuery::default()
+            },
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(hits.items.len(), 1);
+    let bob = viewer(&w.cat, w.bob);
+    let hits = r
+        .search(
+            &bob,
+            &SearchQuery {
+                text: Some("sailboat"),
+                ..SearchQuery::default()
+            },
+            None,
+            10,
+        )
+        .unwrap();
+    assert!(hits.items.is_empty());
+    let changed: Vec<Event> = r
+        .events(&alice, None, 1000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == ANNOTATION_CHANGED)
+        .collect();
+    assert_eq!(changed.len(), 1);
+    assert!(
+        r.events(&bob, None, 1000)
+            .unwrap()
+            .iter()
+            .all(|e| e.kind != ANNOTATION_CHANGED)
+    );
+}
+
+#[test]
+fn webhooks_get_only_what_their_creator_may_see() {
+    let w = world();
+    let actor = Actor::user(w.admin);
+    let integration = |accounts: &[AccountId]| {
+        w.cat.writer().unwrap().create_integration(
+            &actor,
+            &NewIntegration {
+                name: "analyser",
+                url: "http://192.0.2.10/hook",
+                sealed_secret: b"sealed",
+                key_id: "k1",
+                event_kinds: &[],
+                filter: json!({}),
+                batch: false,
+                accounts,
+            },
+            T0,
+        )
+    };
+    assert!(matches!(integration(&[w.acc_a]), Err(Error::Forbidden(_))));
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(&actor, w.acc_a, w.admin, AccessRole::Viewer, T0)
+        .unwrap();
+    let hook = integration(&[w.acc_a]).unwrap();
+
+    let mut changes = pair("a1", T0, "A1.HEIC");
+    let mut hidden = pair("a2", T0, "A2.HEIC");
+    if let RecordChange::Asset(a) = &mut hidden[0] {
+        a.hidden = true;
+    }
+    changes.extend(hidden);
+    apply(&w.cat, w.lib_a, &changes);
+    apply(&w.cat, w.lib_b, &pair("b1", T0, "B1.HEIC"));
+    download_all(&w.cat, w.acc_a, None);
+    download_all(&w.cat, w.acc_b, None);
+
+    let mut wr = w.cat.writer().unwrap();
+    assert_eq!(wr.fan_out_deliveries(1000, T0).unwrap(), 1);
+    let tasks = wr.claim_deliveries(10, 60_000, T0).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].integration, hook);
+    assert_eq!(tasks[0].event.payload["filename"], "A1.HEIC");
+    wr.finish_delivery(
+        tasks[0].delivery,
+        &DeliveryResult {
+            success: false,
+            status: Some(500),
+            error: Some("server error"),
+            ..DeliveryResult::default()
+        },
+        &RetryPolicy::default(),
+        T0,
+    )
+    .unwrap();
+    // Not due yet; then due.
+    assert!(wr.claim_deliveries(10, 60_000, T0 + 1).unwrap().is_empty());
+    let again = wr.claim_deliveries(10, 60_000, T0 + DAY).unwrap();
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].attempt, 2);
+    wr.finish_delivery(
+        again[0].delivery,
+        &DeliveryResult {
+            success: true,
+            status: Some(200),
+            ..DeliveryResult::default()
+        },
+        &RetryPolicy::default(),
+        T0 + DAY,
+    )
+    .unwrap();
+
+    // The creator loses the grant: new events are not delivered.
+    wr.revoke_access(&actor, w.acc_a, w.admin, T0).unwrap();
+    drop(wr);
+    apply(&w.cat, w.lib_a, &pair("a4", T0, "A4.HEIC"));
+    download_all(&w.cat, w.acc_a, None);
+    assert_eq!(
+        w.cat
+            .writer()
+            .unwrap()
+            .fan_out_deliveries(1000, T0)
+            .unwrap(),
+        0
+    );
+    let log = w.cat.reader().unwrap().deliveries(hook, None, 10).unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].state, "delivered");
+    assert_eq!(log[0].attempts, 2);
+}
+
+#[test]
+fn derivatives_follow_their_asset() {
+    let w = populated();
+    let alice = viewer(&w.cat, w.alice);
+    let bob = viewer(&w.cat, w.bob);
+    let a1 = asset_id(&w.cat, &alice, Area::Library, "a1").unwrap();
+    let a2 = asset_id(&w.cat, &alice, Area::Library, "a2").unwrap();
+    let b1 = b1_id(&w);
+    let r = w.cat.reader().unwrap();
+    let thumb_of = |v: &Viewer, id: AssetId| {
+        r.asset(v, id)
+            .unwrap()
+            .unwrap()
+            .files
+            .into_iter()
+            .find(|f| f.kind == FileKind::Thumb)
+            .unwrap()
+            .id
+    };
+    let a1_thumb = thumb_of(&alice, a1);
+    let b1_thumb = thumb_of(&bob, b1);
+    drop(r);
+    let mut wr = w.cat.writer().unwrap();
+    let apple = |file| DerivativeInput {
+        purpose: Purpose::Thumb,
+        source: DerivativeSource::Apple,
+        file: Some(file),
+        path: None,
+        format: Some("jpeg"),
+        width: Some(342),
+        height: Some(256),
+        size: Some(20_000),
+        content_hash: Some("c0ffee"),
+        state: DerivativeState::Ready,
+        error: None,
+    };
+    wr.put_derivative(a1, &apple(a1_thumb), T0).unwrap();
+    // A derivative wired to another account's file serves nothing.
+    wr.put_derivative(a2, &apple(b1_thumb), T0).unwrap();
+    wr.put_derivative(
+        b1,
+        &DerivativeInput {
+            source: DerivativeSource::Local,
+            file: None,
+            path: Some("b1/preview.webp"),
+            purpose: Purpose::Preview,
+            ..apple(b1_thumb)
+        },
+        T0,
+    )
+    .unwrap();
+    drop(wr);
+    let r = w.cat.reader().unwrap();
+    let loc = r.derivative(&alice, a1, Purpose::Thumb).unwrap().unwrap();
+    assert_eq!(loc.content_hash.as_deref(), Some("c0ffee"));
+    assert_eq!(loc.file.unwrap().root, "");
+    assert!(r.derivative(&alice, a2, Purpose::Thumb).unwrap().is_none());
+    assert!(r.derivative(&alice, b1, Purpose::Preview).unwrap().is_none());
+    let preview = r.derivative(&bob, b1, Purpose::Preview).unwrap().unwrap();
+    assert_eq!(preview.cache_path.as_deref(), Some("b1/preview.webp"));
+    // The grid gets the thumbnail's identity.
+    let page = r.timeline(&alice, &AssetFilter::default(), None, 10).unwrap();
+    let s = page.items.iter().find(|s| s.id == a1).unwrap();
+    assert_eq!(s.thumb.as_ref().unwrap().content_hash.as_deref(), Some("c0ffee"));
+    // Backup files carry the account's folder as their root.
+    let orig = r
+        .asset_file_of_kind(&alice, a1, FileKind::Original)
+        .unwrap()
+        .unwrap();
+    assert_eq!(orig.root, "/photos/alpha");
+    assert_eq!(orig.filename.as_deref(), Some("IMG_A1.HEIC"));
+}
