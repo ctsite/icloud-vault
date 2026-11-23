@@ -85,8 +85,15 @@ async fn mirror(
         .await?;
     report.due_for_mirror = summary.due;
     if summary.held_at.is_some() {
-        report.awaiting_confirmation = true;
-        return Ok(());
+        if summary.due > 0 {
+            report.awaiting_confirmation = true;
+            return Ok(());
+        }
+        // Nothing is due any more (back in iCloud, say): the hold ends.
+        let now = icv_catalog::time::now_ms();
+        inner
+            .db(move |c| c.writer()?.clear_empty_hold(account, now))
+            .await?;
     }
     if summary.due == 0 {
         return Ok(());
@@ -252,18 +259,36 @@ impl Engine {
             .await
     }
 
-    /// Brings photos back from the trash.
+    /// Brings photos back from the trash. An account that is busy (a
+    /// purge may be erasing these very files) answers
+    /// [`EngineError::Busy`].
     pub async fn restore(
         &self,
         actor: &Actor,
         account: AccountId,
         assets: Vec<AssetId>,
     ) -> Result<usize> {
+        let _active = self.activate(account, Default::default())?;
         let a = actor.clone();
         let now = icv_catalog::time::now_ms();
         self.inner
             .db(move |c| c.writer()?.restore_assets(&a, account, &assets, now))
             .await
+    }
+
+    /// Purges what stayed in the account's trash longer than its trash
+    /// period, outside a sync (a sync does it at its end): for accounts
+    /// that do not sync for a while, such as one that needs to be signed in
+    /// again.
+    pub async fn expire_trash(&self, account: AccountId) -> Result<DeletionReport> {
+        let _active = self.activate(account, Default::default())?;
+        let acct = self.account_of(account).await?;
+        let (purged, files_removed) = purge_expired(self, &acct).await?;
+        Ok(DeletionReport {
+            purged,
+            files_removed,
+            ..DeletionReport::default()
+        })
     }
 
     /// Purges photos from the trash now (all of it, or the given ones; any

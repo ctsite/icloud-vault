@@ -245,3 +245,30 @@ fn a_transfer_that_breaks_after_the_last_byte_is_not_asked_again() {
     assert_eq!(h.partial_files(), 0);
     h.check_invariants();
 }
+
+#[test]
+fn files_claimed_before_a_failed_lookup_go_back_at_once() {
+    let h = Harness::new();
+    h.fake.add_photos(0, 3);
+    // URLs too short-lived to use: the downloader looks them up first,
+    // and Apple refuses.
+    h.fake.state.lock().unwrap().url_ttl = 10;
+    h.fake
+        .fail_next(Endpoint::Lookup, Fault::Status(403, "ACCESS_DENIED", None));
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Failed, "{r:?}");
+    // Nothing stays reserved until its lease runs out.
+    let counts = h
+        .catalog()
+        .reader()
+        .unwrap()
+        .download_counts(h.account)
+        .unwrap();
+    assert_eq!(counts.downloading, 0, "{counts:?}");
+    assert_eq!(counts.pending, 6, "{counts:?}");
+    // The next run downloads them.
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(r.downloads.files, 6);
+    h.check_invariants();
+}

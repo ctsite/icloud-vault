@@ -609,7 +609,13 @@ impl Engine {
         let media = if !dry && inner.media.is_some() {
             self.progress(account, run, Phase::Media, Counters::default());
             match self.plan_media(account).await {
-                Ok(m) => Some(m),
+                Ok(m) => {
+                    let now = icv_catalog::time::now_ms();
+                    inner
+                        .db(move |c| c.writer()?.resolve_sync_failures(account, "media", now))
+                        .await?;
+                    Some(m)
+                }
                 Err(e) if matches!(e, EngineError::Cancelled) => return Err(e),
                 Err(e) => {
                     tracing::warn!(account = account.get(), error = %e, "planning media work failed");

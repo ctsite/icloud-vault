@@ -395,3 +395,119 @@ fn recent_and_date_filters() {
     assert_eq!(h.files_in_backup(), 7, "no videos: nothing more");
     h.check_invariants();
 }
+
+#[test]
+fn dry_runs_and_interrupted_runs_leave_the_account_state_alone() {
+    use icv_catalog::AccountStatus;
+    let h = Harness::new();
+    h.fake.add_photos(0, 30);
+    let account = |h: &Harness| {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .account(h.account)
+            .unwrap()
+            .unwrap()
+    };
+    // A dry run of a new account: still new, never a success.
+    let r = h.sync(SyncMode::DryRun);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    let a = account(&h);
+    assert_eq!((a.status, a.last_success_at), (AccountStatus::New, None));
+    // Killed half-way: after the restart it no longer shows as syncing.
+    h.sync_killed_at(|p| matches!(p, icv_engine::hooks::HookPoint::PageApplied { pages: 1 }));
+    assert_eq!(account(&h).status, AccountStatus::Syncing);
+    let rt = runtime();
+    let _engine = h.engine_with(h.config(), &rt);
+    let a = account(&h);
+    assert_ne!(a.status, AccountStatus::Syncing);
+    assert_eq!(a.last_success_at, None);
+    // A real sync, then a dry run: the success stays the real one's.
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    let before = account(&h);
+    assert_eq!(before.status, AccountStatus::Ok);
+    pause(5);
+    let r = h.sync(SyncMode::DryRun);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    let after = account(&h);
+    assert_eq!(after.status, AccountStatus::Ok);
+    assert_eq!(after.last_success_at, before.last_success_at);
+}
+
+#[test]
+fn the_scheduler_leaves_accounts_that_need_a_person() {
+    use icv_catalog::AccountStatus;
+    let h = Harness::new();
+    h.fake.add_photos(0, 2);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let scheduler = icv_engine::Scheduler::new(engine);
+    // Never synced: due now.
+    let due = rt.block_on(scheduler.due()).unwrap();
+    assert!(due.contains_key(&h.account));
+    // A dry run does not count as the last run.
+    h.sync(SyncMode::DryRun);
+    let due = rt.block_on(scheduler.due()).unwrap();
+    assert!(due[&h.account] <= icv_catalog::time::now_ms());
+    // Waiting for a person to sign in: not scheduled.
+    h.catalog()
+        .writer()
+        .unwrap()
+        .set_account_status(h.account, AccountStatus::NeedsReauth, Some("sign in"), 0)
+        .unwrap();
+    let due = rt.block_on(scheduler.due()).unwrap();
+    assert!(!due.contains_key(&h.account));
+}
+
+#[test]
+fn a_new_item_on_purged_content_is_backed_up_again() {
+    use icv_catalog::Actor;
+    use icv_engine::PurgeSelection;
+    let h = Harness::new();
+    let bytes = content("public.heic", 4000, 9);
+    let first = h
+        .fake
+        .add_content(1, "IMG_0009.HEIC", "public.heic", bytes.clone(), false);
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    let cat = h.catalog();
+    let lib = cat.reader().unwrap().libraries(h.account).unwrap()[0].id;
+    let id = cat.reader().unwrap().record_states(lib, &[&first]).unwrap()[0]
+        .asset
+        .unwrap();
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    rt.block_on(engine.trash(&Actor::system(), h.account, vec![id]))
+        .unwrap();
+    rt.block_on(engine.purge(&Actor::system(), h.account, PurgeSelection::All))
+        .unwrap();
+    assert_eq!(h.files_in_backup(), 0);
+    // The same file imported again: a new item on the same master.
+    let again = h
+        .fake
+        .add_content(2, "IMG_0009.HEIC", "public.heic", bytes, false);
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(h.files_in_backup(), 1, "{:?}", r.totals());
+    assert!(
+        cat.reader()
+            .unwrap()
+            .record_states(lib, &[&first])
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        cat.reader()
+            .unwrap()
+            .record_states(lib, &[&again])
+            .unwrap()
+            .len(),
+        1
+    );
+    // A full listing keeps the purged item out and the new one in.
+    let r = h.sync(SyncMode::Full);
+    assert_eq!(r.downloads.files, 0);
+    assert_eq!(h.files_in_backup(), 1);
+    h.check_invariants();
+}

@@ -9,6 +9,9 @@
 ALTER TABLE accounts ADD COLUMN vault_mode TEXT NOT NULL DEFAULT 'vault';
 ALTER TABLE accounts ADD COLUMN mirror_after_days INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE accounts ADD COLUMN trash_days INTEGER NOT NULL DEFAULT 30;
+-- Mirror mode: when it was turned on. Only photos that leave iCloud after
+-- that follow iCloud; those that had left before stay where they are.
+ALTER TABLE accounts ADD COLUMN mirror_since INTEGER;
 -- Mirror mode only: set while unusually many deletions wait for someone to
 -- confirm or dismiss them.
 ALTER TABLE accounts ADD COLUMN deletions_held_at INTEGER;

@@ -217,3 +217,158 @@ fn derivatives_are_made_where_the_tools_are() {
     assert!(made >= 4, "made {made} derivatives, jobs {ran:?}");
     eprintln!("made {made} derivatives: {ran:?}");
 }
+
+fn no_tools() -> MediaProcessor {
+    let none = ToolPaths {
+        vips: "/nonexistent/vips".into(),
+        ffmpeg: "/nonexistent/ffmpeg".into(),
+        ffprobe: "/nonexistent/ffprobe".into(),
+        nice: None,
+    };
+    let config = MediaConfig {
+        tools: none.clone(),
+        ..MediaConfig::default()
+    };
+    MediaProcessor::new(config, Capabilities::detect(&none))
+}
+
+/// Fails the planning of media work, or pauses the first media job.
+struct Faults {
+    fail_planning: bool,
+    pause_first_job: std::time::Duration,
+    paused: std::sync::atomic::AtomicBool,
+}
+
+impl icv_engine::hooks::Hooks for Faults {
+    fn at(&self, point: icv_engine::hooks::HookPoint) -> Option<icv_engine::hooks::HookFuture> {
+        if matches!(point, icv_engine::hooks::HookPoint::MediaJobStarted { .. })
+            && !self.pause_first_job.is_zero()
+            && !self.paused.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            let d = self.pause_first_job;
+            return Some(Box::pin(tokio::time::sleep(d)));
+        }
+        None
+    }
+
+    fn fail(&self, point: icv_engine::hooks::HookPoint) -> Option<String> {
+        (self.fail_planning && matches!(point, icv_engine::hooks::HookPoint::PlanningMedia { .. }))
+            .then(|| "planning broke".to_owned())
+    }
+}
+
+fn engine_with(
+    h: &Harness,
+    config: icv_engine::EngineConfig,
+    rt: &tokio::runtime::Runtime,
+) -> Engine {
+    let store = icv_engine::FileSessionStore::new(&h.sessions).unwrap();
+    let engine = Engine::new(
+        h.catalog(),
+        config,
+        std::sync::Arc::new(store),
+        Some(no_tools()),
+    );
+    rt.block_on(engine.recover()).unwrap();
+    engine
+}
+
+#[test]
+fn a_failure_to_plan_media_work_does_not_fail_the_sync() {
+    let h = Harness::new();
+    h.fake.add_photos(0, 2);
+    let rt = runtime();
+    let mut config = h.config();
+    config.hooks = Some(std::sync::Arc::new(Faults {
+        fail_planning: true,
+        pause_first_job: std::time::Duration::ZERO,
+        paused: Default::default(),
+    }));
+    let engine = engine_with(&h, config, &rt);
+    let r = rt
+        .block_on(engine.sync_account(h.account, SyncRequest::new(SyncMode::Auto)))
+        .unwrap();
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(r.downloads.files, 4);
+    assert!(r.media.is_none());
+    assert!(r.media_error.as_deref().unwrap().contains("planning broke"));
+    let open = |h: &Harness| -> Vec<String> {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .sync_failures(h.account, None, true, 10)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.stage)
+            .collect()
+    };
+    assert_eq!(open(&h), ["media"]);
+    // The next run plans what is due, and the failure is resolved.
+    let engine = engine_with(&h, h.config(), &rt);
+    let r = rt
+        .block_on(engine.sync_account(h.account, SyncRequest::new(SyncMode::Auto)))
+        .unwrap();
+    assert_eq!(r.media.unwrap().assets_planned, 2);
+    assert!(open(&h).is_empty());
+}
+
+#[test]
+fn a_long_media_job_keeps_its_lease() {
+    let h = Harness::new();
+    h.fake.add_photos(0, 1);
+    let rt = runtime();
+    let mut config = h.config();
+    config.media_lease = std::time::Duration::from_millis(400);
+    config.hooks = Some(std::sync::Arc::new(Faults {
+        fail_planning: false,
+        pause_first_job: std::time::Duration::from_millis(1500),
+        paused: Default::default(),
+    }));
+    let engine = engine_with(&h, config, &rt);
+    let r = rt
+        .block_on(engine.sync_account(h.account, SyncRequest::new(SyncMode::Auto)))
+        .unwrap();
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    let runner = {
+        let engine = engine.clone();
+        rt.spawn(async move { engine.run_media_jobs(Some(1), Cancel::new()).await })
+    };
+    // Well past the first lease, the job is still reserved.
+    let running = |h: &Harness| {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .jobs(icv_catalog::JobState::Running, 10)
+            .unwrap()
+    };
+    pause(200);
+    let first = running(&h)[0].lease_until.unwrap();
+    pause(1000);
+    let jobs = running(&h);
+    assert_eq!(jobs.len(), 1, "still running");
+    let later = jobs[0].lease_until.unwrap();
+    assert!(later > first, "renewed: {first} -> {later}");
+    assert!(later > icv_catalog::time::now_ms(), "not expired");
+    // Another worker finds nothing to take over.
+    let now = icv_catalog::time::now_ms();
+    let taken = h
+        .catalog()
+        .writer()
+        .unwrap()
+        .claim_job(&[jobs[0].kind.as_str()], 1000, now)
+        .unwrap();
+    if let Some(other) = taken {
+        assert_ne!(other.id, jobs[0].id);
+        h.catalog()
+            .writer()
+            .unwrap()
+            .complete_job(other.id, now)
+            .unwrap();
+    }
+    let report = rt.block_on(runner).unwrap().unwrap();
+    assert_eq!(
+        report.jobs_done + report.jobs_failed + report.jobs_waiting_for_tools,
+        1
+    );
+    assert!(running(&h).is_empty());
+}

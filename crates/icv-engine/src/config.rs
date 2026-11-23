@@ -41,6 +41,9 @@ pub struct EngineConfig {
     pub max_consecutive_failures: u32,
     /// How long a claimed download is reserved; renewed while it runs.
     pub lease: Duration,
+    /// How long a claimed media job is reserved; renewed while it runs (a
+    /// job left by a stopped program is taken again after this).
+    pub media_lease: Duration,
     /// A partial download is made durable and recorded after this many
     /// bytes or this much time, whichever comes first.
     pub checkpoint_bytes: u64,
@@ -94,6 +97,7 @@ impl EngineConfig {
             max_throttle_wait: Duration::from_secs(600),
             max_consecutive_failures: 20,
             lease: Duration::from_secs(300),
+            media_lease: Duration::from_secs(600),
             checkpoint_bytes: 8 << 20,
             checkpoint_interval: Duration::from_secs(15),
             fsync: true,

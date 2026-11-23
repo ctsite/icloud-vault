@@ -71,7 +71,14 @@ impl Engine {
                     report.missing += 1;
                     continue;
                 };
-                let exists = from.exists();
+                let exists = match fsx::exists(&from) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        tracing::warn!(file = f.file.get(), error = %e, "cannot look up a file");
+                        report.failed += 1;
+                        continue;
+                    }
+                };
                 if dry_run {
                     if exists {
                         report.moved += 1;

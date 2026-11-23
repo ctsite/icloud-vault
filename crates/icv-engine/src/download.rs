@@ -356,10 +356,27 @@ impl Downloader {
                 break;
             }
             if queue.len() < slots {
-                let claimed = self.claim(slots * 4).await?;
+                let claimed = match self.claim(slots * 4).await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        self.api.cancel.cancel();
+                        drain(&mut running).await;
+                        self.release_all(queue).await;
+                        return Err(e);
+                    }
+                };
                 if !claimed.is_empty() {
                     idle_checks = 0;
-                    self.prefetch_urls(&claimed).await?;
+                    // No URLs (Apple refused, the session ended): what was
+                    // claimed goes back to the queue at once, not when its
+                    // lease runs out.
+                    if let Err(e) = self.prefetch_urls(&claimed).await {
+                        self.api.cancel.cancel();
+                        drain(&mut running).await;
+                        queue.extend(claimed);
+                        self.release_all(queue).await;
+                        return Err(e);
+                    }
                     queue.extend(claimed);
                 }
             }
@@ -416,6 +433,7 @@ impl Downloader {
         let now = icv_catalog::time::now_ms();
         for t in queue {
             let file = t.file;
+            self.unhold(file);
             let _ = self
                 .inner
                 .db(move |c| c.writer()?.release_download(file, None, now))

@@ -25,7 +25,7 @@ fn set_policy(h: &Harness, mode: VaultMode, mirror_after_days: i64, trash_days: 
                 mirror_after_days,
                 trash_days,
             },
-            0,
+            icv_catalog::time::now_ms(),
         )
         .unwrap();
 }
@@ -550,4 +550,146 @@ fn items_gone_before_they_were_seen_are_not_taken_in() {
     assert_eq!(r.downloads.files, 0);
     assert!(state(&h, &a[0]).is_none());
     h.check_invariants();
+}
+
+#[test]
+fn mirror_mode_follows_only_what_leaves_after_it_is_on() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 10);
+    ok(&h, SyncMode::Auto);
+    // Left iCloud while the account was a vault: stays when mirror mode
+    // is turned on.
+    h.fake.expunge(&a[0]);
+    ok(&h, SyncMode::Auto);
+    set_policy(&h, VaultMode::Mirror, 0, 30);
+    let r = ok(&h, SyncMode::Auto);
+    assert_eq!((r.deletions.due_for_mirror, r.deletions.mirrored), (0, 0));
+    assert_eq!(state(&h, &a[0]), Some((IcloudState::Gone, Area::Library)));
+    // Leaving now: followed.
+    h.fake.expunge(&a[1]);
+    let r = ok(&h, SyncMode::Auto);
+    assert_eq!(r.deletions.mirrored, 1);
+    assert_eq!(state(&h, &a[1]), Some((IcloudState::Gone, Area::Trash)));
+    // Changing the days keeps the moment it was turned on.
+    set_policy(&h, VaultMode::Mirror, 1, 30);
+    set_policy(&h, VaultMode::Mirror, 0, 30);
+    let r = ok(&h, SyncMode::Auto);
+    assert_eq!(r.deletions.due_for_mirror, 0);
+}
+
+#[test]
+fn a_hold_with_nothing_left_to_wait_for_ends() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 100);
+    ok(&h, SyncMode::Auto);
+    set_policy(&h, VaultMode::Mirror, 0, 30);
+    for x in &a[..60] {
+        h.fake.trash(x);
+    }
+    let r = ok(&h, SyncMode::Auto);
+    assert!(r.deletions.awaiting_confirmation);
+    // All of them restored in iCloud: nothing is due, the hold ends.
+    for x in &a[..60] {
+        h.fake.restore(x);
+    }
+    let r = ok(&h, SyncMode::Auto);
+    assert!(!r.deletions.awaiting_confirmation, "{:?}", r.deletions);
+    let acc = h
+        .catalog()
+        .reader()
+        .unwrap()
+        .account(h.account)
+        .unwrap()
+        .unwrap();
+    assert!(acc.deletions_held_at.is_none());
+    // Back to vault mode also ends one.
+    for x in &a[..60] {
+        h.fake.trash(x);
+    }
+    assert!(ok(&h, SyncMode::Auto).deletions.awaiting_confirmation);
+    set_policy(&h, VaultMode::Vault, 0, 30);
+    let acc = h
+        .catalog()
+        .reader()
+        .unwrap()
+        .account(h.account)
+        .unwrap()
+        .unwrap();
+    assert!(acc.deletions_held_at.is_none());
+    assert!(!ok(&h, SyncMode::Auto).deletions.awaiting_confirmation);
+}
+
+#[test]
+fn the_trash_empties_without_a_sync() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 3);
+    ok(&h, SyncMode::Auto);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    rt.block_on(engine.trash(&Actor::system(), h.account, vec![id(&h, &a[0])]))
+        .unwrap();
+    // The account cannot sync (it needs a person to sign in) and its
+    // trash period is over.
+    h.catalog()
+        .writer()
+        .unwrap()
+        .set_account_status(
+            h.account,
+            icv_catalog::AccountStatus::NeedsReauth,
+            Some("sign in"),
+            0,
+        )
+        .unwrap();
+    set_policy(&h, VaultMode::Vault, 0, 0);
+    let d = rt.block_on(engine.expire_trash(h.account)).unwrap();
+    assert_eq!(d.purged, 1);
+    assert_eq!(h.files_in_backup(), 2);
+    h.check_invariants();
+}
+
+#[test]
+fn damaged_files_of_photos_gone_from_icloud_are_reported_not_queued() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 2);
+    ok(&h, SyncMode::Auto);
+    h.fake.expunge(&a[0]);
+    ok(&h, SyncMode::Auto);
+    // Both originals damaged on the disk.
+    for p in walk(&h.backup) {
+        if !p.to_string_lossy().contains("/.icloud-vault/") {
+            std::fs::write(&p, b"damaged").unwrap();
+        }
+    }
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let r = rt.block_on(engine.verify(Some(h.account), false)).unwrap();
+    assert_eq!(r.wrong_size, 2, "{r:?}");
+    // The one still in iCloud is downloaded again; the other cannot be.
+    assert_eq!((r.requeued, r.unrecoverable), (1, 1), "{r:?}");
+    let r = ok(&h, SyncMode::Auto);
+    assert_eq!(r.downloads.files, 1);
+    assert_eq!(r.downloads.failed, 0);
+}
+
+#[test]
+fn photos_only_here_count_a_shared_original_once() {
+    let h = Harness::new();
+    let bytes = content("public.heic", 5000, 3);
+    let a = h
+        .fake
+        .add_content(1, "IMG_0003.HEIC", "public.heic", bytes.clone(), false);
+    let b = h
+        .fake
+        .add_content(2, "IMG_0003.HEIC", "public.heic", bytes, false);
+    ok(&h, SyncMode::Auto);
+    h.fake.expunge(&a);
+    h.fake.expunge(&b);
+    ok(&h, SyncMode::Auto);
+    let only = h
+        .catalog()
+        .reader()
+        .unwrap()
+        .vault_only_of_account(h.account)
+        .unwrap();
+    assert_eq!((only.items, only.bytes), (2, 5000));
 }

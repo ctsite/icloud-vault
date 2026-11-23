@@ -120,6 +120,8 @@ pub struct Job {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// While it runs: until when it is reserved (renewed as it goes).
+    pub lease_until: Option<i64>,
 }
 
 /// What [`Writer::recover_after_restart`] put back.
@@ -155,7 +157,7 @@ fn run_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SyncRun> {
 }
 
 const JOB_COLUMNS: &str = "id, kind, account_id, asset_id, payload, state, priority, attempts,
-     max_attempts, run_after, progress, error, created_at, started_at, finished_at";
+     max_attempts, run_after, progress, error, created_at, started_at, finished_at, lease_until";
 
 fn job_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
     let payload: Option<String> = r.get(4)?;
@@ -176,10 +178,26 @@ fn job_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
         created_at: r.get(12)?,
         started_at: r.get(13)?,
         finished_at: r.get(14)?,
+        lease_until: r.get(15)?,
     })
 }
 
 impl Writer<'_> {
+    /// Marks an account's open failures of a step (not tied to a file) as
+    /// resolved: the step worked again.
+    pub fn resolve_sync_failures(
+        &mut self,
+        account: AccountId,
+        stage: &str,
+        now: i64,
+    ) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE sync_failures SET resolved_at = ?3
+             WHERE account_id = ?1 AND stage = ?2 AND file_id IS NULL AND resolved_at IS NULL",
+            params![account, stage, now],
+        )?)
+    }
+
     /// Records a failure of a run that is not tied to one file (`stage`
     /// names the step, such as `media`).
     pub fn record_sync_failure(

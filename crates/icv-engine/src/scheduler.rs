@@ -89,9 +89,26 @@ impl Scheduler {
         // A run that fails before it is recorded must not be retried at once.
         let mut tried: HashMap<AccountId, i64> = HashMap::new();
         let pause = i64::try_from(self.recheck.as_millis()).unwrap_or(60_000);
+        let mut trash_checked = 0i64;
         loop {
             let due = self.due().await?;
             let now = icv_catalog::time::now_ms();
+            // Accounts that do not sync still empty their trash on time
+            // (a sync does it for the others).
+            if now - trash_checked >= 3_600_000 {
+                trash_checked = now;
+                let accounts = self.engine.inner.db(|c| c.reader()?.accounts()).await?;
+                for a in accounts {
+                    if !due.contains_key(&a.id) && !self.engine.is_running(a.id) {
+                        let engine = self.engine.clone();
+                        running.spawn(async move {
+                            if let Err(e) = engine.expire_trash(a.id).await {
+                                tracing::warn!(account = a.id.get(), error = %e, "emptying the trash failed");
+                            }
+                        });
+                    }
+                }
+            }
             for (&account, &at) in &due {
                 let recent = tried.get(&account).is_some_and(|t| now - t < pause);
                 if at <= now && !recent && !self.engine.is_running(account) {

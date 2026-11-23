@@ -519,6 +519,7 @@ fn file_ctx<'s>(
             stats,
             fts: Default::default(),
             announce: Default::default(),
+            retake: Default::default(),
         },
         owner,
     ))
@@ -1180,34 +1181,65 @@ impl Writer<'_> {
     }
 
     /// Records a later check of a written file (a scrub). A file that no
-    /// longer matches is queued for download again.
+    /// longer matches is queued for download again when iCloud still has
+    /// it; one of an item no longer in iCloud cannot be, so it keeps its
+    /// state with the error noted. Returns whether it was queued again.
     pub fn record_verification(
         &mut self,
         file: FileId,
         ok: bool,
         error: Option<&str>,
         now: i64,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let tx = self.tx()?;
-        let n = if ok {
-            tx.execute(
-                "UPDATE asset_files SET state = 'verified', verified_at = ?2, updated_at = ?2
+        let (n, queued) = if ok {
+            let n = tx.execute(
+                "UPDATE asset_files SET state = 'verified', verified_at = ?2, last_error = NULL,
+                     updated_at = ?2
                  WHERE id = ?1 AND state IN ('downloaded', 'verified')",
                 params![file, now],
-            )?
+            )?;
+            (n, false)
         } else {
-            tx.execute(
-                "UPDATE asset_files SET state = 'pending', attempts = 0, next_attempt_at = NULL,
-                     last_error = ?3, verified_at = NULL, updated_at = ?2
-                 WHERE id = ?1",
-                params![file, now, error.unwrap_or("verification failed")],
-            )?
+            let in_icloud: Option<bool> = tx
+                .query_row(
+                    "SELECT f.remote_removed_at IS NULL
+                            AND coalesce((SELECT icloud_state FROM assets WHERE id = f.asset_id),
+                                         (SELECT icloud_state FROM masters WHERE id = f.master_id),
+                                         0) < 2
+                     FROM asset_files f WHERE f.id = ?1",
+                    [file],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let error = error.unwrap_or("verification failed");
+            match in_icloud {
+                None => (0, false),
+                Some(true) => {
+                    let n = tx.execute(
+                        "UPDATE asset_files SET state = 'pending', attempts = 0,
+                             next_attempt_at = NULL, last_error = ?3, verified_at = NULL,
+                             updated_at = ?2
+                         WHERE id = ?1",
+                        params![file, now, error],
+                    )?;
+                    (n, true)
+                }
+                Some(false) => {
+                    let n = tx.execute(
+                        "UPDATE asset_files SET last_error = ?3, verified_at = NULL, updated_at = ?2
+                         WHERE id = ?1",
+                        params![file, now, format!("{error}; no longer in iCloud")],
+                    )?;
+                    (n, false)
+                }
+            }
         };
         if n == 0 {
             return Err(Error::NotFound("file"));
         }
         tx.commit()?;
-        Ok(())
+        Ok(queued)
     }
 
     /// Records (or replaces) a derivative of an asset.

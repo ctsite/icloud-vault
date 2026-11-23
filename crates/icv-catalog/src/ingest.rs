@@ -305,6 +305,9 @@ pub(crate) struct Ctx<'a> {
     pub fts: BTreeSet<i64>,
     /// Assets that may now be complete and due for `asset.added`.
     pub announce: BTreeSet<i64>,
+    /// Masters purged from the vault that a new asset uses again: their
+    /// tombstone is gone, and the batch's record of them is applied again.
+    pub retake: BTreeSet<String>,
 }
 
 /// The metadata a user sees; its hash decides `asset.updated`.
@@ -483,6 +486,14 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
             tombstone(conn, ctx.library, &a.record_name, "CPLAsset", ctx.now)?;
             ctx.stats.assets_skipped_gone += 1;
             return Ok(());
+        }
+        // A new item on content purged from the vault (imported again,
+        // say): its master is wanted again.
+        if let Some(master) = a.master_record.as_deref()
+            && is_purged(conn, ctx.library, master)?
+        {
+            untombstone(conn, ctx.library, master)?;
+            ctx.retake.insert(master.to_owned());
         }
         return write_asset(conn, ctx, a, state, None);
     };
@@ -749,8 +760,19 @@ pub(crate) fn emit_asset_event(
 
 fn upsert_master(conn: &Connection, ctx: &mut Ctx<'_>, m: &MasterRecord) -> Result<()> {
     if is_purged(conn, ctx.library, &m.record_name)? {
-        ctx.stats.purged_skipped += 1;
-        return Ok(());
+        // Purged with its last item; taken again only when an item of the
+        // vault uses it.
+        let used: Option<i64> = conn
+            .prepare_cached(
+                "SELECT 1 FROM assets WHERE library_id = ?1 AND master_record = ?2 LIMIT 1",
+            )?
+            .query_row(params![ctx.library, m.record_name], |r| r.get(0))
+            .optional()?;
+        if used.is_none() {
+            ctx.stats.purged_skipped += 1;
+            return Ok(());
+        }
+        untombstone(conn, ctx.library, &m.record_name)?;
     }
     let old: Option<(i64, Option<String>, i64, i64)> = conn
         .prepare_cached(
@@ -1157,6 +1179,12 @@ fn master_shape(
         .optional()?)
 }
 
+fn untombstone(conn: &Connection, library: LibraryId, record_name: &str) -> Result<()> {
+    conn.prepare_cached("DELETE FROM purged_records WHERE library_id = ?1 AND record_name = ?2")?
+        .execute(params![library, record_name])?;
+    Ok(())
+}
+
 fn is_purged(conn: &Connection, library: LibraryId, record_name: &str) -> Result<bool> {
     Ok(conn
         .prepare_cached("SELECT 1 FROM purged_records WHERE library_id = ?1 AND record_name = ?2")?
@@ -1314,6 +1342,7 @@ impl Writer<'_> {
             stats: &mut stats,
             fts: BTreeSet::new(),
             announce: BTreeSet::new(),
+            retake: BTreeSet::new(),
         };
         for change in batch.changes {
             match change {
@@ -1330,6 +1359,17 @@ impl Writer<'_> {
                     .execute(params![batch.library, info.to_string(), now])?;
                 }
                 RecordChange::Gone { record_name } => gone(&tx, &mut ctx, record_name)?,
+            }
+        }
+        // Masters a new asset of this batch took back from a tombstone may
+        // have come before it: apply them again.
+        if !ctx.retake.is_empty() {
+            for change in batch.changes {
+                if let RecordChange::Master(m) = change
+                    && ctx.retake.contains(&m.record_name)
+                {
+                    upsert_master(&tx, &mut ctx, m)?;
+                }
             }
         }
         finish(&tx, &mut ctx)?;
@@ -1396,6 +1436,7 @@ impl Writer<'_> {
             stats: &mut stats,
             fts: BTreeSet::new(),
             announce: BTreeSet::new(),
+            retake: BTreeSet::new(),
         };
         let unseen = |table: &str, extra: &str| -> Result<Vec<String>> {
             Ok(tx

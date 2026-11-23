@@ -799,3 +799,115 @@ fn jobs_waiting_for_a_tool_are_queued_again_once() {
     let queued = w.cat.reader().unwrap().jobs(JobState::Queued, 10).unwrap();
     assert_eq!(queued.len(), 2);
 }
+
+#[test]
+fn renditions_wanted_again_follow_the_sync_rule() {
+    let w = world();
+    // x has Apple's medium still and the large one; y only the large one;
+    // z is in the vault's trash.
+    let mut mx = master("x", "X.HEIC");
+    mx.files
+        .push(file(FileKind::Medium, Destination::Cache, "med-x"));
+    mx.files
+        .push(file(FileKind::Large, Destination::Cache, "large-x"));
+    let mut my = master("y", "Y.HEIC");
+    my.files
+        .push(file(FileKind::Large, Destination::Cache, "large-y"));
+    let mut mz = master("z", "Z.HEIC");
+    mz.files
+        .push(file(FileKind::Large, Destination::Cache, "large-z"));
+    for m in [&mut mx, &mut my, &mut mz] {
+        for f in &mut m.files {
+            f.wanted = false;
+        }
+    }
+    apply(
+        &w.cat,
+        w.lib_a,
+        &[
+            RecordChange::Asset(Box::new(asset("x", T0))),
+            RecordChange::Master(Box::new(mx)),
+            RecordChange::Asset(Box::new(asset("y", T0))),
+            RecordChange::Master(Box::new(my)),
+            RecordChange::Asset(Box::new(asset("z", T0))),
+            RecordChange::Master(Box::new(mz)),
+        ],
+    );
+    let z = id_of(&w, "z");
+    w.cat
+        .writer()
+        .unwrap()
+        .trash_assets(&Actor::system(), w.acc_a, &[z], TrashReason::Removed, T0)
+        .unwrap();
+    // Apple's large still is wanted only where the medium one is missing,
+    // and not for an item in the trash.
+    let n = w
+        .cat
+        .writer()
+        .unwrap()
+        .set_kind_wanted(w.acc_a, FileKind::Large, true, T0)
+        .unwrap();
+    assert_eq!(n, 1);
+    let n = w
+        .cat
+        .writer()
+        .unwrap()
+        .set_kind_wanted(w.acc_a, FileKind::Medium, true, T0)
+        .unwrap();
+    assert_eq!(n, 1);
+}
+
+#[test]
+fn a_purged_master_comes_back_with_a_new_item() {
+    let w = world();
+    apply(&w.cat, w.lib_a, &pair("x", T0, "X.HEIC"));
+    download_all(&w.cat, w.acc_a);
+    let x = id_of(&w, "x");
+    w.cat
+        .writer()
+        .unwrap()
+        .trash_assets(&Actor::system(), w.acc_a, &[x], TrashReason::Removed, T0)
+        .unwrap();
+    w.cat
+        .writer()
+        .unwrap()
+        .purge_assets(&Actor::system(), w.acc_a, &[x], "manual", T0)
+        .unwrap();
+    // The purged master alone is not taken back.
+    let stats = apply(
+        &w.cat,
+        w.lib_a,
+        &[RecordChange::Master(Box::new(master("x", "X.HEIC")))],
+    );
+    assert_eq!(stats.purged_skipped, 1);
+    // A new item on it, the master listed first in the same batch: both
+    // are taken, and its files are wanted.
+    let mut again = asset("x2", T0);
+    again.master_record = Some("m-x".into());
+    let stats = apply(
+        &w.cat,
+        w.lib_a,
+        &[
+            RecordChange::Master(Box::new(master("x", "X.HEIC"))),
+            RecordChange::Asset(Box::new(again)),
+        ],
+    );
+    assert_eq!(stats.assets_new, 1, "{stats:?}");
+    let states = w
+        .cat
+        .reader()
+        .unwrap()
+        .record_states(w.lib_a, &["m-x", "x", "x2"])
+        .unwrap();
+    let names: Vec<&str> = states.iter().map(|s| s.record_name.as_str()).collect();
+    assert_eq!(names, ["m-x", "x2"]);
+    assert_eq!(
+        w.cat
+            .reader()
+            .unwrap()
+            .download_counts(w.acc_a)
+            .unwrap()
+            .pending,
+        2
+    );
+}

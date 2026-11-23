@@ -179,6 +179,14 @@ impl Engine {
             return Ok(report);
         };
         let inner = &self.inner;
+        if let Some(msg) = crate::hooks::failure(
+            &inner.config.hooks,
+            crate::hooks::HookPoint::PlanningMedia {
+                account: account.get(),
+            },
+        ) {
+            return Err(EngineError::Task(msg));
+        }
         let acct = inner
             .db(move |c| c.reader()?.account(account))
             .await?
@@ -373,9 +381,10 @@ impl Engine {
                     break;
                 }
                 let now = icv_catalog::time::now_ms();
+                let lease = lease_ms(&self.inner.config);
                 let job = self
                     .inner
-                    .db(move |c| c.writer()?.claim_job(JOB_KINDS, 3_600_000, now))
+                    .db(move |c| c.writer()?.claim_job(JOB_KINDS, lease, now))
                     .await?;
                 let Some(job) = job else {
                     exhausted = true;
@@ -433,8 +442,48 @@ impl Engine {
             return Ok(JobResult::Failed);
         };
         let media_job = payload.job.clone();
-        let output =
-            tokio::task::spawn_blocking(move || processor.run(&media_job, &mut |_| {})).await?;
+        // While the job runs, its lease is renewed with its progress, so a
+        // long one (a video on a slow NAS) is not taken for abandoned.
+        let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()));
+        let heartbeat = {
+            let inner = inner.clone();
+            let progress = progress.clone();
+            let lease = lease_ms(&inner.config);
+            let every =
+                std::time::Duration::from_millis(u64::try_from(lease / 4).unwrap_or(1).max(1));
+            let task = tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(every).await;
+                    let p = f64::from_bits(progress.load(std::sync::atomic::Ordering::Relaxed));
+                    let p = (!p.is_nan()).then_some(p);
+                    let now = icv_catalog::time::now_ms();
+                    let r = inner
+                        .db(move |c| c.writer()?.heartbeat_job(id, p, now + lease, now))
+                        .await;
+                    if let Err(e) = r {
+                        tracing::warn!(job = id.get(), error = %e, "cannot renew a media job's lease");
+                    }
+                }
+            });
+            AbortOnDrop(task)
+        };
+        crate::hooks::reach(
+            &inner.config.hooks,
+            crate::hooks::HookPoint::MediaJobStarted { job: id.get() },
+        )
+        .await;
+        let p2 = progress.clone();
+        let output = tokio::task::spawn_blocking(move || {
+            processor.run(&media_job, &mut |x| {
+                p2.store(
+                    x.clamp(0.0, 1.0).to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            })
+        })
+        .await;
+        drop(heartbeat);
+        let output = output?;
         let now = icv_catalog::time::now_ms();
         let result = match output {
             Ok(JobOutput::Metadata(m)) => {
@@ -615,4 +664,20 @@ pub(crate) async fn requeue_for_tools(engine: &Engine) -> Result<usize> {
                 .requeue_failed_jobs(&kinds, Some(MISSING_TOOL), now)
         })
         .await
+}
+
+fn lease_ms(config: &crate::config::EngineConfig) -> i64 {
+    i64::try_from(config.media_lease.as_millis())
+        .unwrap_or(600_000)
+        .max(1)
+}
+
+/// Stops a background task when the work it accompanies ends, also when
+/// that work is dropped half-way.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }

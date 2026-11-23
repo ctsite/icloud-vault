@@ -95,16 +95,31 @@ pub struct VaultOnly {
     pub bytes: i64,
 }
 
-/// Photos of an account that live only in the vault and the bytes of their
-/// backup files; more conditions on `a` may follow.
-const VAULT_ONLY_SQL: &str = "SELECT count(*), coalesce(sum((
-         SELECT coalesce(sum(f.local_size), 0) FROM asset_files f
-         LEFT JOIN masters m ON m.id = f.master_id
-         WHERE f.destination = 'backup' AND f.local_path IS NOT NULL
-           AND (f.asset_id = a.id OR (m.library_id = a.library_id
-                                      AND m.record_name = a.master_record)))), 0)
-     FROM assets a
-     WHERE a.account_id = ?1 AND a.icloud_state <> 0 AND a.area <> 2";
+/// How many of an account's photos live only in the vault (not in the
+/// trash; `extra` narrows them further, on `a`) and the bytes of their
+/// backup files, each file counted once (two items may share an original).
+fn vault_only_figures(c: &Connection, account: AccountId, extra: &str) -> Result<(i64, i64)> {
+    let only = format!("a.account_id = ?1 AND a.icloud_state <> 0 AND a.area <> 2{extra}");
+    let items: i64 = c.query_row(
+        &format!("SELECT count(*) FROM assets a WHERE {only}"),
+        [account],
+        |r| r.get(0),
+    )?;
+    let bytes: i64 = c.query_row(
+        &format!(
+            "SELECT coalesce(sum(f.local_size), 0) FROM asset_files f
+             WHERE f.destination = 'backup' AND f.local_path IS NOT NULL AND f.id IN (
+                 SELECT x.id FROM assets a JOIN asset_files x ON x.asset_id = a.id WHERE {only}
+                 UNION
+                 SELECT x.id FROM assets a
+                 JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
+                 JOIN asset_files x ON x.master_id = m.id WHERE {only})"
+        ),
+        [account],
+        |r| r.get(0),
+    )?;
+    Ok((items, bytes))
+}
 
 /// The account's owner or the super administrator (or the service).
 pub(crate) fn require_owner_or_super(
@@ -174,6 +189,9 @@ impl Writer<'_> {
         crate::accounts::require_admin_or_owner(&tx, actor, account)?;
         let n = tx.execute(
             "UPDATE accounts SET vault_mode = ?2, mirror_after_days = ?3, trash_days = ?4,
+                 mirror_since = CASE WHEN ?2 = 'mirror'
+                                     THEN CASE WHEN vault_mode = 'mirror' THEN mirror_since
+                                               ELSE ?5 END END,
                  deletions_held_at = CASE WHEN ?2 = 'mirror' THEN deletions_held_at END,
                  updated_at = ?5
              WHERE id = ?1",
@@ -348,6 +366,8 @@ impl Writer<'_> {
             .prepare_cached(
                 "SELECT id FROM assets WHERE account_id = ?1 AND icloud_state <> 0 AND area <> 2
                    AND mirror_keep = 0 AND left_icloud_at <= ?2 AND id > ?3
+                   AND left_icloud_at >= (SELECT coalesce(mirror_since, 0) FROM accounts
+                                          WHERE id = ?1)
                  ORDER BY id LIMIT ?4",
             )?
             .query_map(
@@ -415,6 +435,17 @@ impl Writer<'_> {
     /// trash are kept for good instead (dismissed: they stay until they are
     /// back in iCloud and leave it again); otherwise they may go (the
     /// engine moves them). The owner or an administrator; audited.
+    /// Ends a hold that has nothing left to wait for (what was due came
+    /// back to iCloud or was restored). Returns whether there was one.
+    pub fn clear_empty_hold(&mut self, account: AccountId, now: i64) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE accounts SET deletions_held_at = NULL, updated_at = ?2
+             WHERE id = ?1 AND deletions_held_at IS NOT NULL",
+            params![account, now],
+        )?;
+        Ok(n > 0)
+    }
+
     pub fn resolve_held_deletions(
         &mut self,
         actor: &Actor,
@@ -674,7 +705,9 @@ impl Reader<'_> {
         self.snapshot(|c| {
             let due: i64 = c.query_row(
                 "SELECT count(*) FROM assets WHERE account_id = ?1 AND icloud_state <> 0
-                   AND area <> 2 AND mirror_keep = 0 AND left_icloud_at <= ?2",
+                   AND area <> 2 AND mirror_keep = 0 AND left_icloud_at <= ?2
+                   AND left_icloud_at >= (SELECT coalesce(mirror_since, 0) FROM accounts
+                                          WHERE id = ?1)",
                 params![account, left_before],
                 |r| r.get(0),
             )?;
@@ -761,8 +794,7 @@ impl Reader<'_> {
     /// files. For the command line and the administrators' overview.
     pub fn vault_only_of_account(&self, account: AccountId) -> Result<VaultOnly> {
         self.snapshot(|c| {
-            let (items, bytes): (i64, i64) =
-                c.query_row(VAULT_ONLY_SQL, [account], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let (items, bytes) = vault_only_figures(c, account, "")?;
             Ok(VaultOnly {
                 account,
                 items,
@@ -849,10 +881,7 @@ impl Reader<'_> {
                 if !seen.insert(account) {
                     continue;
                 }
-                let (items, bytes): (i64, i64) =
-                    c.query_row(&format!("{VAULT_ONLY_SQL}{hidden}"), [account], |r| {
-                        Ok((r.get(0)?, r.get(1)?))
-                    })?;
+                let (items, bytes) = vault_only_figures(c, account, hidden)?;
                 out.push(VaultOnly {
                     account,
                     items,

@@ -24,6 +24,10 @@ pub enum HookPoint {
     Recorded { file: i64 },
     /// A purge removed the files of an item but not yet its rows.
     PurgeFilesRemoved { asset: i64 },
+    /// A media job was claimed and is about to run.
+    MediaJobStarted { job: i64 },
+    /// Planning an account's media work is about to start.
+    PlanningMedia { account: i64 },
 }
 
 pub type HookFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -33,6 +37,20 @@ pub trait Hooks: Send + Sync {
     /// Called at each point; a returned future is awaited before the
     /// engine goes on.
     fn at(&self, point: HookPoint) -> Option<HookFuture>;
+
+    /// Called at each point that can fail; an error makes the step fail
+    /// with it.
+    fn fail(&self, _point: HookPoint) -> Option<String> {
+        None
+    }
+}
+
+/// The error a test wants a step to fail with, if any.
+pub(crate) fn failure(
+    hooks: &Option<std::sync::Arc<dyn Hooks>>,
+    point: HookPoint,
+) -> Option<String> {
+    hooks.as_ref().and_then(|h| h.fail(point))
 }
 
 pub(crate) async fn reach(hooks: &Option<std::sync::Arc<dyn Hooks>>, point: HookPoint) {

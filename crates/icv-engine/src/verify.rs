@@ -23,7 +23,12 @@ pub struct VerifyReport {
     pub wrong_hash: u64,
     /// Files with no recorded hash (only the size was checked).
     pub unhashed: u64,
+    /// Files that could not be read (the error was not "not found").
+    pub unreadable: u64,
     pub requeued: u64,
+    /// Damaged or missing files of items no longer in iCloud: they cannot
+    /// be downloaded again.
+    pub unrecoverable: u64,
 }
 
 impl Engine {
@@ -64,11 +69,14 @@ impl Engine {
                 let expected_hash = f.sha256.clone();
                 let path = fsx::check_no_links(&root, &f.local_path);
                 let verdict: std::result::Result<(), &'static str> = match path {
-                    Err(_) => Err("missing"),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("missing"),
+                    // A link on the way, or no clear answer: not touched.
+                    Err(_) => Err("unreadable"),
                     Ok(path) => {
-                        let len = std::fs::metadata(&path).map(|m| m.len());
+                        let len = fsx::metadata(&path).map(|m| m.len());
                         match len {
-                            Err(_) => Err("missing"),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("missing"),
+                            Err(_) => Err("unreadable"),
                             Ok(l) if expected_size.is_some_and(|s| s != l) => Err("size"),
                             Ok(_) if quick => Ok(()),
                             Ok(_) => match &expected_hash {
@@ -84,7 +92,10 @@ impl Engine {
                                     match hashed {
                                         Ok((_, d, _)) if d == h => Ok(()),
                                         Ok(_) => Err("hash"),
-                                        Err(_) => Err("missing"),
+                                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                            Err("missing")
+                                        }
+                                        Err(_) => Err("unreadable"),
                                     }
                                 }
                             },
@@ -100,6 +111,10 @@ impl Engine {
                             .db(move |c| c.writer()?.record_verification(file, true, None, now))
                             .await?;
                     }
+                    Err("unreadable") => {
+                        report.unreadable += 1;
+                        tracing::warn!(file = file.get(), "a written file cannot be read");
+                    }
                     Err(why) => {
                         match why {
                             "missing" => report.missing += 1,
@@ -112,13 +127,17 @@ impl Engine {
                             "a written file does not match"
                         );
                         let msg = format!("verification: {why}");
-                        inner
+                        let queued = inner
                             .db(move |c| {
                                 c.writer()?
                                     .record_verification(file, false, Some(&msg), now)
                             })
                             .await?;
-                        report.requeued += 1;
+                        if queued {
+                            report.requeued += 1;
+                        } else {
+                            report.unrecoverable += 1;
+                        }
                     }
                 }
             }

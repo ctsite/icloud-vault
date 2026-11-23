@@ -10,7 +10,7 @@
 //! or the account paused after repeated failures; 5 Apple throttled the
 //! requests; 6 another sync or process is busy with the same data; 7 an
 //! account in mirror mode waits for its deletions to be confirmed; 8
-//! `verify` found damaged or missing files. `healthcheck` exits 0 when
+//! `verify` found damaged, missing or unreadable files. `healthcheck` exits 0 when
 //! healthy and 1 otherwise.
 //!
 //! The program is installed under two names, `icloud-vault` and the short
@@ -199,6 +199,9 @@ struct ConfigureArgs {
     /// Days a photo stays in the vault's trash before it is purged.
     #[arg(long)]
     trash_days: Option<i64>,
+    /// Confirms turning mirror mode on.
+    #[arg(long)]
+    yes: bool,
     #[arg(long)]
     originals: Option<bool>,
     #[arg(long)]
@@ -509,11 +512,22 @@ async fn run(cli: Cli) -> Result<u8> {
             let r = engine.verify(id, quick).await?;
             output::print(&ctx, &r, || {
                 format!(
-                    "checked {} files: {} ok, {} missing, {} wrong size, {} wrong hash, {} queued again",
-                    r.checked, r.ok, r.missing, r.wrong_size, r.wrong_hash, r.requeued
+                    "checked {} files: {} ok, {} missing, {} wrong size, {} wrong hash, {} unreadable; {} queued again, {} no longer in iCloud (cannot be downloaded again)",
+                    r.checked,
+                    r.ok,
+                    r.missing,
+                    r.wrong_size,
+                    r.wrong_hash,
+                    r.unreadable,
+                    r.requeued,
+                    r.unrecoverable
                 )
             });
-            Ok(if r.requeued > 0 { exit::DAMAGED } else { 0 })
+            Ok(if r.requeued + r.unrecoverable + r.unreadable > 0 {
+                exit::DAMAGED
+            } else {
+                0
+            })
         }
         Command::Trash(c) => trash(&ctx, c).await,
         Command::Mirror(c) => mirror(&ctx, c).await,
@@ -820,6 +834,25 @@ fn configure(ctx: &Ctx, a: ConfigureArgs) -> Result<u8> {
             Ok(d.to_str().ok_or_else(|| anyhow!("not UTF-8"))?.to_owned())
         })
         .transpose()?;
+    let policy = VaultPolicy {
+        mode: a
+            .mode
+            .as_deref()
+            .map(parse_mode)
+            .transpose()?
+            .unwrap_or(acct.policy.mode),
+        mirror_after_days: a.mirror_after_days.unwrap_or(acct.policy.mirror_after_days),
+        trash_days: a.trash_days.unwrap_or(acct.policy.trash_days),
+    };
+    if policy.mode == VaultMode::Mirror && acct.policy.mode != VaultMode::Mirror && !a.yes {
+        bail!(
+            "in mirror mode, photos that leave iCloud from now on go to the vault's trash \
+             ({} days later) and are erased {} days after that; photos that already left \
+             iCloud stay. Pass --yes to turn it on",
+            policy.mirror_after_days,
+            policy.trash_days
+        );
+    }
     let filters_changed = serde_json::to_value(&filters)? != acct.filters;
     let mut w = ctx.catalog.writer()?;
     w.update_account(
@@ -837,16 +870,6 @@ fn configure(ctx: &Ctx, a: ConfigureArgs) -> Result<u8> {
         },
         now,
     )?;
-    let policy = VaultPolicy {
-        mode: a
-            .mode
-            .as_deref()
-            .map(parse_mode)
-            .transpose()?
-            .unwrap_or(acct.policy.mode),
-        mirror_after_days: a.mirror_after_days.unwrap_or(acct.policy.mirror_after_days),
-        trash_days: a.trash_days.unwrap_or(acct.policy.trash_days),
-    };
     if policy != acct.policy {
         w.set_vault_policy(&Actor::system(), acct.id, &policy, now)?;
     }
