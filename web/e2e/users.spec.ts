@@ -468,6 +468,7 @@ test.describe('users and access', () => {
 
   test('users cannot open the page, and the API refuses them', async ({ page }) => {
     await open(page, '/', 'user')
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
     await page.goto('/admin/users')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('Only administrators can see this page') }),

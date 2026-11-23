@@ -452,7 +452,7 @@ function DeliveryLog({ webhook }: { webhook: Webhook }) {
                       variant="ghost"
                       size="sm"
                       disabled={send.isPending || isUnsettled(delivery)}
-                      aria-label={t('Send {event} of {time} again', {
+                      aria-label={t('Send again: {event} of {time}', {
                         event: delivery.eventKind,
                         time: deliveryTime(t, delivery.createdAt),
                       })}
@@ -487,7 +487,7 @@ function DeliveryLog({ webhook }: { webhook: Webhook }) {
               <Button
                 className="h-11 self-start"
                 disabled={send.isPending || isUnsettled(delivery)}
-                aria-label={t('Send {event} of {time} again', {
+                aria-label={t('Send again: {event} of {time}', {
                   event: delivery.eventKind,
                   time: deliveryTime(t, delivery.createdAt),
                 })}

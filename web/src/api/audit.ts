@@ -1,5 +1,5 @@
 /** The audit log: calls and queries (docs/api/audit.md). */
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query'
 
 import { apiRequest, type RequestOptions } from './client'
 import type { AuditPage, AuditQuery } from './types'
@@ -42,5 +42,7 @@ export function useAuditLog(query: Omit<AuditQuery, 'before' | 'since'>, withinM
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextBefore,
+    // A changed filter keeps the list in place until the new one arrives.
+    placeholderData: keepPreviousData,
   })
 }
