@@ -46,6 +46,7 @@ pub mod setup;
 pub mod state;
 pub mod sync;
 pub mod totp;
+pub mod updates;
 pub mod util;
 pub mod web;
 
@@ -280,6 +281,7 @@ pub async fn start(
             recent: Mutex::new(Default::default()),
             access_generation: std::sync::atomic::AtomicU64::new(0),
             stop: icv_engine::Cancel::new(),
+            updates: updates::Updates::new(&options.data_dir),
             options,
         }),
     };
@@ -298,6 +300,8 @@ pub async fn start(
     let forwarder = tokio::spawn(sync::forward_engine_events(state.clone()));
     let dispatcher = tokio::spawn(notify::dispatch_loop(state.clone()));
     let sweeper = tokio::spawn(link::sweep_loop(state.clone()));
+    // Update checks, and finishing an upgrade that the restart interrupted.
+    let upgrades = tokio::spawn(updates::background_loop(state.clone()));
     let sched = {
         let (s, stop) = (scheduler, state.inner.stop.clone());
         tokio::spawn(async move {
@@ -309,7 +313,7 @@ pub async fn start(
     Ok(RunningServer {
         state,
         shutdown: shutdown_tx,
-        tasks: vec![watcher, forwarder, dispatcher, sweeper],
+        tasks: vec![watcher, forwarder, dispatcher, sweeper, upgrades],
         scheduler: Some(sched),
     })
 }
@@ -553,7 +557,7 @@ async fn record(state: &AppState, entry: AuditEntry<'static>) {
 
 /// Notifies the administrators, once per `dedupe` key per run. The
 /// notification is stored as its message keys and arguments.
-async fn notify_admins(
+pub(crate) async fn notify_admins(
     state: &AppState,
     code: &'static str,
     severity: &'static str,

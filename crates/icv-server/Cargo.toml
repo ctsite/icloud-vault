@@ -21,7 +21,7 @@ getrandom = { version = "0.3", features = ["std"] }
 hmac = "0.12"
 http = "1"
 http-body-util = "0.1"
-hyper = { version = "1", features = ["server", "http1", "http2"] }
+hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "tokio", "service"] }
 icv-catalog = { path = "../icv-catalog" }
 icv-engine = { path = "../icv-engine" }
@@ -32,6 +32,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
@@ -41,6 +42,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "sync", "time", "macros", "fs", "signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 tower = { version = "0.5", features = ["util", "timeout", "limit"] }
+url = "2"
 tower-http = { version = "0.6", features = ["compression-gzip", "compression-br", "request-id", "trace", "set-header", "limit", "timeout", "sensitive-headers", "util"] }
 tracing = "0.1"
 utoipa = { version = "5", features = ["axum_extras", "preserve_order", "preserve_path_order"] }
@@ -53,6 +55,7 @@ zxcvbn = "3"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 icv-testkit = { path = "../icv-testkit" }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "cookies", "stream"] }
 tempfile = "3"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }

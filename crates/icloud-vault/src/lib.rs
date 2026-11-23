@@ -177,6 +177,18 @@ enum Command {
     Network(serve::NetworkCommand),
     /// Print the OpenAPI description of the HTTP API.
     Openapi,
+    /// Replace this service's container with a new version (run by the
+    /// service itself, in a short-lived container of the new image, during
+    /// an upgrade from the website).
+    #[command(hide = true)]
+    UpgradeHelper {
+        /// The upgrade, as recorded in the data folder.
+        #[arg(long)]
+        upgrade: String,
+        /// The Docker socket.
+        #[arg(long, default_value = "/var/run/docker.sock")]
+        socket: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -591,6 +603,12 @@ async fn run(cli: Cli) -> Result<u8> {
         Command::User(c) => return serve::user(&settings, c),
         Command::SuperAdmin(c) => return serve::super_admin(&settings, c),
         Command::Network(c) => return serve::network(&settings, c, cli.json),
+        Command::UpgradeHelper { upgrade, socket } => {
+            let o = icv_server::updates::helper::HelperOptions::new(&settings.data_dir, socket);
+            let outcome = icv_server::updates::helper::run(o, &upgrade).await?;
+            tracing::info!(?outcome, "the upgrade helper is done");
+            return Ok(0);
+        }
         _ => {}
     }
     let read_only = matches!(
@@ -731,7 +749,8 @@ async fn run(cli: Cli) -> Result<u8> {
         | Command::SetupCode
         | Command::User(_)
         | Command::SuperAdmin(_)
-        | Command::Network(_) => unreachable!(),
+        | Command::Network(_)
+        | Command::UpgradeHelper { .. } => unreachable!(),
     }
 }
 

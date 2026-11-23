@@ -16,7 +16,8 @@ use crate::util::now_ms;
 
 const KEY_INSTANCE: &str = "instance";
 const KEY_SECURITY: &str = "security";
-const KEY_UPDATES: &str = "updates";
+/// The update-check settings.
+pub const KEY_UPDATES: &str = "updates";
 
 /// The name shown when none is set.
 pub const DEFAULT_NAME: &str = "Vault for iCloud";

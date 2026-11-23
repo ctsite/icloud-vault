@@ -149,6 +149,47 @@ impl Catalog {
             conn: lock(&self.inner.writer),
         })
     }
+
+    /// The schema version of this catalog.
+    pub fn schema_version(&self) -> Result<i64> {
+        migrations::current_version(&lock(&self.inner.writer))
+    }
+
+    /// Writes a consistent copy of the catalog to `to` (`VACUUM INTO`),
+    /// replacing a file already there. Writers wait while it runs.
+    pub fn backup_to(&self, to: &Path) -> Result<()> {
+        let conn = lock(&self.inner.writer);
+        match std::fs::remove_file(to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(Error::Invalid(format!(
+                    "cannot replace {}: {e}",
+                    to.display()
+                )));
+            }
+        }
+        let target = to
+            .to_str()
+            .ok_or_else(|| Error::Invalid(format!("{} is not UTF-8", to.display())))?;
+        conn.execute("VACUUM INTO ?1", [target])?;
+        Ok(())
+    }
+}
+
+/// The schema version of the catalog file at `path`, read without changing
+/// it (and without migrating it).
+pub fn schema_version_of(path: &Path) -> Result<i64> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    migrations::current_version(&conn)
+}
+
+/// The newest schema version this build knows.
+pub fn latest_schema_version() -> i64 {
+    MIGRATIONS.iter().map(|m| m.version).max().unwrap_or(0)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

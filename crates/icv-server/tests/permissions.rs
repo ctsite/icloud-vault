@@ -349,6 +349,24 @@ fn table() -> Vec<Route> {
             User,
             None,
         ),
+        route(Method::GET, "/api/v1/updates", Admin, None),
+        route(Method::POST, "/api/v1/updates/check", Admin, None),
+        route(
+            Method::POST,
+            "/api/v1/updates/skip",
+            Admin,
+            Some(json!({"version": "0.0.0-none"})),
+        ),
+        route(Method::DELETE, "/api/v1/updates/skip", Admin, None),
+        route(Method::POST, "/api/v1/updates/remind-later", Admin, None),
+        route(
+            Method::POST,
+            "/api/v1/upgrade",
+            Admin,
+            Some(json!({"version": "0.0.0-none"})),
+        ),
+        route(Method::GET, "/api/v1/upgrade", Admin, None),
+        route(Method::GET, "/api/v1/upgrade/log", Admin, None),
     ]
 }
 

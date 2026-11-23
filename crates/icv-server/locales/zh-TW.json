@@ -10,8 +10,10 @@
   "Notifications from this service reach you here.": "這個服務的通知會送到這裡。",
   "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.": "備份目錄的磁碟只剩{freeBytes}，連續{failures}次寫入失敗。",
   "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed. Free up space or choose another backup folder, then retry.": "備份目錄所在的磁碟只剩{freeBytes}，連續{failures}次寫入失敗。騰出空間或換一個備份目錄後再重試。",
+  "See what's new in About and updates.": "可以在「關於與更新」查看更新內容。",
   "Something needs your attention": "有事需要你處理",
   "Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry.": "同步連續失敗{failures}次，已暫停。查看帳號裡的原因後再重試。",
+  "Syncing has continued. See what's new in About and updates.": "同步已經接續。到「關於與更新」看新功能。",
   "Test message from {instance}": "來自{instance}的測試訊息",
   "The answer from iCloud was unexpected. The next sync tries again.": "iCloud 的回應不如預期，下一次同步會再試。",
   "The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.": "{domain}的憑證在{expiresAt}到期，更新檔案後會自動重新載入。",
@@ -20,7 +22,10 @@
   "The new HTTPS certificate files cannot be used": "新的 HTTPS 憑證檔無法使用",
   "The sync stopped because of an error. See the details, then retry.": "同步因為錯誤而停止。請看詳細資訊，再重試。",
   "The sync was cancelled.": "已取消同步。",
+  "The upgrade to {version} didn't finish": "升級到{version}沒有完成",
   "This account's settings cannot be used. Check the backup folder and the options.": "這個帳號的設定無法使用。請檢查備份目錄與選項。",
+  "Upgraded to {version}": "已升級到{version}",
+  "Version {version} is available": "有新版本{version}",
   "{account} could not sync": "{account}無法同步",
   "{account} finished syncing": "{account}同步完成",
   "{account} is on hold": "{account}先停下來了",
@@ -30,5 +35,6 @@
   "{added} added, {updated} updated.": "新增{added}項、更新{updated}項。",
   "{count} photos were deleted in iCloud at once, so mirror mode paused until you decide.": "iCloud 上一次刪除了{count}張，鏡像模式先暫停，等你確認。",
   "{failures} files failed in a row, so this sync stopped. See the failures, then retry.": "連續{failures}個檔案失敗，所以這次同步停下來了。請看失敗清單，再重試。",
+  "{from} was put back and nothing changed. See why in About and updates.": "已換回{from}，沒有任何變動。到「關於與更新」看原因。",
   "{owner} just linked this account. Photos will appear as they arrive.": "{owner}剛連結這個帳號，照片會陸續出現。"
 }

@@ -199,6 +199,8 @@ pub struct ServerOptions {
     pub notify_interval: Duration,
     /// How long one message to an external channel may take.
     pub channel_timeout: Duration,
+    /// Update checks and upgrades.
+    pub updates: crate::updates::UpdateOptions,
 }
 
 impl ServerOptions {
@@ -234,6 +236,7 @@ impl ServerOptions {
             event_buffer: 512,
             notify_interval: Duration::from_secs(1),
             channel_timeout: Duration::from_secs(10),
+            updates: crate::updates::UpdateOptions::default(),
         }
     }
 
@@ -318,6 +321,7 @@ pub(crate) struct Shared {
     pub access_generation: std::sync::atomic::AtomicU64,
     /// Stops the background work (scheduler, runs, dispatcher).
     pub stop: icv_engine::Cancel,
+    pub updates: crate::updates::Updates,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

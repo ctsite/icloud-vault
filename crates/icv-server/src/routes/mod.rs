@@ -12,6 +12,7 @@ pub mod session;
 pub mod settings;
 pub mod setup;
 pub mod stream;
+pub mod updates;
 pub mod users;
 pub mod vault;
 pub mod views;
@@ -51,6 +52,7 @@ use crate::state::AppState;
         (name = "accounts", description = "iCloud accounts, their syncs and the vault"),
         (name = "link", description = "Linking an Apple ID and signing in to Apple again"),
         (name = "meta", description = "Health, this description, the caller"),
+        (name = "updates", description = "The version, new releases and upgrading"),
     )
 )]
 pub struct ApiDoc;
@@ -179,6 +181,12 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(channels::my_channels))
         .routes(routes!(channels::update_my_channel))
         .routes(routes!(channels::test_my_channel))
+        .routes(routes!(updates::get_updates))
+        .routes(routes!(updates::check_updates))
+        .routes(routes!(updates::skip_version, updates::unskip_version))
+        .routes(routes!(updates::remind_later))
+        .routes(routes!(updates::start_upgrade, updates::get_upgrade))
+        .routes(routes!(updates::get_upgrade_log))
 }
 
 /// The OpenAPI description of the API.

@@ -65,7 +65,7 @@ pub use accounts::{
     VisibleAccount, ZoneInput,
 };
 pub use audit::{Actor, AuditEntry, AuditFilter, AuditRecord};
-pub use db::{Catalog, CatalogOptions, Reader, Writer};
+pub use db::{Catalog, CatalogOptions, Reader, Writer, latest_schema_version, schema_version_of};
 pub use error::{Error, Result};
 pub use events::{
     ACCOUNT_NEEDS_REAUTH, ANNOTATION_CHANGED, ASSET_ADDED, ASSET_DELETED_IN_ICLOUD, ASSET_UPDATED,

@@ -1,14 +1,18 @@
 //! Test support shared by the crates of icloud-vault: a stand-in for
 //! iCloud's web services on a loopback port ([`icloud::Fake`]), with
 //! Apple's sign-in service ([`apple`]) on the same address, and a server
-//! that records what is sent to it ([`capture`]). Nothing here talks to
-//! Apple.
+//! that records what is sent to it ([`capture`]), and stand-ins for
+//! GitHub's releases API ([`github`]), the Docker Engine API
+//! ([`docker`]) and the QNAP package's manager ([`qpkg`]). Nothing here talks to Apple, GitHub or a real Docker.
 
 #![allow(clippy::missing_panics_doc)]
 
 pub mod apple;
 pub mod capture;
+pub mod docker;
+pub mod github;
 pub mod icloud;
+pub mod qpkg;
 
 pub use apple::{AppleAccount, AppleStats, AuthFault, AuthStep};
 pub use capture::{Capture, Captured};

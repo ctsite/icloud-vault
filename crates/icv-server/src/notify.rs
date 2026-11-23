@@ -42,7 +42,11 @@ pub enum Category {
 pub fn category(kind: &str) -> Category {
     match kind {
         "sync.completed" | "sync.started" => Category::SyncReports,
-        k if k.starts_with("tls.") || k.starts_with("network.") || k.starts_with("update.") => {
+        k if k.starts_with("tls.")
+            || k.starts_with("network.")
+            || k.starts_with("update.")
+            || k.starts_with("upgrade.") =>
+        {
             Category::System
         }
         _ => Category::AccountProblems,

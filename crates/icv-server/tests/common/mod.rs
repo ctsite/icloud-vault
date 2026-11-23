@@ -39,6 +39,11 @@ pub fn options(dir: &std::path::Path) -> ServerOptions {
         .unwrap();
     o.scheduler_recheck = Duration::from_millis(500);
     o.notify_interval = Duration::from_millis(100);
+    // Nor GitHub (port 9 is a privileged port nothing here listens on; a
+    // free port taken now could race with the ports tests pick), nor a
+    // Docker of the machine running the tests.
+    o.updates.use_github_stand_in("http://127.0.0.1:9").unwrap();
+    o.updates.docker_socket = dir.join("no-docker.sock");
     o
 }
 

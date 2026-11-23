@@ -121,6 +121,11 @@ fn audit_key(action: &str) -> Key {
         "channel.delete" => m::AUDIT_CHANNEL_DELETE,
         "roots.add" => m::AUDIT_ROOTS_ADD,
         "roots.remove" => m::AUDIT_ROOTS_REMOVE,
+        "updates.skip" => m::AUDIT_UPDATES_SKIP,
+        "updates.unskip" => m::AUDIT_UPDATES_UNSKIP,
+        "upgrade.start" => m::AUDIT_UPGRADE_START,
+        "upgrade.done" => m::AUDIT_UPGRADE_DONE,
+        "upgrade.rolled_back" => m::AUDIT_UPGRADE_ROLLED_BACK,
         _ => m::AUDIT_OTHER,
     }
 }
@@ -158,6 +163,8 @@ fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
             "action" => r.action.clone().into(),
             "name" => target.clone().into(),
             "path" => r.detail.get("path").cloned().unwrap_or(Value::from("?")),
+            "version" => r.detail.get("version").cloned().unwrap_or(Value::from("?")),
+            "from" => r.detail.get("from").cloned().unwrap_or(Value::from("?")),
             _ => Value::from("?"),
         };
         msg = msg.arg(p, v);
@@ -308,7 +315,7 @@ fn link(code: &str, account: Option<AccountId>) -> Option<NotificationLink> {
             section: "network".into(),
         });
     }
-    if code == "update.available" {
+    if code.starts_with("update.") || code.starts_with("upgrade.") {
         return Some(NotificationLink::About);
     }
     account.map(|a| NotificationLink::Account {
@@ -509,7 +516,7 @@ pub struct HeldAccount {
     pub name: String,
 }
 
-/// A newer release (not looked for yet).
+/// A newer release to remind administrators of.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AvailableUpdate {
     pub version: String,
@@ -525,7 +532,8 @@ pub struct Attention {
     /// Administrators: system warnings (network problems, a certificate
     /// about to expire). Others: 0.
     pub system_warnings: u64,
-    /// Administrators: a newer release, if any (always null for now).
+    /// Administrators: a newer release to remind of (not skipped, not
+    /// postponed), if any.
     pub update: Option<AvailableUpdate>,
     /// Accounts the user may act on whose deletions are held in mirror
     /// mode.
@@ -567,6 +575,14 @@ pub async fn get_attention(
     } else {
         0
     };
+    let update = if admin {
+        crate::updates::check_if_due(&state).await;
+        crate::updates::reminder(&state)
+            .await
+            .map(|version| AvailableUpdate { version })
+    } else {
+        None
+    };
     let held = accounts
         .iter()
         .filter(|a| a.deletions_held_at.is_some())
@@ -588,7 +604,7 @@ pub async fn get_attention(
             })
             .collect(),
         system_warnings,
-        update: None,
+        update,
         held,
     }))
 }

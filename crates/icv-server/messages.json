@@ -25,6 +25,10 @@
   },
   {
     "args": [],
+    "message": "An upgrade is already running."
+  },
+  {
+    "args": [],
     "message": "Another iCloud account already uses this folder, or one inside or around it."
   },
   {
@@ -310,6 +314,10 @@
   },
   {
     "args": [],
+    "message": "See what's new in About and updates."
+  },
+  {
+    "args": [],
     "message": "Set up two-step verification before you continue."
   },
   {
@@ -347,6 +355,10 @@
       "failures"
     ],
     "message": "Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry."
+  },
+  {
+    "args": [],
+    "message": "Syncing has continued. See what's new in About and updates."
   },
   {
     "args": [
@@ -389,6 +401,10 @@
   {
     "args": [],
     "message": "The API token is not valid. It may have expired or been revoked."
+  },
+  {
+    "args": [],
+    "message": "The Docker socket is mounted, but the service can't use it. Check that the container may read and write it."
   },
   {
     "args": [],
@@ -435,6 +451,18 @@
     "args": [
       "path"
     ],
+    "message": "The data folder {path} is not a mounted folder or volume, so a new container would start without it. Mount it, then upgrade."
+  },
+  {
+    "args": [
+      "freeBytes"
+    ],
+    "message": "The database couldn't be copied before the upgrade (about {freeBytes} is free in the data folder). Free up space there and try again."
+  },
+  {
+    "args": [
+      "path"
+    ],
     "message": "The file {path} cannot be read."
   },
   {
@@ -449,7 +477,15 @@
   },
   {
     "args": [],
+    "message": "The helper that replaces the container stopped before it finished. The log has the details."
+  },
+  {
+    "args": [],
     "message": "The iCloud service kept refusing the session. Sign in to Apple again if this happens again."
+  },
+  {
+    "args": [],
+    "message": "The last check could not reach GitHub. It is tried again later."
   },
   {
     "args": [],
@@ -465,7 +501,41 @@
   },
   {
     "args": [],
+    "message": "The new version couldn't be downloaded. Check the host's internet connection and try again."
+  },
+  {
+    "args": [
+      "seconds"
+    ],
+    "message": "The new version didn't answer within {seconds} seconds of starting, so the previous version was put back. The website is back, and photos and settings haven't changed."
+  },
+  {
+    "args": [
+      "freeBytes"
+    ],
+    "message": "The new version ran out of memory while updating the database structure (only about {freeBytes} was free on the NAS). Close apps you don't need on the NAS for now and try again; if it still fails, attach the log when you report the problem."
+  },
+  {
+    "args": [],
+    "message": "The new version stopped for a reason it did not report. The log has the details."
+  },
+  {
+    "args": [],
+    "message": "The new version stopped soon after it started, so the previous version was put back. The website is back, and photos and settings haven't changed."
+  },
+  {
+    "args": [
+      "exitCode"
+    ],
+    "message": "The new version stopped with exit code {exitCode}. The log has the details."
+  },
+  {
+    "args": [],
     "message": "The owner sees the account already."
+  },
+  {
+    "args": [],
+    "message": "The package that runs upgrades did not answer. Check that it is running in QTS, then try again."
   },
   {
     "args": [],
@@ -500,6 +570,10 @@
   {
     "args": [],
     "message": "The server ran into an error. Try again later; if it keeps happening, check the service log."
+  },
+  {
+    "args": [],
+    "message": "The service can't find its own container through the Docker socket, so it can't upgrade itself."
   },
   {
     "args": [
@@ -552,6 +626,33 @@
   {
     "args": [],
     "message": "The test message could not be sent. See the details."
+  },
+  {
+    "args": [],
+    "message": "The upgrade stopped before the service was restarted, so nothing changed."
+  },
+  {
+    "args": [
+      "version"
+    ],
+    "message": "The upgrade to {version} didn't finish"
+  },
+  {
+    "args": [
+      "version",
+      "from"
+    ],
+    "message": "The upgrade to {version} failed, so {from} was put back."
+  },
+  {
+    "args": [
+      "version"
+    ],
+    "message": "The upgrade to {version} finished."
+  },
+  {
+    "args": [],
+    "message": "The upgrade was interrupted, so the previous version was put back. The website is back, and photos and settings haven't changed."
   },
   {
     "args": [],
@@ -629,6 +730,10 @@
   {
     "args": [],
     "message": "This host is already set up. Sign in instead."
+  },
+  {
+    "args": [],
+    "message": "This installation is upgraded on the host. Run the commands shown in About and updates."
   },
   {
     "args": [
@@ -711,6 +816,12 @@
     "message": "Type the account's name to confirm."
   },
   {
+    "args": [
+      "version"
+    ],
+    "message": "Upgraded to {version}"
+  },
+  {
     "args": [],
     "message": "Use 0 to 365 days."
   },
@@ -770,6 +881,31 @@
   {
     "args": [],
     "message": "Verify: the size differs from iCloud's, so the file was not written."
+  },
+  {
+    "args": [
+      "version"
+    ],
+    "message": "Version {version} is available"
+  },
+  {
+    "args": [
+      "version"
+    ],
+    "message": "Version {version} is not available. Check for new versions and try again."
+  },
+  {
+    "args": [
+      "version"
+    ],
+    "message": "Version {version} names no image that can be installed from here. Upgrade on the host instead."
+  },
+  {
+    "args": [
+      "version",
+      "required"
+    ],
+    "message": "Version {version} needs version {required} or later of the QNAP package. Upgrade the package in QTS first."
   },
   {
     "args": [
@@ -885,6 +1021,13 @@
       "actor"
     ],
     "message": "{actor} applied new network settings."
+  },
+  {
+    "args": [
+      "actor",
+      "version"
+    ],
+    "message": "{actor} asked to be reminded about version {version} again."
   },
   {
     "args": [
@@ -1097,6 +1240,20 @@
   },
   {
     "args": [
+      "actor",
+      "version"
+    ],
+    "message": "{actor} skipped version {version}."
+  },
+  {
+    "args": [
+      "actor",
+      "version"
+    ],
+    "message": "{actor} started an upgrade to {version}."
+  },
+  {
+    "args": [
       "actor"
     ],
     "message": "{actor} tried network settings that could not be applied."
@@ -1171,6 +1328,12 @@
       "failures"
     ],
     "message": "{failures} files failed in a row, so this sync stopped. See the failures, then retry."
+  },
+  {
+    "args": [
+      "from"
+    ],
+    "message": "{from} was put back and nothing changed. See why in About and updates."
   },
   {
     "args": [

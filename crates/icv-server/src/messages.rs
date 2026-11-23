@@ -318,6 +318,39 @@ messages! {
     AUDIT_ROOTS_REMOVE = "{actor} removed {path} from the backup roots.";
     AUDIT_OWNER_CHANGE = "{actor} made {target} the owner of an iCloud account.";
     AUDIT_OTHER = "{actor}: {action}.";
+
+    // Update checks and upgrades.
+    UPDATE_CHECK_FAILED = "The last check could not reach GitHub. It is tried again later.";
+    UPDATE_VERSION_UNAVAILABLE = "Version {version} is not available. Check for new versions and try again.";
+    UPGRADE_MANUAL_ONLY = "This installation is upgraded on the host. Run the commands shown in About and updates.";
+    UPGRADE_IN_PROGRESS = "An upgrade is already running.";
+    UPGRADE_RUNNER_UNREACHABLE = "The package that runs upgrades did not answer. Check that it is running in QTS, then try again.";
+    UPGRADE_NO_IMAGE = "Version {version} names no image that can be installed from here. Upgrade on the host instead.";
+    UPGRADE_PACKAGE_TOO_OLD = "Version {version} needs version {required} or later of the QNAP package. Upgrade the package in QTS first.";
+    UPGRADE_HEALTH_TIMEOUT = "The new version didn't answer within {seconds} seconds of starting, so the previous version was put back. The website is back, and photos and settings haven't changed.";
+    UPGRADE_NEW_VERSION_STOPPED = "The new version stopped soon after it started, so the previous version was put back. The website is back, and photos and settings haven't changed.";
+    UPGRADE_NOT_STARTED = "The upgrade stopped before the service was restarted, so nothing changed.";
+    UPGRADE_INTERRUPTED = "The upgrade was interrupted, so the previous version was put back. The website is back, and photos and settings haven't changed.";
+    UPGRADE_OUT_OF_MEMORY = "The new version ran out of memory while updating the database structure (only about {freeBytes} was free on the NAS). Close apps you don't need on the NAS for now and try again; if it still fails, attach the log when you report the problem.";
+    UPGRADE_DOWNLOAD_FAILED = "The new version couldn't be downloaded. Check the host's internet connection and try again.";
+    UPGRADE_UNKNOWN = "The new version stopped for a reason it did not report. The log has the details.";
+    UPGRADE_EXITED = "The new version stopped with exit code {exitCode}. The log has the details.";
+    UPGRADE_BACKUP_FAILED = "The database couldn't be copied before the upgrade (about {freeBytes} is free in the data folder). Free up space there and try again.";
+    UPGRADE_RUNNER_FAILED = "The helper that replaces the container stopped before it finished. The log has the details.";
+    INSTALL_SOCKET_UNUSABLE = "The Docker socket is mounted, but the service can't use it. Check that the container may read and write it.";
+    INSTALL_CONTAINER_UNKNOWN = "The service can't find its own container through the Docker socket, so it can't upgrade itself.";
+    INSTALL_DATA_NOT_MOUNTED = "The data folder {path} is not a mounted folder or volume, so a new container would start without it. Mount it, then upgrade.";
+    NOTE_UPDATE_TITLE = "Version {version} is available";
+    NOTE_UPDATE_BODY = "See what's new in About and updates.";
+    NOTE_UPGRADED_TITLE = "Upgraded to {version}";
+    NOTE_UPGRADED_BODY = "Syncing has continued. See what's new in About and updates.";
+    NOTE_UPGRADE_FAILED_TITLE = "The upgrade to {version} didn't finish";
+    NOTE_UPGRADE_FAILED_BODY = "{from} was put back and nothing changed. See why in About and updates.";
+    AUDIT_UPDATES_SKIP = "{actor} skipped version {version}.";
+    AUDIT_UPDATES_UNSKIP = "{actor} asked to be reminded about version {version} again.";
+    AUDIT_UPGRADE_START = "{actor} started an upgrade to {version}.";
+    AUDIT_UPGRADE_DONE = "The upgrade to {version} finished.";
+    AUDIT_UPGRADE_ROLLED_BACK = "The upgrade to {version} failed, so {from} was put back.";
 }
 
 /// The keys used as notification titles and activity lines (short,
@@ -334,6 +367,9 @@ pub const ALL_TITLES: &[Key] = &[
     NOTE_SYNC_DONE_TITLE,
     NOTE_SYNC_STARTED_TITLE,
     NOTE_TEST_TITLE,
+    NOTE_UPDATE_TITLE,
+    NOTE_UPGRADED_TITLE,
+    NOTE_UPGRADE_FAILED_TITLE,
     ACTIVITY_SYNC_DONE,
     ACTIVITY_DISK_FULL,
     ACTIVITY_SYNC_FAILED,

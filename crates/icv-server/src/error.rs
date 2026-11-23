@@ -183,6 +183,12 @@ pub fn key_of(code: &str) -> Key {
         "channel.kind_unsupported" => m::CHANNEL_KIND_UNSUPPORTED,
         "channel.no_address" => m::CHANNEL_NO_ADDRESS,
         "channel.send_failed" => m::CHANNEL_SEND_FAILED,
+        "update.version_unavailable" => m::UPDATE_VERSION_UNAVAILABLE,
+        "upgrade.manual_only" => m::UPGRADE_MANUAL_ONLY,
+        "upgrade.in_progress" => m::UPGRADE_IN_PROGRESS,
+        "upgrade.runner_unreachable" => m::UPGRADE_RUNNER_UNREACHABLE,
+        "upgrade.no_image" => m::UPGRADE_NO_IMAGE,
+        "upgrade.package_too_old" => m::UPGRADE_PACKAGE_TOO_OLD,
         // Field codes.
         "username.invalid" => m::USERNAME_INVALID,
         "username.taken" => m::USERNAME_TAKEN,
