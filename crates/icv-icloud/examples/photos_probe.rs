@@ -4,13 +4,21 @@
 //!
 //! ```text
 //! photos_probe --state-dir DIR --capture-dir DIR --download-dir DIR discover
-//! photos_probe ... list --index CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted
+//! photos_probe ... list --index CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted --ranked
 //! photos_probe ... changes [--fresh] [--max-pages N]
 //! photos_probe ... db-changes
 //! photos_probe ... lookup --names-file FILE
-//! photos_probe ... download --plan FILE
-//! photos_probe ... errors
+//! photos_probe ... summary CAPTURE_RUN...
+//! photos_probe ... plan CAPTURE_RUN... --out PLAN
+//! photos_probe ... download --plan PLAN
+//! photos_probe ... errors --known-file FILE
 //! ```
+//!
+//! A full pass over a library: `discover`, `changes --fresh` (or `list` of
+//! the asset index), then `summary` and `plan` over the capture directories
+//! of those runs (offline), then `download` with the plan. After the library
+//! changes, `db-changes` and `changes` without `--fresh` show the delta from
+//! the stored tokens.
 //!
 //! The session is read from `DIR/session.json` (written by `auth_probe`) and
 //! saved back after every run, because `/validate` renews its cookies. The
