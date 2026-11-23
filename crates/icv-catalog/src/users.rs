@@ -1,0 +1,651 @@
+//! Users of the website, their sessions and second factor.
+//!
+//! The catalog stores what the server computes: password hashes, hashes of
+//! session cookies and recovery codes, the ciphertext of TOTP secrets. It
+//! never sees a password or a cookie in clear.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::audit::{self, Actor, AuditEntry, require_admin};
+use crate::db::{Reader, Writer};
+use crate::error::{Error, Result, conflict_on_unique};
+use crate::ids::{SessionId, UserId};
+use crate::model::{Role, parse_word};
+use crate::scope::{SESSION_COLUMNS, Session, session_from_row};
+use crate::sql::parse_json;
+
+/// A new user.
+#[derive(Debug, Clone)]
+pub struct NewUser<'a> {
+    pub username: &'a str,
+    pub display_name: &'a str,
+    pub password_hash: Option<&'a str>,
+    pub role: Role,
+    pub locale: Option<&'a str>,
+    pub must_change_password: bool,
+}
+
+/// A user, without secrets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct User {
+    pub id: UserId,
+    pub username: String,
+    pub display_name: String,
+    pub role: Role,
+    pub locale: Option<String>,
+    pub preferences: Value,
+    pub must_change_password: bool,
+    pub disabled: bool,
+    pub totp_enabled: bool,
+    pub last_login_at: Option<i64>,
+    pub created_at: i64,
+}
+
+/// What signing in needs to know about a user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserCredentials {
+    pub id: UserId,
+    pub password_hash: Option<String>,
+    pub disabled: bool,
+    pub failed_logins: i64,
+    pub locked_until: Option<i64>,
+    pub totp_enabled: bool,
+}
+
+/// A user's stored TOTP secret (ciphertext).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TotpSecret {
+    pub secret: Vec<u8>,
+    pub key_id: String,
+    pub confirmed: bool,
+    pub last_used_step: Option<i64>,
+}
+
+const USER_COLUMNS: &str = "u.id, u.username, u.display_name, u.role, u.locale, u.preferences,
+     u.must_change_password, u.disabled_at, u.last_login_at, u.created_at,
+     EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL)";
+
+fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
+    let role: String = r.get(3)?;
+    let prefs: Option<String> = r.get(5)?;
+    Ok(User {
+        id: r.get(0)?,
+        username: r.get(1)?,
+        display_name: r.get(2)?,
+        role: parse_word(&role, Role::parse)?,
+        locale: r.get(4)?,
+        preferences: parse_json(prefs.as_deref()),
+        must_change_password: r.get(6)?,
+        disabled: r.get::<_, Option<i64>>(7)?.is_some(),
+        last_login_at: r.get(8)?,
+        created_at: r.get(9)?,
+        totp_enabled: r.get(10)?,
+    })
+}
+
+fn enabled_admins(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT count(*) FROM users WHERE role = 'admin' AND disabled_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+fn user_exists(conn: &Connection, user: UserId) -> Result<()> {
+    let found: Option<i64> = conn
+        .prepare_cached("SELECT 1 FROM users WHERE id = ?1")?
+        .query_row([user], |r| r.get(0))
+        .optional()?;
+    found.map(|_| ()).ok_or(Error::NotFound("user"))
+}
+
+impl Writer<'_> {
+    /// Creates a user. Administrators (or the system, for the first
+    /// administrator) only.
+    pub fn create_user(&mut self, actor: &Actor, user: &NewUser<'_>, now: i64) -> Result<UserId> {
+        let username = user.username.trim();
+        if username.is_empty() || username.len() > 64 {
+            return Err(Error::Invalid("a username has 1 to 64 characters".into()));
+        }
+        let tx = self.tx()?;
+        require_admin(&tx, actor)?;
+        tx.execute(
+            "INSERT INTO users (username, display_name, password_hash, role, locale,
+                                must_change_password, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            params![
+                username,
+                user.display_name,
+                user.password_hash,
+                user.role,
+                user.locale,
+                user.must_change_password,
+                now
+            ],
+        )
+        .map_err(|e| conflict_on_unique(e, "username already taken"))?;
+        let id = UserId::new(tx.last_insert_rowid());
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("user.create")
+                .target("user", id.get())
+                .detail(json!({ "username": username, "role": user.role })),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Sets a password hash. A user may change their own; administrators
+    /// may reset anyone's.
+    pub fn set_password_hash(
+        &mut self,
+        actor: &Actor,
+        user: UserId,
+        password_hash: &str,
+        must_change: bool,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        if actor.user != Some(user) {
+            require_admin(&tx, actor)?;
+        }
+        let n = tx.execute(
+            "UPDATE users SET password_hash = ?2, must_change_password = ?3, failed_logins = 0,
+                              locked_until = NULL, updated_at = ?4 WHERE id = ?1",
+            params![user, password_hash, must_change, now],
+        )?;
+        if n == 0 {
+            return Err(Error::NotFound("user"));
+        }
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new(if actor.user == Some(user) {
+                "user.password_change"
+            } else {
+                "user.password_reset"
+            })
+            .target("user", user.get()),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Changes a user's role. Refuses to remove the last administrator.
+    pub fn set_role(&mut self, actor: &Actor, user: UserId, role: Role, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        require_admin(&tx, actor)?;
+        user_exists(&tx, user)?;
+        tx.execute(
+            "UPDATE users SET role = ?2, updated_at = ?3 WHERE id = ?1",
+            params![user, role, now],
+        )?;
+        if enabled_admins(&tx)? == 0 {
+            return Err(Error::Conflict(
+                "the last administrator cannot be demoted".into(),
+            ));
+        }
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("user.role")
+                .target("user", user.get())
+                .detail(json!({ "role": role })),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Disables or enables a user. Disabling ends their sessions.
+    pub fn set_user_disabled(
+        &mut self,
+        actor: &Actor,
+        user: UserId,
+        disabled: bool,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        require_admin(&tx, actor)?;
+        user_exists(&tx, user)?;
+        tx.execute(
+            "UPDATE users SET disabled_at = CASE WHEN ?2 THEN coalesce(disabled_at, ?3) END,
+                              updated_at = ?3 WHERE id = ?1",
+            params![user, disabled, now],
+        )?;
+        if disabled {
+            if enabled_admins(&tx)? == 0 {
+                return Err(Error::Conflict(
+                    "the last administrator cannot be disabled".into(),
+                ));
+            }
+            tx.execute("DELETE FROM user_sessions WHERE user_id = ?1", [user])?;
+        }
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new(if disabled {
+                "user.disable"
+            } else {
+                "user.enable"
+            })
+            .target("user", user.get()),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Deletes a user, their sessions, grants and notifications.
+    pub fn delete_user(&mut self, actor: &Actor, user: UserId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        require_admin(&tx, actor)?;
+        user_exists(&tx, user)?;
+        tx.execute("DELETE FROM users WHERE id = ?1", [user])?;
+        if enabled_admins(&tx)? == 0 {
+            return Err(Error::Conflict(
+                "the last administrator cannot be deleted".into(),
+            ));
+        }
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("user.delete").target("user", user.get()),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Updates what a user may change about themselves.
+    pub fn update_profile(
+        &mut self,
+        user: UserId,
+        display_name: Option<&str>,
+        locale: Option<Option<&str>>,
+        preferences: Option<&Value>,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        user_exists(&tx, user)?;
+        if let Some(name) = display_name {
+            tx.execute(
+                "UPDATE users SET display_name = ?2, updated_at = ?3 WHERE id = ?1",
+                params![user, name, now],
+            )?;
+        }
+        if let Some(locale) = locale {
+            tx.execute(
+                "UPDATE users SET locale = ?2, updated_at = ?3 WHERE id = ?1",
+                params![user, locale, now],
+            )?;
+        }
+        if let Some(prefs) = preferences {
+            tx.execute(
+                "UPDATE users SET preferences = ?2, updated_at = ?3 WHERE id = ?1",
+                params![user, prefs.to_string(), now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Counts a failed sign-in; after `lock_after` in a row the user is
+    /// locked for `lock_ms`. Returns the lock's end, if locked.
+    pub fn record_login_failure(
+        &mut self,
+        user: UserId,
+        lock_after: i64,
+        lock_ms: i64,
+        now: i64,
+    ) -> Result<Option<i64>> {
+        let tx = self.tx()?;
+        let locked: Option<Option<i64>> = tx
+            .query_row(
+                "UPDATE users SET failed_logins = failed_logins + 1,
+                     locked_until = CASE WHEN failed_logins + 1 >= ?2 THEN ?3 + ?4
+                                         ELSE locked_until END
+                 WHERE id = ?1 RETURNING locked_until",
+                params![user, lock_after, now, lock_ms],
+                |r| r.get(0),
+            )
+            .optional()?;
+        tx.commit()?;
+        locked
+            .ok_or(Error::NotFound("user"))
+            .map(|l| l.filter(|t| *t > now))
+    }
+
+    /// Clears the failure count and stamps the sign-in.
+    pub fn record_login_success(&mut self, user: UserId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute(
+            "UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = ?2
+             WHERE id = ?1",
+            params![user, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stores a new web session. `mfa_pending` sessions grant nothing until
+    /// [`Writer::complete_session_mfa`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_session(
+        &mut self,
+        user: UserId,
+        token_hash: &[u8],
+        mfa_pending: bool,
+        expires_at: i64,
+        ip: Option<&str>,
+        user_agent: Option<&str>,
+        now: i64,
+    ) -> Result<SessionId> {
+        let tx = self.tx()?;
+        user_exists(&tx, user)?;
+        tx.execute(
+            "INSERT INTO user_sessions (user_id, token_hash, mfa_pending, ip, user_agent,
+                                        created_at, last_seen_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+            params![
+                user,
+                token_hash,
+                mfa_pending,
+                ip,
+                user_agent,
+                now,
+                expires_at
+            ],
+        )
+        .map_err(|e| conflict_on_unique(e, "session token already in use"))?;
+        let id = SessionId::new(tx.last_insert_rowid());
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// The second factor was given.
+    pub fn complete_session_mfa(&mut self, session: SessionId, now: i64) -> Result<()> {
+        self.session_update(
+            "UPDATE user_sessions SET mfa_pending = 0, last_seen_at = ?2 WHERE id = ?1",
+            session,
+            now,
+        )
+    }
+
+    /// The password was confirmed again: the hidden area opens until
+    /// `until`.
+    pub fn elevate_session(&mut self, session: SessionId, until: i64, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "UPDATE user_sessions SET elevated_until = ?2, last_seen_at = ?3
+             WHERE id = ?1 AND mfa_pending = 0",
+            params![session, until, now],
+        )?;
+        if n == 0 {
+            return Err(Error::NotFound("session"));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Extends a session that is being used.
+    pub fn touch_session(&mut self, session: SessionId, expires_at: i64, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute(
+            "UPDATE user_sessions SET last_seen_at = ?2, expires_at = max(expires_at, ?3)
+             WHERE id = ?1",
+            params![session, now, expires_at],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Signs a session out.
+    pub fn delete_session(&mut self, session: SessionId) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute("DELETE FROM user_sessions WHERE id = ?1", [session])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Signs a user out everywhere, except perhaps one session.
+    pub fn delete_user_sessions(&mut self, user: UserId, keep: Option<SessionId>) -> Result<usize> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "DELETE FROM user_sessions WHERE user_id = ?1 AND (?2 IS NULL OR id <> ?2)",
+            params![user, keep],
+        )?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    /// Deletes expired sessions.
+    pub fn prune_sessions(&mut self, now: i64) -> Result<usize> {
+        let tx = self.tx()?;
+        let n = tx.execute("DELETE FROM user_sessions WHERE expires_at <= ?1", [now])?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    fn session_update(&mut self, sql: &str, session: SessionId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        let n = tx.execute(sql, params![session, now])?;
+        if n == 0 {
+            return Err(Error::NotFound("session"));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stores a new, unconfirmed TOTP secret (ciphertext), replacing any.
+    pub fn set_totp_secret(
+        &mut self,
+        user: UserId,
+        secret: &[u8],
+        key_id: &str,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        user_exists(&tx, user)?;
+        tx.execute(
+            "INSERT INTO user_totp (user_id, secret, key_id, created_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (user_id) DO UPDATE SET secret = excluded.secret,
+                 key_id = excluded.key_id, confirmed_at = NULL, last_used_step = NULL,
+                 created_at = excluded.created_at",
+            params![user, secret, key_id, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Records that a TOTP code of time step `step` was accepted. Returns
+    /// false (and changes nothing) when that step or a later one was used
+    /// already: a replay. The first accepted code confirms the secret.
+    pub fn use_totp_step(&mut self, user: UserId, step: i64, now: i64) -> Result<bool> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "UPDATE user_totp SET last_used_step = ?2, confirmed_at = coalesce(confirmed_at, ?3)
+             WHERE user_id = ?1 AND (last_used_step IS NULL OR last_used_step < ?2)",
+            params![user, step, now],
+        )?;
+        if n == 1 {
+            audit::record(
+                &tx,
+                &Actor::user(user),
+                &AuditEntry::new("user.totp_used").target("user", user.get()),
+                now,
+            )?;
+        }
+        tx.commit()?;
+        Ok(n == 1)
+    }
+
+    /// Removes a user's second factor and recovery codes.
+    pub fn remove_totp(&mut self, actor: &Actor, user: UserId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        if actor.user != Some(user) {
+            require_admin(&tx, actor)?;
+        }
+        tx.execute("DELETE FROM user_totp WHERE user_id = ?1", [user])?;
+        tx.execute("DELETE FROM totp_recovery_codes WHERE user_id = ?1", [user])?;
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("user.totp_remove").target("user", user.get()),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Replaces a user's recovery codes (hashes).
+    pub fn replace_recovery_codes(
+        &mut self,
+        user: UserId,
+        hashes: &[Vec<u8>],
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        user_exists(&tx, user)?;
+        tx.execute("DELETE FROM totp_recovery_codes WHERE user_id = ?1", [user])?;
+        for h in hashes {
+            tx.execute(
+                "INSERT INTO totp_recovery_codes (user_id, code_hash, created_at) VALUES (?1, ?2, ?3)",
+                params![user, h, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Uses up a recovery code. Returns false if it does not exist or was
+    /// used.
+    pub fn use_recovery_code(&mut self, user: UserId, hash: &[u8], now: i64) -> Result<bool> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "UPDATE totp_recovery_codes SET used_at = ?3
+             WHERE user_id = ?1 AND code_hash = ?2 AND used_at IS NULL",
+            params![user, hash, now],
+        )?;
+        if n > 0 {
+            audit::record(
+                &tx,
+                &Actor::user(user),
+                &AuditEntry::new("user.recovery_code_used").target("user", user.get()),
+                now,
+            )?;
+        }
+        tx.commit()?;
+        Ok(n > 0)
+    }
+}
+
+impl Reader<'_> {
+    pub fn user(&self, id: UserId) -> Result<Option<User>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {USER_COLUMNS} FROM users u WHERE u.id = ?1"
+            ))?
+            .query_row([id], user_from_row)
+            .optional()?)
+        })
+    }
+
+    /// All users, by name. For administrators.
+    pub fn users(&self) -> Result<Vec<User>> {
+        self.snapshot(|c| {
+            let mut stmt = c.prepare_cached(&format!(
+                "SELECT {USER_COLUMNS} FROM users u ORDER BY u.username"
+            ))?;
+            Ok(stmt
+                .query_map([], user_from_row)?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// What signing in needs, by username (case-insensitive).
+    pub fn user_credentials(&self, username: &str) -> Result<Option<UserCredentials>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(
+                "SELECT u.id, u.password_hash, u.disabled_at, u.failed_logins, u.locked_until,
+                        EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id
+                                AND t.confirmed_at IS NOT NULL)
+                 FROM users u WHERE u.username = ?1",
+            )?
+            .query_row([username.trim()], |r| {
+                Ok(UserCredentials {
+                    id: r.get(0)?,
+                    password_hash: r.get(1)?,
+                    disabled: r.get::<_, Option<i64>>(2)?.is_some(),
+                    failed_logins: r.get(3)?,
+                    locked_until: r.get(4)?,
+                    totp_enabled: r.get(5)?,
+                })
+            })
+            .optional()?)
+        })
+    }
+
+    /// The password hash of a user (to confirm the password again).
+    pub fn password_hash(&self, user: UserId) -> Result<Option<String>> {
+        self.snapshot(|c| {
+            Ok(
+                c.prepare_cached("SELECT password_hash FROM users WHERE id = ?1")?
+                    .query_row([user], |r| r.get(0))
+                    .optional()?
+                    .flatten(),
+            )
+        })
+    }
+
+    /// Whether any administrator exists (first-time setup is done).
+    pub fn has_admin(&self) -> Result<bool> {
+        self.snapshot(|c| Ok(enabled_admins(c)? > 0))
+    }
+
+    /// A session by its cookie hash, also one that waits for the second
+    /// factor. Use [`Reader::viewer_for_session`] to read photos.
+    pub fn session_by_token(&self, token_hash: &[u8]) -> Result<Option<Session>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {SESSION_COLUMNS} FROM user_sessions WHERE token_hash = ?1"
+            ))?
+            .query_row([token_hash], session_from_row)
+            .optional()?)
+        })
+    }
+
+    /// A user's sessions, newest first.
+    pub fn sessions(&self, user: UserId) -> Result<Vec<Session>> {
+        self.snapshot(|c| {
+            let mut stmt = c.prepare_cached(&format!(
+                "SELECT {SESSION_COLUMNS} FROM user_sessions WHERE user_id = ?1 ORDER BY id DESC"
+            ))?;
+            Ok(stmt
+                .query_map([user], session_from_row)?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    pub fn totp_secret(&self, user: UserId) -> Result<Option<TotpSecret>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(
+                "SELECT secret, key_id, confirmed_at, last_used_step FROM user_totp WHERE user_id = ?1",
+            )?
+            .query_row([user], |r| {
+                Ok(TotpSecret {
+                    secret: r.get(0)?,
+                    key_id: r.get(1)?,
+                    confirmed: r.get::<_, Option<i64>>(2)?.is_some(),
+                    last_used_step: r.get(3)?,
+                })
+            })
+            .optional()?)
+        })
+    }
+}

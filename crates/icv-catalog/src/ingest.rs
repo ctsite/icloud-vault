@@ -1,0 +1,1230 @@
+//! What the sync engine writes: records from iCloud, in batches.
+//!
+//! The input types belong to the catalog. The engine maps what the iCloud
+//! client parsed into them and passes the raw record JSON along, so the
+//! catalog never depends on the Apple protocol and fields that are not
+//! extracted yet are not lost.
+//!
+//! Writes are idempotent and keyed by the record's identity (library and
+//! record name). A batch of changes and the zone's new change token are
+//! applied in one transaction: after a crash the token on disk always
+//! matches the changes on disk, and the engine just asks again from there.
+//! Records may arrive in any order (a membership before its album, an
+//! asset before its master); links are kept as record names and resolved
+//! when read.
+
+use std::collections::BTreeSet;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::db::Writer;
+use crate::error::{Error, Result};
+use crate::events::{self, EventDraft};
+use crate::files::{self, Owner};
+use crate::fts;
+use crate::ids::{AccountId, AssetId, LibraryId, SyncRunId};
+use crate::model::{Area, Destination, FileKind, IcloudState, MediaFlags, MediaKind};
+use crate::sql::{fnv1a, json_strings};
+
+/// One file iCloud has for an asset or master.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteFile {
+    pub kind: FileKind,
+    pub destination: Destination,
+    /// Whether the account's options want it downloaded.
+    pub wanted: bool,
+    /// Uniform Type Identifier.
+    pub uti: Option<String>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub size: Option<i64>,
+    pub fingerprint: Option<String>,
+    /// iCloud's `fileChecksum`.
+    pub checksum: Option<String>,
+}
+
+/// Where a photo was taken.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, serde::Deserialize)]
+pub struct Location {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub altitude: Option<f64>,
+}
+
+/// A `CPLAsset`, as the engine understood it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AssetRecord {
+    pub record_name: String,
+    pub change_tag: Option<String>,
+    pub master_record: Option<String>,
+    /// Capture time, ms since the epoch (UTC).
+    pub taken_at: Option<i64>,
+    pub added_at: Option<i64>,
+    /// Seconds east of UTC where it was taken.
+    pub tz_offset: Option<i64>,
+    pub tz_name: Option<String>,
+    pub favorite: bool,
+    pub hidden: bool,
+    /// In Recently Deleted.
+    pub trashed: bool,
+    pub expunged: bool,
+    pub date_expunged: Option<i64>,
+    pub media_kind: MediaKind,
+    pub flags: MediaFlags,
+    /// The size to lay out (of the version shown).
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub orientation: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub keywords: Vec<String>,
+    pub location: Option<Location>,
+    pub place: Option<String>,
+    pub burst_id: Option<String>,
+    pub burst_flags: Option<i64>,
+    pub subtype: Option<i64>,
+    pub subtype_v2: Option<i64>,
+    pub hdr_type: Option<i64>,
+    /// How it was edited; `None` when not edited.
+    pub adjustment: Option<Value>,
+    /// Shared library: who added it.
+    pub contributors: Vec<String>,
+    /// The asset's own files: edited versions and their renditions.
+    pub files: Vec<RemoteFile>,
+    /// The record as received (JSON text). Pre-signed download URLs are
+    /// better left out: they expire within minutes, work without any other
+    /// credential while they last, and make up much of a record's size.
+    pub raw: Option<String>,
+}
+
+/// A `CPLMaster`, as the engine understood it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MasterRecord {
+    pub record_name: String,
+    pub change_tag: Option<String>,
+    pub filename: Option<String>,
+    pub item_type: Option<String>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub original_orientation: Option<i64>,
+    pub trashed: bool,
+    pub expunged: bool,
+    /// The original, its alternate, the Live Photo video, Apple's
+    /// renditions.
+    pub files: Vec<RemoteFile>,
+    /// As for [`AssetRecord::raw`].
+    pub raw: Option<String>,
+}
+
+/// A `CPLAlbum`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AlbumRecord {
+    pub record_name: String,
+    pub change_tag: Option<String>,
+    pub name: Option<String>,
+    /// `albumType` as received: 0 album, 3 folder.
+    pub kind: Option<i64>,
+    /// One of the hidden root folders.
+    pub internal: bool,
+    pub parent_record: Option<String>,
+    pub position: Option<i64>,
+    pub sort_ascending: Option<bool>,
+    pub sort_type: Option<i64>,
+    pub trashed: bool,
+    pub expunged: bool,
+    pub raw: Option<String>,
+}
+
+/// A `CPLContainerRelation`: an asset in an album.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MembershipRecord {
+    pub record_name: String,
+    pub change_tag: Option<String>,
+    pub album_record: String,
+    pub asset_record: String,
+    pub position: Option<i64>,
+    /// The album's cover.
+    pub is_key: bool,
+    pub raw: Option<String>,
+}
+
+/// A `CPLPerson`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PersonRecord {
+    pub record_name: String,
+    pub change_tag: Option<String>,
+    pub display_name: Option<String>,
+    pub full_name: Option<String>,
+    pub person_type: Option<i64>,
+    pub verified_type: Option<i64>,
+    pub detection_type: Option<i64>,
+    pub manual_sort_order: Option<i64>,
+    pub raw: Option<String>,
+}
+
+/// A `CPLFaceCrop`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FaceCropRecord {
+    pub record_name: String,
+    pub change_tag: Option<String>,
+    pub person_record: Option<String>,
+    pub crop_type: Option<i64>,
+    pub image_size: Option<i64>,
+    pub image_fingerprint: Option<String>,
+    pub image_checksum: Option<String>,
+    pub raw: Option<String>,
+}
+
+/// One change from iCloud.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RecordChange {
+    Asset(Box<AssetRecord>),
+    Master(Box<MasterRecord>),
+    Album(AlbumRecord),
+    Membership(MembershipRecord),
+    Person(PersonRecord),
+    FaceCrop(FaceCropRecord),
+    /// The library's counters (`CPLLibraryInfo`) as JSON.
+    LibraryInfo(Value),
+    /// Deleted for good: only the record name came back. Unknown names are
+    /// ignored.
+    Gone {
+        record_name: String,
+    },
+}
+
+/// A batch of changes for one library.
+#[derive(Debug, Clone)]
+pub struct ChangeBatch<'a> {
+    pub library: LibraryId,
+    pub changes: &'a [RecordChange],
+    /// The zone's change token after these changes; saved in the same
+    /// transaction. `None` keeps the stored one.
+    pub sync_token: Option<&'a str>,
+    pub run: Option<SyncRunId>,
+    /// The version of the engine's record parsing. A stored row extracted
+    /// by an older version is rewritten even when its change tag is the
+    /// same, so parsing fixes reach existing rows.
+    pub extract_version: i64,
+    /// The generation from [`Writer::begin_enumeration`] while a full
+    /// enumeration is running.
+    pub enumeration: Option<i64>,
+}
+
+/// What a batch did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ApplyStats {
+    pub assets_new: u64,
+    pub assets_changed: u64,
+    pub assets_unchanged: u64,
+    pub assets_trashed: u64,
+    pub assets_restored: u64,
+    pub assets_gone: u64,
+    pub masters: u64,
+    pub albums: u64,
+    pub memberships: u64,
+    pub people: u64,
+    pub face_crops: u64,
+    pub gone_unknown: u64,
+    pub events: u64,
+}
+
+/// Which record types a full enumeration listed completely; rows of those
+/// types it did not see are treated as deleted in iCloud.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EnumerationCoverage {
+    pub assets: bool,
+    pub masters: bool,
+    pub albums: bool,
+    pub memberships: bool,
+    pub people: bool,
+}
+
+impl EnumerationCoverage {
+    pub fn all() -> Self {
+        Self {
+            assets: true,
+            masters: true,
+            albums: true,
+            memberships: true,
+            people: true,
+        }
+    }
+}
+
+/// A stored raw record, for re-parsing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawRecord {
+    pub record_name: String,
+    pub record_type: Option<String>,
+    pub change_tag: Option<String>,
+    pub record: String,
+}
+
+pub(crate) struct Ctx<'a> {
+    pub library: LibraryId,
+    pub account: AccountId,
+    pub run: Option<SyncRunId>,
+    pub extract_version: i64,
+    pub enumeration: Option<i64>,
+    pub now: i64,
+    pub stats: &'a mut ApplyStats,
+    /// Assets whose search text must be rebuilt.
+    pub fts: BTreeSet<i64>,
+    /// Assets that may now be complete and due for `asset.added`.
+    pub announce: BTreeSet<i64>,
+}
+
+/// The metadata a user sees; its hash decides `asset.updated`.
+#[derive(Serialize)]
+struct Visible<'a> {
+    taken_at: Option<i64>,
+    tz_offset: Option<i64>,
+    favorite: bool,
+    hidden: bool,
+    media_kind: i64,
+    flags: i64,
+    width: Option<i64>,
+    height: Option<i64>,
+    orientation: Option<i64>,
+    duration_ms: Option<i64>,
+    title: Option<&'a str>,
+    description: Option<&'a str>,
+    keywords: &'a [String],
+    location: Option<Location>,
+    place: Option<&'a str>,
+    adjustment: Option<&'a Value>,
+    master: Option<&'a str>,
+    burst_id: Option<&'a str>,
+}
+
+fn visible_hash(a: &AssetRecord) -> Result<i64> {
+    let v = Visible {
+        taken_at: a.taken_at,
+        tz_offset: a.tz_offset,
+        favorite: a.favorite,
+        hidden: a.hidden,
+        media_kind: a.media_kind.code(),
+        flags: a.flags.0,
+        width: a.width,
+        height: a.height,
+        orientation: a.orientation,
+        duration_ms: a.duration_ms,
+        title: a.title.as_deref(),
+        description: a.description.as_deref(),
+        keywords: &a.keywords,
+        location: a.location,
+        place: a.place.as_deref(),
+        adjustment: a.adjustment.as_ref(),
+        master: a.master_record.as_deref(),
+        burst_id: a.burst_id.as_deref(),
+    };
+    Ok(fnv1a(&serde_json::to_vec(&v)?))
+}
+
+/// The local capture time that orders the timeline.
+pub(crate) fn sort_key(
+    taken_at: Option<i64>,
+    tz_offset: Option<i64>,
+    added_at: Option<i64>,
+    fallback: i64,
+) -> i64 {
+    match taken_at {
+        Some(t) => t.saturating_add(tz_offset.unwrap_or(0).saturating_mul(1000)),
+        None => added_at.unwrap_or(fallback),
+    }
+}
+
+fn state_of(trashed: bool, expunged: bool) -> IcloudState {
+    if expunged {
+        IcloudState::Expunged
+    } else if trashed {
+        IcloudState::Trashed
+    } else {
+        IcloudState::Present
+    }
+}
+
+fn put_raw(
+    conn: &Connection,
+    ctx: &Ctx<'_>,
+    record_name: &str,
+    record_type: &str,
+    change_tag: Option<&str>,
+    raw: Option<&str>,
+) -> Result<()> {
+    if let Some(raw) = raw {
+        conn.prepare_cached(
+            "INSERT INTO raw_records (library_id, record_name, record_type, change_tag, record, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (library_id, record_name) DO UPDATE SET record_type = excluded.record_type,
+                 change_tag = excluded.change_tag, record = excluded.record,
+                 updated_at = excluded.updated_at",
+        )?
+        .execute(params![ctx.library, record_name, record_type, change_tag, raw, ctx.now])?;
+    }
+    Ok(())
+}
+
+fn stamp_seen(conn: &Connection, table: &str, id: i64, ctx: &Ctx<'_>) -> Result<()> {
+    if let Some(generation) = ctx.enumeration {
+        conn.prepare_cached(&format!(
+            "UPDATE {table} SET seen_enumeration = ?2 WHERE id = ?1"
+        ))?
+        .execute(params![id, generation])?;
+    }
+    Ok(())
+}
+
+struct StoredAsset {
+    id: i64,
+    change_tag: Option<String>,
+    extract_version: i64,
+    meta_hash: Option<i64>,
+    area: Area,
+    announced: bool,
+    first_seen_at: i64,
+}
+
+fn stored_asset(
+    conn: &Connection,
+    library: LibraryId,
+    record: &str,
+) -> Result<Option<StoredAsset>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT id, change_tag, extract_version, meta_hash, area, announced_at, first_seen_at
+             FROM assets WHERE library_id = ?1 AND record_name = ?2",
+        )?
+        .query_row(params![library, record], |r| {
+            Ok(StoredAsset {
+                id: r.get(0)?,
+                change_tag: r.get(1)?,
+                extract_version: r.get(2)?,
+                meta_hash: r.get(3)?,
+                area: Area::from_code(r.get(4)?),
+                announced: r.get::<_, Option<i64>>(5)?.is_some(),
+                first_seen_at: r.get(6)?,
+            })
+        })
+        .optional()?)
+}
+
+fn unchanged(
+    tag: &Option<String>,
+    stored_tag: &Option<String>,
+    stored_version: i64,
+    version: i64,
+) -> bool {
+    tag.is_some() && tag == stored_tag && stored_version >= version
+}
+
+fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result<()> {
+    let old = stored_asset(conn, ctx.library, &a.record_name)?;
+    if let Some(o) = &old
+        && o.area != Area::DeletedInIcloud
+        && unchanged(
+            &a.change_tag,
+            &o.change_tag,
+            o.extract_version,
+            ctx.extract_version,
+        )
+    {
+        stamp_seen(conn, "assets", o.id, ctx)?;
+        ctx.stats.assets_unchanged += 1;
+        return Ok(());
+    }
+    let state = state_of(a.trashed, a.expunged);
+    let area = state.area(a.hidden);
+    let first_seen = old.as_ref().map_or(ctx.now, |o| o.first_seen_at);
+    let key = sort_key(a.taken_at, a.tz_offset, a.added_at, first_seen);
+    let hash = visible_hash(a)?;
+    let id: i64 = conn
+        .prepare_cached(
+            "INSERT INTO assets (library_id, account_id, record_name, change_tag, master_record,
+                 taken_at, added_at, tz_offset, tz_name, sort_key, area, media_kind, flags,
+                 favorite, hidden, icloud_state, trashed_at, date_expunged, removed_at, width,
+                 height, orientation, duration_ms, title, description, keywords, latitude,
+                 longitude, altitude, place, burst_id, burst_flags, subtype, subtype_v2, hdr_type,
+                 edited, adjustment, contributors, meta_hash, extract_version, seen_enumeration,
+                 first_seen_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                 CASE WHEN ?16 = 1 THEN ?41 END, ?17, CASE WHEN ?16 >= 2 THEN ?41 END,
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33,
+                 ?34, ?35, ?36, ?37, ?38, coalesce(?39, 0), ?40, ?41)
+             ON CONFLICT (library_id, record_name) DO UPDATE SET
+                 change_tag = excluded.change_tag, master_record = excluded.master_record,
+                 taken_at = excluded.taken_at, added_at = excluded.added_at,
+                 tz_offset = excluded.tz_offset, tz_name = excluded.tz_name,
+                 sort_key = excluded.sort_key, area = excluded.area,
+                 media_kind = excluded.media_kind, flags = excluded.flags,
+                 favorite = excluded.favorite, hidden = excluded.hidden,
+                 icloud_state = excluded.icloud_state,
+                 trashed_at = CASE WHEN excluded.icloud_state = 1
+                                   THEN coalesce(trashed_at, excluded.updated_at) END,
+                 date_expunged = excluded.date_expunged,
+                 removed_at = CASE WHEN excluded.icloud_state >= 2
+                                   THEN coalesce(removed_at, excluded.updated_at) END,
+                 width = excluded.width, height = excluded.height,
+                 orientation = excluded.orientation, duration_ms = excluded.duration_ms,
+                 title = excluded.title, description = excluded.description,
+                 keywords = excluded.keywords, latitude = excluded.latitude,
+                 longitude = excluded.longitude, altitude = excluded.altitude,
+                 place = excluded.place, burst_id = excluded.burst_id,
+                 burst_flags = excluded.burst_flags, subtype = excluded.subtype,
+                 subtype_v2 = excluded.subtype_v2, hdr_type = excluded.hdr_type,
+                 edited = excluded.edited, adjustment = excluded.adjustment,
+                 contributors = excluded.contributors, meta_hash = excluded.meta_hash,
+                 extract_version = excluded.extract_version,
+                 seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
+                 updated_at = excluded.updated_at
+             RETURNING id",
+        )?
+        .query_row(
+            params![
+                ctx.library,                                 // 1
+                ctx.account,                                 // 2
+                a.record_name,                               // 3
+                a.change_tag,                                // 4
+                a.master_record,                             // 5
+                a.taken_at,                                  // 6
+                a.added_at,                                  // 7
+                a.tz_offset,                                 // 8
+                a.tz_name,                                   // 9
+                key,                                         // 10
+                area.code(),                                 // 11
+                a.media_kind.code(),                         // 12
+                a.flags.0,                                   // 13
+                a.favorite,                                  // 14
+                a.hidden,                                    // 15
+                state.code(),                                // 16
+                a.date_expunged,                             // 17
+                a.width,                                     // 18
+                a.height,                                    // 19
+                a.orientation,                               // 20
+                a.duration_ms,                               // 21
+                a.title,                                     // 22
+                a.description,                               // 23
+                json_strings(&a.keywords),                   // 24
+                a.location.map(|l| l.latitude),              // 25
+                a.location.map(|l| l.longitude),             // 26
+                a.location.and_then(|l| l.altitude),         // 27
+                a.place,                                     // 28
+                a.burst_id,                                  // 29
+                a.burst_flags,                               // 30
+                a.subtype,                                   // 31
+                a.subtype_v2,                                // 32
+                a.hdr_type,                                  // 33
+                a.adjustment.is_some(),                      // 34
+                a.adjustment.as_ref().map(Value::to_string), // 35
+                json_strings(&a.contributors),               // 36
+                hash,                                        // 37
+                ctx.extract_version,                         // 38
+                ctx.enumeration,                             // 39
+                first_seen,                                  // 40
+                ctx.now,                                     // 41
+            ],
+            |r| r.get(0),
+        )?;
+    put_raw(
+        conn,
+        ctx,
+        &a.record_name,
+        "CPLAsset",
+        a.change_tag.as_deref(),
+        a.raw.as_deref(),
+    )?;
+    files::sync_files(conn, ctx, Owner::Asset(id), &a.files)?;
+    ctx.fts.insert(id);
+    ctx.announce.insert(id);
+
+    let Some(old) = old else {
+        ctx.stats.assets_new += 1;
+        return Ok(());
+    };
+    let was_in_library = matches!(old.area, Area::Library | Area::Hidden);
+    let now_in_library = matches!(area, Area::Library | Area::Hidden);
+    let changed = old.meta_hash != Some(hash);
+    let event = if was_in_library && !now_in_library {
+        ctx.stats.assets_trashed += 1;
+        Some((events::ASSET_DELETED_IN_ICLOUD, area))
+    } else if old.area == Area::RecentlyDeleted && area == Area::DeletedInIcloud {
+        Some((events::ASSET_DELETED_IN_ICLOUD, area))
+    } else if !was_in_library && now_in_library {
+        ctx.stats.assets_restored += 1;
+        Some((events::ASSET_UPDATED, area))
+    } else if changed {
+        Some((events::ASSET_UPDATED, area))
+    } else {
+        None
+    };
+    if changed || old.area != area {
+        ctx.stats.assets_changed += 1;
+    }
+    if let Some((kind, area)) = event
+        && old.announced
+    {
+        emit_asset_event(conn, ctx, kind, AssetId::new(id), area, a.hidden)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn area_word(area: Area) -> &'static str {
+    match area {
+        Area::Library => "library",
+        Area::Hidden => "hidden",
+        Area::RecentlyDeleted => "recently_deleted",
+        Area::DeletedInIcloud => "deleted_in_icloud",
+    }
+}
+
+pub(crate) fn emit_asset_event(
+    conn: &Connection,
+    ctx: &mut Ctx<'_>,
+    kind: &str,
+    asset: AssetId,
+    area: Area,
+    hidden: bool,
+) -> Result<()> {
+    let mut payload = files::asset_summary(conn, asset)?;
+    if let Value::Object(map) = &mut payload {
+        map.insert("area".into(), json!(area_word(area)));
+    }
+    events::emit(
+        conn,
+        &EventDraft {
+            kind,
+            account: Some(ctx.account),
+            asset: Some(asset),
+            run: ctx.run,
+            hidden,
+            payload,
+        },
+        ctx.now,
+    )?;
+    ctx.stats.events += 1;
+    Ok(())
+}
+
+fn upsert_master(conn: &Connection, ctx: &mut Ctx<'_>, m: &MasterRecord) -> Result<()> {
+    let old: Option<(i64, Option<String>, i64, i64)> = conn
+        .prepare_cached(
+            "SELECT id, change_tag, extract_version, icloud_state FROM masters
+             WHERE library_id = ?1 AND record_name = ?2",
+        )?
+        .query_row(params![ctx.library, m.record_name], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?;
+    if let Some((id, tag, version, state)) = &old
+        && *state != IcloudState::Gone.code()
+        && unchanged(&m.change_tag, tag, *version, ctx.extract_version)
+    {
+        stamp_seen(conn, "masters", *id, ctx)?;
+        return Ok(());
+    }
+    let state = state_of(m.trashed, m.expunged);
+    let id: i64 = conn
+        .prepare_cached(
+            "INSERT INTO masters (library_id, account_id, record_name, change_tag, filename,
+                 item_type, width, height, original_orientation, icloud_state, extract_version,
+                 seen_enumeration, first_seen_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, coalesce(?12, 0), ?13, ?13)
+             ON CONFLICT (library_id, record_name) DO UPDATE SET
+                 change_tag = excluded.change_tag, filename = excluded.filename,
+                 item_type = excluded.item_type, width = excluded.width, height = excluded.height,
+                 original_orientation = excluded.original_orientation,
+                 icloud_state = excluded.icloud_state, extract_version = excluded.extract_version,
+                 seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
+                 updated_at = excluded.updated_at
+             RETURNING id",
+        )?
+        .query_row(
+            params![
+                ctx.library,
+                ctx.account,
+                m.record_name,
+                m.change_tag,
+                m.filename,
+                m.item_type,
+                m.width,
+                m.height,
+                m.original_orientation,
+                state.code(),
+                ctx.extract_version,
+                ctx.enumeration,
+                ctx.now
+            ],
+            |r| r.get(0),
+        )?;
+    put_raw(
+        conn,
+        ctx,
+        &m.record_name,
+        "CPLMaster",
+        m.change_tag.as_deref(),
+        m.raw.as_deref(),
+    )?;
+    files::sync_files(conn, ctx, Owner::Master(id), &m.files)?;
+    ctx.stats.masters += 1;
+    // The assets of this master: their file name and completeness changed.
+    let assets: Vec<i64> = conn
+        .prepare_cached("SELECT id FROM assets WHERE library_id = ?1 AND master_record = ?2")?
+        .query_map(params![ctx.library, m.record_name], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for a in assets {
+        ctx.fts.insert(a);
+        ctx.announce.insert(a);
+    }
+    Ok(())
+}
+
+/// Assets that are members of an album, by id.
+fn album_member_assets(
+    conn: &Connection,
+    library: LibraryId,
+    album_record: &str,
+) -> Result<Vec<i64>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT a.id FROM album_members m
+             JOIN assets a ON a.library_id = m.library_id AND a.record_name = m.asset_record
+             WHERE m.library_id = ?1 AND m.album_record = ?2",
+        )?
+        .query_map(params![library, album_record], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn asset_id_of(conn: &Connection, library: LibraryId, record: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .prepare_cached("SELECT id FROM assets WHERE library_id = ?1 AND record_name = ?2")?
+        .query_row(params![library, record], |r| r.get(0))
+        .optional()?)
+}
+
+fn upsert_album(conn: &Connection, ctx: &mut Ctx<'_>, a: &AlbumRecord) -> Result<()> {
+    let old: Option<(i64, Option<String>, i64, Option<String>, i64)> = conn
+        .prepare_cached(
+            "SELECT id, change_tag, extract_version, name, icloud_state FROM albums
+             WHERE library_id = ?1 AND record_name = ?2",
+        )?
+        .query_row(params![ctx.library, a.record_name], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .optional()?;
+    if let Some((id, tag, version, _, _)) = &old
+        && unchanged(&a.change_tag, tag, *version, ctx.extract_version)
+    {
+        stamp_seen(conn, "albums", *id, ctx)?;
+        return Ok(());
+    }
+    let state = state_of(a.trashed, a.expunged);
+    conn.prepare_cached(
+        "INSERT INTO albums (library_id, account_id, record_name, change_tag, name, kind, internal,
+             parent_record, position, sort_ascending, sort_type, icloud_state, extract_version,
+             seen_enumeration, first_seen_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, coalesce(?14, 0), ?15, ?15)
+         ON CONFLICT (library_id, record_name) DO UPDATE SET
+             change_tag = excluded.change_tag, name = excluded.name, kind = excluded.kind,
+             internal = excluded.internal, parent_record = excluded.parent_record,
+             position = excluded.position, sort_ascending = excluded.sort_ascending,
+             sort_type = excluded.sort_type, icloud_state = excluded.icloud_state,
+             extract_version = excluded.extract_version,
+             seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
+             updated_at = excluded.updated_at",
+    )?
+    .execute(params![
+        ctx.library,
+        ctx.account,
+        a.record_name,
+        a.change_tag,
+        a.name,
+        a.kind,
+        a.internal,
+        a.parent_record,
+        a.position,
+        a.sort_ascending,
+        a.sort_type,
+        state.code(),
+        ctx.extract_version,
+        ctx.enumeration,
+        ctx.now
+    ])?;
+    put_raw(
+        conn,
+        ctx,
+        &a.record_name,
+        "CPLAlbum",
+        a.change_tag.as_deref(),
+        a.raw.as_deref(),
+    )?;
+    ctx.stats.albums += 1;
+    let renamed = old
+        .as_ref()
+        .is_some_and(|(_, _, _, name, st)| *name != a.name || *st != state.code());
+    if renamed {
+        ctx.fts
+            .extend(album_member_assets(conn, ctx.library, &a.record_name)?);
+    }
+    Ok(())
+}
+
+fn upsert_membership(conn: &Connection, ctx: &mut Ctx<'_>, m: &MembershipRecord) -> Result<()> {
+    let id: i64 = conn
+        .prepare_cached(
+            "INSERT INTO album_members (library_id, record_name, album_record, asset_record,
+                 position, is_key, seen_enumeration, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, coalesce(?7, 0), ?8)
+             ON CONFLICT (library_id, record_name) DO UPDATE SET
+                 album_record = excluded.album_record, asset_record = excluded.asset_record,
+                 position = excluded.position, is_key = excluded.is_key,
+                 seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
+                 updated_at = excluded.updated_at
+             RETURNING id",
+        )?
+        .query_row(
+            params![
+                ctx.library,
+                m.record_name,
+                m.album_record,
+                m.asset_record,
+                m.position,
+                m.is_key,
+                ctx.enumeration,
+                ctx.now
+            ],
+            |r| r.get(0),
+        )?;
+    let _ = id;
+    put_raw(
+        conn,
+        ctx,
+        &m.record_name,
+        "CPLContainerRelation",
+        m.change_tag.as_deref(),
+        m.raw.as_deref(),
+    )?;
+    ctx.stats.memberships += 1;
+    if let Some(asset) = asset_id_of(conn, ctx.library, &m.asset_record)? {
+        ctx.fts.insert(asset);
+    }
+    Ok(())
+}
+
+fn upsert_person(conn: &Connection, ctx: &mut Ctx<'_>, p: &PersonRecord) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO people (library_id, account_id, record_name, change_tag, display_name,
+             full_name, person_type, verified_type, detection_type, manual_sort_order,
+             extract_version, seen_enumeration, first_seen_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, coalesce(?12, 0), ?13, ?13)
+         ON CONFLICT (library_id, record_name) DO UPDATE SET
+             change_tag = excluded.change_tag, display_name = excluded.display_name,
+             full_name = excluded.full_name, person_type = excluded.person_type,
+             verified_type = excluded.verified_type, detection_type = excluded.detection_type,
+             manual_sort_order = excluded.manual_sort_order,
+             extract_version = excluded.extract_version,
+             seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
+             updated_at = excluded.updated_at",
+    )?
+    .execute(params![
+        ctx.library,
+        ctx.account,
+        p.record_name,
+        p.change_tag,
+        p.display_name,
+        p.full_name,
+        p.person_type,
+        p.verified_type,
+        p.detection_type,
+        p.manual_sort_order,
+        ctx.extract_version,
+        ctx.enumeration,
+        ctx.now
+    ])?;
+    put_raw(
+        conn,
+        ctx,
+        &p.record_name,
+        "CPLPerson",
+        p.change_tag.as_deref(),
+        p.raw.as_deref(),
+    )?;
+    ctx.stats.people += 1;
+    Ok(())
+}
+
+fn upsert_face_crop(conn: &Connection, ctx: &mut Ctx<'_>, f: &FaceCropRecord) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO face_crops (library_id, account_id, record_name, change_tag, person_record,
+             crop_type, image_size, image_fingerprint, image_checksum, extract_version,
+             seen_enumeration, first_seen_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, coalesce(?11, 0), ?12, ?12)
+         ON CONFLICT (library_id, record_name) DO UPDATE SET
+             change_tag = excluded.change_tag, person_record = excluded.person_record,
+             crop_type = excluded.crop_type, image_size = excluded.image_size,
+             image_fingerprint = excluded.image_fingerprint,
+             image_checksum = excluded.image_checksum, extract_version = excluded.extract_version,
+             seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
+             updated_at = excluded.updated_at",
+    )?
+    .execute(params![
+        ctx.library,
+        ctx.account,
+        f.record_name,
+        f.change_tag,
+        f.person_record,
+        f.crop_type,
+        f.image_size,
+        f.image_fingerprint,
+        f.image_checksum,
+        ctx.extract_version,
+        ctx.enumeration,
+        ctx.now
+    ])?;
+    put_raw(
+        conn,
+        ctx,
+        &f.record_name,
+        "CPLFaceCrop",
+        f.change_tag.as_deref(),
+        f.raw.as_deref(),
+    )?;
+    ctx.stats.face_crops += 1;
+    Ok(())
+}
+
+/// A record that is gone for good. Whatever it was, the catalog follows:
+/// an asset moves to "deleted in iCloud" (its files stay), a master's
+/// pending downloads are dropped, an album, membership or person row is
+/// removed.
+fn gone(conn: &Connection, ctx: &mut Ctx<'_>, record_name: &str) -> Result<()> {
+    let lib = ctx.library;
+    let asset: Option<(i64, i64, bool, bool)> = conn
+        .prepare_cached(
+            "SELECT id, area, announced_at IS NOT NULL, hidden FROM assets
+             WHERE library_id = ?1 AND record_name = ?2",
+        )?
+        .query_row(params![lib, record_name], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?;
+    if let Some((id, area, announced, hidden)) = asset {
+        asset_gone(conn, ctx, id, Area::from_code(area), announced, hidden)?;
+        return Ok(());
+    }
+    let master: Option<i64> = conn
+        .prepare_cached("SELECT id FROM masters WHERE library_id = ?1 AND record_name = ?2")?
+        .query_row(params![lib, record_name], |r| r.get(0))
+        .optional()?;
+    if let Some(id) = master {
+        master_gone(conn, ctx, id, record_name)?;
+        return Ok(());
+    }
+    let album: Option<i64> = conn
+        .prepare_cached("SELECT id FROM albums WHERE library_id = ?1 AND record_name = ?2")?
+        .query_row(params![lib, record_name], |r| r.get(0))
+        .optional()?;
+    if album.is_some() {
+        album_gone(conn, ctx, record_name)?;
+        return Ok(());
+    }
+    if let Some(asset_record) = conn
+        .prepare_cached(
+            "DELETE FROM album_members WHERE library_id = ?1 AND record_name = ?2 RETURNING asset_record",
+        )?
+        .query_row(params![lib, record_name], |r| r.get::<_, String>(0))
+        .optional()?
+    {
+        drop_raw(conn, lib, record_name)?;
+        if let Some(a) = asset_id_of(conn, lib, &asset_record)? {
+            ctx.fts.insert(a);
+        }
+        return Ok(());
+    }
+    let n = conn
+        .prepare_cached("DELETE FROM people WHERE library_id = ?1 AND record_name = ?2")?
+        .execute(params![lib, record_name])?
+        + conn
+            .prepare_cached("DELETE FROM face_crops WHERE library_id = ?1 AND record_name = ?2")?
+            .execute(params![lib, record_name])?;
+    drop_raw(conn, lib, record_name)?;
+    if n == 0 {
+        ctx.stats.gone_unknown += 1;
+    }
+    Ok(())
+}
+
+fn drop_raw(conn: &Connection, library: LibraryId, record_name: &str) -> Result<()> {
+    conn.prepare_cached("DELETE FROM raw_records WHERE library_id = ?1 AND record_name = ?2")?
+        .execute(params![library, record_name])?;
+    Ok(())
+}
+
+fn asset_gone(
+    conn: &Connection,
+    ctx: &mut Ctx<'_>,
+    id: i64,
+    old_area: Area,
+    announced: bool,
+    hidden: bool,
+) -> Result<()> {
+    if old_area == Area::DeletedInIcloud {
+        return Ok(());
+    }
+    conn.prepare_cached(
+        "UPDATE assets SET icloud_state = 3, area = 3, trashed_at = NULL,
+             removed_at = coalesce(removed_at, ?2), updated_at = ?2 WHERE id = ?1",
+    )?
+    .execute(params![id, ctx.now])?;
+    files::drop_pending(conn, Owner::Asset(id), ctx.now)?;
+    ctx.stats.assets_gone += 1;
+    if announced {
+        emit_asset_event(
+            conn,
+            ctx,
+            events::ASSET_DELETED_IN_ICLOUD,
+            AssetId::new(id),
+            Area::DeletedInIcloud,
+            hidden,
+        )?;
+    }
+    Ok(())
+}
+
+fn master_gone(conn: &Connection, ctx: &mut Ctx<'_>, id: i64, record_name: &str) -> Result<()> {
+    conn.prepare_cached("UPDATE masters SET icloud_state = 3, updated_at = ?2 WHERE id = ?1")?
+        .execute(params![id, ctx.now])?;
+    files::drop_pending(conn, Owner::Master(id), ctx.now)?;
+    let assets: Vec<i64> = conn
+        .prepare_cached("SELECT id FROM assets WHERE library_id = ?1 AND master_record = ?2")?
+        .query_map(params![ctx.library, record_name], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    ctx.announce.extend(assets);
+    Ok(())
+}
+
+fn album_gone(conn: &Connection, ctx: &mut Ctx<'_>, record_name: &str) -> Result<()> {
+    let members = album_member_assets(conn, ctx.library, record_name)?;
+    conn.prepare_cached("DELETE FROM albums WHERE library_id = ?1 AND record_name = ?2")?
+        .execute(params![ctx.library, record_name])?;
+    let gone_members: Vec<String> = conn
+        .prepare_cached(
+            "DELETE FROM album_members WHERE library_id = ?1 AND album_record = ?2 RETURNING record_name",
+        )?
+        .query_map(params![ctx.library, record_name], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for m in gone_members {
+        drop_raw(conn, ctx.library, &m)?;
+    }
+    drop_raw(conn, ctx.library, record_name)?;
+    ctx.fts.extend(members);
+    Ok(())
+}
+
+fn library_account(conn: &Connection, library: LibraryId) -> Result<AccountId> {
+    conn.prepare_cached("SELECT account_id FROM libraries WHERE id = ?1")?
+        .query_row([library], |r| r.get(0))
+        .optional()?
+        .ok_or(Error::NotFound("library"))
+}
+
+/// Rebuilds search text and sends `asset.added` where due.
+fn finish(conn: &Connection, ctx: &mut Ctx<'_>) -> Result<()> {
+    for id in std::mem::take(&mut ctx.fts) {
+        fts::reindex_asset(conn, id)?;
+    }
+    for id in std::mem::take(&mut ctx.announce) {
+        files::announce_if_complete(conn, ctx, AssetId::new(id))?;
+    }
+    Ok(())
+}
+
+impl Writer<'_> {
+    /// Applies a batch of changes and saves the zone's new token, all in
+    /// one transaction.
+    pub fn apply_changes(&mut self, batch: &ChangeBatch<'_>, now: i64) -> Result<ApplyStats> {
+        let tx = self.tx()?;
+        let account = library_account(&tx, batch.library)?;
+        if let Some(generation) = batch.enumeration {
+            let current: i64 = tx
+                .query_row(
+                    "SELECT enumeration FROM libraries WHERE id = ?1 AND enumerating = 1",
+                    [batch.library],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(-1);
+            if current != generation {
+                return Err(Error::Invalid("no such enumeration is running".into()));
+            }
+        }
+        let mut stats = ApplyStats::default();
+        let mut ctx = Ctx {
+            library: batch.library,
+            account,
+            run: batch.run,
+            extract_version: batch.extract_version,
+            enumeration: batch.enumeration,
+            now,
+            stats: &mut stats,
+            fts: BTreeSet::new(),
+            announce: BTreeSet::new(),
+        };
+        for change in batch.changes {
+            match change {
+                RecordChange::Asset(a) => upsert_asset(&tx, &mut ctx, a)?,
+                RecordChange::Master(m) => upsert_master(&tx, &mut ctx, m)?,
+                RecordChange::Album(a) => upsert_album(&tx, &mut ctx, a)?,
+                RecordChange::Membership(m) => upsert_membership(&tx, &mut ctx, m)?,
+                RecordChange::Person(p) => upsert_person(&tx, &mut ctx, p)?,
+                RecordChange::FaceCrop(f) => upsert_face_crop(&tx, &mut ctx, f)?,
+                RecordChange::LibraryInfo(info) => {
+                    tx.prepare_cached(
+                        "UPDATE libraries SET info = ?2, updated_at = ?3 WHERE id = ?1",
+                    )?
+                    .execute(params![batch.library, info.to_string(), now])?;
+                }
+                RecordChange::Gone { record_name } => gone(&tx, &mut ctx, record_name)?,
+            }
+        }
+        finish(&tx, &mut ctx)?;
+        if let Some(token) = batch.sync_token {
+            tx.prepare_cached(
+                "UPDATE libraries SET sync_token = ?2, sync_token_at = ?3, updated_at = ?3 WHERE id = ?1",
+            )?
+            .execute(params![batch.library, token, now])?;
+        }
+        tx.commit()?;
+        Ok(stats)
+    }
+
+    /// Starts a full enumeration of a library (first sync, or after iCloud
+    /// rejected the token). Returns its generation, to pass in every
+    /// [`ChangeBatch`] of the enumeration.
+    pub fn begin_enumeration(&mut self, library: LibraryId, now: i64) -> Result<i64> {
+        let tx = self.tx()?;
+        let generation: Option<i64> = tx
+            .query_row(
+                "UPDATE libraries SET enumeration = enumeration + 1, enumerating = 1, updated_at = ?2
+                 WHERE id = ?1 RETURNING enumeration",
+                params![library, now],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let generation = generation.ok_or(Error::NotFound("library"))?;
+        tx.commit()?;
+        Ok(generation)
+    }
+
+    /// Ends a full enumeration: rows of the covered types that it did not
+    /// see are deleted in iCloud and treated like [`RecordChange::Gone`].
+    /// Saves the token and the completion time.
+    pub fn finish_enumeration(
+        &mut self,
+        library: LibraryId,
+        generation: i64,
+        coverage: &EnumerationCoverage,
+        sync_token: Option<&str>,
+        run: Option<SyncRunId>,
+        now: i64,
+    ) -> Result<ApplyStats> {
+        let tx = self.tx()?;
+        let account = library_account(&tx, library)?;
+        let current: Option<i64> = tx
+            .query_row(
+                "SELECT enumeration FROM libraries WHERE id = ?1 AND enumerating = 1",
+                [library],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if current != Some(generation) {
+            return Err(Error::Invalid("no such enumeration is running".into()));
+        }
+        let mut stats = ApplyStats::default();
+        let mut ctx = Ctx {
+            library,
+            account,
+            run,
+            extract_version: 0,
+            enumeration: None,
+            now,
+            stats: &mut stats,
+            fts: BTreeSet::new(),
+            announce: BTreeSet::new(),
+        };
+        let unseen = |table: &str, extra: &str| -> Result<Vec<String>> {
+            Ok(tx
+                .prepare(&format!(
+                    "SELECT record_name FROM {table}
+                     WHERE library_id = ?1 AND seen_enumeration < ?2 {extra}"
+                ))?
+                .query_map(params![library, generation], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        let mut names = Vec::new();
+        if coverage.assets {
+            names.extend(unseen("assets", "AND icloud_state <> 3")?);
+        }
+        if coverage.masters {
+            names.extend(unseen("masters", "AND icloud_state <> 3")?);
+        }
+        if coverage.albums {
+            names.extend(unseen("albums", "")?);
+        }
+        if coverage.memberships {
+            names.extend(unseen("album_members", "")?);
+        }
+        if coverage.people {
+            names.extend(unseen("people", "")?);
+            names.extend(unseen("face_crops", "")?);
+        }
+        for name in &names {
+            gone(&tx, &mut ctx, name)?;
+        }
+        finish(&tx, &mut ctx)?;
+        tx.execute(
+            "UPDATE libraries SET enumerating = 0, full_sync_at = ?2, updated_at = ?2,
+                 sync_token = coalesce(?3, sync_token),
+                 sync_token_at = CASE WHEN ?3 IS NULL THEN sync_token_at ELSE ?2 END
+             WHERE id = ?1",
+            params![library, now, sync_token],
+        )?;
+        tx.commit()?;
+        Ok(stats)
+    }
+
+    /// Stored raw records of a library, in record name order after
+    /// `after`, for re-parsing them with a newer engine. `record_type`
+    /// narrows to one type.
+    pub fn raw_records(
+        &mut self,
+        library: LibraryId,
+        record_type: Option<&str>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<RawRecord>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT record_name, record_type, change_tag, record FROM raw_records
+             WHERE library_id = ?1 AND (?2 IS NULL OR record_type = ?2)
+               AND (?3 IS NULL OR record_name > ?3)
+             ORDER BY record_name LIMIT ?4",
+        )?;
+        Ok(stmt
+            .query_map(
+                params![library, record_type, after, crate::audit::limit(limit)],
+                |r| {
+                    Ok(RawRecord {
+                        record_name: r.get(0)?,
+                        record_type: r.get(1)?,
+                        change_tag: r.get(2)?,
+                        record: r.get(3)?,
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+}

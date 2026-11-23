@@ -1,0 +1,94 @@
+//! The catalog of icloud-vault: one SQLite database that holds the users,
+//! the iCloud accounts and who may see them, everything known about each
+//! photo and its files, the sync state, the outbox of events and the audit
+//! log.
+//!
+//! # The permission boundary
+//!
+//! This crate is the only place where "user X" becomes "the photos X may
+//! see". Every read of photos, metadata, files, derivatives, albums,
+//! search results, events or annotations takes a [`Viewer`], which only the
+//! catalog can make (from a user, a web session or an API token). Each
+//! such read resolves the viewer's scope again inside its own read
+//! transaction and narrows its SQL to the viewer's libraries. An object
+//! outside the scope reads as absent, the same as one that does not exist.
+//! Administrators see no photos without a grant of their own, which is
+//! audited; API tokens and webhooks never reach further than the
+//! administrator who made them.
+//!
+//! Methods without a viewer that return photo data ([`Writer::claim_downloads`],
+//! [`Writer::raw_records`], ...) are for the sync engine, not for answering
+//! requests.
+//!
+//! # Connections
+//!
+//! [`Catalog`] holds one writing connection and a small pool of readers
+//! (SQLite in WAL mode). All calls block: an async server runs them with
+//! `spawn_blocking`, and the sync engine keeps its writes on one thread and
+//! batches them. See [`Catalog`] for details.
+//!
+//! # Layout
+//! * [`Reader`]: reads. Those about photos take a [`Viewer`].
+//! * [`Writer`]: what the sync engine records (records, downloads, runs,
+//!   jobs), and the management of users, accounts, grants, tokens and
+//!   webhooks, each checked against an [`Actor`] and audited.
+
+// Rows are often read into a tuple right where they are used.
+#![allow(clippy::type_complexity)]
+
+mod accounts;
+mod audit;
+mod db;
+mod error;
+mod events;
+mod files;
+mod fts;
+pub mod ids;
+mod ingest;
+pub mod migrations;
+mod model;
+mod notifications;
+mod query;
+mod scope;
+mod settings;
+mod sql;
+pub mod time;
+mod tokens;
+mod users;
+mod work;
+
+pub use accounts::{
+    Account, AccountUpdate, Grant, Library, NewAccount, SETTING_USERS_MAY_LINK, SealedSecret,
+    VisibleAccount, ZoneInput,
+};
+pub use audit::{Actor, AuditEntry, AuditFilter, AuditRecord};
+pub use db::{Catalog, CatalogOptions, Reader, Writer};
+pub use error::{Error, Result};
+pub use events::{
+    ACCOUNT_NEEDS_REAUTH, ANNOTATION_CHANGED, ASSET_ADDED, ASSET_DELETED_IN_ICLOUD, ASSET_UPDATED,
+    Delivery, DeliveryResult, DeliveryTask, Event, Integration, NewIntegration, SYNC_COMPLETED,
+    SYNC_FAILED,
+};
+pub use files::{DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif};
+pub use ids::*;
+pub use ingest::{
+    AlbumRecord, ApplyStats, AssetRecord, ChangeBatch, EnumerationCoverage, FaceCropRecord,
+    Location, MasterRecord, MembershipRecord, PersonRecord, RawRecord, RecordChange, RemoteFile,
+};
+pub use model::{
+    AccessRole, AccountStatus, Area, CkDatabase, DerivativeSource, DerivativeState, Destination,
+    FileKind, FileState, IcloudState, LibraryKind, MediaFlags, MediaKind, Purpose, Realm,
+    RetryPolicy, Role, SmartAlbum, TokenScope,
+};
+pub use notifications::{Channel, Notification};
+pub use query::{
+    AlbumRef, AlbumSummary, AssetDetail, AssetFilter, AssetSummary, Bucket, BucketKey, Counts,
+    Cursor, DerivativeLocation, DerivativeSummary, FileLocation, FileSummary, Granularity,
+    MasterInfo, Page, Person, RawAsset, SearchQuery, ThumbRef,
+};
+pub use scope::{Narrowing, Principal, Session, Viewer};
+pub use tokens::{Annotation, ApiToken, MAX_ANNOTATION_BYTES, NewApiToken};
+pub use users::{NewUser, TotpSecret, User, UserCredentials};
+pub use work::{
+    Job, JobState, NewJob, Recovery, RunCause, RunKind, RunStatus, SyncFailure, SyncRun,
+};

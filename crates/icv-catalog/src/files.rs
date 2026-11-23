@@ -1,0 +1,943 @@
+//! Files of assets: what iCloud has, what was downloaded, and the website's
+//! derivatives.
+//!
+//! Download bookkeeping is built for a pipeline that can crash at any
+//! point. A downloader claims files with a lease; while writing it may
+//! checkpoint a partial file so a restart resumes with a Range request;
+//! success records the local path, size, SHA-256 and whether iCloud's
+//! checksum matched; failure schedules a retry with backoff, and after the
+//! last one the file waits for a manual retry. After a restart,
+//! [`Writer::recover_after_restart`](crate::Writer::recover_after_restart)
+//! puts claimed files back in the queue, keeping their partial data.
+//!
+//! An asset is announced (`asset.added`) when every wanted backup file of
+//! it and of its master is written: in the same transaction as the last
+//! one.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::db::Writer;
+use crate::error::{Error, Result};
+use crate::events;
+use crate::ids::{AccountId, AssetId, DerivativeId, FileId, LibraryId, SyncRunId};
+use crate::ingest::{ApplyStats, Ctx, RemoteFile};
+use crate::model::{
+    Area, CkDatabase, DerivativeSource, DerivativeState, Destination, FileKind, FileState,
+    MediaKind, Purpose, RetryPolicy, parse_word,
+};
+use crate::time::Day;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Owner {
+    Asset(i64),
+    Master(i64),
+}
+
+impl Owner {
+    fn column(self) -> &'static str {
+        match self {
+            Self::Asset(_) => "asset_id",
+            Self::Master(_) => "master_id",
+        }
+    }
+
+    fn id(self) -> i64 {
+        match self {
+            Self::Asset(id) | Self::Master(id) => id,
+        }
+    }
+}
+
+/// Brings an owner's file rows in line with what iCloud now lists.
+///
+/// A file whose remote identity (fingerprint, checksum or size) changed is
+/// queued again; its old local path stays recorded so the engine can
+/// replace it. A file that is no longer listed keeps its row: if it was
+/// never downloaded it becomes `removed`, otherwise it only gets
+/// `remote_removed_at`.
+pub(crate) fn sync_files(
+    conn: &Connection,
+    ctx: &Ctx<'_>,
+    owner: Owner,
+    files: &[RemoteFile],
+) -> Result<()> {
+    let col = owner.column();
+    let existing: Vec<(
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        String,
+        Option<String>,
+    )> = conn
+        .prepare_cached(&format!(
+            "SELECT id, kind, fingerprint, checksum, remote_size, state, local_path
+             FROM asset_files WHERE {col} = ?1"
+        ))?
+        .query_map([owner.id()], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for f in files {
+        let wanted_state = if f.wanted {
+            FileState::Pending
+        } else {
+            FileState::Skipped
+        };
+        match existing.iter().find(|e| e.1 == f.kind.as_str()) {
+            None => {
+                conn.prepare_cached(&format!(
+                    "INSERT INTO asset_files (account_id, library_id, {col}, kind, destination, uti,
+                         width, height, remote_size, fingerprint, checksum, state, created_at,
+                         updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)"
+                ))?
+                .execute(params![
+                    ctx.account,
+                    ctx.library,
+                    owner.id(),
+                    f.kind,
+                    f.destination,
+                    f.uti,
+                    f.width,
+                    f.height,
+                    f.size,
+                    f.fingerprint,
+                    f.checksum,
+                    wanted_state,
+                    ctx.now
+                ])?;
+            }
+            Some((id, _, fingerprint, checksum, size, state, _)) => {
+                let differs = |new: &Option<String>, old: &Option<String>| {
+                    new.is_some() && old.is_some() && new != old
+                };
+                let remote_changed = differs(&f.fingerprint, fingerprint)
+                    || differs(&f.checksum, checksum)
+                    || (f.size.is_some() && size.is_some() && f.size != *size);
+                let state = FileState::parse(state)?;
+                let new_state = if remote_changed {
+                    wanted_state
+                } else {
+                    match (state, f.wanted) {
+                        (FileState::Skipped | FileState::Removed, true) => FileState::Pending,
+                        (FileState::Pending | FileState::Failed | FileState::Removed, false) => {
+                            FileState::Skipped
+                        }
+                        (s, _) => s,
+                    }
+                };
+                conn.prepare_cached(
+                    "UPDATE asset_files SET destination = ?2, uti = ?3, width = ?4, height = ?5,
+                         remote_size = ?6, fingerprint = coalesce(?7, fingerprint),
+                         checksum = coalesce(?8, checksum), state = ?9, remote_removed_at = NULL,
+                         attempts = CASE WHEN ?10 THEN 0 ELSE attempts END,
+                         next_attempt_at = CASE WHEN ?10 THEN NULL ELSE next_attempt_at END,
+                         partial_path = CASE WHEN ?10 THEN NULL ELSE partial_path END,
+                         partial_bytes = CASE WHEN ?10 THEN NULL ELSE partial_bytes END,
+                         checksum_ok = CASE WHEN ?10 THEN NULL ELSE checksum_ok END,
+                         updated_at = ?11
+                     WHERE id = ?1",
+                )?
+                .execute(params![
+                    id,
+                    f.destination,
+                    f.uti,
+                    f.width,
+                    f.height,
+                    f.size,
+                    f.fingerprint,
+                    f.checksum,
+                    new_state,
+                    remote_changed,
+                    ctx.now
+                ])?;
+            }
+        }
+    }
+    for (id, kind, _, _, _, state, local) in &existing {
+        if files.iter().any(|f| f.kind.as_str() == kind) {
+            continue;
+        }
+        let downloaded = local.is_some() && matches!(state.as_str(), "downloaded" | "verified");
+        conn.prepare_cached(
+            "UPDATE asset_files SET remote_removed_at = coalesce(remote_removed_at, ?2),
+                 state = CASE WHEN ?3 THEN state ELSE 'removed' END,
+                 lease_until = NULL, updated_at = ?2
+             WHERE id = ?1",
+        )?
+        .execute(params![id, ctx.now, downloaded])?;
+    }
+    Ok(())
+}
+
+/// Files of an owner that can no longer be downloaded (the record is gone).
+pub(crate) fn drop_pending(conn: &Connection, owner: Owner, now: i64) -> Result<()> {
+    conn.prepare_cached(&format!(
+        "UPDATE asset_files SET state = 'removed', lease_until = NULL,
+             remote_removed_at = coalesce(remote_removed_at, ?2), updated_at = ?2
+         WHERE {} = ?1 AND state IN ('pending', 'downloading', 'failed')",
+        owner.column()
+    ))?
+    .execute(params![owner.id(), now])?;
+    Ok(())
+}
+
+/// The summary carried by asset events.
+pub(crate) fn asset_summary(conn: &Connection, asset: AssetId) -> Result<Value> {
+    let row = conn
+        .prepare_cached(
+            "SELECT a.account_id, a.library_id, a.record_name, a.media_kind, a.flags, a.taken_at,
+                    a.tz_offset, a.sort_key, a.favorite, a.hidden, a.title, m.filename, m.id
+             FROM assets a
+             LEFT JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
+             WHERE a.id = ?1",
+        )?
+        .query_row([asset], |r| {
+            Ok((
+                r.get::<_, AccountId>(0)?,
+                r.get::<_, LibraryId>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, Option<i64>>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, bool>(8)?,
+                r.get::<_, bool>(9)?,
+                r.get::<_, Option<String>>(10)?,
+                r.get::<_, Option<String>>(11)?,
+                r.get::<_, Option<i64>>(12)?,
+            ))
+        })
+        .optional()?
+        .ok_or(Error::NotFound("asset"))?;
+    let files: Vec<Value> = conn
+        .prepare_cached(
+            "SELECT kind, local_path, local_size, hex(sha256), state FROM asset_files
+             WHERE (asset_id = ?1 OR master_id = ?2) AND destination = 'backup'
+               AND local_path IS NOT NULL ORDER BY kind",
+        )?
+        .query_map(params![asset, row.12], |r| {
+            Ok(json!({
+                "kind": r.get::<_, String>(0)?,
+                "path": r.get::<_, String>(1)?,
+                "size": r.get::<_, Option<i64>>(2)?,
+                "sha256": r.get::<_, Option<String>>(3)?.map(|h| h.to_lowercase()),
+                "state": r.get::<_, String>(4)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let media = match MediaKind::from_code(row.3) {
+        MediaKind::Photo => "photo",
+        MediaKind::Video => "video",
+        MediaKind::Unknown => "unknown",
+    };
+    Ok(json!({
+        "asset": asset,
+        "account": row.0,
+        "library": row.1,
+        "record_name": row.2,
+        "media_kind": media,
+        "flags": row.4,
+        "taken_at": row.5,
+        "tz_offset": row.6,
+        "local_date": Day::of_local_ms(row.7).to_string(),
+        "favorite": row.8,
+        "hidden": row.9,
+        "title": row.10,
+        "filename": row.11,
+        "files": files,
+    }))
+}
+
+/// Sends `asset.added` if the asset is in the library (or hidden), not
+/// announced yet, its master is known, and none of its wanted backup files
+/// is still missing.
+pub(crate) fn announce_if_complete(
+    conn: &Connection,
+    ctx: &mut Ctx<'_>,
+    asset: AssetId,
+) -> Result<bool> {
+    let row: Option<(i64, bool, Option<i64>, Option<String>, LibraryId)> = conn
+        .prepare_cached(
+            "SELECT area, hidden, announced_at, master_record, library_id FROM assets WHERE id = ?1",
+        )?
+        .query_row([asset], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .optional()?;
+    let Some((area, hidden, announced, master_record, library)) = row else {
+        return Ok(false);
+    };
+    let area = Area::from_code(area);
+    if announced.is_some() || !matches!(area, Area::Library | Area::Hidden) {
+        return Ok(false);
+    }
+    let master: Option<i64> = match &master_record {
+        None => None,
+        Some(name) => {
+            let id: Option<i64> = conn
+                .prepare_cached(
+                    "SELECT id FROM masters WHERE library_id = ?1 AND record_name = ?2",
+                )?
+                .query_row(params![library, name], |r| r.get(0))
+                .optional()?;
+            if id.is_none() {
+                return Ok(false);
+            }
+            id
+        }
+    };
+    let missing: i64 = conn
+        .prepare_cached(
+            "SELECT count(*) FROM asset_files
+             WHERE (asset_id = ?1 OR master_id = ?2) AND destination = 'backup'
+               AND remote_removed_at IS NULL
+               AND state NOT IN ('downloaded', 'verified', 'skipped', 'removed')",
+        )?
+        .query_row(params![asset, master], |r| r.get(0))?;
+    if missing > 0 {
+        return Ok(false);
+    }
+    conn.prepare_cached("UPDATE assets SET announced_at = ?2 WHERE id = ?1")?
+        .execute(params![asset, ctx.now])?;
+    crate::ingest::emit_asset_event(conn, ctx, events::ASSET_ADDED, asset, area, hidden)?;
+    Ok(true)
+}
+
+/// A file to download, with what the engine needs to find a fresh URL
+/// (the owner's record) and to place it (the asset's date and file name).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadTask {
+    pub file: FileId,
+    pub account: AccountId,
+    pub library: LibraryId,
+    pub database: CkDatabase,
+    pub zone_name: String,
+    /// `CPLAsset` or `CPLMaster`.
+    pub record_type: &'static str,
+    pub record_name: String,
+    pub kind: FileKind,
+    pub destination: Destination,
+    pub uti: Option<String>,
+    pub expected_size: Option<i64>,
+    pub fingerprint: Option<String>,
+    pub checksum: Option<String>,
+    /// 1 for the first try.
+    pub attempt: i64,
+    /// A partial file left by an earlier try, and its length.
+    pub partial: Option<(String, i64)>,
+    /// Where an earlier version of this file was written.
+    pub previous_path: Option<String>,
+    /// An asset of the file (for masters, the first one), for the layout.
+    pub asset: Option<AssetId>,
+    pub local_ms: Option<i64>,
+    pub filename: Option<String>,
+}
+
+/// A finished download.
+#[derive(Debug, Clone)]
+pub struct Downloaded<'a> {
+    /// Relative to the destination root.
+    pub local_path: &'a str,
+    pub size: i64,
+    pub sha256: &'a [u8],
+    /// Whether iCloud's checksum matched; `None` when it could not be
+    /// checked.
+    pub checksum_ok: Option<bool>,
+    /// Size, file signature and (where known) checksum were checked.
+    pub verified: bool,
+}
+
+/// Counts of a download queue.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadCounts {
+    pub pending: i64,
+    pub downloading: i64,
+    pub downloaded: i64,
+    pub verified: i64,
+    pub failed: i64,
+    pub skipped: i64,
+    pub removed: i64,
+    /// Bytes of the files still to download (as far as known).
+    pub pending_bytes: i64,
+    pub done_bytes: i64,
+}
+
+/// A derivative to record.
+#[derive(Debug, Clone)]
+pub struct DerivativeInput<'a> {
+    pub purpose: Purpose,
+    pub source: DerivativeSource,
+    /// For an Apple rendition: its file.
+    pub file: Option<FileId>,
+    /// Under the cache root.
+    pub path: Option<&'a str>,
+    pub format: Option<&'a str>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub size: Option<i64>,
+    pub content_hash: Option<&'a str>,
+    pub state: DerivativeState,
+    pub error: Option<&'a str>,
+}
+
+/// Metadata read from a file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Exif {
+    pub file: Option<FileId>,
+    pub camera_make: Option<String>,
+    pub camera_model: Option<String>,
+    pub lens: Option<String>,
+    pub focal_length: Option<f64>,
+    pub focal_length_35mm: Option<f64>,
+    pub f_number: Option<f64>,
+    pub exposure_time: Option<f64>,
+    pub iso: Option<i64>,
+    pub taken_at: Option<i64>,
+    pub tz_offset: Option<i64>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub altitude: Option<f64>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub video_codec: Option<String>,
+    pub frame_rate: Option<f64>,
+    /// Everything else, as JSON.
+    pub extra: Option<Value>,
+}
+
+fn file_ctx<'s>(
+    conn: &Connection,
+    file: FileId,
+    run: Option<SyncRunId>,
+    now: i64,
+    stats: &'s mut ApplyStats,
+) -> Result<(Ctx<'s>, Owner)> {
+    let (account, library, asset, master): (AccountId, LibraryId, Option<i64>, Option<i64>) = conn
+        .prepare_cached(
+            "SELECT account_id, library_id, asset_id, master_id FROM asset_files WHERE id = ?1",
+        )?
+        .query_row([file], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .optional()?
+        .ok_or(Error::NotFound("file"))?;
+    let owner = match (asset, master) {
+        (Some(a), _) => Owner::Asset(a),
+        (None, Some(m)) => Owner::Master(m),
+        (None, None) => return Err(Error::NotFound("file")),
+    };
+    Ok((
+        Ctx {
+            library,
+            account,
+            run,
+            extract_version: 0,
+            enumeration: None,
+            now,
+            stats,
+            fts: Default::default(),
+            announce: Default::default(),
+        },
+        owner,
+    ))
+}
+
+/// The assets a file belongs to.
+fn owner_assets(conn: &Connection, owner: Owner, library: LibraryId) -> Result<Vec<AssetId>> {
+    match owner {
+        Owner::Asset(a) => Ok(vec![AssetId::new(a)]),
+        Owner::Master(m) => Ok(conn
+            .prepare_cached(
+                "SELECT a.id FROM assets a
+                 JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
+                 WHERE m.id = ?1 AND a.library_id = ?2 ORDER BY a.id",
+            )?
+            .query_map(params![m, library], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?),
+    }
+}
+
+impl Writer<'_> {
+    /// Claims up to `limit` files of an account that are due, for
+    /// `lease_ms`. Website renditions come first, so the album fills
+    /// quickly; then the backup files, oldest rows first.
+    pub fn claim_downloads(
+        &mut self,
+        account: AccountId,
+        limit: usize,
+        lease_ms: i64,
+        now: i64,
+    ) -> Result<Vec<DownloadTask>> {
+        let tx = self.tx()?;
+        let ids: Vec<FileId> = tx
+            .prepare_cached(
+                "SELECT id FROM asset_files
+                 WHERE account_id = ?1
+                   AND ((state = 'pending' AND coalesce(next_attempt_at, 0) <= ?2)
+                     OR (state = 'downloading' AND lease_until <= ?2))
+                 ORDER BY destination = 'cache' DESC, id LIMIT ?3",
+            )?
+            .query_map(params![account, now, crate::audit::limit(limit)], |r| {
+                r.get(0)
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut tasks = Vec::with_capacity(ids.len());
+        for id in ids {
+            tx.prepare_cached(
+                "UPDATE asset_files SET state = 'downloading', lease_until = ?2, updated_at = ?3
+                 WHERE id = ?1",
+            )?
+            .execute(params![id, now + lease_ms, now])?;
+            let task = tx
+                .prepare_cached(
+                    "SELECT f.id, f.account_id, f.library_id, l.ck_database, l.zone_name,
+                            f.asset_id, f.master_id, f.kind, f.destination, f.uti, f.remote_size,
+                            f.fingerprint, f.checksum, f.attempts, f.partial_path, f.partial_bytes,
+                            f.local_path,
+                            coalesce(a.record_name, m.record_name),
+                            coalesce(a.id, (SELECT min(x.id) FROM assets x
+                                            WHERE x.library_id = f.library_id
+                                              AND x.master_record = m.record_name)),
+                            coalesce(m.filename, am.filename)
+                     FROM asset_files f
+                     JOIN libraries l ON l.id = f.library_id
+                     LEFT JOIN assets a ON a.id = f.asset_id
+                     LEFT JOIN masters m ON m.id = f.master_id
+                     LEFT JOIN masters am ON am.library_id = a.library_id
+                                         AND am.record_name = a.master_record
+                     WHERE f.id = ?1",
+                )?
+                .query_row([id], |r| {
+                    let db: String = r.get(3)?;
+                    let kind: String = r.get(7)?;
+                    let dest: String = r.get(8)?;
+                    let partial_path: Option<String> = r.get(14)?;
+                    let partial_bytes: Option<i64> = r.get(15)?;
+                    let is_asset = r.get::<_, Option<i64>>(5)?.is_some();
+                    Ok(DownloadTask {
+                        file: r.get(0)?,
+                        account: r.get(1)?,
+                        library: r.get(2)?,
+                        database: parse_word(&db, CkDatabase::parse)?,
+                        zone_name: r.get(4)?,
+                        record_type: if is_asset { "CPLAsset" } else { "CPLMaster" },
+                        kind: parse_word(&kind, FileKind::parse)?,
+                        destination: parse_word(&dest, Destination::parse)?,
+                        uti: r.get(9)?,
+                        expected_size: r.get(10)?,
+                        fingerprint: r.get(11)?,
+                        checksum: r.get(12)?,
+                        attempt: r.get::<_, i64>(13)? + 1,
+                        partial: partial_path.zip(partial_bytes),
+                        previous_path: r.get(16)?,
+                        record_name: r.get(17)?,
+                        asset: r.get(18)?,
+                        local_ms: None,
+                        filename: r.get(19)?,
+                    })
+                })?;
+            tasks.push(task);
+        }
+        for t in &mut tasks {
+            if let Some(asset) = t.asset {
+                t.local_ms = tx
+                    .prepare_cached("SELECT sort_key FROM assets WHERE id = ?1")?
+                    .query_row([asset], |r| r.get(0))
+                    .optional()?;
+            }
+        }
+        tx.commit()?;
+        Ok(tasks)
+    }
+
+    /// Remembers how much of a file is written, so a restart can resume.
+    pub fn checkpoint_download(
+        &mut self,
+        file: FileId,
+        partial_path: &str,
+        bytes: i64,
+        lease_until: i64,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        tx.prepare_cached(
+            "UPDATE asset_files SET partial_path = ?2, partial_bytes = ?3, lease_until = ?4,
+                 updated_at = ?5 WHERE id = ?1",
+        )?
+        .execute(params![file, partial_path, bytes, lease_until, now])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Records a written file. If that completes an asset, `asset.added` is
+    /// written in the same transaction; the announced assets are returned.
+    pub fn complete_download(
+        &mut self,
+        file: FileId,
+        done: &Downloaded<'_>,
+        run: Option<SyncRunId>,
+        now: i64,
+    ) -> Result<Vec<AssetId>> {
+        let tx = self.tx()?;
+        let mut stats = ApplyStats::default();
+        let (mut ctx, owner) = file_ctx(&tx, file, run, now, &mut stats)?;
+        let state = if done.verified {
+            FileState::Verified
+        } else {
+            FileState::Downloaded
+        };
+        tx.prepare_cached(
+            "UPDATE asset_files SET state = ?2, local_path = ?3, local_size = ?4, sha256 = ?5,
+                 checksum_ok = ?6, downloaded_at = ?7,
+                 verified_at = CASE WHEN ?2 = 'verified' THEN ?7 END,
+                 partial_path = NULL, partial_bytes = NULL, lease_until = NULL,
+                 next_attempt_at = NULL, last_error = NULL, updated_at = ?7
+             WHERE id = ?1",
+        )?
+        .execute(params![
+            file,
+            state,
+            done.local_path,
+            done.size,
+            done.sha256,
+            done.checksum_ok,
+            now
+        ])?;
+        tx.prepare_cached(
+            "UPDATE sync_failures SET resolved_at = ?2 WHERE file_id = ?1 AND resolved_at IS NULL",
+        )?
+        .execute(params![file, now])?;
+        let mut announced = Vec::new();
+        for asset in owner_assets(&tx, owner, ctx.library)? {
+            if announce_if_complete(&tx, &mut ctx, asset)? {
+                announced.push(asset);
+            }
+        }
+        tx.commit()?;
+        Ok(announced)
+    }
+
+    /// Records a failed try. A retryable failure is tried again after the
+    /// policy's backoff until it runs out; then (or at once, when not
+    /// retryable) the file is `failed` until [`Writer::retry_failed_downloads`].
+    /// Returns the file's new state.
+    pub fn fail_download(
+        &mut self,
+        file: FileId,
+        error: &str,
+        retryable: bool,
+        retry: &RetryPolicy,
+        run: Option<SyncRunId>,
+        now: i64,
+    ) -> Result<FileState> {
+        let tx = self.tx()?;
+        let (account, attempts, record): (AccountId, i64, Option<String>) = tx
+            .prepare_cached(
+                "SELECT f.account_id, f.attempts + 1, coalesce(a.record_name, m.record_name)
+                 FROM asset_files f LEFT JOIN assets a ON a.id = f.asset_id
+                 LEFT JOIN masters m ON m.id = f.master_id WHERE f.id = ?1",
+            )?
+            .query_row([file], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?
+            .ok_or(Error::NotFound("file"))?;
+        let (state, next) = if retryable && attempts < retry.max_attempts {
+            (FileState::Pending, Some(now + retry.delay(attempts)))
+        } else {
+            (FileState::Failed, None)
+        };
+        let error: String = error.chars().take(1000).collect();
+        tx.prepare_cached(
+            "UPDATE asset_files SET state = ?2, attempts = ?3, next_attempt_at = ?4,
+                 last_error = ?5, lease_until = NULL, updated_at = ?6 WHERE id = ?1",
+        )?
+        .execute(params![file, state, attempts, next, error, now])?;
+        tx.prepare_cached(
+            "INSERT INTO sync_failures (run_id, account_id, file_id, record_name, stage, error,
+                                        retryable, created_at)
+             VALUES (?1, ?2, ?3, ?4, 'download', ?5, ?6, ?7)",
+        )?
+        .execute(params![run, account, file, record, error, retryable, now])?;
+        tx.commit()?;
+        Ok(state)
+    }
+
+    /// Queues an account's failed files again (all, or the given ones).
+    pub fn retry_failed_downloads(
+        &mut self,
+        account: AccountId,
+        files: Option<&[FileId]>,
+        now: i64,
+    ) -> Result<usize> {
+        let tx = self.tx()?;
+        let n = match files {
+            None => tx.execute(
+                "UPDATE asset_files SET state = 'pending', attempts = 0, next_attempt_at = NULL,
+                     updated_at = ?2 WHERE account_id = ?1 AND state = 'failed'",
+                params![account, now],
+            )?,
+            Some(ids) => {
+                let mut n = 0;
+                for id in ids {
+                    n += tx.execute(
+                        "UPDATE asset_files SET state = 'pending', attempts = 0,
+                             next_attempt_at = NULL, updated_at = ?3
+                         WHERE account_id = ?1 AND id = ?2 AND state = 'failed'",
+                        params![account, id, now],
+                    )?;
+                }
+                n
+            }
+        };
+        tx.commit()?;
+        Ok(n)
+    }
+
+    /// The account's options changed: want (or stop wanting) every file of
+    /// a kind. Files already written are not touched.
+    pub fn set_kind_wanted(
+        &mut self,
+        account: AccountId,
+        kind: FileKind,
+        wanted: bool,
+        now: i64,
+    ) -> Result<usize> {
+        let tx = self.tx()?;
+        let n = if wanted {
+            tx.execute(
+                "UPDATE asset_files SET state = 'pending', updated_at = ?3
+                 WHERE account_id = ?1 AND kind = ?2 AND state = 'skipped'
+                   AND remote_removed_at IS NULL",
+                params![account, kind, now],
+            )?
+        } else {
+            tx.execute(
+                "UPDATE asset_files SET state = 'skipped', lease_until = NULL, updated_at = ?3
+                 WHERE account_id = ?1 AND kind = ?2 AND state IN ('pending', 'failed')",
+                params![account, kind, now],
+            )?
+        };
+        tx.commit()?;
+        Ok(n)
+    }
+
+    /// Records a later check of a written file (a scrub). A file that no
+    /// longer matches is queued for download again.
+    pub fn record_verification(
+        &mut self,
+        file: FileId,
+        ok: bool,
+        error: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        let n = if ok {
+            tx.execute(
+                "UPDATE asset_files SET state = 'verified', verified_at = ?2, updated_at = ?2
+                 WHERE id = ?1 AND state IN ('downloaded', 'verified')",
+                params![file, now],
+            )?
+        } else {
+            tx.execute(
+                "UPDATE asset_files SET state = 'pending', attempts = 0, next_attempt_at = NULL,
+                     last_error = ?3, verified_at = NULL, updated_at = ?2
+                 WHERE id = ?1",
+                params![file, now, error.unwrap_or("verification failed")],
+            )?
+        };
+        if n == 0 {
+            return Err(Error::NotFound("file"));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Records (or replaces) a derivative of an asset.
+    pub fn put_derivative(
+        &mut self,
+        asset: AssetId,
+        d: &DerivativeInput<'_>,
+        now: i64,
+    ) -> Result<DerivativeId> {
+        let tx = self.tx()?;
+        let id: DerivativeId = tx
+            .query_row(
+                "INSERT INTO derivatives (asset_id, account_id, purpose, source, file_id, path,
+                     format, width, height, size, content_hash, state, error, created_at,
+                     updated_at)
+                 SELECT ?1, account_id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13
+                 FROM assets WHERE id = ?1
+                 ON CONFLICT (asset_id, purpose, source) DO UPDATE SET file_id = excluded.file_id,
+                     path = excluded.path, format = excluded.format, width = excluded.width,
+                     height = excluded.height, size = excluded.size,
+                     content_hash = excluded.content_hash, state = excluded.state,
+                     error = excluded.error, updated_at = excluded.updated_at
+                 RETURNING id",
+                params![
+                    asset,
+                    d.purpose,
+                    d.source,
+                    d.file,
+                    d.path,
+                    d.format,
+                    d.width,
+                    d.height,
+                    d.size,
+                    d.content_hash,
+                    d.state,
+                    d.error,
+                    now
+                ],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(Error::NotFound("asset"))?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Assets of an account without a ready derivative for `purpose`, for
+    /// the media queue. Oldest rows first.
+    pub fn assets_missing_derivative(
+        &mut self,
+        account: AccountId,
+        purpose: Purpose,
+        after: Option<AssetId>,
+        limit: usize,
+    ) -> Result<Vec<AssetId>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT a.id FROM assets a
+             WHERE a.account_id = ?1 AND a.id > ?2
+               AND NOT EXISTS (SELECT 1 FROM derivatives d WHERE d.asset_id = a.id
+                               AND d.purpose = ?3 AND d.state = 'ready')
+             ORDER BY a.id LIMIT ?4",
+        )?;
+        Ok(stmt
+            .query_map(
+                params![
+                    account,
+                    after.map_or(0, AssetId::get),
+                    purpose,
+                    crate::audit::limit(limit)
+                ],
+                |r| r.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Records what was read from an asset's file.
+    pub fn put_exif(&mut self, asset: AssetId, e: &Exif, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute(
+            "INSERT INTO asset_exif (asset_id, file_id, camera_make, camera_model, lens,
+                 focal_length, focal_length_35mm, f_number, exposure_time, iso, taken_at,
+                 tz_offset, latitude, longitude, altitude, width, height, duration_ms,
+                 video_codec, frame_rate, extra, extracted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                     ?17, ?18, ?19, ?20, ?21, ?22)
+             ON CONFLICT (asset_id) DO UPDATE SET file_id = excluded.file_id,
+                 camera_make = excluded.camera_make, camera_model = excluded.camera_model,
+                 lens = excluded.lens, focal_length = excluded.focal_length,
+                 focal_length_35mm = excluded.focal_length_35mm, f_number = excluded.f_number,
+                 exposure_time = excluded.exposure_time, iso = excluded.iso,
+                 taken_at = excluded.taken_at, tz_offset = excluded.tz_offset,
+                 latitude = excluded.latitude, longitude = excluded.longitude,
+                 altitude = excluded.altitude, width = excluded.width, height = excluded.height,
+                 duration_ms = excluded.duration_ms, video_codec = excluded.video_codec,
+                 frame_rate = excluded.frame_rate, extra = excluded.extra,
+                 extracted_at = excluded.extracted_at",
+            params![
+                asset,
+                e.file,
+                e.camera_make,
+                e.camera_model,
+                e.lens,
+                e.focal_length,
+                e.focal_length_35mm,
+                e.f_number,
+                e.exposure_time,
+                e.iso,
+                e.taken_at,
+                e.tz_offset,
+                e.latitude,
+                e.longitude,
+                e.altitude,
+                e.width,
+                e.height,
+                e.duration_ms,
+                e.video_codec,
+                e.frame_rate,
+                e.extra.as_ref().map(Value::to_string),
+                now
+            ],
+        )
+        .map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(f, _)
+                if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                Error::NotFound("asset")
+            }
+            other => Error::Sqlite(other),
+        })?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+impl crate::db::Reader<'_> {
+    /// How far an account's downloads are. For the progress display (the
+    /// server checks that the caller may see the account's status).
+    pub fn download_counts(&self, account: AccountId) -> Result<DownloadCounts> {
+        self.snapshot(|c| {
+            let mut out = DownloadCounts::default();
+            let mut stmt = c.prepare_cached(
+                "SELECT state, count(*), coalesce(sum(coalesce(local_size, remote_size)), 0)
+                 FROM asset_files WHERE account_id = ?1 GROUP BY state",
+            )?;
+            let rows = stmt.query_map([account], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (state, n, bytes) = row?;
+                match state.as_str() {
+                    "pending" => {
+                        out.pending = n;
+                        out.pending_bytes += bytes;
+                    }
+                    "downloading" => {
+                        out.downloading = n;
+                        out.pending_bytes += bytes;
+                    }
+                    "downloaded" => {
+                        out.downloaded = n;
+                        out.done_bytes += bytes;
+                    }
+                    "verified" => {
+                        out.verified = n;
+                        out.done_bytes += bytes;
+                    }
+                    "failed" => out.failed = n,
+                    "skipped" => out.skipped = n,
+                    "removed" => out.removed = n,
+                    _ => {}
+                }
+            }
+            Ok(out)
+        })
+    }
+}

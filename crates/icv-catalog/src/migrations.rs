@@ -1,0 +1,327 @@
+//! Versioned, forward-only schema migrations.
+//!
+//! The schema version is SQLite's `user_version`; `schema_migrations` keeps
+//! the history. Each migration runs in its own `IMMEDIATE` transaction
+//! together with the version bump, so a failure leaves the database at the
+//! previous version. A database whose version is newer than the newest
+//! migration this build knows is refused rather than guessed at.
+//!
+//! Rules for new migrations:
+//! * Never edit a released migration; add the next one.
+//! * Foreign keys are enforced on every connection and `PRAGMA
+//!   foreign_keys` cannot change inside a transaction. A migration that has
+//!   to rebuild a table follows SQLite's twelve-step procedure, which the
+//!   runner would have to support by turning foreign keys off around it.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, TransactionBehavior};
+
+use crate::error::{Error, Result};
+use crate::time::now_ms;
+
+/// One step of the schema.
+#[derive(Debug, Clone, Copy)]
+pub struct Migration {
+    pub version: i64,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+/// The migrations of this build, in order.
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "initial",
+    sql: include_str!("../migrations/0001_initial.sql"),
+}];
+
+/// The schema version this build writes.
+pub fn latest_version() -> i64 {
+    MIGRATIONS.last().map_or(0, |m| m.version)
+}
+
+/// What [`migrate`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationReport {
+    pub from: i64,
+    pub to: i64,
+    /// The copy made before migrating an existing database, if any.
+    pub backup: Option<PathBuf>,
+}
+
+/// The schema version of a database.
+pub fn current_version(conn: &Connection) -> Result<i64> {
+    Ok(conn.pragma_query_value(None, "user_version", |r| r.get(0))?)
+}
+
+/// Brings a database up to the last of `migrations`.
+///
+/// When `backup_to` is given and the database already holds a schema that
+/// is about to change, a consistent copy is written there first (`VACUUM
+/// INTO`).
+pub fn migrate(
+    conn: &mut Connection,
+    migrations: &[Migration],
+    backup_to: Option<&Path>,
+) -> Result<MigrationReport> {
+    check_order(migrations)?;
+    let latest = migrations.last().map_or(0, |m| m.version);
+    let from = current_version(conn)?;
+    if from > latest {
+        return Err(Error::SchemaTooNew {
+            found: from,
+            supported: latest,
+        });
+    }
+    let pending: Vec<&Migration> = migrations.iter().filter(|m| m.version > from).collect();
+    if pending.is_empty() {
+        return Ok(MigrationReport {
+            from,
+            to: from,
+            backup: None,
+        });
+    }
+
+    let backup = match backup_to {
+        Some(path) if from > 0 => {
+            let path = unused_name(path)?;
+            let target = path
+                .to_str()
+                .ok_or_else(|| Error::Invalid("backup path is not UTF-8".into()))?;
+            conn.execute("VACUUM INTO ?1", [target])?;
+            Some(path)
+        }
+        _ => None,
+    };
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+             version    INTEGER PRIMARY KEY,
+             name       TEXT NOT NULL,
+             applied_at INTEGER NOT NULL
+         )",
+    )?;
+
+    for m in pending {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let step = || -> rusqlite::Result<()> {
+            tx.execute_batch(m.sql)?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![m.version, m.name, now_ms()],
+            )?;
+            tx.pragma_update(None, "user_version", m.version)?;
+            Ok(())
+        };
+        step().map_err(|source| Error::Migration {
+            version: m.version,
+            name: m.name,
+            source,
+        })?;
+        tx.commit().map_err(|source| Error::Migration {
+            version: m.version,
+            name: m.name,
+            source,
+        })?;
+    }
+
+    Ok(MigrationReport {
+        from,
+        to: latest,
+        backup,
+    })
+}
+
+/// `path`, or `path.1`, `path.2`, ... when it exists (a backup left by an
+/// earlier attempt is kept).
+fn unused_name(path: &Path) -> Result<PathBuf> {
+    if !path.exists() {
+        return Ok(path.to_path_buf());
+    }
+    for n in 1..1000 {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".{n}"));
+        let candidate = PathBuf::from(name);
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err(Error::Invalid(format!(
+        "too many backups next to {}",
+        path.display()
+    )))
+}
+
+fn check_order(migrations: &[Migration]) -> Result<()> {
+    let mut last = 0;
+    for m in migrations {
+        if m.version <= last {
+            return Err(Error::Invalid(format!(
+                "migration {} ({}) is out of order",
+                m.version, m.name
+            )));
+        }
+        last = m.version;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STEP_1: Migration = Migration {
+        version: 1,
+        name: "one",
+        sql: "CREATE TABLE a (x INTEGER);",
+    };
+    const STEP_2: Migration = Migration {
+        version: 2,
+        name: "two",
+        sql: "ALTER TABLE a ADD COLUMN y TEXT; INSERT INTO a (x, y) VALUES (1, 'kept');",
+    };
+    const BROKEN_3: Migration = Migration {
+        version: 3,
+        name: "broken",
+        sql: "CREATE TABLE b (z INTEGER); INSERT INTO no_such_table VALUES (1);",
+    };
+
+    fn tables(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn applies_steps_once_and_in_order() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let r = migrate(&mut conn, &[STEP_1], None).unwrap();
+        assert_eq!((r.from, r.to), (0, 1));
+        let r = migrate(&mut conn, &[STEP_1, STEP_2], None).unwrap();
+        assert_eq!((r.from, r.to), (1, 2));
+        // Running again changes nothing.
+        let r = migrate(&mut conn, &[STEP_1, STEP_2], None).unwrap();
+        assert_eq!((r.from, r.to), (2, 2));
+        let y: String = conn.query_row("SELECT y FROM a", [], |r| r.get(0)).unwrap();
+        assert_eq!(y, "kept");
+        let history: Vec<(i64, String)> = conn
+            .prepare("SELECT version, name FROM schema_migrations ORDER BY version")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(history, vec![(1, "one".into()), (2, "two".into())]);
+    }
+
+    #[test]
+    fn a_failed_step_leaves_the_previous_version() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn, &[STEP_1, STEP_2], None).unwrap();
+        let err = migrate(&mut conn, &[STEP_1, STEP_2, BROKEN_3], None).unwrap_err();
+        assert!(matches!(err, Error::Migration { version: 3, .. }), "{err}");
+        assert_eq!(current_version(&conn).unwrap(), 2);
+        assert!(!tables(&conn).contains(&"b".to_string()));
+    }
+
+    #[test]
+    fn refuses_a_newer_database() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn, &[STEP_1, STEP_2], None).unwrap();
+        let err = migrate(&mut conn, &[STEP_1], None).unwrap_err();
+        assert!(matches!(
+            err,
+            Error::SchemaTooNew {
+                found: 2,
+                supported: 1
+            }
+        ));
+    }
+
+    #[test]
+    fn refuses_unordered_steps() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        assert!(migrate(&mut conn, &[STEP_2, STEP_1], None).is_err());
+        assert_eq!(current_version(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn backs_up_before_changing_an_existing_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("c.db");
+        let backup = dir.path().join("c.db.v1.bak");
+        let mut conn = Connection::open(&db).unwrap();
+        // A new database needs no backup.
+        let r = migrate(&mut conn, &[STEP_1], Some(&backup)).unwrap();
+        assert_eq!(r.backup, None);
+        assert!(!backup.exists());
+        conn.execute("INSERT INTO a (x) VALUES (7)", []).unwrap();
+        let r = migrate(&mut conn, &[STEP_1, STEP_2], Some(&backup)).unwrap();
+        assert_eq!(r.backup.as_deref(), Some(backup.as_path()));
+        let old = Connection::open(&backup).unwrap();
+        assert_eq!(current_version(&old).unwrap(), 1);
+        let x: i64 = old.query_row("SELECT x FROM a", [], |r| r.get(0)).unwrap();
+        assert_eq!(x, 7);
+    }
+
+    #[test]
+    fn the_real_schema_applies_from_empty() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let r = migrate(&mut conn, MIGRATIONS, None).unwrap();
+        assert_eq!(r.to, latest_version());
+        let names = tables(&conn);
+        for t in [
+            "settings",
+            "users",
+            "user_totp",
+            "totp_recovery_codes",
+            "user_sessions",
+            "accounts",
+            "account_secrets",
+            "account_access",
+            "libraries",
+            "database_tokens",
+            "raw_records",
+            "masters",
+            "assets",
+            "asset_files",
+            "derivatives",
+            "asset_exif",
+            "albums",
+            "album_members",
+            "people",
+            "face_crops",
+            "assets_fts",
+            "sync_runs",
+            "sync_failures",
+            "jobs",
+            "api_tokens",
+            "api_token_scopes",
+            "api_token_accounts",
+            "events",
+            "integrations",
+            "integration_accounts",
+            "deliveries",
+            "annotations",
+            "notifications",
+            "notification_channels",
+            "audit_log",
+            "schema_migrations",
+        ] {
+            assert!(names.contains(&t.to_string()), "missing table {t}");
+        }
+        let fk: Vec<(String, i64)> = conn
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(fk.is_empty());
+    }
+}

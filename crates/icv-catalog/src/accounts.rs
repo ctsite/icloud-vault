@@ -1,0 +1,851 @@
+//! iCloud accounts, their credentials, who may see them, and their
+//! libraries (CloudKit zones).
+
+use std::path::{Component, Path};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::audit::{self, Actor, AuditEntry, require_admin, role_of};
+use crate::db::{Reader, Writer};
+use crate::error::{Error, Result, conflict_on_unique};
+use crate::events::{self, EventDraft};
+use crate::ids::{AccountId, LibraryId, UserId};
+use crate::model::{AccessRole, AccountStatus, CkDatabase, LibraryKind, Realm, parse_word};
+use crate::notifications;
+use crate::scope::Viewer;
+use crate::settings;
+use crate::sql::parse_json;
+
+/// A new iCloud account.
+#[derive(Debug, Clone)]
+pub struct NewAccount<'a> {
+    pub display_name: &'a str,
+    pub apple_id: &'a str,
+    pub realm: Realm,
+    /// Absolute path of the backup folder. Must not equal, contain or lie
+    /// inside another account's.
+    pub backup_dir: &'a str,
+    pub layout_template: &'a str,
+    pub schedule: Value,
+    pub filters: Value,
+    pub options: Value,
+    pub save_password: bool,
+}
+
+/// Changes to an account; `None` leaves a field as it is.
+#[derive(Debug, Clone, Default)]
+pub struct AccountUpdate<'a> {
+    pub display_name: Option<&'a str>,
+    pub backup_dir: Option<&'a str>,
+    pub layout_template: Option<&'a str>,
+    pub schedule: Option<Value>,
+    pub filters: Option<Value>,
+    pub options: Option<Value>,
+    pub save_password: Option<bool>,
+    pub enabled: Option<bool>,
+}
+
+/// An account as stored, for its owner and the administrators.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub id: AccountId,
+    pub display_name: String,
+    pub apple_id: String,
+    pub realm: Realm,
+    pub backup_dir: String,
+    pub layout_template: String,
+    pub schedule: Value,
+    pub filters: Value,
+    pub options: Value,
+    pub save_password: bool,
+    pub enabled: bool,
+    pub status: AccountStatus,
+    pub status_detail: Option<String>,
+    pub last_sync_at: Option<i64>,
+    pub last_success_at: Option<i64>,
+    pub owner: Option<UserId>,
+    pub created_at: i64,
+}
+
+/// An account as a viewer sees it in the album: no settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VisibleAccount {
+    pub id: AccountId,
+    pub display_name: String,
+    pub status: AccountStatus,
+    pub last_success_at: Option<i64>,
+    /// The viewing user's relation; `None` for an API token.
+    pub role: Option<AccessRole>,
+}
+
+/// A stored secret of an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealedSecret {
+    pub ciphertext: Vec<u8>,
+    pub key_id: String,
+    pub updated_at: i64,
+}
+
+/// One user's access to one account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grant {
+    pub account: AccountId,
+    pub user: UserId,
+    pub role: AccessRole,
+    pub granted_by: Option<UserId>,
+    pub granted_at: i64,
+}
+
+/// A CloudKit zone as the sync engine found it.
+#[derive(Debug, Clone)]
+pub struct ZoneInput<'a> {
+    pub database: CkDatabase,
+    pub zone_name: &'a str,
+    pub zone_owner: Option<&'a str>,
+    pub zone_type: Option<&'a str>,
+    pub kind: LibraryKind,
+}
+
+/// A library and its sync state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Library {
+    pub id: LibraryId,
+    pub account: AccountId,
+    pub database: CkDatabase,
+    pub zone_name: String,
+    pub zone_owner: Option<String>,
+    pub zone_type: Option<String>,
+    pub kind: LibraryKind,
+    pub sync_token: Option<String>,
+    pub sync_token_at: Option<i64>,
+    pub full_sync_at: Option<i64>,
+    pub enumerating: bool,
+    pub info: Value,
+    pub removed_at: Option<i64>,
+}
+
+/// The setting that lets users link their own Apple ID (default: on).
+pub const SETTING_USERS_MAY_LINK: &str = "users_may_link_accounts";
+
+/// Lexical check that no backup folder equals, contains or lies inside
+/// another. Symbolic links are the server's to resolve before.
+fn check_backup_dir(conn: &Connection, dir: &str, except: Option<AccountId>) -> Result<()> {
+    let new = Path::new(dir);
+    if !new.is_absolute()
+        || new
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return Err(Error::Invalid(
+            "the backup folder must be an absolute path without . or ..".into(),
+        ));
+    }
+    let mut stmt = conn.prepare_cached("SELECT id, backup_dir FROM accounts")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, AccountId>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (id, other) = row?;
+        if Some(id) == except {
+            continue;
+        }
+        let other = Path::new(&other);
+        if new.starts_with(other) || other.starts_with(new) {
+            return Err(Error::Conflict(
+                "the backup folder overlaps another account's".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn owner_of(conn: &Connection, account: AccountId) -> Result<Option<UserId>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT user_id FROM account_access WHERE account_id = ?1 AND role = 'owner'",
+        )?
+        .query_row([account], |r| r.get(0))
+        .optional()?)
+}
+
+fn account_exists(conn: &Connection, account: AccountId) -> Result<()> {
+    let found: Option<i64> = conn
+        .prepare_cached("SELECT 1 FROM accounts WHERE id = ?1")?
+        .query_row([account], |r| r.get(0))
+        .optional()?;
+    found.map(|_| ()).ok_or(Error::NotFound("account"))
+}
+
+/// Administrators, or the account's owner.
+fn require_admin_or_owner(conn: &Connection, actor: &Actor, account: AccountId) -> Result<()> {
+    if require_admin(conn, actor).is_ok() {
+        return Ok(());
+    }
+    match actor.user {
+        Some(u) if owner_of(conn, account)? == Some(u) && role_of(conn, u)?.is_some() => Ok(()),
+        _ => Err(Error::Forbidden(
+            "only administrators or the owner may do this",
+        )),
+    }
+}
+
+const ACCOUNT_COLUMNS: &str = "a.id, a.display_name, a.apple_id, a.realm, a.backup_dir,
+     a.layout_template, a.schedule, a.filters, a.options, a.save_password, a.enabled, a.status,
+     a.status_detail, a.last_sync_at, a.last_success_at,
+     (SELECT g.user_id FROM account_access g WHERE g.account_id = a.id AND g.role = 'owner'),
+     a.created_at";
+
+fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
+    let realm: String = r.get(3)?;
+    let status: String = r.get(11)?;
+    let json = |i: usize| -> rusqlite::Result<Value> {
+        let t: Option<String> = r.get(i)?;
+        Ok(parse_json(t.as_deref()))
+    };
+    Ok(Account {
+        id: r.get(0)?,
+        display_name: r.get(1)?,
+        apple_id: r.get(2)?,
+        realm: parse_word(&realm, Realm::parse)?,
+        backup_dir: r.get(4)?,
+        layout_template: r.get(5)?,
+        schedule: json(6)?,
+        filters: json(7)?,
+        options: json(8)?,
+        save_password: r.get(9)?,
+        enabled: r.get(10)?,
+        status: parse_word(&status, AccountStatus::parse)?,
+        status_detail: r.get(12)?,
+        last_sync_at: r.get(13)?,
+        last_success_at: r.get(14)?,
+        owner: r.get(15)?,
+        created_at: r.get(16)?,
+    })
+}
+
+const LIBRARY_COLUMNS: &str = "id, account_id, ck_database, zone_name, zone_owner, zone_type,
+     kind, sync_token, sync_token_at, full_sync_at, enumerating, info, removed_at";
+
+fn library_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Library> {
+    let db: String = r.get(2)?;
+    let kind: String = r.get(6)?;
+    let info: Option<String> = r.get(11)?;
+    Ok(Library {
+        id: r.get(0)?,
+        account: r.get(1)?,
+        database: parse_word(&db, CkDatabase::parse)?,
+        zone_name: r.get(3)?,
+        zone_owner: r.get(4)?,
+        zone_type: r.get(5)?,
+        kind: parse_word(&kind, LibraryKind::parse)?,
+        sync_token: r.get(7)?,
+        sync_token_at: r.get(8)?,
+        full_sync_at: r.get(9)?,
+        enumerating: r.get(10)?,
+        info: parse_json(info.as_deref()),
+        removed_at: r.get(12)?,
+    })
+}
+
+impl Writer<'_> {
+    /// Adds an iCloud account owned by `owner`. Administrators may add one
+    /// for anyone; a user may link their own while the setting
+    /// [`SETTING_USERS_MAY_LINK`] allows it.
+    pub fn create_account(
+        &mut self,
+        actor: &Actor,
+        owner: UserId,
+        account: &NewAccount<'_>,
+        now: i64,
+    ) -> Result<AccountId> {
+        let tx = self.tx()?;
+        if require_admin(&tx, actor).is_err() {
+            let allowed: bool = settings::get(&tx, SETTING_USERS_MAY_LINK)?.unwrap_or(true);
+            if actor.user != Some(owner) || !allowed || role_of(&tx, owner)?.is_none() {
+                return Err(Error::Forbidden(
+                    "only administrators may add accounts for others",
+                ));
+            }
+        }
+        if role_of(&tx, owner)?.is_none() {
+            return Err(Error::NotFound("user"));
+        }
+        check_backup_dir(&tx, account.backup_dir, None)?;
+        tx.execute(
+            "INSERT INTO accounts (display_name, apple_id, realm, backup_dir, layout_template,
+                                   schedule, filters, options, save_password, created_by,
+                                   created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+            params![
+                account.display_name,
+                account.apple_id.trim(),
+                account.realm,
+                account.backup_dir,
+                account.layout_template,
+                account.schedule.to_string(),
+                account.filters.to_string(),
+                account.options.to_string(),
+                account.save_password,
+                actor.user,
+                now
+            ],
+        )
+        .map_err(|e| conflict_on_unique(e, "this Apple ID or backup folder is already used"))?;
+        let id = AccountId::new(tx.last_insert_rowid());
+        tx.execute(
+            "INSERT INTO account_access (account_id, user_id, role, granted_by, granted_at)
+             VALUES (?1, ?2, 'owner', ?3, ?4)",
+            params![id, owner, actor.user, now],
+        )?;
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("account.create")
+                .target("account", id.get())
+                .account(id)
+                .detail(json!({ "owner": owner, "backup_dir": account.backup_dir })),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Changes an account's settings. Administrators or the owner.
+    pub fn update_account(
+        &mut self,
+        actor: &Actor,
+        account: AccountId,
+        update: &AccountUpdate<'_>,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        account_exists(&tx, account)?;
+        require_admin_or_owner(&tx, actor, account)?;
+        if let Some(dir) = update.backup_dir {
+            check_backup_dir(&tx, dir, Some(account))?;
+        }
+        tx.execute(
+            "UPDATE accounts SET
+                 display_name    = coalesce(?2, display_name),
+                 backup_dir      = coalesce(?3, backup_dir),
+                 layout_template = coalesce(?4, layout_template),
+                 schedule        = coalesce(?5, schedule),
+                 filters         = coalesce(?6, filters),
+                 options         = coalesce(?7, options),
+                 save_password   = coalesce(?8, save_password),
+                 enabled         = coalesce(?9, enabled),
+                 updated_at      = ?10
+             WHERE id = ?1",
+            params![
+                account,
+                update.display_name,
+                update.backup_dir,
+                update.layout_template,
+                update.schedule.as_ref().map(Value::to_string),
+                update.filters.as_ref().map(Value::to_string),
+                update.options.as_ref().map(Value::to_string),
+                update.save_password,
+                update.enabled,
+                now
+            ],
+        )
+        .map_err(|e| conflict_on_unique(e, "this backup folder is already used"))?;
+        if update.save_password == Some(false) {
+            tx.execute(
+                "DELETE FROM account_secrets WHERE account_id = ?1 AND kind = 'password'",
+                [account],
+            )?;
+        }
+        let mut changed = serde_json::Map::new();
+        for (k, set) in [
+            ("display_name", update.display_name.is_some()),
+            ("backup_dir", update.backup_dir.is_some()),
+            ("layout_template", update.layout_template.is_some()),
+            ("schedule", update.schedule.is_some()),
+            ("filters", update.filters.is_some()),
+            ("options", update.options.is_some()),
+            ("save_password", update.save_password.is_some()),
+            ("enabled", update.enabled.is_some()),
+        ] {
+            if set {
+                changed.insert(k.into(), Value::Bool(true));
+            }
+        }
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("account.update")
+                .target("account", account.get())
+                .account(account)
+                .detail(Value::Object(changed)),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Removes an account and everything the catalog knows about it. The
+    /// files in its backup folder are not touched. Administrators only.
+    pub fn delete_account(&mut self, actor: &Actor, account: AccountId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        require_admin(&tx, actor)?;
+        account_exists(&tx, account)?;
+        tx.execute("DELETE FROM accounts WHERE id = ?1", [account])?;
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("account.delete")
+                .target("account", account.get())
+                .account(account),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Records an account's state. Entering [`AccountStatus::NeedsReauth`]
+    /// writes the `account.needs_reauth` event and notifies the owner and
+    /// the administrators.
+    pub fn set_account_status(
+        &mut self,
+        account: AccountId,
+        status: AccountStatus,
+        detail: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        let old: Option<String> = tx
+            .prepare_cached("SELECT status FROM accounts WHERE id = ?1")?
+            .query_row([account], |r| r.get(0))
+            .optional()?;
+        let old = old.ok_or(Error::NotFound("account"))?;
+        tx.execute(
+            "UPDATE accounts SET status = ?2, status_detail = ?3, updated_at = ?4 WHERE id = ?1",
+            params![account, status, detail, now],
+        )?;
+        if status == AccountStatus::NeedsReauth && old != status.as_str() {
+            events::emit(
+                &tx,
+                &EventDraft {
+                    kind: events::ACCOUNT_NEEDS_REAUTH,
+                    account: Some(account),
+                    asset: None,
+                    run: None,
+                    hidden: false,
+                    payload: json!({ "account": account, "detail": detail }),
+                },
+                now,
+            )?;
+            notifications::notify_account(
+                &tx,
+                account,
+                "account.needs_reauth",
+                "warning",
+                &json!({ "detail": detail }),
+                now,
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stores (or replaces) a sealed secret of an account.
+    pub fn put_account_secret(
+        &mut self,
+        account: AccountId,
+        kind: &str,
+        ciphertext: &[u8],
+        key_id: &str,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        account_exists(&tx, account)?;
+        tx.execute(
+            "INSERT INTO account_secrets (account_id, kind, ciphertext, key_id, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (account_id, kind) DO UPDATE SET ciphertext = excluded.ciphertext,
+                 key_id = excluded.key_id, updated_at = excluded.updated_at",
+            params![account, kind, ciphertext, key_id, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_account_secret(&mut self, account: AccountId, kind: &str) -> Result<bool> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "DELETE FROM account_secrets WHERE account_id = ?1 AND kind = ?2",
+            params![account, kind],
+        )?;
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
+    /// Gives `user` access to an account's photos, or changes it.
+    ///
+    /// Administrators may grant any role. The owner may add viewers. Making
+    /// someone owner turns the previous owner into a viewer. Every grant is
+    /// written to the audit log; an administrator granting themselves is
+    /// logged as `access.self_grant`.
+    pub fn grant_access(
+        &mut self,
+        actor: &Actor,
+        account: AccountId,
+        user: UserId,
+        role: AccessRole,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        account_exists(&tx, account)?;
+        if role == AccessRole::Owner {
+            require_admin(&tx, actor)?;
+        } else {
+            require_admin_or_owner(&tx, actor, account)?;
+        }
+        if role_of(&tx, user)?.is_none() {
+            return Err(Error::NotFound("user"));
+        }
+        let previous: Option<String> = tx
+            .prepare_cached(
+                "SELECT role FROM account_access WHERE account_id = ?1 AND user_id = ?2",
+            )?
+            .query_row(params![account, user], |r| r.get(0))
+            .optional()?;
+        if previous.as_deref() == Some("owner") && role == AccessRole::Viewer {
+            return Err(Error::Conflict(
+                "make someone else owner first; an account keeps one owner".into(),
+            ));
+        }
+        if role == AccessRole::Owner {
+            tx.execute(
+                "UPDATE account_access SET role = 'viewer' WHERE account_id = ?1 AND role = 'owner'",
+                [account],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO account_access (account_id, user_id, role, granted_by, granted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (account_id, user_id) DO UPDATE SET role = excluded.role,
+                 granted_by = excluded.granted_by, granted_at = excluded.granted_at",
+            params![account, user, role, actor.user, now],
+        )?;
+        let self_grant = actor.user == Some(user);
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new(if self_grant {
+                "access.self_grant"
+            } else {
+                "access.grant"
+            })
+            .target("user", user.get())
+            .account(account)
+            .detail(json!({ "role": role, "previous": previous })),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Takes a user's access to an account away. The owner cannot be
+    /// removed this way (transfer ownership first). Administrators, the
+    /// owner (for viewers), or a viewer leaving.
+    pub fn revoke_access(
+        &mut self,
+        actor: &Actor,
+        account: AccountId,
+        user: UserId,
+        now: i64,
+    ) -> Result<bool> {
+        let tx = self.tx()?;
+        account_exists(&tx, account)?;
+        if actor.user != Some(user) {
+            require_admin_or_owner(&tx, actor, account)?;
+        }
+        let previous: Option<String> = tx
+            .prepare_cached(
+                "SELECT role FROM account_access WHERE account_id = ?1 AND user_id = ?2",
+            )?
+            .query_row(params![account, user], |r| r.get(0))
+            .optional()?;
+        match previous.as_deref() {
+            None => return Ok(false),
+            Some("owner") => {
+                return Err(Error::Conflict(
+                    "the owner cannot be removed; transfer ownership first".into(),
+                ));
+            }
+            Some(_) => {}
+        }
+        tx.execute(
+            "DELETE FROM account_access WHERE account_id = ?1 AND user_id = ?2",
+            params![account, user],
+        )?;
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("access.revoke")
+                .target("user", user.get())
+                .account(account),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Records a zone the sync engine found and returns its library.
+    pub fn upsert_library(
+        &mut self,
+        account: AccountId,
+        zone: &ZoneInput<'_>,
+        now: i64,
+    ) -> Result<LibraryId> {
+        let tx = self.tx()?;
+        account_exists(&tx, account)?;
+        let id: LibraryId = tx.query_row(
+            "INSERT INTO libraries (account_id, ck_database, zone_name, zone_owner, zone_type, kind,
+                                    created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+             ON CONFLICT (account_id, ck_database, zone_name) DO UPDATE SET
+                 zone_owner = coalesce(excluded.zone_owner, zone_owner),
+                 zone_type = coalesce(excluded.zone_type, zone_type),
+                 kind = excluded.kind, removed_at = NULL, updated_at = excluded.updated_at
+             RETURNING id",
+            params![
+                account,
+                zone.database,
+                zone.zone_name,
+                zone.zone_owner,
+                zone.zone_type,
+                zone.kind,
+                now
+            ],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// The zone is no longer listed. Its photos stay in the catalog.
+    pub fn mark_library_removed(&mut self, library: LibraryId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute(
+            "UPDATE libraries SET removed_at = coalesce(removed_at, ?2), updated_at = ?2 WHERE id = ?1",
+            params![library, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// iCloud rejected the zone's token: forget it so the next sync
+    /// enumerates the zone again.
+    pub fn reset_library_token(&mut self, library: LibraryId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute(
+            "UPDATE libraries SET sync_token = NULL, sync_token_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![library, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Saves the change token of a whole CloudKit database.
+    pub fn set_database_token(
+        &mut self,
+        account: AccountId,
+        database: CkDatabase,
+        token: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        match token {
+            Some(t) => tx.execute(
+                "INSERT INTO database_tokens (account_id, ck_database, token, updated_at)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (account_id, ck_database) DO UPDATE SET token = excluded.token,
+                     updated_at = excluded.updated_at",
+                params![account, database, t, now],
+            )?,
+            None => tx.execute(
+                "DELETE FROM database_tokens WHERE account_id = ?1 AND ck_database = ?2",
+                params![account, database],
+            )?,
+        };
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+impl Reader<'_> {
+    /// An account with its settings. For administrators and the owner; the
+    /// server checks.
+    pub fn account(&self, id: AccountId) -> Result<Option<Account>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {ACCOUNT_COLUMNS} FROM accounts a WHERE a.id = ?1"
+            ))?
+            .query_row([id], account_from_row)
+            .optional()?)
+        })
+    }
+
+    /// All accounts. For administrators.
+    pub fn accounts(&self) -> Result<Vec<Account>> {
+        self.snapshot(|c| {
+            let mut stmt = c.prepare_cached(&format!(
+                "SELECT {ACCOUNT_COLUMNS} FROM accounts a ORDER BY a.display_name, a.id"
+            ))?;
+            Ok(stmt
+                .query_map([], account_from_row)?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// The accounts a viewer may see photos of, for the account filter.
+    pub fn visible_account_list(&self, viewer: &Viewer) -> Result<Vec<VisibleAccount>> {
+        self.scoped(viewer, |c, scope| {
+            let mut out = Vec::with_capacity(scope.accounts.len());
+            let mut stmt = c.prepare_cached(
+                "SELECT a.id, a.display_name, a.status, a.last_success_at,
+                        (SELECT g.role FROM account_access g WHERE g.account_id = a.id AND g.user_id = ?2)
+                 FROM accounts a WHERE a.id = ?1",
+            )?;
+            for account in &scope.accounts {
+                let row = stmt.query_row(params![account, viewer.user()], |r| {
+                    let status: String = r.get(2)?;
+                    let role: Option<String> = r.get(4)?;
+                    Ok(VisibleAccount {
+                        id: r.get(0)?,
+                        display_name: r.get(1)?,
+                        status: parse_word(&status, AccountStatus::parse)?,
+                        last_success_at: r.get(3)?,
+                        role: role
+                            .map(|w| parse_word(&w, AccessRole::parse))
+                            .transpose()?,
+                    })
+                })?;
+                out.push(row);
+            }
+            Ok(out)
+        })
+    }
+
+    /// The accounts a user owns. For "my accounts" and notifications.
+    pub fn owned_accounts(&self, user: UserId) -> Result<Vec<AccountId>> {
+        self.snapshot(|c| {
+            let mut stmt = c.prepare_cached(
+                "SELECT account_id FROM account_access WHERE user_id = ?1 AND role = 'owner'
+                 ORDER BY account_id",
+            )?;
+            Ok(stmt
+                .query_map([user], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// A sealed secret of an account, for the code that decrypts it.
+    pub fn account_secret(&self, account: AccountId, kind: &str) -> Result<Option<SealedSecret>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(
+                "SELECT ciphertext, key_id, updated_at FROM account_secrets
+                 WHERE account_id = ?1 AND kind = ?2",
+            )?
+            .query_row(params![account, kind], |r| {
+                Ok(SealedSecret {
+                    ciphertext: r.get(0)?,
+                    key_id: r.get(1)?,
+                    updated_at: r.get(2)?,
+                })
+            })
+            .optional()?)
+        })
+    }
+
+    /// Who may see an account.
+    pub fn account_grants(&self, account: AccountId) -> Result<Vec<Grant>> {
+        self.grants("account_id", account.get())
+    }
+
+    /// Which accounts a user may see.
+    pub fn user_grants(&self, user: UserId) -> Result<Vec<Grant>> {
+        self.grants("user_id", user.get())
+    }
+
+    fn grants(&self, column: &str, id: i64) -> Result<Vec<Grant>> {
+        self.snapshot(|c| {
+            let mut stmt = c.prepare_cached(&format!(
+                "SELECT account_id, user_id, role, granted_by, granted_at FROM account_access
+                 WHERE {column} = ?1 ORDER BY account_id, user_id"
+            ))?;
+            Ok(stmt
+                .query_map([id], |r| {
+                    let role: String = r.get(2)?;
+                    Ok(Grant {
+                        account: r.get(0)?,
+                        user: r.get(1)?,
+                        role: parse_word(&role, AccessRole::parse)?,
+                        granted_by: r.get(3)?,
+                        granted_at: r.get(4)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// An account's libraries.
+    pub fn libraries(&self, account: AccountId) -> Result<Vec<Library>> {
+        self.snapshot(|c| {
+            let mut stmt = c.prepare_cached(&format!(
+                "SELECT {LIBRARY_COLUMNS} FROM libraries WHERE account_id = ?1 ORDER BY id"
+            ))?;
+            Ok(stmt
+                .query_map([account], library_from_row)?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    pub fn library(&self, id: LibraryId) -> Result<Option<Library>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {LIBRARY_COLUMNS} FROM libraries WHERE id = ?1"
+            ))?
+            .query_row([id], library_from_row)
+            .optional()?)
+        })
+    }
+
+    /// The saved change token of a CloudKit database.
+    pub fn database_token(
+        &self,
+        account: AccountId,
+        database: CkDatabase,
+    ) -> Result<Option<String>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(
+                "SELECT token FROM database_tokens WHERE account_id = ?1 AND ck_database = ?2",
+            )?
+            .query_row(params![account, database], |r| r.get(0))
+            .optional()?)
+        })
+    }
+
+    /// Libraries of the accounts a viewer may see (the "shared library"
+    /// section of the album).
+    pub fn visible_libraries(&self, viewer: &Viewer) -> Result<Vec<Library>> {
+        self.scoped(viewer, |c, scope| {
+            let mut stmt = c.prepare_cached(&format!(
+                "SELECT {LIBRARY_COLUMNS} FROM libraries WHERE id = ?1"
+            ))?;
+            let mut out = Vec::new();
+            for l in &scope.libraries {
+                let mut lib = stmt.query_row([l.id], library_from_row)?;
+                // Sync state is not the viewer's business.
+                lib.sync_token = None;
+                out.push(lib);
+            }
+            Ok(out)
+        })
+    }
+}

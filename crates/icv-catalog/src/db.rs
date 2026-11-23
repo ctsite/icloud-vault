@@ -1,0 +1,455 @@
+//! Connections: one writer and a small pool of readers.
+//!
+//! SQLite in WAL mode lets readers run while one writer commits; each
+//! reader sees the snapshot of the last commit before its transaction
+//! started. The catalog keeps exactly one writing connection behind a mutex
+//! and opens up to [`CatalogOptions::max_readers`] read-only connections on
+//! demand.
+//!
+//! All calls block. An async server runs them off the runtime, for example
+//! `tokio::task::spawn_blocking(move || catalog.reader()?.timeline(...))`;
+//! the sync engine keeps its writes on one dedicated thread (or one
+//! `spawn_blocking` at a time) and batches them into large transactions.
+//! [`Catalog`] is cheap to clone and can be shared freely.
+
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+
+use crate::error::{Error, Result};
+use crate::migrations::{self, MIGRATIONS, MigrationReport};
+
+/// How a catalog is opened.
+#[derive(Debug, Clone)]
+pub struct CatalogOptions {
+    /// Read connections opened at most; callers wait when all are busy.
+    pub max_readers: usize,
+    /// How long a connection waits for a lock before giving up.
+    pub busy_timeout: Duration,
+    /// Page cache per connection, in KiB.
+    pub cache_size_kib: i64,
+    /// Before migrating an existing database, copy it to
+    /// `<file>.v<old version>.bak` (once per version).
+    pub backup_before_migrate: bool,
+}
+
+impl Default for CatalogOptions {
+    fn default() -> Self {
+        Self {
+            max_readers: 4,
+            busy_timeout: Duration::from_secs(10),
+            cache_size_kib: 16 * 1024,
+            backup_before_migrate: true,
+        }
+    }
+}
+
+/// The catalog database. Clones share the same connections.
+#[derive(Clone)]
+pub struct Catalog {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    writer: Mutex<Connection>,
+    /// `None` for an in-memory catalog, whose single connection serves
+    /// reads too.
+    readers: Option<ReaderPool>,
+    path: Option<PathBuf>,
+    migration: MigrationReport,
+}
+
+impl Catalog {
+    /// Opens (creating if needed) the catalog at `path` and migrates it.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with(path, CatalogOptions::default())
+    }
+
+    pub fn open_with(path: impl AsRef<Path>, options: CatalogOptions) -> Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        let mut writer = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        configure(&writer, &options, false)?;
+        let backup = if options.backup_before_migrate {
+            let version = migrations::current_version(&writer)?;
+            let mut name = path.as_os_str().to_owned();
+            name.push(format!(".v{version}.bak"));
+            Some(PathBuf::from(name))
+        } else {
+            None
+        };
+        let migration = migrations::migrate(&mut writer, MIGRATIONS, backup.as_deref())?;
+        Ok(Self {
+            inner: Arc::new(Inner {
+                writer: Mutex::new(writer),
+                readers: Some(ReaderPool {
+                    path: path.clone(),
+                    options: options.clone(),
+                    state: Mutex::new(PoolState {
+                        idle: Vec::new(),
+                        open: 0,
+                    }),
+                    freed: Condvar::new(),
+                }),
+                path: Some(path),
+                migration,
+            }),
+        })
+    }
+
+    /// A private in-memory catalog with a single connection, for tests and
+    /// tools. A [`Reader`] and a [`Writer`] cannot be held at the same time
+    /// on one thread: they share the connection.
+    pub fn open_in_memory() -> Result<Self> {
+        let mut conn = Connection::open_in_memory()?;
+        configure(&conn, &CatalogOptions::default(), false)?;
+        let migration = migrations::migrate(&mut conn, MIGRATIONS, None)?;
+        Ok(Self {
+            inner: Arc::new(Inner {
+                writer: Mutex::new(conn),
+                readers: None,
+                path: None,
+                migration,
+            }),
+        })
+    }
+
+    /// The database file, unless in memory.
+    pub fn path(&self) -> Option<&Path> {
+        self.inner.path.as_deref()
+    }
+
+    /// What opening the catalog migrated.
+    pub fn migration(&self) -> &MigrationReport {
+        &self.inner.migration
+    }
+
+    /// A read-only connection. Blocks while all readers are in use.
+    pub fn reader(&self) -> Result<Reader<'_>> {
+        let conn = match &self.inner.readers {
+            Some(pool) => ReadConn::Pooled {
+                conn: Some(pool.take()?),
+                pool,
+            },
+            None => ReadConn::Shared(lock(&self.inner.writer)),
+        };
+        Ok(Reader { conn })
+    }
+
+    /// The writing connection. Blocks while another writer is held.
+    pub fn writer(&self) -> Result<Writer<'_>> {
+        Ok(Writer {
+            conn: lock(&self.inner.writer),
+        })
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic while a connection was held leaves no open transaction
+    // behind (rusqlite rolls back on drop), so the connection is usable.
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn configure(conn: &Connection, options: &CatalogOptions, read_only: bool) -> Result<()> {
+    conn.busy_timeout(options.busy_timeout)?;
+    conn.set_prepared_statement_cache_capacity(128);
+    if !read_only {
+        let mode: String =
+            conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
+        // In-memory databases answer "memory".
+        if !mode.eq_ignore_ascii_case("wal") && !mode.eq_ignore_ascii_case("memory") {
+            return Err(Error::Invalid(format!("journal_mode is {mode}, not WAL")));
+        }
+    }
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA trusted_schema = OFF;
+         PRAGMA cache_size = -{};",
+        options.cache_size_kib.max(512)
+    ))?;
+    if read_only {
+        conn.pragma_update(None, "query_only", true)?;
+    }
+    Ok(())
+}
+
+struct ReaderPool {
+    path: PathBuf,
+    options: CatalogOptions,
+    state: Mutex<PoolState>,
+    freed: Condvar,
+}
+
+struct PoolState {
+    idle: Vec<Connection>,
+    open: usize,
+}
+
+impl ReaderPool {
+    fn take(&self) -> Result<Connection> {
+        let mut state = lock(&self.state);
+        loop {
+            if let Some(conn) = state.idle.pop() {
+                return Ok(conn);
+            }
+            if state.open < self.options.max_readers.max(1) {
+                state.open += 1;
+                drop(state);
+                return self.open_one().inspect_err(|_| {
+                    lock(&self.state).open -= 1;
+                    self.freed.notify_one();
+                });
+            }
+            state = self
+                .freed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn open_one(&self) -> Result<Connection> {
+        let conn = Connection::open_with_flags(
+            &self.path,
+            // Read-write at the file level so the WAL index can always be
+            // mapped; query_only makes the connection refuse writes.
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        configure(&conn, &self.options, true)?;
+        Ok(conn)
+    }
+
+    fn give_back(&self, conn: Connection) {
+        // A connection left inside a transaction (after a panic) is not
+        // reused.
+        let mut state = lock(&self.state);
+        if conn.is_autocommit() {
+            state.idle.push(conn);
+        } else {
+            state.open -= 1;
+        }
+        self.freed.notify_one();
+    }
+}
+
+enum ReadConn<'a> {
+    Pooled {
+        conn: Option<Connection>,
+        pool: &'a ReaderPool,
+    },
+    Shared(MutexGuard<'a, Connection>),
+}
+
+impl Deref for ReadConn<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            Self::Pooled { conn, .. } => conn.as_ref().expect("connection present until drop"),
+            Self::Shared(guard) => guard,
+        }
+    }
+}
+
+impl Drop for ReadConn<'_> {
+    fn drop(&mut self) {
+        if let Self::Pooled { conn, pool } = self
+            && let Some(conn) = conn.take()
+        {
+            pool.give_back(conn);
+        }
+    }
+}
+
+/// A read connection. Every read of photos takes a [`Viewer`] and runs in
+/// one read transaction, so it sees a single consistent snapshot.
+///
+/// [`Viewer`]: crate::Viewer
+pub struct Reader<'a> {
+    conn: ReadConn<'a>,
+}
+
+impl Reader<'_> {
+    /// Runs `f` inside one read transaction.
+    pub(crate) fn snapshot<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let tx = self.conn.unchecked_transaction()?;
+        let out = f(&tx)?;
+        tx.finish()?;
+        Ok(out)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Bytes used by each table and index, largest first (for an "about"
+    /// page and for sizing).
+    pub fn storage_stats(&self) -> Result<Vec<(String, i64)>> {
+        self.snapshot(|c| {
+            let mut stmt =
+                c.prepare("SELECT name, sum(pgsize) FROM dbstat GROUP BY name ORDER BY 2 DESC, 1")?;
+            Ok(stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+}
+
+/// The writing connection. Writes run in `IMMEDIATE` transactions so they
+/// never fail half way on a lock upgrade.
+pub struct Writer<'a> {
+    conn: MutexGuard<'a, Connection>,
+}
+
+impl Writer<'_> {
+    pub(crate) fn tx(&mut self) -> Result<Transaction<'_>> {
+        Ok(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// Lets SQLite refresh its query planner statistics. Cheap; call it
+    /// after large syncs and now and then (for example hourly).
+    pub fn optimize(&mut self) -> Result<()> {
+        self.conn.execute_batch("PRAGMA optimize;")?;
+        Ok(())
+    }
+
+    /// Moves the write-ahead log back into the database file.
+    pub fn checkpoint(&mut self) -> Result<()> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readers_see_the_last_commit_while_a_write_is_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path().join("c.db")).unwrap();
+        {
+            let mut w = catalog.writer().unwrap();
+            let tx = w.tx().unwrap();
+            tx.execute(
+                "INSERT INTO settings (key, value, updated_at) VALUES ('a', '1', 0)",
+                [],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let mut w = catalog.writer().unwrap();
+        let tx = w.tx().unwrap();
+        tx.execute("UPDATE settings SET value = '2' WHERE key = 'a'", [])
+            .unwrap();
+        // The write transaction is open and holds the write lock; a reader
+        // is not blocked and sees the committed value.
+        let r = catalog.reader().unwrap();
+        let v: String = r
+            .snapshot(|c| {
+                Ok(
+                    c.query_row("SELECT value FROM settings WHERE key = 'a'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        assert_eq!(v, "1");
+        tx.commit().unwrap();
+        let v: String = r
+            .snapshot(|c| {
+                Ok(
+                    c.query_row("SELECT value FROM settings WHERE key = 'a'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        assert_eq!(v, "2");
+    }
+
+    #[test]
+    fn readers_cannot_write_and_foreign_keys_are_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path().join("c.db")).unwrap();
+        let r = catalog.reader().unwrap();
+        let err = r
+            .conn()
+            .execute(
+                "INSERT INTO settings (key, value, updated_at) VALUES ('a', '1', 0)",
+                [],
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("readonly"), "{err}");
+        let fk: bool = r
+            .conn()
+            .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+            .unwrap();
+        assert!(fk);
+        let w = catalog.writer().unwrap();
+        let fk: bool = w
+            .conn()
+            .pragma_query_value(None, "foreign_keys", |r| r.get(0))
+            .unwrap();
+        assert!(fk);
+        let mode: String = w
+            .conn()
+            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+    }
+
+    #[test]
+    fn the_pool_waits_for_a_free_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open_with(
+            dir.path().join("c.db"),
+            CatalogOptions {
+                max_readers: 1,
+                ..CatalogOptions::default()
+            },
+        )
+        .unwrap();
+        let first = catalog.reader().unwrap();
+        let other = catalog.clone();
+        let handle = std::thread::spawn(move || {
+            let r = other.reader().unwrap();
+            r.snapshot(|c| Ok(c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0))?))
+                .unwrap()
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!handle.is_finished());
+        drop(first);
+        assert_eq!(handle.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn reopening_keeps_data_and_does_not_migrate_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        let catalog = Catalog::open(&path).unwrap();
+        assert_eq!(catalog.migration().from, 0);
+        drop(catalog);
+        let catalog = Catalog::open(&path).unwrap();
+        let m = catalog.migration();
+        assert_eq!(m.from, m.to);
+        assert_eq!(m.backup, None);
+        assert!(!dir.path().join("c.db.v1.bak").exists());
+    }
+}
