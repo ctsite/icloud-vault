@@ -237,7 +237,13 @@ test.describe('recently deleted in iCloud', () => {
   test('is never counted: no number on the way here', async ({ page }) => {
     await open(page, '/albums', 'super-admin')
     const albums = page.getByRole('link', { name: zhT('Recently deleted in iCloud') })
-    await expect(albums).toHaveText(zhT('Recently deleted in iCloud'))
+    // On Albums › Other: its name and what it is for, and no count.
+    await expect(albums).toHaveText(
+      zhT('Recently deleted in iCloud') +
+        zhT(
+          'Photos deleted in iCloud in the last 30 days that are still in the vault, to look at when you want to tidy up',
+        ),
+    )
     await open(page, '/me', 'super-admin')
     const me = page.getByRole('link', { name: zhT('Recently deleted in iCloud') })
     await expect(me).toHaveText(zhT('Recently deleted in iCloud'))
