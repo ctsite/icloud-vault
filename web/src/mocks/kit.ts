@@ -9,7 +9,7 @@ import type { HttpResponse, HttpResponseResolver } from 'msw'
 import type { MockAccount, MockDb, MockUser } from './db'
 import type { Audience } from './events'
 
-import type { AccountSummary, MessageArgs, Problem, UserSummary } from '@/api/types'
+import type { AccountSummary, MessageArgs, Problem, Session, UserSummary } from '@/api/types'
 
 export interface MockStore {
   get: () => MockDb
@@ -36,6 +36,8 @@ export interface MockKit {
   isAdmin: (user: MockUser) => boolean
   /** A new CSRF token, as when the server renews the session. */
   rotate: (db: MockDb) => void
+  /** The session as `GET /session` answers it (for endpoints that renew the session). */
+  sessionBody: (db: MockDb) => Session
   /** An error body (application/problem+json). */
   problem: (status: number, code: string, extra?: ProblemExtra) => HttpResponse<Problem>
   /** `422 validation.failed` with a message per field. */

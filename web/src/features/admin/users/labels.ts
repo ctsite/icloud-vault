@@ -1,0 +1,67 @@
+import type { TFunction } from 'i18next'
+
+import type { BlockReason, UserAction } from './rules'
+
+import { serverText } from '@/api/errors'
+import { userMessages } from '@/api/model/users'
+import { errorMessages } from '@/i18n/server-messages'
+import { formatDay, formatWhen } from '@/lib/format'
+
+/** Why an action is not available, in the reader's language (the server's words where it has them). */
+export function reasonText(t: TFunction, reason: BlockReason): string {
+  switch (reason) {
+    case 'super_admin_protected':
+      return serverText(t, userMessages.superAdminProtected)
+    case 'self':
+      return serverText(t, userMessages.cannotChangeSelf)
+    case 'owns_accounts':
+      return serverText(t, userMessages.ownsAccounts)
+    case 'last_admin':
+      return serverText(t, userMessages.lastAdmin)
+    case 'totp_off':
+      return serverText(t, errorMessages['totp.not_enabled'])
+    case 'transfer_first':
+      return t('Hand the super administrator role to someone else first.')
+    case 'own_password':
+      return t('Change your own password on Me.')
+    case 'own_totp':
+      return t('Manage your own two-step verification on Me.')
+    case 'no_sessions':
+      return t('Not signed in on any browser.')
+  }
+}
+
+export function actionLabel(t: TFunction, action: UserAction): string {
+  switch (action) {
+    case 'rename':
+    case 'role':
+      return t('Edit name and role')
+    case 'reset-password':
+      return t('Reset password')
+    case 'remove-totp':
+      return t('Remove two-step verification')
+    case 'sign-out':
+      return t('Sign out of every browser')
+    case 'disable':
+      return t('Disable user')
+    case 'enable':
+      return t('Enable user')
+    case 'delete':
+      return t('Delete user')
+  }
+}
+
+/** When someone last signed in: today 08:15, yesterday 21:15, 3 days ago, Nov 12; or never. */
+export function lastSignIn(t: TFunction, at: string | null): string {
+  return at ? formatWhen(at) : t('Never', { context: 'sign-in' })
+}
+
+/** The day a grant was given: "today", or the date. */
+export function grantDay(t: TFunction, at: string, now: Date = new Date()): string {
+  const date = new Date(at)
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  return sameDay ? t('today') : formatDay(date)
+}

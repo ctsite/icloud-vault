@@ -45,6 +45,14 @@ export const responses: {
   totpSetup: Fits<Server.TotpSetup, Web.TotpSetup>
   recoveryCodes: Fits<Server.RecoveryCodes, Web.RecoveryCodes>
   preferences: Fits<Server.Preferences, Web.Preferences>
+  userList: Fits<Server.UserList, Web.UserList>
+  userDetail: Fits<Server.UserDetail, Web.UserDetail>
+  userView: Fits<Server.UserView, Web.UserView>
+  createdUser: Fits<Server.CreatedUser, Web.CreatedUser>
+  passwordResetResult: Fits<Server.PasswordResetResult, Web.PasswordResetResult>
+  count: Fits<Server.Count, Web.Count>
+  superAdmin: Fits<Server.SuperAdminView, Web.SuperAdminView>
+  siteRules: Fits<Server.InstanceSettings, Web.SiteRules>
 } = {
   session: true,
   currentUser: true,
@@ -55,6 +63,14 @@ export const responses: {
   totpSetup: true,
   recoveryCodes: true,
   preferences: true,
+  userList: true,
+  userDetail: true,
+  userView: true,
+  createdUser: true,
+  passwordResetResult: true,
+  count: true,
+  superAdmin: true,
+  siteRules: true,
 }
 
 // What the website sends, as the server reads it.
@@ -66,6 +82,10 @@ export const requests: {
   changePassword: Fits<Web.ChangePasswordRequest, Server.ChangePasswordRequest>
   totpEnable: Fits<Web.TotpEnableRequest, Server.TotpEnableRequest>
   password: Fits<Web.PasswordConfirmation, Server.PasswordConfirmation>
+  newUser: Fits<Web.NewUserRequest, Server.NewUserRequest>
+  userUpdate: Fits<Web.UserUpdate, Server.UserUpdate>
+  passwordReset: Fits<Web.PasswordReset, Server.PasswordReset>
+  transfer: Fits<Web.TransferRequest, Server.TransferRequest>
 } = {
   signIn: true,
   totp: true,
@@ -74,4 +94,8 @@ export const requests: {
   changePassword: true,
   totpEnable: true,
   password: true,
+  newUser: true,
+  userUpdate: true,
+  passwordReset: true,
+  transfer: true,
 }

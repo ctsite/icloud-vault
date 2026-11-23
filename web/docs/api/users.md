@@ -1,4 +1,188 @@
 # Users and access
 
-To be written with the pages of this area. Conventions, errors and the event
-stream are in [../api.md](../api.md).
+Users, their roles, their access to iCloud accounts, and the super
+administrator. The server implements every endpoint here
+(`crates/icv-server`, `src/routes/users.rs`); this document follows it and
+marks the one **addition**. Types: `src/api/model/users.ts` (checked against
+the server's in `src/api/generated/compat.ts`); calls: `src/api/users.ts`;
+mock: `src/mocks/areas/users.ts`; pages: `/admin/users` and
+`/admin/users/{id}`. Conventions, errors and the event stream are in
+[../api.md](../api.md).
+
+## Who may do what
+
+- Every endpoint but `GET /super-admin` and `POST /super-admin/transfer` is
+  for administrators (the super administrator included). Others get `403
+auth.forbidden`; nobody signed in gets `401 auth.unauthenticated`.
+- **The super administrator is protected.** Nobody else may reset their
+  password, remove their two-step verification, sign them out, change their
+  role, disable or delete them: `403 user.super_admin_protected`. Their
+  display name may be changed. The holder may reset their own password, remove
+  their own two-step verification and sign out their other browsers here, but
+  not change their own role, disable or delete themself (also `403
+user.super_admin_protected`): the role moves only by a transfer.
+- **Administrators cannot change themselves**: demoting, disabling or deleting
+  their own user is `409 user.cannot_change_self`.
+- **One administrator always remains**: a change that would leave no
+  administrator who can sign in is `409 user.last_admin`. The super
+  administrator counts and cannot be disabled, so in practice it never
+  happens.
+- Administrators may reset another administrator's password and remove their
+  two-step verification (the server protects only the super administrator).
+- Who sees an iCloud account's photos is changed on the account
+  (`PUT`/`DELETE /accounts/{id}/viewers/{userId}`,
+  [accounts.md](accounts.md)); `GET /users/{id}` shows the same relation from
+  the user's side.
+
+## Types
+
+```ts
+UserView = {
+  id, username, displayName,
+  avatarColor: 0 | 1 | 2 | 3,
+  role: 'super_admin' | 'admin' | 'user',
+  language: string | null,          // 'zh-TW', 'en', or null to follow the browser
+  mustChangePassword: boolean,      // asked for a new password at the next sign-in
+  disabled: boolean,                // cannot sign in
+  totpEnabled: boolean,
+  lastLoginAt: string | null,
+  createdAt: string
+}
+UserListItem = UserView & {
+  ownedAccounts: number,            // iCloud accounts the user owns
+  viewableAccounts: number          // accounts the user may view, owned ones not counted
+}
+GrantView = {
+  accountId,
+  role: 'owner' | 'viewer',
+  grantedBy: string | null,         // the user id of who gave it
+  grantedAt: string
+}
+UserDetail = UserView & { grants: GrantView[], sessions: number }   // sessions: browsers signed in now
+```
+
+## Endpoints
+
+| Request                       | Body                                                                         | Answer                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `GET /users`                  |                                                                              | `200 { items: UserListItem[] }`, by user name               |
+| `POST /users`                 | `{ username, displayName, role, password?, mustChangePassword?, language? }` | `201 { user: UserView, generatedPassword: string \| null }` |
+| `GET /users/{id}`             |                                                                              | `200 UserDetail`                                            |
+| `PATCH /users/{id}`           | `{ displayName?, role?, disabled? }`                                         | `200 UserView`                                              |
+| `DELETE /users/{id}`          |                                                                              | `204`                                                       |
+| `POST /users/{id}/password`   | `{ password?, mustChangePassword? }`                                         | `200 { generatedPassword: string \| null }`                 |
+| `DELETE /users/{id}/totp`     |                                                                              | `204`                                                       |
+| `DELETE /users/{id}/sessions` |                                                                              | `200 { count }`                                             |
+| `GET /super-admin`            |                                                                              | `200 { id, username, displayName } \| null`                 |
+| `POST /super-admin/transfer`  | `{ userId, password }`                                                       | `200 Session`                                               |
+
+An unknown `{id}` is `404 not_found`.
+
+### Creating a user
+
+`role` is `admin` or `user`; `super_admin` is `422` with `fields.role.code`
+`role.invalid`. Without `password` the server makes one (4 groups of 4
+characters, such as `K7QP-4XWM-9TDA-H2RC`) and returns it once as
+`generatedPassword`; such a password is always temporary
+(`mustChangePassword` true). With `password`, `mustChangePassword` defaults to
+true. The new user then signs in with a restriction
+(`auth.password_change_required`, see [../api.md](../api.md)).
+
+Errors: `422 validation.failed` with, per field, `username.invalid`,
+`username.taken`, `display_name.required`, `password.too_short` (args `min`),
+`password.too_long`, `language.invalid`, `role.invalid`. User names are 2–32
+characters of `a-z 0-9 . _ -` starting with a letter or digit, trimmed and
+stored in lower case; display names are 1–100 characters.
+
+### Changing a user
+
+Missing fields stay. The checks, in the server's order: `role: super_admin` →
+`422 role.invalid`; with `role` or `disabled` given, the target is the super
+administrator → `403 user.super_admin_protected`; a different `role`, or
+`disabled: true`, on the caller's own user → `409 user.cannot_change_self`; an
+empty display name → `422 display_name.required`; then `409 user.last_admin`.
+Disabling ends the user's sessions.
+
+### Deleting a user
+
+The super administrator → `403 user.super_admin_protected`; the caller →
+`409 user.cannot_change_self`; **addition**: a user who owns iCloud accounts
+→ `409 user.owns_accounts` (the server would leave the accounts without an
+owner, while `AccountSummary.owner` is never null); then `409
+user.last_admin`. Deleting removes the user's sessions and access to
+accounts; the vault keeps every photo.
+
+### Resetting a password
+
+Without `password` one is made and returned once; `mustChangePassword`
+defaults to true. The user is signed out everywhere (the caller's own session
+stays when they reset their own) and a sign-in lock is lifted. Errors: `403
+user.super_admin_protected`, `422` with `fields.password` `password.too_short`
+or `password.too_long`.
+
+### Two-step verification and sessions
+
+`DELETE /users/{id}/totp` turns the user's two-step verification off and drops
+their recovery codes (for a lost phone). `DELETE /users/{id}/sessions` signs
+the user out of every browser (keeping the caller's own) and answers how many
+were signed out. Both: `403 user.super_admin_protected`.
+
+### Handing on the super administrator role
+
+Only the holder (`403 auth.forbidden` for anyone else), with their password.
+The checks, in the server's order: `userId` is the caller → `422` with
+`fields.userId` `user.same`; a wrong password → `422` with `fields.password`
+`auth.password_incorrect`; no such enabled user → `404 not_found`. The new
+holder sees every account's photos at once; the caller becomes an
+administrator. The answer is the caller's renewed `Session` (new cookie and
+CSRF token), which the website applies at once.
+
+### The instance settings the page shows
+
+The page shows whether the site requires two-step verification
+(`requireTotp`) and whether users may link their own iCloud accounts
+(`usersMayLinkAccounts`), read from `GET /settings` (the server's
+`InstanceSettings`, see [system.md](system.md)). System settings changes them.
+
+## Audit log
+
+Each change is written to the audit log ([audit.md](audit.md)) with the
+server's messages:
+
+| Action                         | Message                                                 |
+| ------------------------------ | ------------------------------------------------------- |
+| `user.create`                  | {actor} added the user {target}.                        |
+| `user.update`                  | {actor} changed the user {target}.                      |
+| `user.role`                    | {actor} changed the role of {target}.                   |
+| `user.disable`                 | {actor} disabled the user {target}.                     |
+| `user.enable`                  | {actor} enabled the user {target}.                      |
+| `user.delete`                  | {actor} deleted the user {target}.                      |
+| `user.password_reset`          | {actor} set a new password for {target}.                |
+| `user.password_change`         | {actor} changed their password. (the caller's own)      |
+| `user.totp_remove`             | {actor} turned off two-step verification for {target}.  |
+| `auth.sessions_revoke`         | {actor} signed {target} out of every browser.           |
+| `user.super_admin_transfer`    | {actor} made {target} the super administrator.          |
+| `auth.password_confirm_failed` | {target} entered a wrong password to confirm an action. |
+| `auth.sign_in_refused`         | {target} tried to sign in but is disabled.              |
+
+Signing in as a disabled user is refused with `403 auth.account_disabled`,
+after the password was found right.
+
+## Errors
+
+| Code                         | Status | Message                                                                                          |
+| ---------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
+| `user.super_admin_protected` | 403    | Only the super administrator can do this to their own user.                                      |
+| `user.cannot_change_self`    | 409    | You cannot do this to your own user. Ask another administrator.                                  |
+| `user.last_admin`            | 409    | At least one administrator must remain.                                                          |
+| `user.owns_accounts`         | 409    | This user owns iCloud accounts. Disable the user instead, or remove their iCloud accounts first. |
+| `role.invalid`               | field  | Choose administrator or user. The super administrator role moves only by a transfer.             |
+| `user.same`                  | field  | You already hold this role.                                                                      |
+| `language.invalid`           | field  | Use a language tag such as en or zh-TW.                                                          |
+| `auth.account_disabled`      | 403    | This user is disabled. Ask an administrator to enable it. (`POST /session`)                      |
+
+`user.owns_accounts` is the addition.
+
+## Events
+
+None: the page reloads what it shows after its own changes.

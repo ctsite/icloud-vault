@@ -51,6 +51,10 @@ export interface MockUser {
   failedSignIns: number
   lockedUntil: number | null
   mustChangePassword: boolean
+  /** Disabled by an administrator: cannot sign in (users area). */
+  disabled?: boolean
+  /** When the user last signed in (users area). */
+  lastLoginAt?: number | null
   channels: {
     id: string
     kind: ChannelKind

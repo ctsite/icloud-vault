@@ -47,6 +47,8 @@ test.describe('navigation by role', () => {
     await expect(
       page.getByRole('complementary').getByText(zhT('Administrator'), { exact: true }),
     ).toBeVisible()
+    // Pages that are built have their own tests.
+    const built = new Set<string>(['Users and access', 'Integrations', 'Audit log'])
     for (const key of adminLinks) {
       await admin.getByRole('link', { name: new RegExp(zhT(key)) }).click()
       await expect(page.getByRole('heading', { level: 1, name: zhT(key) })).toBeVisible()

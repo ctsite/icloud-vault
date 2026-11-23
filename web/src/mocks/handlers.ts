@@ -362,6 +362,7 @@ export function createHandlers(store: MockStore) {
     signedIn,
     isAdmin: (user) => user.role === 'admin' || user.role === 'super_admin',
     rotate,
+    sessionBody,
     problem,
     validation: (fields) =>
       problem(422, 'validation.failed', {
@@ -466,10 +467,23 @@ export function createHandlers(store: MockStore) {
             args: { remainingAttempts, lockMinutes },
           })
         }
+        if (user.disabled) {
+          // As the server: after the password, so a wrong one says nothing about the user.
+          audit(db, {
+            actor: null,
+            action: 'auth.sign_in_refused',
+            message: '{target} tried to sign in but is disabled.',
+            args: { target: user.username },
+            targetType: 'user',
+            targetId: user.id,
+          })
+          return problem(403, 'auth.account_disabled')
+        }
         user.failedSignIns = 0
         user.lockedUntil = null
         db.session.userId = user.id
         db.session.state = user.totpEnabled ? 'totp_required' : 'authenticated'
+        if (!user.totpEnabled) user.lastLoginAt = now
         db.session.signedInAt = Date.now()
         db.session.elevatedUntil = 0
         rotate(db)
@@ -495,6 +509,7 @@ export function createHandlers(store: MockStore) {
           return problem(401, 'auth.totp_invalid')
         }
         db.session.state = 'authenticated'
+        user.lastLoginAt = Date.now()
         rotate(db)
         return HttpResponse.json(sessionBody(db))
       }),

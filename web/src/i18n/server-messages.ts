@@ -33,6 +33,7 @@ export const errorMessages = {
   'auth.password_change_required': msg('Choose a new password before you continue.'),
   'auth.totp_enrollment_required': msg('Set up two-step verification before you continue.'),
   'auth.forbidden': msg("You don't have permission to do that."),
+  'auth.account_disabled': msg('This user is disabled. Ask an administrator to enable it.'),
   'csrf.invalid': msg('This page has expired. Reload it and try again.'),
   'setup.code_invalid': msg(
     'That setup code is not right. Copy it again from the container log or the QTS page.',
