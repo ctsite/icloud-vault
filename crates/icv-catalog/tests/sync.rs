@@ -861,3 +861,43 @@ fn sign_in_bookkeeping() {
         Err(Error::Conflict(_))
     ));
 }
+
+#[test]
+fn an_album_arriving_after_its_members_is_searchable() {
+    let w = world();
+    let mut first = pair("x", T0, "X.HEIC");
+    first.push(RecordChange::Membership(MembershipRecord {
+        record_name: "x-IN-alb".into(),
+        album_record: "alb".into(),
+        asset_record: "x".into(),
+        position: Some(1),
+        ..MembershipRecord::default()
+    }));
+    apply(&w.cat, w.lib_a, &first);
+    apply(
+        &w.cat,
+        w.lib_a,
+        &[RecordChange::Album(AlbumRecord {
+            record_name: "alb".into(),
+            name: Some("Glacier".into()),
+            kind: Some(0),
+            ..AlbumRecord::default()
+        })],
+    );
+    let v = viewer(&w.cat, w.alice);
+    let hits = w
+        .cat
+        .reader()
+        .unwrap()
+        .search(
+            &v,
+            &SearchQuery {
+                text: Some("glacier"),
+                ..SearchQuery::default()
+            },
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(hits.items.len(), 1);
+}

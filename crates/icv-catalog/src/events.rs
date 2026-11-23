@@ -7,8 +7,9 @@
 //!
 //! Third parties never receive more than they could read: pulled events
 //! are narrowed to the viewer's scope, and a webhook only gets events of
-//! its accounts that its creator may still see. Events about hidden
-//! assets go to neither.
+//! its accounts that its creator may still see. Events about assets that
+//! are hidden, or were hidden when the event was written, go to neither
+//! (only to web sessions that may open the hidden area).
 
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,12 @@ pub const ANNOTATION_CHANGED: &str = "annotation.changed";
 pub const SYNC_COMPLETED: &str = "sync.completed";
 pub const SYNC_FAILED: &str = "sync.failed";
 pub const ACCOUNT_NEEDS_REAUTH: &str = "account.needs_reauth";
+
+/// Drops events about assets that were hidden when the event was written,
+/// or are hidden now: an event about a photo that was hidden later still
+/// carries its title, file name and paths.
+const HIDDEN_FILTER: &str = "AND e.hidden = 0
+     AND NOT EXISTS (SELECT 1 FROM assets x WHERE x.id = e.asset_id AND x.hidden = 1)";
 
 /// Event kinds about single assets; a batch webhook skips them.
 const ASSET_KINDS: &[&str] = &[
@@ -246,7 +253,7 @@ impl Reader<'_> {
                  WHERE e.id > ? AND e.account_id IN ({}) {}
                  ORDER BY e.id LIMIT ?",
                 placeholders(scope.accounts.len()),
-                if scope.hidden { "" } else { "AND e.hidden = 0" }
+                if scope.hidden { "" } else { HIDDEN_FILTER }
             );
             let mut args: Vec<i64> = vec![after.map_or(0, EventId::get)];
             args.extend(scope.accounts.iter().map(|a| a.get()));
@@ -457,8 +464,11 @@ impl Writer<'_> {
             let accounts = integration_accounts(&tx, id)?;
             let events: Vec<(EventId, String, Option<AccountId>, bool, Option<String>)> = tx
                 .prepare_cached(
-                    "SELECT id, kind, account_id, hidden, payload FROM events
-                     WHERE id > ?1 ORDER BY id LIMIT ?2",
+                    "SELECT e.id, e.kind, e.account_id,
+                            e.hidden OR EXISTS (SELECT 1 FROM assets x
+                                                WHERE x.id = e.asset_id AND x.hidden = 1),
+                            e.payload
+                     FROM events e WHERE e.id > ?1 ORDER BY e.id LIMIT ?2",
                 )?
                 .query_map(params![cursor, audit::limit(max_events)], |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))

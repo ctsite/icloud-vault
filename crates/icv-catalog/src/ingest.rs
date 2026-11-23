@@ -762,9 +762,11 @@ fn upsert_album(conn: &Connection, ctx: &mut Ctx<'_>, a: &AlbumRecord) -> Result
         a.raw.as_deref(),
     )?;
     ctx.stats.albums += 1;
+    // Members may have arrived in an earlier batch: a new album, a new
+    // name or a new state all change their search text.
     let renamed = old
         .as_ref()
-        .is_some_and(|(_, _, _, name, st)| *name != a.name || *st != state.code());
+        .is_none_or(|(_, _, _, name, st)| *name != a.name || *st != state.code());
     if renamed {
         ctx.fts
             .extend(album_member_assets(conn, ctx.library, &a.record_name)?);

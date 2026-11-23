@@ -1030,13 +1030,22 @@ fn derivatives_follow_their_asset() {
     assert_eq!(loc.content_hash.as_deref(), Some("c0ffee"));
     assert_eq!(loc.file.unwrap().root, "");
     assert!(r.derivative(&alice, a2, Purpose::Thumb).unwrap().is_none());
-    assert!(r.derivative(&alice, b1, Purpose::Preview).unwrap().is_none());
+    assert!(
+        r.derivative(&alice, b1, Purpose::Preview)
+            .unwrap()
+            .is_none()
+    );
     let preview = r.derivative(&bob, b1, Purpose::Preview).unwrap().unwrap();
     assert_eq!(preview.cache_path.as_deref(), Some("b1/preview.webp"));
     // The grid gets the thumbnail's identity.
-    let page = r.timeline(&alice, &AssetFilter::default(), None, 10).unwrap();
+    let page = r
+        .timeline(&alice, &AssetFilter::default(), None, 10)
+        .unwrap();
     let s = page.items.iter().find(|s| s.id == a1).unwrap();
-    assert_eq!(s.thumb.as_ref().unwrap().content_hash.as_deref(), Some("c0ffee"));
+    assert_eq!(
+        s.thumb.as_ref().unwrap().content_hash.as_deref(),
+        Some("c0ffee")
+    );
     // Backup files carry the account's folder as their root.
     let orig = r
         .asset_file_of_kind(&alice, a1, FileKind::Original)
@@ -1044,4 +1053,154 @@ fn derivatives_follow_their_asset() {
         .unwrap();
     assert_eq!(orig.root, "/photos/alpha");
     assert_eq!(orig.filename.as_deref(), Some("IMG_A1.HEIC"));
+}
+
+#[test]
+fn events_about_a_photo_hidden_later_are_withheld() {
+    let w = world();
+    let actor = Actor::user(w.admin);
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(&actor, w.acc_a, w.admin, AccessRole::Viewer, T0)
+        .unwrap();
+    let hook = w
+        .cat
+        .writer()
+        .unwrap()
+        .create_integration(
+            &actor,
+            &NewIntegration {
+                name: "analyser",
+                url: "http://192.0.2.10/hook",
+                sealed_secret: b"sealed",
+                key_id: "k1",
+                event_kinds: &[],
+                filter: json!({}),
+                batch: false,
+                accounts: &[w.acc_a],
+            },
+            T0,
+        )
+        .unwrap();
+    // Announced while visible, hidden afterwards, before delivery.
+    let mut changes = pair("x", T0, "PRIVATE.HEIC");
+    changes.extend(pair("y", T0, "PUBLIC.HEIC"));
+    apply(&w.cat, w.lib_a, &changes);
+    download_all(&w.cat, w.acc_a, None);
+    let mut hidden = asset("x", T0);
+    hidden.change_tag = Some("t2".into());
+    hidden.hidden = true;
+    apply(&w.cat, w.lib_a, &[RecordChange::Asset(Box::new(hidden))]);
+
+    token(
+        &w,
+        b"fresh",
+        &[TokenScope::CatalogRead],
+        &[w.acc_a],
+        None,
+        None,
+    )
+    .unwrap();
+    let tv = w
+        .cat
+        .reader()
+        .unwrap()
+        .viewer_for_api_token(b"fresh")
+        .unwrap()
+        .unwrap();
+    let plain = viewer(&w.cat, w.alice);
+    let elevated = session_viewer(&w.cat, w.alice, b"cookie", true);
+    let names = |v: &Viewer| -> Vec<String> {
+        w.cat
+            .reader()
+            .unwrap()
+            .events(v, None, 1000)
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| e.payload["filename"].as_str().map(str::to_owned))
+            .collect()
+    };
+    for v in [&tv, &plain] {
+        let seen = names(v);
+        assert!(seen.contains(&"PUBLIC.HEIC".to_string()));
+        assert!(!seen.contains(&"PRIVATE.HEIC".to_string()), "{seen:?}");
+    }
+    assert!(names(&elevated).contains(&"PRIVATE.HEIC".to_string()));
+    let mut wr = w.cat.writer().unwrap();
+    assert_eq!(wr.fan_out_deliveries(1000, T0).unwrap(), 1);
+    let tasks = wr.claim_deliveries(10, 60_000, T0).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].integration, hook);
+    assert_eq!(tasks[0].event.payload["filename"], "PUBLIC.HEIC");
+}
+
+#[test]
+fn people_libraries_and_single_annotations_are_scoped() {
+    let w = populated();
+    for (lib, name) in [(w.lib_a, "person-a"), (w.lib_b, "person-b")] {
+        apply(
+            &w.cat,
+            lib,
+            &[RecordChange::Person(PersonRecord {
+                record_name: name.into(),
+                full_name: Some(name.into()),
+                ..PersonRecord::default()
+            })],
+        );
+    }
+    let alice = viewer(&w.cat, w.alice);
+    let bob = viewer(&w.cat, w.bob);
+    let r = w.cat.reader().unwrap();
+    let people = r.people(&alice, &Narrowing::default()).unwrap();
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0].full_name.as_deref(), Some("person-a"));
+    let libs = r.visible_libraries(&alice).unwrap();
+    assert_eq!(libs.len(), 1);
+    assert_eq!(libs[0].id, w.lib_a);
+    assert!(libs[0].sync_token.is_none());
+    let admin = viewer(&w.cat, w.admin);
+    assert!(r.visible_libraries(&admin).unwrap().is_empty());
+    assert!(r.people(&admin, &Narrowing::default()).unwrap().is_empty());
+    assert!(r.visible_account_list(&admin).unwrap().is_empty());
+    drop(r);
+
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(
+            &Actor::user(w.admin),
+            w.acc_b,
+            w.admin,
+            AccessRole::Viewer,
+            T0,
+        )
+        .unwrap();
+    token(
+        &w,
+        b"tagger",
+        &[TokenScope::CatalogRead, TokenScope::AnnotationsWrite],
+        &[w.acc_b],
+        Some("tags"),
+        None,
+    )
+    .unwrap();
+    let tv = w
+        .cat
+        .reader()
+        .unwrap()
+        .viewer_for_api_token(b"tagger")
+        .unwrap()
+        .unwrap();
+    let b1 = b1_id(&w);
+    w.cat
+        .writer()
+        .unwrap()
+        .put_annotation(&tv, b1, "tags", &json!({"tags": ["kite"]}), T0)
+        .unwrap();
+    let r = w.cat.reader().unwrap();
+    assert!(r.annotation(&bob, b1, "tags").unwrap().is_some());
+    assert!(r.annotation(&tv, b1, "tags").unwrap().is_some());
+    assert!(r.annotation(&alice, b1, "tags").unwrap().is_none());
+    assert!(r.annotations(&alice, b1).unwrap().is_none());
 }
