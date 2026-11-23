@@ -1,0 +1,184 @@
+import { ApiError } from './errors'
+import type {
+  AccountList,
+  Attention,
+  ChangePasswordRequest,
+  CreateFirstAdminRequest,
+  CurrentUser,
+  NotificationChannel,
+  NotificationChannelList,
+  NotificationFilter,
+  NotificationList,
+  PasswordConfirmation,
+  Preferences,
+  Problem,
+  RecoveryCodes,
+  Session,
+  SetupCodeRequest,
+  SetupStatus,
+  SignInRequest,
+  TotpEnableRequest,
+  TotpRequest,
+  TotpSetup,
+  VaultSummary,
+} from './types'
+
+/** Where the API lives; the website is served from the same origin. */
+export const apiBase = '/api/v1'
+
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
+let csrfToken: string | null = null
+
+/** The token sent as `X-CSRF-Token` with every state-changing request. */
+export function setCsrfToken(token: string | null): void {
+  csrfToken = token
+}
+
+type Listener = (error: ApiError) => void
+const unauthenticatedListeners = new Set<Listener>()
+
+/** Called when a request finds the session gone (401), so the app can show sign-in. */
+export function onUnauthenticated(listener: Listener): () => void {
+  unauthenticatedListeners.add(listener)
+  return () => unauthenticatedListeners.delete(listener)
+}
+
+function isUnsafe(method: Method): boolean {
+  return method !== 'GET'
+}
+
+async function readError(response: Response): Promise<ApiError> {
+  const type = response.headers.get('content-type') ?? ''
+  if (type.includes('json')) {
+    try {
+      const body = (await response.json()) as Partial<Problem>
+      if (typeof body.code === 'string') {
+        return new ApiError({ ...body, status: response.status, code: body.code })
+      }
+    } catch {
+      // Fall through to a code by status.
+    }
+  }
+  return new ApiError({
+    status: response.status,
+    code:
+      response.status === 401
+        ? 'auth.unauthenticated'
+        : response.status === 503
+          ? 'server.unavailable'
+          : response.status >= 500
+            ? 'server.error'
+            : response.status === 404
+              ? 'not_found'
+              : 'validation.failed',
+  })
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal
+}
+
+async function send<T>(
+  method: Method,
+  path: string,
+  body?: unknown,
+  options: RequestOptions = {},
+  retried = false,
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (isUnsafe(method) && csrfToken) headers['X-CSRF-Token'] = csrfToken
+
+  let response: Response
+  try {
+    response = await fetch(`${apiBase}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: options.signal,
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new ApiError({ status: 0, code: 'network.unreachable' })
+  }
+
+  if (!response.ok) {
+    const error = await readError(response)
+    if (error.code === 'csrf.invalid' && !retried) {
+      // The session changed under us (signed in elsewhere, expired): fetch a fresh token once.
+      await getSession(options)
+      return send<T>(method, path, body, options, true)
+    }
+    if (error.status === 401 && error.code === 'auth.unauthenticated') {
+      for (const listener of unauthenticatedListeners) listener(error)
+    }
+    throw error
+  }
+  if (response.status === 204 || response.headers.get('content-length') === '0') {
+    return undefined as T
+  }
+  return (await response.json()) as T
+}
+
+function remember(session: Session): Session {
+  setCsrfToken(session.csrfToken)
+  return session
+}
+
+async function getSession(options?: RequestOptions): Promise<Session> {
+  return remember(await send<Session>('GET', '/session', undefined, options))
+}
+
+export const api = {
+  session: {
+    get: getSession,
+    signIn: async (body: SignInRequest) => remember(await send<Session>('POST', '/session', body)),
+    totp: async (body: TotpRequest) => remember(await send<Session>('POST', '/session/totp', body)),
+    signOut: () => send<undefined>('DELETE', '/session'),
+  },
+  setup: {
+    status: (options?: RequestOptions) => send<SetupStatus>('GET', '/setup', undefined, options),
+    verifyCode: (body: SetupCodeRequest) => send<SetupStatus>('POST', '/setup/code', body),
+    createAdmin: async (body: CreateFirstAdminRequest) =>
+      remember(await send<Session>('POST', '/setup/admin', body)),
+  },
+  me: {
+    get: (options?: RequestOptions) => send<CurrentUser>('GET', '/me', undefined, options),
+    updatePreferences: (body: Partial<Preferences>) =>
+      send<Preferences>('PATCH', '/me/preferences', body),
+    changePassword: (body: ChangePasswordRequest) => send<undefined>('POST', '/me/password', body),
+    startTotp: () => send<TotpSetup>('POST', '/me/totp/setup'),
+    enableTotp: (body: TotpEnableRequest) => send<RecoveryCodes>('POST', '/me/totp/enable', body),
+    disableTotp: (body: PasswordConfirmation) => send<undefined>('POST', '/me/totp/disable', body),
+    newRecoveryCodes: (body: PasswordConfirmation) =>
+      send<RecoveryCodes>('POST', '/me/totp/recovery-codes', body),
+    channels: (options?: RequestOptions) =>
+      send<NotificationChannelList>('GET', '/me/notification-channels', undefined, options),
+    updateChannel: (id: string, body: { enabled: boolean }) =>
+      send<NotificationChannel>(
+        'PATCH',
+        `/me/notification-channels/${encodeURIComponent(id)}`,
+        body,
+      ),
+  },
+  notifications: {
+    list: (filter: NotificationFilter, options?: RequestOptions) =>
+      send<NotificationList>('GET', `/notifications?filter=${filter}`, undefined, options),
+    markRead: (id: string) =>
+      send<undefined>('POST', `/notifications/${encodeURIComponent(id)}/read`),
+    markAllRead: () => send<undefined>('POST', '/notifications/read-all'),
+  },
+  accounts: {
+    list: (options?: RequestOptions) => send<AccountList>('GET', '/accounts', undefined, options),
+  },
+  vault: {
+    summary: (options?: RequestOptions) =>
+      send<VaultSummary>('GET', '/vault/summary', undefined, options),
+  },
+  attention: {
+    get: (options?: RequestOptions) => send<Attention>('GET', '/attention', undefined, options),
+  },
+}

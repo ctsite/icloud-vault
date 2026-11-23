@@ -1,0 +1,395 @@
+/**
+ * The mock API's state: users, accounts, notifications and the session, for
+ * development and tests while there is no server. Names, addresses and numbers
+ * are made up. In the browser the state is kept in sessionStorage so it
+ * survives reloads; `?mock=<scenario>` resets it.
+ */
+import type {
+  AccountStatus,
+  AvatarColor,
+  ChannelKind,
+  Language,
+  NotificationLink,
+  Role,
+  Severity,
+  ThemePreference,
+} from '@/api/types'
+
+export const mockPassword = 'correct horse battery staple'
+export const mockSetupCode = 'K7QP-4XWM-9TDA'
+/** The one code the mock authenticator accepts. */
+export const mockTotpCode = '246810'
+export const mockRecoveryCodes = [
+  'H4KD-92MF',
+  'PW7Q-3XNA',
+  'ZT6R-8CJE',
+  'M2VB-5YLU',
+  'QA9N-7GKS',
+  'D3XF-6WRT',
+  'L8CE-2HPV',
+  'B5UJ-4QMZ',
+]
+export const maxFailedSignIns = 5
+export const lockMinutes = 15
+
+export interface MockUser {
+  id: string
+  username: string
+  displayName: string
+  role: Role
+  avatarColor: AvatarColor
+  password: string
+  totpEnabled: boolean
+  /** A secret handed out by /me/totp/setup and not yet confirmed. */
+  totpPending: string | null
+  recoveryCodes: string[]
+  language: Language | null
+  theme: ThemePreference
+  failedSignIns: number
+  lockedUntil: number | null
+  mustChangePassword: boolean
+  channels: {
+    id: string
+    kind: ChannelKind
+    name: string
+    address: string | null
+    enabled: boolean
+  }[]
+}
+
+export interface MockAccount {
+  id: string
+  name: string
+  appleId: string
+  ownerId: string
+  viewerIds: string[]
+  status: AccountStatus
+  statusSince: number | null
+  itemCount: number
+  lastSuccessAt: number | null
+  nextRunAt: number | null
+}
+
+export interface MockNotification {
+  id: string
+  userId: string
+  kind: string
+  severity: Severity
+  needsAction: boolean
+  createdAt: number
+  readAt: number | null
+  accountId: string | null
+  params: Record<string, string | number>
+  link: NotificationLink | null
+}
+
+export interface MockSession {
+  state: 'anonymous' | 'totp_required' | 'authenticated'
+  userId: string | null
+  csrfToken: string
+  /** First-run setup: the setup code was accepted in this session. */
+  setupCodeAccepted: boolean
+  setupFailures: number
+}
+
+export interface MockDb {
+  scenario: Scenario
+  users: MockUser[]
+  accounts: MockAccount[]
+  notifications: MockNotification[]
+  vault: Record<string, { freedBytes: number; onlyInVaultCount: number; trashCount: number }>
+  update: { version: string } | null
+  systemWarnings: number
+  session: MockSession
+  nextId: number
+}
+
+export const scenarios = ['signed-out', 'first-run', 'user', 'admin', 'super-admin'] as const
+export type Scenario = (typeof scenarios)[number]
+
+export function isScenario(value: unknown): value is Scenario {
+  return typeof value === 'string' && (scenarios as readonly string[]).includes(value)
+}
+
+const hour = 3_600_000
+const day = 24 * hour
+
+function token(): string {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** A clock time today (or `daysAgo` days back), local time. */
+function at(daysAgo: number, hours: number, minutes: number, now: Date): number {
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, hours, minutes)
+  return date.getTime()
+}
+
+function user(
+  partial: Pick<MockUser, 'id' | 'username' | 'displayName' | 'role' | 'avatarColor'> &
+    Partial<MockUser>,
+): MockUser {
+  return {
+    password: mockPassword,
+    totpEnabled: false,
+    totpPending: null,
+    recoveryCodes: [],
+    language: null,
+    theme: 'system',
+    failedSignIns: 0,
+    lockedUntil: null,
+    mustChangePassword: false,
+    channels: [
+      { id: 'ch_ntfy', kind: 'ntfy', name: 'ntfy', address: null, enabled: true },
+      {
+        id: 'ch_email',
+        kind: 'email',
+        name: 'Email',
+        address: `${partial.username}@example.com`,
+        enabled: false,
+      },
+    ],
+    ...partial,
+  }
+}
+
+function household(now: Date): Pick<MockDb, 'users' | 'accounts' | 'notifications' | 'vault'> {
+  const users: MockUser[] = [
+    user({
+      id: 'u_ming',
+      username: 'ming',
+      displayName: 'Ming Wang',
+      role: 'super_admin',
+      avatarColor: 0,
+    }),
+    user({
+      id: 'u_meiling',
+      username: 'meiling',
+      displayName: 'Meiling Chen',
+      role: 'admin',
+      avatarColor: 1,
+      totpEnabled: true,
+      recoveryCodes: mockRecoveryCodes.slice(),
+    }),
+    user({ id: 'u_hua', username: 'hua', displayName: 'Hua Wang', role: 'user', avatarColor: 2 }),
+    user({
+      id: 'u_qiang',
+      username: 'qiang',
+      displayName: 'Qiang Wang',
+      role: 'user',
+      avatarColor: 3,
+    }),
+  ]
+  const accounts: MockAccount[] = [
+    {
+      id: 'a_ming',
+      name: "Ming's iCloud",
+      appleId: 'ming.wang@example.com',
+      ownerId: 'u_ming',
+      viewerIds: ['u_meiling'],
+      status: 'ok',
+      statusSince: at(0, 3, 12, now),
+      itemCount: 18_432,
+      lastSuccessAt: at(0, 3, 12, now),
+      nextRunAt: at(-1, 3, 0, now),
+    },
+    {
+      id: 'a_hua',
+      name: "Hua's iCloud",
+      appleId: 'hua.wang@example.com',
+      ownerId: 'u_hua',
+      viewerIds: [],
+      status: 'syncing',
+      statusSince: at(0, 2, 40, now),
+      itemCount: 3_208,
+      lastSuccessAt: null,
+      nextRunAt: null,
+    },
+    {
+      id: 'a_meiling',
+      name: "Meiling's iCloud",
+      appleId: 'meiling.chen@example.com',
+      ownerId: 'u_meiling',
+      viewerIds: ['u_ming'],
+      status: 'needs_reauth',
+      statusSince: at(2, 3, 0, now),
+      itemCount: 26_915,
+      lastSuccessAt: at(2, 3, 0, now),
+      nextRunAt: null,
+    },
+    {
+      id: 'a_dad',
+      name: "Dad's iCloud",
+      appleId: 'qiang.wang@example.com',
+      ownerId: 'u_qiang',
+      viewerIds: [],
+      status: 'error',
+      statusSince: at(1, 3, 20, now),
+      itemCount: 9_870,
+      lastSuccessAt: at(5, 3, 10, now),
+      nextRunAt: null,
+    },
+    {
+      id: 'a_ming_old',
+      name: "Ming's old iCloud",
+      appleId: 'ming.old@example.com',
+      ownerId: 'u_ming',
+      viewerIds: [],
+      status: 'disabled',
+      statusSince: new Date(2025, 2, 2).getTime(),
+      itemCount: 2_104,
+      lastSuccessAt: new Date(2025, 2, 2, 3, 0).getTime(),
+      nextRunAt: null,
+    },
+  ]
+  let n = 0
+  const notifications: MockNotification[] = []
+  const add = (userId: string, item: Omit<MockNotification, 'id' | 'userId'>) => {
+    n += 1
+    notifications.push({ id: `n_${n}`, userId, ...item })
+  }
+  for (const admin of ['u_ming', 'u_meiling']) {
+    add(admin, {
+      kind: 'account.needs_reauth',
+      severity: 'warning',
+      needsAction: true,
+      createdAt: at(2, 3, 0, now),
+      readAt: null,
+      accountId: 'a_meiling',
+      params: { owner: 'Meiling Chen' },
+      link: { kind: 'account', accountId: 'a_meiling' },
+    })
+    add(admin, {
+      kind: 'sync.failed',
+      severity: 'error',
+      needsAction: true,
+      createdAt: at(1, 3, 20, now),
+      readAt: null,
+      accountId: 'a_dad',
+      params: { reason: 'disk_full', freeBytes: 2_100_000_000, failures: 5 },
+      link: { kind: 'account', accountId: 'a_dad' },
+    })
+    add(admin, {
+      kind: 'tls.expiring',
+      severity: 'warning',
+      needsAction: true,
+      createdAt: at(0, 9, 0, now),
+      readAt: null,
+      accountId: null,
+      params: {
+        domain: 'photos.example.com',
+        days: 12,
+        expiresAt: new Date(now.getTime() + 12 * day).toISOString(),
+      },
+      link: { kind: 'system', section: 'network' },
+    })
+    add(admin, {
+      kind: 'sync.completed',
+      severity: 'success',
+      needsAction: false,
+      createdAt: at(0, 3, 12, now),
+      readAt: at(0, 8, 0, now),
+      accountId: 'a_ming',
+      params: { added: 24, updated: 3 },
+      link: null,
+    })
+    add(admin, {
+      kind: 'sync.started',
+      severity: 'info',
+      needsAction: false,
+      createdAt: at(0, 2, 40, now),
+      readAt: at(0, 8, 0, now),
+      accountId: 'a_hua',
+      params: { owner: 'Hua Wang', first: 1 },
+      link: null,
+    })
+  }
+  add('u_hua', {
+    kind: 'sync.started',
+    severity: 'info',
+    needsAction: false,
+    createdAt: at(0, 2, 40, now),
+    readAt: null,
+    accountId: 'a_hua',
+    params: { owner: 'Hua Wang', first: 1 },
+    link: null,
+  })
+  add('u_qiang', {
+    kind: 'sync.failed',
+    severity: 'error',
+    needsAction: true,
+    createdAt: at(1, 3, 20, now),
+    readAt: null,
+    accountId: 'a_dad',
+    params: { reason: 'disk_full', freeBytes: 2_100_000_000, failures: 5 },
+    link: { kind: 'account', accountId: 'a_dad' },
+  })
+  return {
+    users,
+    accounts,
+    notifications,
+    vault: {
+      u_ming: { freedBytes: 128_000_000_000, onlyInVaultCount: 9_412, trashCount: 0 },
+      u_meiling: { freedBytes: 46_000_000_000, onlyInVaultCount: 3_890, trashCount: 9 },
+      u_hua: { freedBytes: 0, onlyInVaultCount: 0, trashCount: 0 },
+      u_qiang: { freedBytes: 0, onlyInVaultCount: 0, trashCount: 0 },
+    },
+  }
+}
+
+const signedInAs: Partial<Record<Scenario, string>> = {
+  user: 'u_hua',
+  admin: 'u_meiling',
+  'super-admin': 'u_ming',
+}
+
+export function createDb(scenario: Scenario, now = new Date()): MockDb {
+  const base =
+    scenario === 'first-run'
+      ? { users: [], accounts: [], notifications: [], vault: {} }
+      : household(now)
+  const userId = signedInAs[scenario] ?? null
+  return {
+    scenario,
+    ...base,
+    update: scenario === 'first-run' ? null : { version: '1.4.0' },
+    systemWarnings: scenario === 'first-run' ? 0 : 1,
+    session: {
+      state: userId ? 'authenticated' : 'anonymous',
+      userId,
+      csrfToken: token(),
+      setupCodeAccepted: false,
+      setupFailures: 0,
+    },
+    nextId: 100,
+  }
+}
+
+export function newToken(): string {
+  return token()
+}
+
+const storageKey = 'icloud-vault.mock-db'
+
+/** The state for this tab: from sessionStorage when there is one. */
+export function loadDb(fallback: Scenario): MockDb {
+  try {
+    const raw = window.sessionStorage.getItem(storageKey)
+    if (raw) {
+      const parsed = JSON.parse(raw) as MockDb
+      if (isScenario(parsed.scenario)) return parsed
+    }
+  } catch {
+    // Fall back to a fresh state.
+  }
+  return createDb(fallback)
+}
+
+export function saveDb(db: MockDb): void {
+  try {
+    window.sessionStorage.setItem(storageKey, JSON.stringify(db))
+  } catch {
+    // The state then lasts for this page only.
+  }
+}

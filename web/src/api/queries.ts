@@ -1,0 +1,262 @@
+import {
+  keepPreviousData,
+  QueryClient,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+
+import { api } from './client'
+import { isApiError } from './errors'
+import type {
+  ChangePasswordRequest,
+  CreateFirstAdminRequest,
+  NotificationFilter,
+  NotificationList,
+  PasswordConfirmation,
+  Preferences,
+  Session,
+  SignInRequest,
+  TotpRequest,
+} from './types'
+
+export const queryKeys = {
+  session: ['session'] as const,
+  setup: ['setup'] as const,
+  notifications: (filter: NotificationFilter) => ['notifications', filter] as const,
+  notificationsAll: ['notifications'] as const,
+  accounts: ['accounts'] as const,
+  vault: ['vault'] as const,
+  attention: ['attention'] as const,
+  channels: ['channels'] as const,
+}
+
+export function createQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 30_000,
+        // Retry only what may pass on a second try: the network or the server.
+        retry: (count, error) =>
+          count < 2 && (!isApiError(error) || error.status === 0 || error.status >= 500),
+        refetchOnWindowFocus: true,
+      },
+      mutations: { retry: false },
+    },
+  })
+}
+
+export function useSession() {
+  return useQuery({
+    queryKey: queryKeys.session,
+    queryFn: ({ signal }) => api.session.get({ signal }),
+  })
+}
+
+/** The signed-in user; only call below the sign-in gate. */
+export function useCurrentUser() {
+  const { data } = useSession()
+  if (!data?.user) throw new Error('useCurrentUser: no signed-in user')
+  return data.user
+}
+
+export function useSuperAdministrator() {
+  return useSession().data?.superAdministrator ?? null
+}
+
+function useSetSession() {
+  const client = useQueryClient()
+  return (session: Session) => {
+    client.setQueryData(queryKeys.session, session)
+  }
+}
+
+export function useSignIn() {
+  const setSession = useSetSession()
+  return useMutation({
+    mutationFn: (body: SignInRequest) => api.session.signIn(body),
+    onSuccess: setSession,
+  })
+}
+
+export function useVerifyTotp() {
+  const setSession = useSetSession()
+  return useMutation({
+    mutationFn: (body: TotpRequest) => api.session.totp(body),
+    onSuccess: setSession,
+  })
+}
+
+export function useSignOut() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.session.signOut(),
+    onSettled: async () => {
+      // Forget everything the signed-in user could see, then learn the new session.
+      client.removeQueries({ predicate: (query) => query.queryKey[0] !== 'session' })
+      await client.invalidateQueries({ queryKey: queryKeys.session })
+    },
+  })
+}
+
+export function useSetupStatus(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.setup,
+    queryFn: ({ signal }) => api.setup.status({ signal }),
+    enabled,
+    staleTime: 0,
+  })
+}
+
+export function useVerifySetupCode() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (code: string) => api.setup.verifyCode({ code }),
+    onSuccess: (status) => client.setQueryData(queryKeys.setup, status),
+  })
+}
+
+export function useCreateFirstAdmin() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: CreateFirstAdminRequest) => api.setup.createAdmin(body),
+    onSuccess: (session) => {
+      client.setQueryData(queryKeys.session, session)
+      client.setQueryData(queryKeys.setup, { step: 'done' })
+    },
+  })
+}
+
+export function useUpdatePreferences() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: Partial<Preferences>) => api.me.updatePreferences(body),
+    onSuccess: (preferences) => {
+      client.setQueryData<Session>(queryKeys.session, (session) =>
+        session?.user ? { ...session, user: { ...session.user, preferences } } : session,
+      )
+    },
+  })
+}
+
+export function useChangePassword() {
+  return useMutation({
+    mutationFn: (body: ChangePasswordRequest) => api.me.changePassword(body),
+  })
+}
+
+function useRefreshSession() {
+  const client = useQueryClient()
+  return () => client.invalidateQueries({ queryKey: queryKeys.session })
+}
+
+export function useStartTotp() {
+  return useMutation({ mutationFn: () => api.me.startTotp() })
+}
+
+export function useEnableTotp() {
+  const refresh = useRefreshSession()
+  return useMutation({
+    mutationFn: (code: string) => api.me.enableTotp({ code }),
+    onSuccess: () => refresh(),
+  })
+}
+
+export function useDisableTotp() {
+  const refresh = useRefreshSession()
+  return useMutation({
+    mutationFn: (body: PasswordConfirmation) => api.me.disableTotp(body),
+    onSuccess: () => refresh(),
+  })
+}
+
+export function useNewRecoveryCodes() {
+  const refresh = useRefreshSession()
+  return useMutation({
+    mutationFn: (body: PasswordConfirmation) => api.me.newRecoveryCodes(body),
+    onSuccess: () => refresh(),
+  })
+}
+
+export function useChannels() {
+  return useQuery({
+    queryKey: queryKeys.channels,
+    queryFn: ({ signal }) => api.me.channels({ signal }),
+  })
+}
+
+export function useUpdateChannel() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      api.me.updateChannel(id, { enabled }),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.channels }),
+  })
+}
+
+/** Notifications, refreshed every minute until the event stream takes over. */
+export function useNotifications(filter: NotificationFilter) {
+  return useQuery({
+    queryKey: queryKeys.notifications(filter),
+    queryFn: ({ signal }) => api.notifications.list(filter, { signal }),
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** The count on the bell: notifications that need someone to act. */
+export function useNeedsActionCount(): number {
+  return useNotifications('all').data?.needsActionCount ?? 0
+}
+
+export function useMarkRead() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.notifications.markRead(id),
+    onSuccess: (_data, id) => {
+      const now = new Date().toISOString()
+      client.setQueriesData<NotificationList>({ queryKey: queryKeys.notificationsAll }, (list) =>
+        list
+          ? {
+              ...list,
+              items: list.items.map((n) => (n.id === id ? { ...n, readAt: n.readAt ?? now } : n)),
+              unreadCount: Math.max(
+                0,
+                list.unreadCount - (list.items.some((n) => n.id === id && !n.readAt) ? 1 : 0),
+              ),
+            }
+          : list,
+      )
+    },
+  })
+}
+
+export function useMarkAllRead() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.notifications.markAllRead(),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.notificationsAll }),
+  })
+}
+
+export function useAccounts() {
+  return useQuery({
+    queryKey: queryKeys.accounts,
+    queryFn: ({ signal }) => api.accounts.list({ signal }),
+  })
+}
+
+export function useVaultSummary() {
+  return useQuery({
+    queryKey: queryKeys.vault,
+    queryFn: ({ signal }) => api.vault.summary({ signal }),
+  })
+}
+
+export function useAttention() {
+  return useQuery({
+    queryKey: queryKeys.attention,
+    queryFn: ({ signal }) => api.attention.get({ signal }),
+    refetchInterval: 60_000,
+  })
+}

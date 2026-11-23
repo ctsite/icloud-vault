@@ -1,0 +1,613 @@
+/**
+ * Mock handlers for `/api/v1`, following docs/api.md: the same paths, bodies,
+ * status codes, error codes, session states and CSRF check the server is
+ * expected to implement.
+ */
+import { http, HttpResponse, type HttpResponseResolver } from 'msw'
+
+import {
+  lockMinutes,
+  maxFailedSignIns,
+  mockRecoveryCodes,
+  mockSetupCode,
+  mockTotpCode,
+  newToken,
+  type MockAccount,
+  type MockDb,
+  type MockUser,
+} from './db'
+
+import type {
+  AccountList,
+  AccountSummary,
+  Attention,
+  CurrentUser,
+  Notification,
+  NotificationChannel,
+  NotificationList,
+  Preferences,
+  Problem,
+  Session,
+  SetupStatus,
+  UserSummary,
+} from '@/api/types'
+
+export interface MockStore {
+  get: () => MockDb
+  save: () => void
+  /** Simulated latency in milliseconds. */
+  latency?: number
+}
+
+const base = '/api/v1'
+
+function problem(
+  status: number,
+  code: string,
+  extra: Pick<Problem, 'params' | 'fields' | 'detail'> = {},
+): HttpResponse<Problem> {
+  return HttpResponse.json<Problem>(
+    { type: 'about:blank', title: code, status, code, ...extra },
+    { status, headers: { 'Content-Type': 'application/problem+json' } },
+  )
+}
+
+function validation(fields: Record<string, string>, params?: Problem['params']) {
+  return problem(422, 'validation.failed', { fields, ...(params ? { params } : {}) })
+}
+
+function iso(ms: number | null): string | null {
+  return ms === null ? null : new Date(ms).toISOString()
+}
+
+function summary(user: MockUser): UserSummary {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    avatarColor: user.avatarColor,
+  }
+}
+
+function currentUser(user: MockUser): CurrentUser {
+  return {
+    ...summary(user),
+    role: user.role,
+    totp: {
+      enabled: user.totpEnabled,
+      recoveryCodesRemaining: user.totpEnabled ? user.recoveryCodes.length : null,
+    },
+    preferences: { language: user.language, theme: user.theme },
+    mustChangePassword: user.mustChangePassword,
+  }
+}
+
+function setupDone(db: MockDb): boolean {
+  return db.users.some((u) => u.role === 'super_admin')
+}
+
+function sessionBody(db: MockDb): Session {
+  if (!setupDone(db)) {
+    return {
+      state: 'setup_required',
+      csrfToken: db.session.csrfToken,
+      user: null,
+      superAdministrator: null,
+      pendingUsername: null,
+    }
+  }
+  const user = db.users.find((u) => u.id === db.session.userId)
+  const superAdmin = db.users.find((u) => u.role === 'super_admin')
+  if (db.session.state === 'authenticated' && user) {
+    return {
+      state: 'authenticated',
+      csrfToken: db.session.csrfToken,
+      user: currentUser(user),
+      superAdministrator: superAdmin
+        ? { id: superAdmin.id, displayName: superAdmin.displayName }
+        : null,
+      pendingUsername: null,
+    }
+  }
+  if (db.session.state === 'totp_required' && user) {
+    return {
+      state: 'totp_required',
+      csrfToken: db.session.csrfToken,
+      user: null,
+      superAdministrator: null,
+      pendingUsername: user.username,
+    }
+  }
+  return {
+    state: 'anonymous',
+    csrfToken: db.session.csrfToken,
+    user: null,
+    superAdministrator: null,
+    pendingUsername: null,
+  }
+}
+
+function canSee(user: MockUser, account: MockAccount): boolean {
+  return (
+    user.role === 'super_admin' ||
+    account.ownerId === user.id ||
+    account.viewerIds.includes(user.id)
+  )
+}
+
+function accountSummary(db: MockDb, user: MockUser, account: MockAccount): AccountSummary {
+  const owner = db.users.find((u) => u.id === account.ownerId)
+  if (!owner) throw new Error(`mock: account ${account.id} has no owner`)
+  return {
+    id: account.id,
+    name: account.name,
+    appleId: account.appleId,
+    owner: summary(owner),
+    viewers: account.viewerIds
+      .map((id) => db.users.find((u) => u.id === id))
+      .filter((u): u is MockUser => !!u)
+      .map(summary),
+    access:
+      account.ownerId === user.id
+        ? 'owner'
+        : account.viewerIds.includes(user.id)
+          ? 'viewer'
+          : 'all',
+    status: account.status,
+    statusSince: iso(account.statusSince),
+    itemCount: account.itemCount,
+    lastSuccessAt: iso(account.lastSuccessAt),
+    nextRunAt: iso(account.nextRunAt),
+  }
+}
+
+function notificationBody(db: MockDb, item: MockDb['notifications'][number]): Notification {
+  const account = item.accountId ? db.accounts.find((a) => a.id === item.accountId) : undefined
+  return {
+    id: item.id,
+    kind: item.kind,
+    severity: item.severity,
+    needsAction: item.needsAction,
+    createdAt: new Date(item.createdAt).toISOString(),
+    readAt: iso(item.readAt),
+    account: account ? { id: account.id, name: account.name } : null,
+    params: item.params,
+    link: item.link,
+  }
+}
+
+async function readJson<T>(request: Request): Promise<Partial<T>> {
+  try {
+    return (await request.json()) as Partial<T>
+  } catch {
+    return {}
+  }
+}
+
+const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+export function createHandlers(store: MockStore) {
+  const latency = store.latency ?? 0
+
+  /** Wraps a resolver: latency, the CSRF check and saving the state afterwards. */
+  function route(resolver: HttpResponseResolver): HttpResponseResolver {
+    return async (info) => {
+      if (latency > 0) await new Promise((resolve) => setTimeout(resolve, latency))
+      const db = store.get()
+      if (
+        unsafeMethods.has(info.request.method) &&
+        info.request.headers.get('X-CSRF-Token') !== db.session.csrfToken
+      ) {
+        return problem(403, 'csrf.invalid')
+      }
+      const response = await resolver(info)
+      store.save()
+      return response
+    }
+  }
+
+  function signedIn(db: MockDb): MockUser | null {
+    if (db.session.state !== 'authenticated') return null
+    return db.users.find((u) => u.id === db.session.userId) ?? null
+  }
+
+  function rotate(db: MockDb) {
+    db.session.csrfToken = newToken()
+  }
+
+  return [
+    http.get(
+      `${base}/session`,
+      route(() => HttpResponse.json(sessionBody(store.get()))),
+    ),
+
+    http.post(
+      `${base}/session`,
+      route(async ({ request }) => {
+        const db = store.get()
+        if (!setupDone(db)) return problem(403, 'setup.code_required')
+        const body = await readJson<{ username: string; password: string }>(request)
+        const username = (body.username ?? '').trim().toLowerCase()
+        const user = db.users.find((u) => u.username === username)
+        const now = Date.now()
+        if (user?.lockedUntil && user.lockedUntil > now) {
+          return problem(429, 'auth.locked', {
+            params: { retryAfterSeconds: Math.ceil((user.lockedUntil - now) / 1000) },
+          })
+        }
+        if (!user || body.password !== user.password) {
+          if (!user) return problem(401, 'auth.invalid_credentials')
+          user.failedSignIns += 1
+          if (user.failedSignIns >= maxFailedSignIns) {
+            user.failedSignIns = 0
+            user.lockedUntil = now + lockMinutes * 60_000
+            return problem(429, 'auth.locked', { params: { retryAfterSeconds: lockMinutes * 60 } })
+          }
+          return problem(401, 'auth.invalid_credentials', {
+            params: { remainingAttempts: maxFailedSignIns - user.failedSignIns, lockMinutes },
+          })
+        }
+        user.failedSignIns = 0
+        user.lockedUntil = null
+        db.session.userId = user.id
+        db.session.state = user.totpEnabled ? 'totp_required' : 'authenticated'
+        rotate(db)
+        return HttpResponse.json(sessionBody(db))
+      }),
+    ),
+
+    http.post(
+      `${base}/session/totp`,
+      route(async ({ request }) => {
+        const db = store.get()
+        const user = db.users.find((u) => u.id === db.session.userId)
+        if (db.session.state !== 'totp_required' || !user) {
+          return problem(401, 'auth.unauthenticated')
+        }
+        const body = await readJson<{ code: string; recoveryCode: string }>(request)
+        if (typeof body.recoveryCode === 'string') {
+          const wanted = body.recoveryCode.trim().toUpperCase().replace(/\s+/g, '')
+          const index = user.recoveryCodes.indexOf(wanted)
+          if (index < 0) return problem(401, 'auth.recovery_code_invalid')
+          user.recoveryCodes.splice(index, 1)
+        } else if ((body.code ?? '').trim() !== mockTotpCode) {
+          return problem(401, 'auth.totp_invalid')
+        }
+        db.session.state = 'authenticated'
+        rotate(db)
+        return HttpResponse.json(sessionBody(db))
+      }),
+    ),
+
+    http.delete(
+      `${base}/session`,
+      route(() => {
+        const db = store.get()
+        db.session.state = 'anonymous'
+        db.session.userId = null
+        rotate(db)
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.get(
+      `${base}/setup`,
+      route(() => {
+        const db = store.get()
+        const step: SetupStatus['step'] = setupDone(db)
+          ? 'done'
+          : db.session.setupCodeAccepted
+            ? 'admin'
+            : 'code'
+        return HttpResponse.json<SetupStatus>({ step })
+      }),
+    ),
+
+    http.post(
+      `${base}/setup/code`,
+      route(async ({ request }) => {
+        const db = store.get()
+        if (setupDone(db)) return problem(409, 'setup.already_complete')
+        if (db.session.setupFailures >= 10) {
+          return problem(429, 'rate_limited', { params: { retryAfterSeconds: 60 } })
+        }
+        const body = await readJson<{ code: string }>(request)
+        const code = (body.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+        if (code !== mockSetupCode.replace(/-/g, '')) {
+          db.session.setupFailures += 1
+          return problem(400, 'setup.code_invalid')
+        }
+        db.session.setupCodeAccepted = true
+        return HttpResponse.json<SetupStatus>({ step: 'admin' })
+      }),
+    ),
+
+    http.post(
+      `${base}/setup/admin`,
+      route(async ({ request }) => {
+        const db = store.get()
+        if (setupDone(db)) return problem(409, 'setup.already_complete')
+        if (!db.session.setupCodeAccepted) return problem(403, 'setup.code_required')
+        const body = await readJson<{ username: string; displayName: string; password: string }>(
+          request,
+        )
+        const username = (body.username ?? '').trim().toLowerCase()
+        const displayName = (body.displayName ?? '').trim()
+        const password = body.password ?? ''
+        const fields: Record<string, string> = {}
+        if (!/^[a-z0-9][a-z0-9._-]{1,31}$/.test(username)) fields.username = 'username.invalid'
+        if (!displayName) fields.displayName = 'display_name.required'
+        if (Array.from(password).length < 12) fields.password = 'password.too_short'
+        if (Object.keys(fields).length > 0) return validation(fields, { min: 12 })
+        const user: MockUser = {
+          id: `u_${db.nextId++}`,
+          username,
+          displayName,
+          role: 'super_admin',
+          avatarColor: 0,
+          password,
+          totpEnabled: false,
+          totpPending: null,
+          recoveryCodes: [],
+          language: null,
+          theme: 'system',
+          failedSignIns: 0,
+          lockedUntil: null,
+          mustChangePassword: false,
+          channels: [],
+        }
+        db.users.push(user)
+        db.session = {
+          state: 'authenticated',
+          userId: user.id,
+          csrfToken: newToken(),
+          setupCodeAccepted: false,
+          setupFailures: 0,
+        }
+        return HttpResponse.json(sessionBody(db), { status: 201 })
+      }),
+    ),
+
+    http.get(
+      `${base}/me`,
+      route(() => {
+        const user = signedIn(store.get())
+        if (!user) return problem(401, 'auth.unauthenticated')
+        return HttpResponse.json(currentUser(user))
+      }),
+    ),
+
+    http.patch(
+      `${base}/me/preferences`,
+      route(async ({ request }) => {
+        const user = signedIn(store.get())
+        if (!user) return problem(401, 'auth.unauthenticated')
+        const body = await readJson<Preferences>(request)
+        if ('language' in body) {
+          if (body.language !== null && body.language !== 'zh-TW' && body.language !== 'en') {
+            return validation({ language: 'validation.failed' })
+          }
+          user.language = body.language ?? null
+        }
+        if (body.theme !== undefined) {
+          if (!['system', 'light', 'dark'].includes(body.theme)) {
+            return validation({ theme: 'validation.failed' })
+          }
+          user.theme = body.theme
+        }
+        return HttpResponse.json<Preferences>({ language: user.language, theme: user.theme })
+      }),
+    ),
+
+    http.post(
+      `${base}/me/password`,
+      route(async ({ request }) => {
+        const user = signedIn(store.get())
+        if (!user) return problem(401, 'auth.unauthenticated')
+        const body = await readJson<{ currentPassword: string; newPassword: string }>(request)
+        if (body.currentPassword !== user.password) {
+          return validation({ currentPassword: 'auth.password_incorrect' })
+        }
+        const next = body.newPassword ?? ''
+        if (Array.from(next).length < 12) {
+          return validation({ newPassword: 'password.too_short' }, { min: 12 })
+        }
+        if (next === user.password) return validation({ newPassword: 'password.same_as_current' })
+        user.password = next
+        user.mustChangePassword = false
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.post(
+      `${base}/me/totp/setup`,
+      route(() => {
+        const user = signedIn(store.get())
+        if (!user) return problem(401, 'auth.unauthenticated')
+        if (user.totpEnabled) return problem(409, 'totp.already_enabled')
+        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+        const bytes = new Uint8Array(32)
+        crypto.getRandomValues(bytes)
+        const secret = Array.from(bytes, (b) => alphabet[b % 32]).join('')
+        user.totpPending = secret
+        const label = encodeURIComponent(`Vault for iCloud:${user.username}`)
+        return HttpResponse.json({
+          secret,
+          otpauthUri: `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent('Vault for iCloud')}&algorithm=SHA1&digits=6&period=30`,
+        })
+      }),
+    ),
+
+    http.post(
+      `${base}/me/totp/enable`,
+      route(async ({ request }) => {
+        const user = signedIn(store.get())
+        if (!user) return problem(401, 'auth.unauthenticated')
+        if (user.totpEnabled) return problem(409, 'totp.already_enabled')
+        if (!user.totpPending) return problem(409, 'totp.setup_expired')
+        const body = await readJson<{ code: string }>(request)
+        if ((body.code ?? '').trim() !== mockTotpCode) {
+          return validation({ code: 'auth.totp_invalid' })
+        }
+        user.totpEnabled = true
+        user.totpPending = null
+        user.recoveryCodes = mockRecoveryCodes.slice()
+        return HttpResponse.json({ recoveryCodes: user.recoveryCodes })
+      }),
+    ),
+
+    http.post(
+      `${base}/me/totp/disable`,
+      route(async ({ request }) => {
+        const user = signedIn(store.get())
+        if (!user) return problem(401, 'auth.unauthenticated')
+        if (!user.totpEnabled) return problem(409, 'totp.not_enabled')
+        const body = await readJson<{ password: string }>(request)
+        if (body.password !== user.password) {
+          return validation({ password: 'auth.password_incorrect' })
+        }
+        user.totpEnabled = false
+        user.recoveryCodes = []
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.post(
+      `${base}/me/totp/recovery-codes`,
+      route(async ({ request }) => {
+        const user = signedIn(store.get())
+        if (!user) return problem(401, 'auth.unauthenticated')
+        if (!user.totpEnabled) return problem(409, 'totp.not_enabled')
+        const body = await readJson<{ password: string }>(request)
+        if (body.password !== user.password) {
+          return validation({ password: 'auth.password_incorrect' })
+        }
+        user.recoveryCodes = mockRecoveryCodes.map((code) => code.split('').reverse().join(''))
+        return HttpResponse.json({ recoveryCodes: user.recoveryCodes })
+      }),
+    ),
+
+    http.get(
+      `${base}/me/notification-channels`,
+      route(() => {
+        const user = signedIn(store.get())
+        if (!user) return problem(401, 'auth.unauthenticated')
+        return HttpResponse.json({ items: user.channels })
+      }),
+    ),
+
+    http.patch(
+      `${base}/me/notification-channels/:id`,
+      route(async ({ request, params }) => {
+        const user = signedIn(store.get())
+        if (!user) return problem(401, 'auth.unauthenticated')
+        const channel = user.channels.find((c) => c.id === params.id)
+        if (!channel) return problem(404, 'not_found')
+        const body = await readJson<{ enabled: boolean }>(request)
+        if (typeof body.enabled !== 'boolean') return validation({ enabled: 'validation.failed' })
+        channel.enabled = body.enabled
+        return HttpResponse.json<NotificationChannel>(channel)
+      }),
+    ),
+
+    http.get(
+      `${base}/notifications`,
+      route(({ request }) => {
+        const db = store.get()
+        const user = signedIn(db)
+        if (!user) return problem(401, 'auth.unauthenticated')
+        const filter = new URL(request.url).searchParams.get('filter') ?? 'all'
+        // Unread notifications that need action first, then the rest; newest first in each.
+        const rank = (n: MockDb['notifications'][number]) =>
+          n.needsAction && n.readAt === null ? 0 : 1
+        const mine = db.notifications
+          .filter((n) => n.userId === user.id)
+          .sort((a, b) => rank(a) - rank(b) || b.createdAt - a.createdAt)
+        const items = filter === 'needs_action' ? mine.filter((n) => n.needsAction) : mine
+        return HttpResponse.json<NotificationList>({
+          items: items.map((n) => notificationBody(db, n)),
+          unreadCount: mine.filter((n) => n.readAt === null).length,
+          needsActionCount: mine.filter((n) => n.needsAction).length,
+        })
+      }),
+    ),
+
+    http.post(
+      `${base}/notifications/read-all`,
+      route(() => {
+        const db = store.get()
+        const user = signedIn(db)
+        if (!user) return problem(401, 'auth.unauthenticated')
+        const now = Date.now()
+        for (const n of db.notifications) {
+          if (n.userId === user.id && n.readAt === null) n.readAt = now
+        }
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.post(
+      `${base}/notifications/:id/read`,
+      route(({ params }) => {
+        const db = store.get()
+        const user = signedIn(db)
+        if (!user) return problem(401, 'auth.unauthenticated')
+        const item = db.notifications.find((n) => n.id === params.id && n.userId === user.id)
+        if (!item) return problem(404, 'not_found')
+        item.readAt ??= Date.now()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.get(
+      `${base}/accounts`,
+      route(() => {
+        const db = store.get()
+        const user = signedIn(db)
+        if (!user) return problem(401, 'auth.unauthenticated')
+        return HttpResponse.json<AccountList>({
+          items: db.accounts.filter((a) => canSee(user, a)).map((a) => accountSummary(db, user, a)),
+        })
+      }),
+    ),
+
+    http.get(
+      `${base}/vault/summary`,
+      route(() => {
+        const db = store.get()
+        const user = signedIn(db)
+        if (!user) return problem(401, 'auth.unauthenticated')
+        return HttpResponse.json(
+          db.vault[user.id] ?? { freedBytes: 0, onlyInVaultCount: 0, trashCount: 0 },
+        )
+      }),
+    ),
+
+    http.get(
+      `${base}/attention`,
+      route(() => {
+        const db = store.get()
+        const user = signedIn(db)
+        if (!user) return problem(401, 'auth.unauthenticated')
+        const admin = user.role === 'admin' || user.role === 'super_admin'
+        const accounts = db.accounts
+          .filter((a) => (admin ? true : a.ownerId === user.id))
+          .filter(
+            (a): a is MockAccount & { status: 'needs_reauth' | 'error' } =>
+              a.status === 'needs_reauth' || a.status === 'error',
+          )
+          .map((a) => ({ id: a.id, name: a.name, status: a.status }))
+        return HttpResponse.json<Attention>({
+          accounts,
+          systemWarnings: admin ? db.systemWarnings : 0,
+          update: admin ? db.update : null,
+        })
+      }),
+    ),
+
+    http.all(
+      `${base}/*`,
+      route(() => problem(404, 'not_found')),
+    ),
+  ]
+}
