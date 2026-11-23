@@ -39,6 +39,12 @@ Every mock user's password is `correct horse battery staple`. The setup code is
 `K7QP-4XWM-9TDA`, the authenticator code is always `246810`, and `meiling`'s
 recovery codes are listed in `src/mocks/db.ts`. Names and addresses are made up.
 
+Linking an iCloud account talks to a mock Apple: any Apple ID signs in with the
+password `correct horse battery staple`, and the code on its trusted devices is
+always `112358`. Some Apple IDs answer like troublesome ones (`locked@`,
+`busy@`, `key@`, `sms@`, `adp@`, `noweb@example.com`, and the wrong region);
+the list is at the top of `src/mocks/areas/link.ts`.
+
 ## Scripts
 
 | Script              | What it does                                                                               |

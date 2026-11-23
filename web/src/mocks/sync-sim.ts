@@ -69,6 +69,30 @@ export function tick(db: MockDb, now: number): void {
     if (run?.pausedAt !== null) continue
     if (!runState(run, now).finished) continue
     const finishedAt = Math.min(now, runEndsAt(run))
+    if (run.kind === 'dry_run') {
+      // A dry run downloads nothing: it reports what would be added and leaves
+      // the item count and the last success alone.
+      account.detail.runs.unshift({
+        id: run.id,
+        kind: run.kind,
+        cause: run.cause,
+        status: 'succeeded',
+        startedAt: run.startedAt,
+        finishedAt,
+        startedById: run.startedById,
+        added: run.total,
+        updated: 0,
+        leftIcloud: 0,
+        failed: 0,
+        error: null,
+      })
+      account.detail.run = null
+      account.status = account.lastSuccessAt ? 'ok' : 'new'
+      account.statusSince = finishedAt
+      account.nextRunAt = nextScheduled(account, finishedAt)
+      publish('sync.finished', { accountId: account.id, runId: run.id }, 'everyone')
+      continue
+    }
     const added = run.total - run.doneAtStart + (run.kind === 'full' ? run.doneAtStart : 0)
     account.detail.runs.unshift({
       id: run.id,
