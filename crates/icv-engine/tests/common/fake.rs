@@ -209,6 +209,8 @@ pub struct State {
     /// The type byte of the `fileChecksum`s handed out (0x01 is the only
     /// known one).
     pub checksum_type: u8,
+    /// Each download waits this long before it answers (a slow line).
+    pub download_delay_ms: u64,
 }
 
 #[derive(Clone)]
@@ -479,6 +481,7 @@ impl Fake {
             next_file: 0,
             url_ttl: 900,
             checksum_type: 1,
+            download_delay_ms: 0,
         }));
         {
             let mut s = state.lock().unwrap();
@@ -873,6 +876,12 @@ async fn handle(
         .unwrap()
         .entry(endpoint)
         .or_default() += 1;
+    if endpoint == Endpoint::Download {
+        let delay = state.lock().unwrap().download_delay_ms;
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+    }
     let mut s = state.lock().unwrap();
     let fault = take_fault(&mut s, endpoint);
     match fault {

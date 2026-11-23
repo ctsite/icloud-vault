@@ -10,8 +10,9 @@
 //! or the account paused after repeated failures; 5 Apple throttled the
 //! requests; 6 another sync or process is busy with the same data; 7 an
 //! account in mirror mode waits for its deletions to be confirmed; 8
-//! `verify` found damaged, missing or unreadable files. `healthcheck` exits 0 when
-//! healthy and 1 otherwise.
+//! `verify` found damaged, missing or unreadable files; 9 a sync was
+//! stopped (Ctrl-C or SIGTERM) at a safe point before it finished (the next
+//! one carries on). `healthcheck` exits 0 when healthy and 1 otherwise.
 //!
 //! The program is installed under two names, `icloud-vault` and the short
 //! `icv`; both are the same command line.
@@ -46,6 +47,7 @@ pub mod exit {
     pub const BUSY: u8 = 6;
     pub const DELETIONS_HELD: u8 = 7;
     pub const DAMAGED: u8 = 8;
+    pub const STOPPED: u8 = 9;
 }
 
 #[derive(Parser)]
@@ -427,6 +429,16 @@ impl Ctx {
         config.global_downloads = self.settings.global_downloads;
         config.media_concurrency = self.settings.media_concurrency;
         config.stop_on_throttle = self.settings.stop_on_throttle || stop_on_throttle;
+        // The program's own tests point it at a stand-in for iCloud. Only
+        // debug builds listen, so a release never sends a session elsewhere.
+        #[cfg(debug_assertions)]
+        if let Ok(base) = std::env::var("ICV_TEST_ICLOUD_BASE") {
+            config.realm_override = Some(icv_icloud::Realm {
+                auth: format!("{base}/appleauth/auth"),
+                home: base.clone(),
+                setup: format!("{base}/setup/ws/1"),
+            });
+        }
         let store = FileSessionStore::new(self.settings.sessions_dir())?;
         let media = (media && self.settings.media).then(|| {
             let p = icv_media::MediaProcessor::detect(icv_media::MediaConfig::default());
@@ -976,7 +988,7 @@ async fn sync(ctx: &Ctx, args: SyncArgs) -> Result<u8> {
             RunStatus::Succeeded if report.deletions.awaiting_confirmation => exit::DELETIONS_HELD,
             RunStatus::Succeeded if report.downloads.failed > 0 => exit::PARTIAL,
             RunStatus::Succeeded => 0,
-            RunStatus::Cancelled => exit::ERROR,
+            RunStatus::Cancelled => exit::STOPPED,
             _ => match report.error.as_deref() {
                 Some(e)
                     if e == EngineError::NeedsReauth.to_string()
