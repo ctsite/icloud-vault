@@ -79,9 +79,8 @@ function Idle({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
   const control = useSyncControl(account.id)
   const next = useNextRunText(account)
-  const canStart =
-    account.canManage &&
-    (account.status === 'ok' || account.status === 'new' || account.status === 'error')
+  // An account stopped after failures is retried from the notice at the top.
+  const canStart = account.canManage && (account.status === 'ok' || account.status === 'new')
   const line =
     account.status === 'disabled'
       ? t('Nothing syncs while the account is turned off.')

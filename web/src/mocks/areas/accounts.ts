@@ -773,6 +773,30 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     const account = ming(db)
     if (account && !account.viewerIds.includes('u_hua')) account.viewerIds.push('u_hua')
   },
+  /** Ming's iCloud with a long history (30 runs), so it loads a page at a time. */
+  'ming-long-history': (db) => {
+    const account = ming(db)
+    if (!account) return
+    const last = account.detail.runs.at(-1)
+    const from = last?.startedAt ?? Date.now()
+    for (let i = 1; account.detail.runs.length < 30; i += 1) {
+      const startedAt = from - i * day
+      account.detail.runs.push({
+        id: `r_old${i}`,
+        kind: 'incremental',
+        cause: 'schedule',
+        status: 'succeeded',
+        startedAt,
+        finishedAt: startedAt + 8 * minute,
+        startedById: null,
+        added: (i * 7) % 23,
+        updated: i % 3,
+        leftIcloud: i % 4 === 0 ? 1 : 0,
+        failed: 0,
+        error: null,
+      })
+    }
+  },
   /** No iCloud account at all. */
   'no-accounts': (db) => {
     db.accounts = []

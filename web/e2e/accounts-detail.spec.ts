@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import { detailFlow, inDays } from './accounts-flows'
 import { expect, open, scan, test, zhT } from './fixtures'
@@ -24,6 +24,15 @@ async function api(page: Page, method: string, path: string, body?: unknown) {
     },
     [method, path, body] as const,
   )
+}
+
+/** Presses Tab until the element has focus (a keyboard user's way there). */
+async function tabTo(page: Page, target: Locator, most = 12) {
+  for (let i = 0; i < most; i += 1) {
+    if (await target.evaluate((el) => el === document.activeElement)) return
+    await page.keyboard.press('Tab')
+  }
+  await expect(target).toBeFocused()
 }
 
 function region(page: Page, name: string) {
@@ -163,6 +172,78 @@ test.describe('an iCloud account', () => {
     await dialog.getByRole('button', { name: zhT('Switch to vault mode') }).click()
     await expect(mode.getByText(zhT('Vault', {}, 'mode'), { exact: true })).toBeVisible()
     await expect(space.getByRole('link', { name: zhT('Free up iCloud storage') })).toBeVisible()
+  })
+
+  test('turns mirror mode on with the keyboard only, focus coming back', async ({ page }) => {
+    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    const change = region(page, zhT('Sync mode')).getByRole('button', {
+      name: zhT('Change', {}, 'mode'),
+    })
+    await change.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: zhT('Sync mode') })
+    const vault = dialog.getByRole('radio', {
+      name: new RegExp(zhT('Vault (default)').replace(/[()（）]/g, '.')),
+    })
+    await tabTo(page, vault)
+    await page.keyboard.press('ArrowDown')
+    await expect(
+      dialog.getByRole('radio', { name: new RegExp(zhT('Mirror', {}, 'mode')) }),
+    ).toBeChecked()
+    const understood = dialog.getByLabel(
+      zhT('I understand that photos deleted in iCloud will be deleted here too.'),
+    )
+    await tabTo(page, understood)
+    await page.keyboard.press('Space')
+    await expect(understood).toBeChecked()
+    await tabTo(page, dialog.getByRole('button', { name: zhT('Turn on mirror mode') }))
+    await page.keyboard.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(change).toBeFocused()
+    await expect(
+      region(page, zhT('Sync mode')).getByText(
+        zhT('Mirror, deleted here {count} days after iCloud', { count: 7 }),
+      ),
+    ).toBeVisible()
+  })
+
+  test('removes an account with the keyboard only, and Escape gives focus back', async ({
+    page,
+  }) => {
+    await open(page, '/admin/accounts/a_ming_old', 'super-admin')
+    const more = page.getByRole('button', { name: zhT('More actions'), exact: true })
+    const openRemoval = async () => {
+      await more.focus()
+      await page.keyboard.press('Enter')
+      const remove = page.getByRole('menuitem', { name: zhT('Remove…') })
+      for (
+        let i = 0;
+        i < 4 && !(await remove.evaluate((el) => el === document.activeElement));
+        i += 1
+      ) {
+        await page.keyboard.press('ArrowDown')
+      }
+      await page.keyboard.press('Enter')
+      return page.getByRole('dialog', {
+        name: zhT('Remove {name}?', { name: "Ming's old iCloud" }),
+      })
+    }
+    let dialog = await openRemoval()
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(more).toBeFocused()
+
+    dialog = await openRemoval()
+    const name = dialog.getByLabel(
+      zhT('Type the name, {name}, to confirm', { name: "Ming's old iCloud" }),
+    )
+    await tabTo(page, name)
+    await page.keyboard.type("Ming's old iCloud")
+    await tabTo(page, dialog.getByRole('button', { name: zhT('Remove iCloud account') }))
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/\/admin\/accounts$/)
+    await expect(page.getByText('ming.old@example.com')).toHaveCount(0)
   })
 
   test('cannot turn mirror mode on while iCloud space is being freed', async ({ page }) => {
@@ -370,6 +451,17 @@ test.describe('an iCloud account', () => {
     await dialog.getByRole('button', { name: zhT('Save') }).click()
     await expect(page.getByText(zhT('Albums: {names}', { names: 'Trips, Family' }))).toBeVisible()
     await scan(page)
+  })
+
+  test('loads earlier runs a page at a time', async ({ page }) => {
+    await open(page, '/admin/accounts/a_ming', 'super-admin', 'ming-long-history')
+    await page.getByRole('tab', { name: zhT('Sync history') }).click()
+    const rows = page.getByRole('region', { name: zhT('Runs') }).locator('tbody > tr')
+    // 20 runs, and the row of failures under the partly failed one.
+    await expect(rows).toHaveCount(21)
+    await page.getByRole('button', { name: zhT('Show earlier runs') }).click()
+    await expect(rows).toHaveCount(31)
+    await expect(page.getByRole('button', { name: zhT('Show earlier runs') })).toHaveCount(0)
   })
 
   test('says so when the account does not exist', async ({ page }) => {

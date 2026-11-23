@@ -232,7 +232,7 @@ export function SyncHistory({
                 <Th>{t('Result')}</Th>
                 <Th numeric>{t('Added')}</Th>
                 <Th numeric>{t('Updated')}</Th>
-                <Th numeric className="w-[110px] whitespace-normal">
+                <Th numeric className="break-keep whitespace-normal">
                   {t('Now only in the vault')}
                 </Th>
                 <Th numeric>{t('Failed', { context: 'count' })}</Th>

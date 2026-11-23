@@ -115,6 +115,26 @@ function shots(tr: Translate): ShotTuple[] {
       },
     ],
     [
+      'accounts-filters-dialog',
+      ming,
+      'super-admin',
+      async (page) => {
+        await tab('Settings')(page)
+        await change(page, 'Filters')
+        await expect(page.getByRole('dialog', { name: tr('What to download') })).toBeVisible()
+      },
+    ],
+    [
+      'accounts-turn-off-dialog',
+      ming,
+      'super-admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('More actions'), exact: true }).click()
+        await page.getByRole('menuitem', { name: tr('Turn off…') }).click()
+        await expect(page.getByRole('alertdialog')).toBeVisible()
+      },
+    ],
+    [
       'accounts-remove-dialog',
       ming,
       'super-admin',
@@ -147,6 +167,8 @@ export const accountsShots: ShotList = {
     'accounts-viewer-dialog',
     'accounts-self-grant',
     'accounts-held-confirm',
+    'accounts-filters-dialog',
+    'accounts-turn-off-dialog',
     'accounts-remove-dialog',
   ],
   english: [
