@@ -1091,7 +1091,8 @@ async fn start_helper(state: &AppState, inst: &Install, req: &Request) -> Result
     ) else {
         return Err(unknown());
     };
-    let body = helper_body(state, &me.inspect, req);
+    let new_image = docker.inspect_image(&req.image).await.ok().flatten();
+    let body = helper_body(state, &me.inspect, new_image.as_ref(), req);
     // A helper left by an earlier upgrade goes first.
     if let Ok(Some(old)) = docker.inspect_container(&target.helper).await {
         let running = old.pointer("/State/Running").and_then(Value::as_bool) == Some(true);
@@ -1117,7 +1118,7 @@ async fn start_helper(state: &AppState, inst: &Install, req: &Request) -> Result
 /// The helper container's configuration: the new image, the socket and
 /// the data folder at the same places, this container's user, groups and
 /// resource limits, no network, restarted when it fails.
-pub fn helper_body(state: &AppState, me: &Value, req: &Request) -> Value {
+pub fn helper_body(state: &AppState, me: &Value, image: Option<&Value>, req: &Request) -> Value {
     let o = state.options();
     let socket = &opts(state).docker_socket;
     let socket_source = install::mount_source(me, socket)
@@ -1142,6 +1143,22 @@ pub fn helper_body(state: &AppState, me: &Value, req: &Request) -> Value {
         json!({ "Name": "on-failure", "MaximumRetryCount": 3 }),
     );
     host.insert("NetworkMode".into(), "none".into());
+    // The image's other volumes (the cache) as small in-memory folders:
+    // otherwise Docker makes anonymous volumes that outlive the helper.
+    let data = o.data_dir.display().to_string();
+    let tmpfs: serde_json::Map<String, Value> = image
+        .and_then(|i| i.pointer("/Config/Volumes"))
+        .and_then(Value::as_object)
+        .map(|v| {
+            v.keys()
+                .filter(|k| **k != data)
+                .map(|k| (k.clone(), Value::from("size=1m")))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !tmpfs.is_empty() {
+        host.insert("Tmpfs".into(), tmpfs.into());
+    }
     for key in [
         "GroupAdd",
         "NanoCpus",

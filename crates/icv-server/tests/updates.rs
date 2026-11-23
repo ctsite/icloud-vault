@@ -464,6 +464,12 @@ async fn upgrade_through_the_docker_socket() {
     assert_eq!(helper.host_config["RestartPolicy"]["Name"], "on-failure");
     assert_eq!(helper.host_config["Memory"], 4_294_967_296u64);
     assert!(helper.env().contains(&"PUID=500".to_owned()));
+    // The image's cache volume as a tmpfs: no anonymous volume is left.
+    // (Here the data folder is a temporary one, so the image's /data is
+    // not it and gets a tmpfs too.)
+    assert_eq!(helper.host_config["Tmpfs"]["/cache"], "size=1m");
+    let data = w.t.dir.path().display().to_string();
+    assert!(helper.host_config["Tmpfs"].get(&data).is_none());
     go.send(()).unwrap();
     eventually("the helper", async || {
         (!results.lock().unwrap().is_empty()).then_some(())
