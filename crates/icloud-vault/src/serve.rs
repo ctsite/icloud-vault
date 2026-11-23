@@ -79,6 +79,11 @@ fn open_catalog(settings: &Settings) -> Result<Catalog> {
 
 /// Runs the server, the engine and the scheduler until SIGTERM or Ctrl-C.
 pub async fn serve(settings: Settings) -> Result<u8> {
+    tracing::info!(
+        version = crate::VERSION,
+        commit = crate::COMMIT,
+        "Vault for iCloud is starting"
+    );
     let _lock = crate::lock(&settings)?;
     let catalog = open_catalog(&settings)?;
     let store = crate::session_store(&settings, &catalog)?;
@@ -96,6 +101,9 @@ pub async fn serve(settings: Settings) -> Result<u8> {
     let engine = Engine::new(catalog.clone(), config, store.clone(), media);
 
     let mut options = ServerOptions::new(&settings.data_dir);
+    options.version = crate::VERSION.to_owned();
+    options.commit = crate::COMMIT.to_owned();
+    options.built_at = crate::BUILT_AT.map(str::to_owned);
     options.overrides = NetworkOverrides::from_env().map_err(|e| anyhow!(e))?;
     if let Ok(b) = std::env::var("ICV_BIND")
         && !b.trim().is_empty()

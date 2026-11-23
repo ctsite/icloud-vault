@@ -1,0 +1,16 @@
+# The build context: only what the Dockerfile copies.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE-MIT
+!LICENSE-APACHE
+!crates/
+!docker/
+!web/
+web/node_modules/
+web/dist/
+web/dist-e2e/
+web/playwright-report/
+web/test-results/
+!target/image/icloud-vault
+**/.DS_Store

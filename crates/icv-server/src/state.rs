@@ -175,6 +175,10 @@ pub struct ServerOptions {
     pub assets: Option<Arc<dyn AssetSource>>,
     /// The program's version, shown in the API.
     pub version: String,
+    /// The commit the program was built from (short hash), or `unknown`.
+    pub commit: String,
+    /// When the program was built (RFC 3339), if known.
+    pub built_at: Option<String>,
     /// Warn this many days before a certificate expires.
     pub certificate_warning_days: i64,
     /// The engine and its session store; `None`: the server makes them
@@ -219,6 +223,8 @@ impl ServerOptions {
             max_connections: 1024,
             assets: None,
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            commit: "unknown".to_owned(),
+            built_at: None,
             certificate_warning_days: 30,
             sync: None,
             scheduler_recheck: Duration::from_secs(60),

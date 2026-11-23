@@ -49,6 +49,26 @@ use icv_engine::{
 
 use crate::settings::Settings;
 
+/// The program's version: the release's (`ICV_BUILD_VERSION`, set when the
+/// container image is built) or the crate's.
+pub const VERSION: &str = match option_env!("ICV_BUILD_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
+/// The commit the program was built from (`ICV_BUILD_COMMIT`), or `unknown`.
+pub const COMMIT: &str = match option_env!("ICV_BUILD_COMMIT") {
+    Some(v) if !v.is_empty() => v,
+    _ => "unknown",
+};
+
+/// When the program was built (`ICV_BUILD_DATE`, RFC 3339: the commit's
+/// date in reproducible builds), if known.
+pub const BUILT_AT: Option<&str> = match option_env!("ICV_BUILD_DATE") {
+    Some(v) if !v.is_empty() => Some(v),
+    _ => None,
+};
+
 /// Exit codes.
 pub mod exit {
     pub const ERROR: u8 = 1;
@@ -64,7 +84,7 @@ pub mod exit {
 #[derive(Parser)]
 #[command(
     name = "icloud-vault",
-    version,
+    version = VERSION,
     about = "Vault for iCloud: keeps iCloud photo libraries"
 )]
 struct Cli {
@@ -461,7 +481,7 @@ fn engine_config(settings: &Settings, stop_on_throttle: bool) -> EngineConfig {
 fn media_processor() -> icv_media::MediaProcessor {
     let p = icv_media::MediaProcessor::detect(icv_media::MediaConfig::default());
     for line in p.capabilities().summary() {
-        tracing::debug!("{line}");
+        tracing::info!("media tools: {line}");
     }
     if !p.capabilities().problems.is_empty() {
         tracing::warn!(

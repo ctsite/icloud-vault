@@ -16,3 +16,8 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+
+# Release builds (the container image) carry no symbols: smaller, and panics
+# still name the source location.
+[profile.release]
+strip = "symbols"
