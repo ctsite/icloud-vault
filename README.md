@@ -2,7 +2,7 @@
 
 Back up the photos of one or more iCloud accounts to your own storage, keep everything iCloud knows about them, and browse them in a self-hosted web album.
 
-> **Status:** early planning. There is no code or release yet.
+> **Status:** in development. There is no release yet.
 
 Vault for iCloud (`icloud-vault`) is planned as a single Docker service:
 
@@ -13,6 +13,54 @@ Vault for iCloud (`icloud-vault`) is planned as a single Docker service:
 - **Easy to run.** A Docker image for amd64 and arm64, and [an app for QNAP NAS](https://github.com/ctsite/icloud-vault-qnap) that installs and manages it.
 
 The service is written in Rust and the website in React.
+
+## Running it
+
+Vault for iCloud is one container. With Docker Compose
+([docker/docker-compose.yml](docker/docker-compose.yml)):
+
+```yaml
+services:
+  icloud-vault:
+    image: ghcr.io/ctsite/icloud-vault:0.1.0
+    restart: unless-stopped
+    environment:
+      PUID: "1000"       # the user and group that own the files
+      PGID: "1000"
+      TZ: Europe/London
+    volumes:
+      - ./data:/data                 # database and keys: back this up
+      - ./cache:/cache               # thumbnails and previews: can be rebuilt
+      - /path/to/photos:/photos      # the backup folders
+    ports:
+      - "8484:8484"
+    stop_grace_period: 1m
+```
+
+```sh
+docker compose up -d
+docker compose logs icloud-vault | grep "setup code"
+```
+
+Open `http://<host>:8484` and create the first administrator with the
+setup code (it is also in `data/setup-code`, and `docker compose exec
+icloud-vault icloud-vault setup-code` prints it).
+
+- **Folders, ports, environment variables, users:** [docs/container.md](docs/container.md).
+- **HTTPS:** turn it on in System settings with your certificate, or put a
+  reverse proxy in front ([docs/container.md](docs/container.md#https-and-reverse-proxies)).
+  Do not expose the port to the internet without HTTPS and two-step
+  verification.
+- **Backups:** back up `data/` (database and master key) and the photo
+  folders; copy `data/` while the container is stopped or from a snapshot.
+- **Upgrading:** set the new version, then `docker compose pull && docker
+  compose up -d`; or upgrade from the website when the QNAP package
+  installed it or the Docker socket is mounted ([docs/upgrades.md](docs/upgrades.md)).
+- **Building the image:** `docker build -t icloud-vault .` (BuildKit), or
+  `scripts/build-image.sh --prebuilt` to build the parts in resource-limited
+  containers first; `scripts/image-test.sh` tests an image.
+- **Licences of the image:** it ships FFmpeg, x264 and x265 (GNU GPL) and
+  other Alpine packages; see [docker/THIRD-PARTY.md](docker/THIRD-PARTY.md).
 
 ## Development
 

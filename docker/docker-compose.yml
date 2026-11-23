@@ -1,0 +1,38 @@
+# Vault for iCloud with Docker Compose. Copy this file next to the folders
+# it names, adjust the paths, PUID/PGID and TZ, then:
+#
+#   docker compose up -d
+#   docker compose logs icloud-vault | grep "setup code"
+#
+# and open http://<host>:8484 to create the first administrator with the
+# setup code. See docs/container.md for every option.
+
+services:
+  icloud-vault:
+    image: ghcr.io/ctsite/icloud-vault:0.1.0
+    container_name: icloud-vault
+    restart: unless-stopped
+    environment:
+      # The user and group that own the files (`id` on the host shows yours).
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Europe/London
+    volumes:
+      # The database, keys and logs: back this folder up.
+      - ./data:/data
+      # Thumbnails, previews and web videos: can be rebuilt, no backup needed.
+      - ./cache:/cache
+      # The backup folders of the iCloud accounts (the original files).
+      - /path/to/photos:/photos
+      # Optional: lets the website upgrade the service by itself. Anyone who
+      # controls this container controls the host; see docs/upgrades.md.
+      # - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "8484:8484"   # HTTP
+      # - "8485:8485" # HTTPS, once turned on in System settings
+    # Running syncs stop at a safe point; give them time to.
+    stop_grace_period: 1m
+    # Optional hardening: the image works with a read-only root.
+    # read_only: true
+    # tmpfs:
+    #   - /tmp

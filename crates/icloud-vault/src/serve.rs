@@ -86,6 +86,10 @@ pub async fn serve(settings: Settings) -> Result<u8> {
     );
     let _lock = crate::lock(&settings)?;
     let catalog = open_catalog(&settings)?;
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ICV_TEST_BREAK_AFTER_MIGRATION").is_some() {
+        return broken_after_migration(&settings).await;
+    }
     let store = crate::session_store(&settings, &catalog)?;
     let moved = store.migrate_files()?;
     if !moved.is_empty() {
@@ -114,6 +118,15 @@ pub async fn serve(settings: Settings) -> Result<u8> {
             .map_err(|_| anyhow!("ICV_BIND={b:?} is not an address"))?;
     }
     options.photo_roots = settings.photo_roots.clone();
+    if let Ok(v) = std::env::var("ICV_UPGRADE_HEALTH_TIMEOUT")
+        && !v.trim().is_empty()
+    {
+        let secs: u64 = v
+            .trim()
+            .parse()
+            .map_err(|_| anyhow!("ICV_UPGRADE_HEALTH_TIMEOUT={v:?} is not a number of seconds"))?;
+        options.updates.health_timeout = Duration::from_secs(secs.clamp(10, 3600));
+    }
     // The stand-in for Apple of the program's own tests (debug builds).
     options.apple_realm = realm;
     options.sync = Some(SyncParts {
@@ -133,6 +146,24 @@ pub async fn serve(settings: Settings) -> Result<u8> {
     tracing::info!("stopping");
     server.shutdown().await;
     Ok(0)
+}
+
+/// Tests of upgrades (debug builds only): behaves like a new version that
+/// changed the database's structure and then never answers, so that the
+/// upgrade is rolled back and the database copy put back.
+#[cfg(debug_assertions)]
+async fn broken_after_migration(settings: &Settings) -> Result<u8> {
+    let conn = rusqlite::Connection::open(settings.catalog_path())?;
+    let v: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    conn.pragma_update(None, "user_version", v + 1)?;
+    drop(conn);
+    tracing::warn!(
+        from = v,
+        to = v + 1,
+        "ICV_TEST_BREAK_AFTER_MIGRATION: changed the database's structure; not serving"
+    );
+    crate::wait_for_signal().await;
+    Ok(1)
 }
 
 /// Prints the setup code while setup is due (making it if no server ran

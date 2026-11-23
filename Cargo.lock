@@ -1155,6 +1155,7 @@ dependencies = [
  "icv-media",
  "icv-server",
  "icv-testkit",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha1",
