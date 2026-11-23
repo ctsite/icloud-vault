@@ -154,12 +154,18 @@ fn serve_and_the_rescue_commands() {
     let p1 = free_port();
     let out = run(&data, &["network", "set", "--http-port", &p1.to_string()]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
-    // Nothing runs yet: the health check falls back to the folders.
+    // Nothing runs yet: the health check falls back to the folders, but
+    // the container's (server only) says unhealthy.
     assert_eq!(run(&data, &["healthcheck"]).status.code(), Some(0));
+    assert_eq!(
+        run(&data, &["healthcheck", "--server"]).status.code(),
+        Some(1)
+    );
 
     let mut server = serve(&data);
     wait_for("the server", Duration::from_secs(60), || {
-        run(&data, &["healthcheck"]).status.code() == Some(0) && data.join("server.json").exists()
+        run(&data, &["healthcheck", "--server"]).status.code() == Some(0)
+            && data.join("server.json").exists()
     });
     assert_eq!(http(p1, "GET", "/api/v1/health", &[], None).0, 200);
     // A second server on the same data folder is refused (the lock).

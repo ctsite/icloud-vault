@@ -84,8 +84,9 @@ added to its groups so that it can use the socket.
    to 90 seconds to stop), sets its restart policy to `no` and renames it
    `<name>-previous`.
 4. **Start.** The helper creates the new container under the old name with
-   the same configuration (mounts, ports, networks and addresses, restart
-   policy, limits, environment and labels you set) and the new image;
+   the same configuration (mounts, ports, networks and fixed addresses, a
+   MAC address you chose, restart policy, limits, environment and labels
+   you set) and the new image;
    defaults the old container only inherited from the old image (its
    environment, command, labels, health check) come from the new image.
 5. **Verify.** The new container must pass its health check within two

@@ -65,10 +65,11 @@ LABEL org.opencontainers.image.title="Vault for iCloud" \
 VOLUME ["/data", "/cache"]
 EXPOSE 8484 8485
 STOPSIGNAL SIGTERM
-# Healthy once the server answers; a slow first start (a long database
-# migration) has two minutes, checked every two seconds until it passes.
+# Healthy once the server answers (only then: a version that has not
+# started to serve, during a migration say, is not healthy); a slow first
+# start has two minutes, checked every two seconds until it passes.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=2m --start-interval=2s --retries=3 \
-    CMD ["icloud-vault", "healthcheck"]
+    CMD ["icloud-vault", "healthcheck", "--server"]
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/docker-entrypoint"]
 CMD ["serve"]
 

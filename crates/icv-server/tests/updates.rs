@@ -913,3 +913,105 @@ async fn the_qnap_package_rolls_back_and_refuses_what_it_cannot_run() {
     assert_eq!(u["failure"]["summary"]["code"], "upgrade.health_timeout");
     assert_eq!(u["failure"]["summary"]["args"]["seconds"], 120);
 }
+
+#[tokio::test]
+async fn syncs_pause_for_the_upgrade_and_continue_afterwards() {
+    use icv_testkit::{AppleAccount, Fake};
+    let fake = Fake::start();
+    fake.add_photos(0, 40);
+    fake.add_apple_account(AppleAccount::new("ann@example.invalid", "apple password 1"));
+    fake.state.lock().unwrap().download_delay_ms = 150;
+    let gh = github();
+    let docker = FakeDocker::start();
+    docker.add_local_image(FakeImage::service(
+        A,
+        "0.1.0",
+        Behaviour::Healthy(Duration::ZERO),
+    ));
+    docker.publish(FakeImage::service(
+        B,
+        "0.2.0",
+        Behaviour::Healthy(Duration::ZERO),
+    ));
+    let id = Arc::new(Mutex::new(String::new()));
+    let (d2, id2, g2) = (docker.clone(), id.clone(), gh.clone());
+    let mut t = TestServer::with_fake(&fake, move |o| {
+        let data = o.data_dir.display().to_string();
+        let c = d2.add_running(NAME, A, &[&format!("/host/vault:{data}")], &[]);
+        *id2.lock().unwrap() = c.clone();
+        tune(o, &g2, &d2, &c, "0.1.0");
+    })
+    .await;
+    let root = t.setup().await;
+    let account = link_account(
+        &t,
+        &fake,
+        &root,
+        "ann@example.invalid",
+        "apple password 1",
+        json!({"firstRun": "none"}),
+    )
+    .await;
+    let path = format!("/api/v1/accounts/{account}");
+    let r = root.post_empty(&format!("{path}/sync")).await;
+    assert_eq!(r.status, 202, "{}", r.text);
+    let first_run = r.body["runId"].as_str().unwrap().to_owned();
+    eventually("downloading", async || {
+        let p = root.get(&path).await.body["sync"].clone();
+        (p["stage"] == "downloading" && p["done"].as_u64().unwrap_or(0) > 0).then_some(())
+    })
+    .await;
+    let w = World {
+        t,
+        gh: gh.clone(),
+        docker: docker.clone(),
+        root: root.clone(),
+        id: id.lock().unwrap().clone(),
+    };
+    let (go, results) = run_helpers(&w, None);
+    w.root.post_empty("/api/v1/updates/check").await;
+    let r = w
+        .root
+        .post("/api/v1/upgrade", json!({"version": "0.2.0"}))
+        .await;
+    assert_eq!(r.status, 202, "{}", r.text);
+    let j = journal(&w);
+    let upgrade = eventually("the hand-over", async || {
+        let id = j.latest()?;
+        j.request(&id)?.handed_over_at.map(|_| id)
+    })
+    .await;
+    let req = j.request(&upgrade).unwrap();
+    assert_eq!(req.paused_accounts.len(), 1, "{:?}", req.log);
+    assert_eq!(req.paused_accounts[0].id, account);
+    assert_eq!(w.root.get(&path).await.body["sync"]["state"], "paused");
+    let u = w.root.get("/api/v1/upgrade").await.body["upgrade"].clone();
+    assert_eq!(u["pausedAccounts"][0]["id"], account.as_str());
+    // The container stops (the run is interrupted at a safe point).
+    t = w.t;
+    t.stop().await;
+    go.send(()).unwrap();
+    eventually("the helper", async || {
+        (!results.lock().unwrap().is_empty()).then_some(())
+    })
+    .await;
+    assert_eq!(results.lock().unwrap()[0], Ok(Outcome::Succeeded));
+    fake.state.lock().unwrap().download_delay_ms = 0;
+    let container = id.lock().unwrap().clone();
+    let t = t
+        .restart(&fake, |o| tune(o, &gh, &docker, &container, "0.2.0"))
+        .await;
+    let root = t.client();
+    root.sign_in("root", ROOT_PASSWORD).await;
+    eventually("the record to be finished", async || j.settled(&upgrade)).await;
+    // The sync goes on in a new run, which finishes.
+    let runs = eventually("a new run", async || {
+        let runs = root.get(&format!("{path}/runs")).await.body["items"].clone();
+        let list = runs.as_array()?.clone();
+        list.iter()
+            .any(|r| r["id"] != first_run.as_str() && r["status"] == "succeeded")
+            .then_some(list)
+    })
+    .await;
+    assert!(runs.len() >= 2, "{runs:?}");
+}

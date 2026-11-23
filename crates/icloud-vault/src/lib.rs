@@ -160,7 +160,12 @@ enum Command {
     },
     /// Exit 0 when the running server answers (or, with no server
     /// running, when the catalog and the folders are usable).
-    Healthcheck,
+    Healthcheck {
+        /// Only a running server that answers counts (the container's
+        /// health check: a server that has not started yet is not healthy).
+        #[arg(long)]
+        server: bool,
+    },
     /// Run the website, its API and the scheduled syncs.
     Serve,
     /// Print the first-run setup code (while no administrator exists).
@@ -595,7 +600,7 @@ async fn run(cli: Cli) -> Result<u8> {
         cli.config.as_deref(),
     )?;
     match cli.command {
-        Command::Healthcheck => return Ok(healthcheck(&settings)),
+        Command::Healthcheck { server } => return Ok(healthcheck(&settings, server)),
         Command::Openapi => {
             println!("{}", icv_server::openapi_json());
             return Ok(0);
@@ -745,7 +750,7 @@ async fn run(cli: Cli) -> Result<u8> {
                 0
             })
         }
-        Command::Healthcheck
+        Command::Healthcheck { .. }
         | Command::Openapi
         | Command::Serve
         | Command::SetupCode
@@ -756,8 +761,13 @@ async fn run(cli: Cli) -> Result<u8> {
     }
 }
 
-fn healthcheck(settings: &Settings) -> u8 {
-    if let Some(result) = serve::server_health(settings) {
+fn healthcheck(settings: &Settings, server_only: bool) -> u8 {
+    let running = serve::server_health(settings);
+    if running.is_none() && server_only {
+        println!("unhealthy: no server runs here yet");
+        return 1;
+    }
+    if let Some(result) = running {
         return match result {
             Ok(()) => {
                 println!("ok");

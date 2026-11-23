@@ -138,7 +138,7 @@ csrf=$(printf '%s' "$r2" | json_field csrfToken)
 me=$(api GET /api/v1/me | json_field username)
 if [ "$me" = root ]; then pass "basic: first-run setup over HTTP"; else fail "basic: setup: $r / $r2"; fi
 
-$docker exec "$c" icloud-vault healthcheck >/dev/null || fail "basic: healthcheck by exec"
+$docker exec "$c" icloud-vault healthcheck --server >/dev/null || fail "basic: healthcheck by exec"
 $docker exec "$c" icloud-vault user list >/dev/null || fail "basic: user list by exec"
 $docker exec "$c" icv network show >/dev/null || fail "basic: icv by exec"
 odd=$(not_owned "$host/basic/data" "$puid:$pgid"; not_owned "$host/basic/cache" "$puid:$pgid")

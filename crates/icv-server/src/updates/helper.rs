@@ -691,6 +691,10 @@ pub fn recreate_body(
     out.insert("HostConfig".into(), host.into());
 
     let shared = mode == "host" || mode == "none" || mode.starts_with("container:");
+    let user_mac = cfg
+        .get("MacAddress")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty());
     if !shared
         && let Some(nets) = container
             .pointer("/NetworkSettings/Networks")
@@ -699,13 +703,21 @@ pub fn recreate_body(
         let mut endpoints = Map::new();
         for (net, ep) in nets {
             let mut e = Map::new();
-            for key in ["IPAMConfig", "Links", "MacAddress", "DriverOpts"] {
+            for key in ["IPAMConfig", "Links", "DriverOpts"] {
                 if let Some(v) = ep
                     .get(key)
                     .filter(|v| !v.is_null() && v.as_str() != Some(""))
                 {
                     e.insert(key.into(), v.clone());
                 }
+            }
+            // Docker gives every endpoint a MAC address; only one the user
+            // chose (it shows in the configuration too) is kept, or the
+            // assigned one could later clash with another container's.
+            if let Some(mac) =
+                user_mac.filter(|m| ep.get("MacAddress").and_then(Value::as_str) == Some(*m))
+            {
+                e.insert("MacAddress".into(), mac.into());
             }
             // Docker adds the container's short id as an alias; the
             // default bridge takes no aliases at all.
@@ -812,7 +824,17 @@ mod tests {
         assert_eq!(b["HostConfig"]["Memory"], 4294967296u64);
         let ep = &b["NetworkingConfig"]["EndpointsConfig"]["photos_default"];
         assert_eq!(ep["Aliases"], json!(["icloud-vault"]));
-        assert_eq!(ep["MacAddress"], "02:42:ac:11:00:02");
+        // Assigned by Docker, not chosen: not pinned.
+        assert!(ep.get("MacAddress").is_none());
         assert!(ep.get("IPAMConfig").is_none());
+        // Chosen by the user: kept.
+        let mut chosen = container.clone();
+        chosen["Config"]["MacAddress"] = json!("02:42:ac:11:00:02");
+        let b = recreate_body(&chosen, Some(&image), "x@sha256:new", "u1");
+        assert_eq!(
+            b["NetworkingConfig"]["EndpointsConfig"]["photos_default"]["MacAddress"],
+            "02:42:ac:11:00:02"
+        );
+        assert!(b.get("MacAddress").is_none());
     }
 }

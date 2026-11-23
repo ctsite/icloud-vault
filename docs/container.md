@@ -94,9 +94,12 @@ code. It is
 
 ## Health check
 
-`icloud-vault healthcheck` asks the running server (`GET /api/v1/health`
-on the port it wrote to `/data/server.json`) and exits 0 when it answers.
-The image checks every 30 seconds; a first start has two minutes (a long
+`icloud-vault healthcheck --server` asks the running server (`GET
+/api/v1/health` on the port it wrote to `/data/server.json`) and exits 0
+when it answers; while no server runs (not started yet, or stopped) it
+exits 1. Without `--server` it also passes when no server runs but the
+database and the folders are usable (for use outside the container). The
+image checks every 30 seconds; a first start has two minutes (a long
 database migration), checked every two seconds until it passes.
 
 ## Stopping
