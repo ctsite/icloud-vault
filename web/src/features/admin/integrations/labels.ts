@@ -1,6 +1,14 @@
 import type { TFunction } from 'i18next'
 
-import type { Delivery, TokenScope, Webhook, WebhookMediaKind, WebhookStatus } from '@/api/types'
+import type {
+  Delivery,
+  NewWebhookRequest,
+  TokenScope,
+  Webhook,
+  WebhookMediaKind,
+  WebhookStatus,
+  WebhookUpdate,
+} from '@/api/types'
 import type { Tone } from '@/components/ui/status'
 import { currentLanguage } from '@/i18n'
 import { statusLabel } from '@/i18n/labels'
@@ -138,4 +146,24 @@ export function namespaceFrom(name: string): string {
     .replace(/[^a-z0-9._-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 64)
+}
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return [...a].sort().join('\n') === [...b].sort().join('\n')
+}
+
+/** Only what changed, so a webhook reaching accounts the editor cannot see can still be renamed or turned off. */
+export function webhookChanges(
+  before: Webhook,
+  after: NewWebhookRequest & { enabled: boolean },
+): WebhookUpdate {
+  const changes: WebhookUpdate = {}
+  if (after.name !== before.name) changes.name = after.name
+  if (after.url !== before.url) changes.url = after.url
+  if (!sameList(after.events, before.events)) changes.events = after.events
+  if (!sameList(after.accounts, before.accounts)) changes.accounts = after.accounts
+  if (!sameList(after.mediaKinds, before.mediaKinds)) changes.mediaKinds = after.mediaKinds
+  if (after.batch !== before.batch) changes.batch = after.batch
+  if (after.enabled !== before.enabled) changes.enabled = after.enabled
+  return changes
 }

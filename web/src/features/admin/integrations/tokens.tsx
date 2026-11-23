@@ -380,7 +380,7 @@ export function TokensSection() {
   }
 
   return (
-    <section aria-labelledby="h-tokens" className="flex flex-col gap-3.5">
+    <section className="flex flex-col gap-3.5">
       <div className="flex flex-wrap items-center gap-3">
         <h2 id="h-tokens" className="flex-auto text-lg">
           {t('API tokens')}

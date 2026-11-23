@@ -316,7 +316,7 @@ export function Component() {
             : t('Sign-ins and changes to users, access and settings show up here.')}
         </EmptyState>
       ) : (
-        <section aria-label={t('Entries')} className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3">
           {desktop ? (
             <div className="overflow-hidden rounded-xl border border-border bg-card">
               <TableScroll label={t('Entries')}>
@@ -359,7 +359,7 @@ export function Component() {
               {t('That is the oldest entry.')}
             </p>
           )}
-        </section>
+        </div>
       )}
     </PageBody>
   )

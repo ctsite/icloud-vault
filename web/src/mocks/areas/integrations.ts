@@ -572,7 +572,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
         webhookFields(body, fields, true)
         if (body.accounts !== undefined) accountsProblem(body.accounts, fields)
         if (Object.keys(fields).length > 0 || !name) return kit.validation(fields)
-        const refused = invisible(db, found.user, body.accounts ?? [])
+        // Only accounts being added must be visible to the editor.
+        const added = (body.accounts ?? []).filter((id) => !hook.accounts.includes(id))
+        const refused = invisible(db, found.user, added)
         if (refused) return refused
         const onOff = typeof body.enabled === 'boolean' && body.enabled !== hook.enabled
         hook.name = name

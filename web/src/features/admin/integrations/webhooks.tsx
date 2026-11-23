@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 
 import {
+  webhookChanges,
   deliveryMode,
   deliveryResponse,
   deliveryResult,
@@ -77,7 +78,15 @@ function WebhookDialog({
   const create = useCreateWebhook()
   const update = useUpdateWebhook(webhook?.id ?? '')
   const remove = useDeleteWebhook()
-  const accounts = useAccounts().data?.items ?? []
+  const visible = useAccounts().data?.items ?? []
+  const everyAccount = useManagedAccounts().data?.items ?? []
+  // The accounts the creator can see, and those the webhook already reaches (which may be kept or dropped).
+  const accounts = [
+    ...visible,
+    ...everyAccount.filter(
+      (a) => webhook?.accounts.includes(a.id) && !visible.some((v) => v.id === a.id),
+    ),
+  ]
   const [name, setName] = useState(webhook?.name ?? '')
   const [url, setUrl] = useState(webhook?.url ?? 'https://')
   const [events, setEvents] = useState<WebhookEventKind[]>(
@@ -108,16 +117,18 @@ function WebhookDialog({
       batch,
     }
     if (webhook) {
-      update.mutate(
-        { ...body, enabled },
-        {
-          onSuccess: (saved) => {
-            toast({ title: t('Saved “{name}”', { name: saved.name }) })
-            onSaved(saved.id)
-            onOpenChange(false)
-          },
+      const changes = webhookChanges(webhook, { ...body, enabled })
+      if (Object.keys(changes).length === 0) {
+        onOpenChange(false)
+        return
+      }
+      update.mutate(changes, {
+        onSuccess: (saved) => {
+          toast({ title: t('Saved “{name}”', { name: saved.name }) })
+          onSaved(saved.id)
+          onOpenChange(false)
         },
-      )
+      })
     } else {
       create.mutate(body, {
         onSuccess: (created) =>

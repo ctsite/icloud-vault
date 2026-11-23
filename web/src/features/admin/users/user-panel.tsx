@@ -152,9 +152,11 @@ function AccessRow({
   useEffect(() => {
     if (confirming) boxRef.current?.focus()
   }, [confirming])
+  // After giving access, focus moves to the new row's control once it shows.
+  const granted = !!grant
   useEffect(() => {
-    if (focusRemove) removeRef.current?.focus()
-  }, [focusRemove])
+    if (focusRemove && granted) removeRef.current?.focus()
+  }, [focusRemove, granted])
 
   function cancel() {
     setConfirming(false)
