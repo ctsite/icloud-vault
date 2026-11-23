@@ -14,6 +14,16 @@ Vault for iCloud (`icloud-vault`) is planned as a single Docker service:
 
 The service is written in Rust and the website in React.
 
+## Development
+
+The workspace builds with stable Rust (`cargo test --workspace`). The media code runs libvips and ffmpeg as separate programs; its tests that need them are skipped where the tools are missing. To run everything, use the development container (`docker/dev.Dockerfile`, with libvips, libheif and ffmpeg):
+
+```sh
+scripts/container-test.sh                    # cargo test --workspace in the Alpine image
+scripts/container-test.sh --flavor debian    # the same on Debian
+scripts/container-test.sh -p icv-media       # one crate
+```
+
 ## Not affiliated with Apple
 
 This is an independent project. It is not affiliated with, endorsed by or sponsored by Apple Inc. iCloud is a trademark of Apple Inc., registered in the U.S. and other countries.
