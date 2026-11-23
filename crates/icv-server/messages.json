@@ -1,0 +1,592 @@
+[
+  {
+    "args": [
+      "target"
+    ],
+    "message": "A sign-in as {target} failed."
+  },
+  {
+    "args": [
+      "target"
+    ],
+    "message": "A two-step verification code for {target} was not right."
+  },
+  {
+    "args": [],
+    "message": "API tokens cannot be used for this request. Sign in on the website instead."
+  },
+  {
+    "args": [],
+    "message": "At least one administrator must remain."
+  },
+  {
+    "args": [],
+    "message": "Choose a new password before you continue."
+  },
+  {
+    "args": [],
+    "message": "Choose a password different from the current one."
+  },
+  {
+    "args": [],
+    "message": "Choose a supported language."
+  },
+  {
+    "args": [],
+    "message": "Choose administrator or user. The super administrator role moves only by a transfer."
+  },
+  {
+    "args": [],
+    "message": "Enter a name of 1 to 100 characters."
+  },
+  {
+    "args": [],
+    "message": "Enter the setup code first."
+  },
+  {
+    "args": [],
+    "message": "Enter your password again to continue."
+  },
+  {
+    "args": [],
+    "message": "Enter your password again to see hidden photos."
+  },
+  {
+    "args": [
+      "target"
+    ],
+    "message": "First-run setup made {target} the super administrator."
+  },
+  {
+    "args": [],
+    "message": "Give the full path inside the container, starting with /."
+  },
+  {
+    "args": [],
+    "message": "HTTP and HTTPS need different ports."
+  },
+  {
+    "args": [],
+    "message": "HTTPS needs a certificate file and a private key file."
+  },
+  {
+    "args": [],
+    "message": "Network settings changed outside the website could not be applied. The previous settings are still in use."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "No certificate was found in {path}. Use a PEM file."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "No private key was found in {path}. Use a PEM file."
+  },
+  {
+    "args": [],
+    "message": "Only the super administrator can do this to their own user."
+  },
+  {
+    "args": [
+      "port"
+    ],
+    "message": "Port {port} is already in use. Choose another port or stop what uses it."
+  },
+  {
+    "args": [],
+    "message": "Set up two-step verification before you continue."
+  },
+  {
+    "args": [],
+    "message": "Setup is already complete. Sign in instead."
+  },
+  {
+    "args": [],
+    "message": "Sign in to continue."
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "Sign in to the iCloud account {account} again. Its session has ended."
+  },
+  {
+    "args": [
+      "target"
+    ],
+    "message": "Signing in as {target} was locked after too many failed attempts."
+  },
+  {
+    "args": [
+      "retryAfterSeconds"
+    ],
+    "message": "Signing in is locked after too many failed attempts. Try again in {retryAfterSeconds} seconds."
+  },
+  {
+    "args": [],
+    "message": "Some fields need attention."
+  },
+  {
+    "args": [
+      "kind"
+    ],
+    "message": "Something needs your attention: {kind}."
+  },
+  {
+    "args": [],
+    "message": "Something went wrong on the server. Try again later."
+  },
+  {
+    "args": [],
+    "message": "The API token is not valid. It may have expired or been revoked."
+  },
+  {
+    "args": [
+      "domain",
+      "days",
+      "expiresAt"
+    ],
+    "message": "The HTTPS certificate for {domain} expires in {days} days, on {expiresAt}. Replace it before then."
+  },
+  {
+    "args": [],
+    "message": "The certificate cannot be used. See the fields for the reason."
+  },
+  {
+    "args": [
+      "date"
+    ],
+    "message": "The certificate expired on {date}."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "The certificate in {path} cannot be read."
+  },
+  {
+    "args": [
+      "date"
+    ],
+    "message": "The certificate is valid only from {date}."
+  },
+  {
+    "args": [],
+    "message": "The changed certificate files cannot be used, so the previous certificate is still in use. Check the files."
+  },
+  {
+    "args": [],
+    "message": "The code is not right or was already used. Enter the current code from your authenticator app."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "The file {path} cannot be read."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "The file {path} does not exist."
+  },
+  {
+    "args": [],
+    "message": "The item was not found."
+  },
+  {
+    "args": [],
+    "message": "The new network settings could not be applied. The previous settings are still in use."
+  },
+  {
+    "args": [],
+    "message": "The password is not right."
+  },
+  {
+    "args": [],
+    "message": "The password is too long."
+  },
+  {
+    "args": [],
+    "message": "The private key does not belong to the certificate. Use the two files of the same pair."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "The private key in {path} cannot be used."
+  },
+  {
+    "args": [],
+    "message": "The recovery code is not right or was already used."
+  },
+  {
+    "args": [],
+    "message": "The request conflicts with the current state. Reload and try again."
+  },
+  {
+    "args": [],
+    "message": "The request could not be read."
+  },
+  {
+    "args": [],
+    "message": "The request could not be verified. Reload the page and try again."
+  },
+  {
+    "args": [],
+    "message": "The request is too large."
+  },
+  {
+    "args": [],
+    "message": "The request must be sent as JSON."
+  },
+  {
+    "args": [],
+    "message": "The saved network settings could not start, so a fallback is in use. Check the network settings."
+  },
+  {
+    "args": [
+      "port"
+    ],
+    "message": "The service cannot listen on port {port}."
+  },
+  {
+    "args": [],
+    "message": "The service is not available right now. Try again in a moment."
+  },
+  {
+    "args": [],
+    "message": "The service loaded a renewed HTTPS certificate."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "The service may not read {path}. Check the file's owner and permissions."
+  },
+  {
+    "args": [],
+    "message": "The setup code is not right. Check the code in the service's log and try again."
+  },
+  {
+    "args": [
+      "lockMinutes",
+      "remainingAttempts"
+    ],
+    "message": "The user name or password is not right. Attempts left before a {lockMinutes}-minute lock: {remainingAttempts}."
+  },
+  {
+    "args": [],
+    "message": "This request is not supported."
+  },
+  {
+    "args": [],
+    "message": "This user is disabled. Ask an administrator to enable it."
+  },
+  {
+    "args": [],
+    "message": "This user name is already taken."
+  },
+  {
+    "args": [],
+    "message": "This value is not valid."
+  },
+  {
+    "args": [
+      "retryAfterSeconds"
+    ],
+    "message": "Too many attempts. Try again in {retryAfterSeconds} seconds."
+  },
+  {
+    "args": [],
+    "message": "Too many live connections are open. Close some browser tabs and try again."
+  },
+  {
+    "args": [],
+    "message": "Turn on HTTPS before redirecting to it."
+  },
+  {
+    "args": [],
+    "message": "Two-step verification is already set up. Turn it off first to set it up again."
+  },
+  {
+    "args": [],
+    "message": "Two-step verification is not set up."
+  },
+  {
+    "args": [],
+    "message": "Two-step verification setup has not started or has ended. Start again."
+  },
+  {
+    "args": [],
+    "message": "Use 2 to 32 characters: lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit."
+  },
+  {
+    "args": [],
+    "message": "Use a port between 1 and 65535."
+  },
+  {
+    "args": [
+      "min"
+    ],
+    "message": "Use at least {min} characters."
+  },
+  {
+    "args": [],
+    "message": "You already hold this role."
+  },
+  {
+    "args": [],
+    "message": "You cannot do this to your own user. Ask another administrator."
+  },
+  {
+    "args": [],
+    "message": "You do not have permission to do this."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} added an iCloud account."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} added the user {target}."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} applied new network settings."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} changed an iCloud account."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} changed the role of {target}."
+  },
+  {
+    "args": [
+      "actor",
+      "setting"
+    ],
+    "message": "{actor} changed the setting {setting}."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} changed the user {target}."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} changed their password."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} confirmed their password."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} created an API token."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} deleted the user {target}."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} disabled the user {target}."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} enabled the user {target}."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} entered the right password; two-step verification was still due."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} gave themself access to an iCloud account."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} gave {target} access to an iCloud account."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} made new recovery codes."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} made {target} the super administrator."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} removed an iCloud account."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} removed the access of {target} to an iCloud account."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} revoked an API token."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} set a new password for {target}."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} set up two-step verification."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} signed in."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} signed out one of their browsers."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} signed out."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} signed {target} out of every browser."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} tried network settings that could not be applied."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} turned off two-step verification for {target}."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} used a recovery code."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} used a two-step verification code."
+  },
+  {
+    "args": [
+      "actor",
+      "action"
+    ],
+    "message": "{actor}: {action}."
+  },
+  {
+    "args": [
+      "count",
+      "account"
+    ],
+    "message": "{count} photos in {account} left iCloud at once. Removing them here waits for your decision."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "{path} is not a file."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "{path} is too large to be a certificate or a key."
+  },
+  {
+    "args": [
+      "target"
+    ],
+    "message": "{target} entered a wrong password to confirm an action."
+  },
+  {
+    "args": [
+      "target"
+    ],
+    "message": "{target} tried to sign in but is disabled."
+  },
+  {
+    "args": [
+      "value"
+    ],
+    "message": "{value} is not an address or a network."
+  }
+]

@@ -1,10 +1,13 @@
-//! Shapes shared by several routes. Times are RFC 3339 strings in UTC;
-//! ids are integers.
+//! Shapes shared by several routes. Keys are camelCase; ids are strings
+//! (of digits); times are RFC 3339 strings in UTC; enumerations use the
+//! catalog's words.
 
-use icv_catalog::{Role, SuperAdministrator, User};
+use icv_catalog::{Role, SuperAdministrator, User, UserId};
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
 use crate::util::{rfc3339, rfc3339_opt};
 
 /// A user's role on the website.
@@ -27,15 +30,44 @@ impl From<Role> for RoleView {
     }
 }
 
-/// A user, as administrators and the user see it.
+/// One of four avatar colours, fixed per user.
+pub fn avatar_color(id: UserId) -> u8 {
+    u8::try_from(id.get().rem_euclid(4)).unwrap_or(0)
+}
+
+/// A user as others see them.
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct UserView {
-    pub id: i64,
+#[serde(rename_all = "camelCase")]
+pub struct UserSummary {
+    pub id: String,
     pub username: String,
     pub display_name: String,
+    /// 0 to 3.
+    pub avatar_color: u8,
+}
+
+impl From<&User> for UserSummary {
+    fn from(u: &User) -> Self {
+        Self {
+            id: u.id.to_string(),
+            username: u.username.clone(),
+            display_name: u.display_name.clone(),
+            avatar_color: avatar_color(u.id),
+        }
+    }
+}
+
+/// A user, as administrators see them.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserView {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub avatar_color: u8,
     pub role: RoleView,
     /// `zh-TW`, `en`, or null to follow the browser.
-    pub locale: Option<String>,
+    pub language: Option<String>,
     /// The user has to choose a new password before anything else.
     pub must_change_password: bool,
     pub disabled: bool,
@@ -47,11 +79,12 @@ pub struct UserView {
 impl From<&User> for UserView {
     fn from(u: &User) -> Self {
         Self {
-            id: u.id.get(),
+            id: u.id.to_string(),
             username: u.username.clone(),
             display_name: u.display_name.clone(),
+            avatar_color: avatar_color(u.id),
             role: u.role.into(),
-            locale: u.locale.clone(),
+            language: u.locale.clone(),
             must_change_password: u.must_change_password,
             disabled: u.disabled,
             totp_enabled: u.totp_enabled,
@@ -61,11 +94,122 @@ impl From<&User> for UserView {
     }
 }
 
+/// Light, dark, or as the system.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Which notifications a user wants.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NotificationPreferences {
+    /// An iCloud account needs signing in again, or its syncs keep failing.
+    pub account_problems: bool,
+    /// Each finished sync.
+    pub sync_reports: bool,
+    /// System matters (administrators): certificates, disk space, updates.
+    pub system: bool,
+}
+
+impl Default for NotificationPreferences {
+    fn default() -> Self {
+        Self {
+            account_problems: true,
+            sync_reports: false,
+            system: true,
+        }
+    }
+}
+
+/// Theme and notification choices, kept with the user (the language is the
+/// user's `locale`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StoredPreferences {
+    pub theme: Theme,
+    pub notifications: NotificationPreferences,
+}
+
+/// Personal settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Preferences {
+    /// `zh-TW`, `en`, or null to follow the browser.
+    pub language: Option<String>,
+    pub theme: Theme,
+    pub notifications: NotificationPreferences,
+}
+
+impl Preferences {
+    pub fn of(u: &User) -> Self {
+        let stored: StoredPreferences =
+            serde_json::from_value(u.preferences.clone()).unwrap_or_default();
+        Self {
+            language: u.locale.clone(),
+            theme: stored.theme,
+            notifications: stored.notifications,
+        }
+    }
+}
+
+/// The second factor's state.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TotpStatus {
+    pub enabled: bool,
+    /// Unused recovery codes left; null while the second factor is off.
+    pub recovery_codes_remaining: Option<i64>,
+}
+
+/// The signed-in user.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CurrentUser {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub avatar_color: u8,
+    pub role: RoleView,
+    pub totp: TotpStatus,
+    pub preferences: Preferences,
+    pub must_change_password: bool,
+}
+
+/// The signed-in user's view of themself (reads the recovery codes left).
+pub async fn current_user(state: &AppState, user: UserId) -> ApiResult<CurrentUser> {
+    let (u, left) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((r.user(user)?, r.recovery_codes_remaining(user)?))
+        })
+        .await?;
+    let u = u.ok_or_else(ApiError::unauthenticated)?;
+    Ok(CurrentUser {
+        id: u.id.to_string(),
+        username: u.username.clone(),
+        display_name: u.display_name.clone(),
+        avatar_color: avatar_color(u.id),
+        role: u.role.into(),
+        totp: TotpStatus {
+            enabled: u.totp_enabled,
+            recovery_codes_remaining: u.totp_enabled.then_some(left),
+        },
+        preferences: Preferences::of(&u),
+        must_change_password: u.must_change_password,
+    })
+}
+
 /// Who the super administrator is. Everyone signed in may know: this user
 /// sees every account's photos.
 #[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct SuperAdminView {
-    pub id: i64,
+    pub id: String,
     pub username: String,
     pub display_name: String,
 }
@@ -73,7 +217,7 @@ pub struct SuperAdminView {
 impl From<SuperAdministrator> for SuperAdminView {
     fn from(s: SuperAdministrator) -> Self {
         Self {
-            id: s.id.get(),
+            id: s.id.to_string(),
             username: s.username,
             display_name: s.display_name,
         }
@@ -94,18 +238,14 @@ pub struct PasswordConfirmation {
 }
 
 /// The languages of the website.
-pub const LOCALES: &[&str] = &["zh-TW", "en"];
+pub const LANGUAGES: &[&str] = &["zh-TW", "en"];
 
-/// Errors unless `locale` is one of [`LOCALES`].
-pub fn check_locale(field: &str, locale: Option<&str>) -> Result<(), crate::error::ApiError> {
-    match locale {
+/// Errors unless `language` is one of [`LANGUAGES`].
+pub fn check_language(field: &str, language: Option<&str>) -> Result<(), ApiError> {
+    match language {
         None => Ok(()),
-        Some(l) if LOCALES.contains(&l) => Ok(()),
-        Some(_) => Err(crate::error::ApiError::invalid(
-            field,
-            "unknown_locale",
-            "the language is zh-TW or en",
-        )),
+        Some(l) if LANGUAGES.contains(&l) => Ok(()),
+        Some(_) => Err(ApiError::validation(field, "language.invalid")),
     }
 }
 
@@ -118,36 +258,52 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-/// Errors unless a username can be used: 1 to 64 characters, no spaces or
-/// control characters.
-pub fn check_username(name: &str) -> Result<(), crate::error::ApiError> {
+/// A username as stored: lower case, 2 to 32 characters of `a-z 0-9 . _
+/// -`, starting with a letter or digit. `None` when it is not one.
+pub fn username(input: &str) -> Option<String> {
+    let name = input.trim().to_lowercase();
     let n = name.chars().count();
-    if n == 0 || n > 64 {
-        return Err(crate::error::ApiError::invalid(
-            "username",
-            "length",
-            "a username has 1 to 64 characters",
-        ));
-    }
-    if name.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(crate::error::ApiError::invalid(
-            "username",
-            "characters",
-            "a username has no spaces or control characters",
-        ));
-    }
-    Ok(())
+    let ok = (2..=32).contains(&n)
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+    ok.then_some(name)
 }
 
-/// Errors unless a display name can be used: 1 to 100 characters.
-pub fn check_display_name(name: &str) -> Result<(), crate::error::ApiError> {
-    let n = name.trim().chars().count();
-    if n == 0 || n > 100 || name.chars().any(char::is_control) {
-        return Err(crate::error::ApiError::invalid(
-            "display_name",
-            "length",
-            "a display name has 1 to 100 characters",
-        ));
+/// A display name as stored (trimmed), or `None` when empty or too long.
+pub fn display_name(input: &str) -> Option<String> {
+    let name = input.trim();
+    let n = name.chars().count();
+    ((1..=100).contains(&n) && !name.chars().any(char::is_control)).then(|| name.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usernames_and_display_names() {
+        assert_eq!(username(" Ann.Lee ").as_deref(), Some("ann.lee"));
+        assert_eq!(username("a1").as_deref(), Some("a1"));
+        for bad in [
+            "a",
+            "-ann",
+            ".ann",
+            "ann lee",
+            "ann@home",
+            &"a".repeat(33),
+            "",
+            "änn",
+        ] {
+            assert_eq!(username(bad), None, "{bad:?}");
+        }
+        assert_eq!(display_name("  Ann  ").as_deref(), Some("Ann"));
+        assert_eq!(display_name("   "), None);
+        assert_eq!(display_name("a\u{7}b"), None);
+        assert_eq!(avatar_color(UserId::new(6)), 2);
     }
-    Ok(())
 }

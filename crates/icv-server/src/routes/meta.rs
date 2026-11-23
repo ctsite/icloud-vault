@@ -58,8 +58,9 @@ pub async fn get_openapi(State(state): State<AppState>) -> Response {
 
 /// An API token, as it sees itself.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct TokenView {
-    pub id: i64,
+    pub id: String,
     pub name: String,
     /// `catalog:read`, `files:read`, `annotations:write`.
     pub scopes: Vec<String>,
@@ -69,6 +70,7 @@ pub struct TokenView {
 
 /// Who the caller is.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct WhoAmI {
     /// `user` (a web session) or `token`.
     pub kind: String,
@@ -76,7 +78,7 @@ pub struct WhoAmI {
     pub role: Option<RoleView>,
     pub token: Option<TokenView>,
     /// The iCloud accounts whose photos the caller may see now.
-    pub accounts: Vec<i64>,
+    pub accounts: Vec<String>,
 }
 
 /// Who the caller is and which iCloud accounts it may see: a signed-in
@@ -104,10 +106,7 @@ pub async fn whoami(State(state): State<AppState>, caller: Caller) -> ApiResult<
             Ok((accounts, token))
         })
         .await?;
-    let accounts = accounts
-        .into_iter()
-        .map(icv_catalog::AccountId::get)
-        .collect();
+    let accounts = accounts.into_iter().map(|a| a.to_string()).collect();
     Ok(Json(match caller {
         Caller::User(s) => WhoAmI {
             kind: "user".into(),
@@ -123,7 +122,7 @@ pub async fn whoami(State(state): State<AppState>, caller: Caller) -> ApiResult<
                 user: None,
                 role: None,
                 token: Some(TokenView {
-                    id: t.id.get(),
+                    id: t.id.to_string(),
                     name: t.name,
                     scopes: t.scopes.iter().map(|s| s.as_str().to_owned()).collect(),
                     namespace: t.namespace,
@@ -145,8 +144,8 @@ pub struct StrengthRequest {
     pub context: Vec<String>,
 }
 
-/// Estimates a password's strength as the server judges it (at least 12
-/// characters and a score of 2 or more). Limited per client address.
+/// Estimates a password's strength (advice; the rule is only the length of
+/// at least 12 characters). Limited per client address.
 #[utoipa::path(post, path = "/api/v1/password/strength", tag = "meta", request_body = StrengthRequest,
     responses((status = 200, body = Strength), (status = 429, body = Problem)), security(()))]
 pub async fn password_strength(

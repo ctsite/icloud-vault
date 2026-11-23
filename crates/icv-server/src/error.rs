@@ -1,55 +1,73 @@
-//! Errors of the API: problem documents (RFC 9457) with stable codes.
+//! Errors of the API: problem documents (RFC 9457) with stable codes and
+//! message keys.
 //!
 //! Every error the API returns is `application/problem+json`:
 //!
 //! ```json
-//! {"status": 403, "code": "csrf_failed", "title": "The request lacks a valid CSRF token",
-//!  "detail": "...", "request_id": "..."}
+//! {"type": "about:blank", "status": 409, "code": "network.apply_failed",
+//!  "title": "The new network settings could not be applied. ...",
+//!  "message": "The new network settings could not be applied. ...", "args": {},
+//!  "fields": {"httpPort": {"code": "network.port_in_use",
+//!             "message": "Port {port} is already in use. ...", "args": {"port": 8443}}},
+//!  "requestId": "..."}
 //! ```
 //!
-//! `code` is stable and meant for programs (the website translates it);
-//! `title` and `detail` are English text for people and logs. `fields` names
-//! the inputs that were not accepted. `retry_after` (seconds) comes with
-//! `rate_limited` and `account_locked`, which also set `Retry-After`.
+//! `code` is stable and meant for programs. `message` is an English message
+//! key with `{placeholders}` filled from `args` (see [`crate::messages`]);
+//! the website translates it. `fields` names the inputs that were not
+//! accepted, each with its own code and message. `detail`, when present,
+//! is technical English for the "details" of an error. Every 429 has
+//! `args.retryAfterSeconds` and `Retry-After`.
+
+use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use utoipa::ToSchema;
+
+use crate::messages::{self as m, Key, Message};
+
+/// One input that was not accepted.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct FieldError {
+    /// A stable code, for example `password.too_short`.
+    pub code: String,
+    /// An English message key.
+    pub message: String,
+    #[schema(value_type = Object)]
+    pub args: Map<String, Value>,
+}
 
 /// A problem document.
 #[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Problem {
+    /// Always `about:blank`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The message key (as RFC 9457 wants a title).
+    pub title: String,
     /// The HTTP status.
     pub status: u16,
-    /// A stable, machine-readable code, for example `invalid_credentials`.
+    /// A stable, machine-readable code, for example `auth.invalid_credentials`.
     pub code: String,
-    /// A short English summary of the code.
-    pub title: String,
-    /// English details for this occurrence, if any.
+    /// An English message key with `{placeholders}`.
+    pub message: String,
+    /// Values for the placeholders (and `retryAfterSeconds` with a 429).
+    #[schema(value_type = Object)]
+    pub args: Map<String, Value>,
+    /// Technical English details, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// For `validation.failed` and similar: request field → its error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fields: Option<BTreeMap<String, FieldError>>,
     /// The request's id (also in the `X-Request-Id` header).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// Seconds to wait before trying again.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub retry_after: Option<u64>,
-    /// Inputs that were not accepted.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub fields: Vec<FieldProblem>,
-}
-
-/// One input that was not accepted.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct FieldProblem {
-    /// The input's name in the request body or query.
-    pub field: String,
-    /// A stable code, for example `too_short`.
-    pub code: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
 }
 
 /// An error answered as a problem document.
@@ -57,22 +75,83 @@ pub struct FieldProblem {
 pub struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,
+    pub message: Message,
     pub detail: Option<String>,
-    pub retry_after: Option<u64>,
-    pub fields: Vec<FieldProblem>,
+    pub fields: BTreeMap<String, FieldError>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+/// The message of an error code.
+pub fn key_of(code: &str) -> Key {
+    match code {
+        "auth.unauthenticated" => m::UNAUTHENTICATED,
+        "auth.forbidden" => m::FORBIDDEN,
+        "auth.invalid_credentials" => m::INVALID_CREDENTIALS,
+        "auth.locked" => m::LOCKED,
+        "auth.account_disabled" => m::ACCOUNT_DISABLED,
+        "auth.totp_invalid" => m::TOTP_INVALID,
+        "auth.recovery_code_invalid" => m::RECOVERY_CODE_INVALID,
+        "auth.password_incorrect" => m::PASSWORD_INCORRECT,
+        "auth.reauth_required" => m::REAUTH_REQUIRED,
+        "auth.elevation_required" => m::ELEVATION_REQUIRED,
+        "auth.password_change_required" => m::PASSWORD_CHANGE_REQUIRED,
+        "auth.totp_enrollment_required" => m::TOTP_ENROLLMENT_REQUIRED,
+        "auth.token_not_accepted" => m::TOKEN_NOT_ACCEPTED,
+        "auth.token_invalid" => m::TOKEN_INVALID,
+        "csrf.invalid" => m::CSRF_INVALID,
+        "setup.code_invalid" => m::SETUP_CODE_INVALID,
+        "setup.code_required" => m::SETUP_CODE_REQUIRED,
+        "setup.already_complete" => m::SETUP_ALREADY_COMPLETE,
+        "validation.failed" => m::VALIDATION_FAILED,
+        "totp.not_enabled" => m::TOTP_NOT_ENABLED,
+        "totp.already_enabled" => m::TOTP_ALREADY_ENABLED,
+        "totp.setup_expired" => m::TOTP_SETUP_EXPIRED,
+        "user.super_admin_protected" => m::SUPER_ADMIN_PROTECTED,
+        "user.last_admin" => m::LAST_ADMIN,
+        "user.cannot_change_self" => m::CANNOT_CHANGE_SELF,
+        "tls.certificate_invalid" => m::CERTIFICATE_INVALID,
+        "network.apply_failed" => m::NETWORK_APPLY_FAILED,
+        "events.too_many_streams" => m::TOO_MANY_STREAMS,
+        "request.method_not_allowed" => m::METHOD_NOT_ALLOWED,
+        "request.invalid_json" => m::INVALID_JSON,
+        "request.unsupported_media_type" => m::UNSUPPORTED_MEDIA_TYPE,
+        "request.too_large" => m::TOO_LARGE,
+        "not_found" => m::NOT_FOUND,
+        "conflict" => m::CONFLICT,
+        "rate_limited" => m::RATE_LIMITED,
+        "server.unavailable" => m::UNAVAILABLE,
+        // Field codes.
+        "username.invalid" => m::USERNAME_INVALID,
+        "username.taken" => m::USERNAME_TAKEN,
+        "display_name.required" => m::DISPLAY_NAME_REQUIRED,
+        "password.too_short" => m::PASSWORD_TOO_SHORT,
+        "password.too_long" => m::PASSWORD_TOO_LONG,
+        "password.same_as_current" => m::PASSWORD_SAME,
+        "language.invalid" => m::LANGUAGE_INVALID,
+        "name.invalid" => m::INSTANCE_NAME_INVALID,
+        "role.invalid" => m::ROLE_INVALID,
+        "user.same" => m::SAME_USER,
+        "value.invalid" => m::FIELD_INVALID,
+        _ => m::SERVER_ERROR,
+    }
+}
+
 impl ApiError {
+    /// An error with the message of its code.
     pub fn new(status: StatusCode, code: &'static str) -> Self {
         Self {
             status,
             code,
+            message: Message::new(key_of(code)),
             detail: None,
-            retry_after: None,
-            fields: Vec::new(),
+            fields: BTreeMap::new(),
         }
+    }
+
+    pub fn with_message(mut self, message: Message) -> Self {
+        self.message = message;
+        self
     }
 
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
@@ -80,37 +159,50 @@ impl ApiError {
         self
     }
 
-    pub fn retry_after(mut self, seconds: u64) -> Self {
-        self.retry_after = Some(seconds.max(1));
+    /// Sets a value of the message.
+    pub fn arg(mut self, name: &str, value: impl Into<Value>) -> Self {
+        self.message = self.message.arg(name, value);
         self
     }
 
-    pub fn field(mut self, field: &str, code: &str, message: Option<String>) -> Self {
-        self.fields.push(FieldProblem {
-            field: field.to_owned(),
-            code: code.to_owned(),
-            message,
-        });
+    /// `args.retryAfterSeconds` (and the `Retry-After` header).
+    pub fn retry_after(self, seconds: u64) -> Self {
+        self.arg("retryAfterSeconds", seconds.max(1))
+    }
+
+    /// A field with the message of its code.
+    pub fn field(self, field: &str, code: &str) -> Self {
+        self.field_message(field, code, Message::new(key_of(code)))
+    }
+
+    /// A field with its own message.
+    pub fn field_message(mut self, field: &str, code: &str, message: Message) -> Self {
+        self.fields.insert(
+            field.to_owned(),
+            FieldError {
+                code: code.to_owned(),
+                message: message.message,
+                args: message.args,
+            },
+        );
         self
     }
 
     pub fn unauthenticated() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "unauthenticated")
+        Self::new(StatusCode::UNAUTHORIZED, "auth.unauthenticated")
     }
 
     pub fn forbidden() -> Self {
-        Self::new(StatusCode::FORBIDDEN, "forbidden")
+        Self::new(StatusCode::FORBIDDEN, "auth.forbidden")
     }
 
     pub fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found")
     }
 
-    pub fn invalid(field: &str, code: &str, message: impl Into<String>) -> Self {
-        let message = message.into();
-        Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_input")
-            .detail(message.clone())
-            .field(field, code, Some(message))
+    /// `422 validation.failed` with one field's code.
+    pub fn validation(field: &str, code: &str) -> Self {
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").field(field, code)
     }
 
     pub fn conflict(code: &'static str, detail: impl Into<String>) -> Self {
@@ -124,64 +216,41 @@ impl ApiError {
     /// Something went wrong inside. The cause is logged, not returned.
     pub fn internal(cause: impl std::fmt::Display) -> Self {
         tracing::error!(error = %cause, "internal error");
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "server.error")
     }
 
     pub fn to_problem(&self) -> Problem {
+        debug_assert!(
+            self.message.missing().is_empty(),
+            "{}: {:?} lacks {:?}",
+            self.code,
+            self.message.message,
+            self.message.missing()
+        );
+        #[cfg(debug_assertions)]
+        for (name, f) in &self.fields {
+            let msg = Message {
+                message: f.message.clone(),
+                args: f.args.clone(),
+            };
+            debug_assert!(
+                msg.missing().is_empty(),
+                "field {name}: {:?} lacks {:?}",
+                f.message,
+                msg.missing()
+            );
+        }
         Problem {
+            kind: "about:blank".into(),
+            title: self.message.message.clone(),
             status: self.status.as_u16(),
             code: self.code.to_owned(),
-            title: title(self.code).to_owned(),
+            message: self.message.message.clone(),
+            args: self.message.args.clone(),
             detail: self.detail.clone(),
+            fields: (!self.fields.is_empty()).then(|| self.fields.clone()),
             request_id: None,
-            retry_after: self.retry_after,
-            fields: self.fields.clone(),
         }
-    }
-}
-
-/// The English title of a code.
-pub fn title(code: &str) -> &'static str {
-    match code {
-        "unauthenticated" => "Sign in first",
-        "forbidden" => "Not allowed",
-        "not_found" => "Not found",
-        "method_not_allowed" => "Method not allowed",
-        "invalid_input" => "Some input was not accepted",
-        "invalid_json" => "The request body is not valid JSON for this operation",
-        "unsupported_media_type" => "The request body must be JSON",
-        "payload_too_large" => "The request body is too large",
-        "conflict" => "The request conflicts with the current state",
-        "csrf_failed" => "The request lacks a valid CSRF token or comes from another site",
-        "rate_limited" => "Too many attempts; wait before trying again",
-        "account_locked" => "Too many failed sign-ins; the user is locked for a while",
-        "invalid_credentials" => "The username or password is wrong",
-        "account_disabled" => "The user is disabled",
-        "mfa_required" => "The second factor is still due",
-        "invalid_code" => "The code is wrong or was used already",
-        "totp_not_enabled" => "The second factor is not set up",
-        "totp_already_enabled" => "The second factor is already set up",
-        "totp_enrollment_required" => "Set up the second factor first",
-        "password_change_required" => "Change the password first",
-        "wrong_password" => "The password is wrong",
-        "weak_password" => "The password is too weak",
-        "token_not_accepted" => "API tokens cannot be used for this operation",
-        "invalid_token" => "The API token is not valid",
-        "setup_required" => "First-run setup has not been done",
-        "setup_done" => "First-run setup is already done",
-        "invalid_setup_code" => "The setup code is wrong",
-        "super_admin_protected" => "Only the super administrator may do this to their own user",
-        "last_admin" => "The last administrator must stay",
-        "cannot_change_self" => "Administrators cannot do this to their own user",
-        "username_taken" => "The username is already taken",
-        "hidden_locked" => "Confirm the password to open the hidden area",
-        "too_many_streams" => "Too many open event streams",
-        "certificate_invalid" => "The certificate or private key cannot be used",
-        "network_apply_failed" => "The network settings could not be applied",
-        "setting_overridden" => "The setting is fixed by an environment variable",
-        "unavailable" => "The service is not available",
-        "internal" => "Internal error",
-        _ => "Error",
     }
 }
 
@@ -193,7 +262,11 @@ impl IntoResponse for ApiError {
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/problem+json"),
         );
-        if let Some(s) = self.retry_after
+        if let Some(s) = self
+            .message
+            .args
+            .get("retryAfterSeconds")
+            .and_then(Value::as_u64)
             && let Ok(v) = HeaderValue::from_str(&s.to_string())
         {
             res.headers_mut().insert(header::RETRY_AFTER, v);
@@ -207,12 +280,12 @@ impl From<icv_catalog::Error> for ApiError {
         use icv_catalog::Error as E;
         match e {
             E::Unauthenticated => Self::unauthenticated(),
-            E::HiddenLocked => Self::new(StatusCode::FORBIDDEN, "hidden_locked"),
+            E::HiddenLocked => Self::new(StatusCode::FORBIDDEN, "auth.elevation_required"),
             E::Forbidden(why) => Self::forbidden().detail(why),
             E::NotFound(what) => Self::not_found().detail(format!("{what} not found")),
             E::Conflict(why) => Self::conflict("conflict", why),
             E::Invalid(why) => {
-                Self::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_input").detail(why)
+                Self::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").detail(why)
             }
             other => Self::internal(other),
         }

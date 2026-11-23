@@ -57,12 +57,13 @@ impl Limiter {
         }
     }
 
-    /// Counts an event. `Err(seconds)` when the key is (now) locked.
-    pub fn hit(&self, key: &str) -> Result<(), u64> {
+    /// Counts an event. `Ok(events left before the lock)`, or
+    /// `Err(seconds)` when the key is (now) locked.
+    pub fn hit(&self, key: &str) -> Result<u32, u64> {
         self.hit_at(key, Instant::now())
     }
 
-    fn hit_at(&self, key: &str, now: Instant) -> Result<(), u64> {
+    fn hit_at(&self, key: &str, now: Instant) -> Result<u32, u64> {
         let mut t = self.table();
         if !t.contains_key(key) && t.len() >= self.cap {
             self.evict(&mut t, now);
@@ -92,7 +93,7 @@ impl Limiter {
             e.locked_until = Some(until);
             return Err(secs(self.lock));
         }
-        Ok(())
+        Ok(self.max - e.count)
     }
 
     /// Forgets a key (after a success).
@@ -150,8 +151,8 @@ mod tests {
     fn locks_after_max_and_unlocks_later() {
         let l = Limiter::new(3, Duration::from_secs(60), Duration::from_secs(30), 100);
         let t0 = Instant::now();
-        assert!(l.hit_at("a", t0).is_ok());
-        assert!(l.hit_at("a", t0).is_ok());
+        assert_eq!(l.hit_at("a", t0), Ok(2));
+        assert_eq!(l.hit_at("a", t0), Ok(1));
         assert_eq!(l.hit_at("a", t0), Err(30));
         assert_eq!(l.check_at("a", t0 + Duration::from_secs(10)), Err(20));
         assert!(l.check_at("b", t0).is_ok());

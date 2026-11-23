@@ -4,10 +4,10 @@
 //! The super administrator sees every account's photos, so nobody else may
 //! do to that user what would let them take it over: reset the password,
 //! remove the second factor, sign it out, change its role, disable or
-//! delete it (`super_admin_protected`). The role moves only by a transfer
-//! from its holder (or `icloud-vault super-admin transfer` on the host).
-//! Administrators cannot demote, disable or delete themselves
-//! (`cannot_change_self`).
+//! delete it (`user.super_admin_protected`). The role moves only by a
+//! transfer from its holder (or `icloud-vault super-admin transfer` on the
+//! host). Administrators cannot demote, disable or delete themselves
+//! (`user.cannot_change_self`).
 
 use axum::Json;
 use axum::extract::State;
@@ -21,16 +21,17 @@ use zeroize::Zeroizing;
 
 use crate::auth::{Admin, AnyUser, SessionAuth, SuperAdmin};
 use crate::error::{ApiError, ApiResult, Problem};
-use crate::extract::{ApiJson, ApiPath};
-use crate::routes::session::{SessionStateView, audit, confirm_password, renew};
+use crate::extract::{ApiJson, ApiPath, parse_id};
+use crate::routes::session::{SessionView, answer_with_session, audit, confirm_password, rotate};
 use crate::routes::views::{
-    Count, RoleView, SuperAdminView, UserView, check_display_name, check_locale, check_username,
+    Count, RoleView, SuperAdminView, UserView, check_language, display_name, username,
 };
 use crate::state::AppState;
 use crate::util::{now_ms, rfc3339};
 
 /// A user in the administrators' list.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct UserListItem {
     #[serde(flatten)]
     pub user: UserView,
@@ -40,18 +41,26 @@ pub struct UserListItem {
     pub viewable_accounts: u32,
 }
 
+/// The users.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserList {
+    pub items: Vec<UserListItem>,
+}
+
 /// One user's access to one iCloud account.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct GrantView {
-    pub account_id: i64,
+    pub account_id: String,
     /// `owner` or `viewer`.
     pub role: String,
-    pub granted_by: Option<i64>,
+    pub granted_by: Option<String>,
     pub granted_at: String,
 }
 
 /// A user with their access.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct UserDetail {
     #[serde(flatten)]
     pub user: UserView,
@@ -62,12 +71,9 @@ pub struct UserDetail {
 
 /// The users, by name.
 #[utoipa::path(get, path = "/api/v1/users", tag = "users",
-    responses((status = 200, body = Vec<UserListItem>), (status = 401, body = Problem), (status = 403, body = Problem)),
+    responses((status = 200, body = UserList), (status = 401, body = Problem), (status = 403, body = Problem)),
     security(("session" = [])))]
-pub async fn list_users(
-    State(state): State<AppState>,
-    _admin: Admin,
-) -> ApiResult<Json<Vec<UserListItem>>> {
+pub async fn list_users(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<UserList>> {
     let rows = state
         .db(|c| {
             let r = c.reader()?;
@@ -80,15 +86,16 @@ pub async fn list_users(
             Ok(out)
         })
         .await?;
-    Ok(Json(
-        rows.into_iter()
+    Ok(Json(UserList {
+        items: rows
+            .into_iter()
             .map(|(u, g)| UserListItem {
                 user: (&u).into(),
                 owned_accounts: count(&g, AccessRole::Owner),
                 viewable_accounts: count(&g, AccessRole::Viewer),
             })
             .collect(),
-    ))
+    }))
 }
 
 fn count(grants: &[icv_catalog::Grant], role: AccessRole) -> u32 {
@@ -97,8 +104,9 @@ fn count(grants: &[icv_catalog::Grant], role: AccessRole) -> u32 {
 
 /// A new user.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NewUserRequest {
+    /// 2 to 32 characters of `a-z 0-9 . _ -`; stored in lower case.
     pub username: String,
     pub display_name: String,
     /// `admin` or `user` (the super administrator is made at setup).
@@ -108,8 +116,9 @@ pub struct NewUserRequest {
     /// Ask for a new password at the first sign-in (default: yes).
     #[serde(default = "yes")]
     pub must_change_password: bool,
+    /// `zh-TW` or `en`; leave out to follow the browser.
     #[serde(default)]
-    pub locale: Option<String>,
+    pub language: Option<String>,
 }
 
 fn yes() -> bool {
@@ -118,6 +127,7 @@ fn yes() -> bool {
 
 /// A user just made.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct CreatedUser {
     pub user: UserView,
     /// The password that was made, when none was given. Shown only now.
@@ -128,11 +138,7 @@ fn to_role(r: RoleView) -> ApiResult<Role> {
     match r {
         RoleView::Admin => Ok(Role::Admin),
         RoleView::User => Ok(Role::User),
-        RoleView::SuperAdmin => Err(ApiError::invalid(
-            "role",
-            "super_admin",
-            "the super administrator role moves only by a transfer",
-        )),
+        RoleView::SuperAdmin => Err(ApiError::validation("role", "role.invalid")),
     }
 }
 
@@ -140,24 +146,45 @@ fn to_role(r: RoleView) -> ApiResult<Role> {
 #[utoipa::path(post, path = "/api/v1/users", tag = "users", request_body = NewUserRequest,
     responses(
         (status = 201, body = CreatedUser),
-        (status = 409, body = Problem, description = "`username_taken`"),
-        (status = 422, body = Problem, description = "`invalid_input`, `weak_password`"),
+        (status = 422, body = Problem, description = "`validation.failed`: `username.invalid`, `username.taken`, `display_name.required`, `password.too_short`, `role.invalid`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn create_user(
     State(state): State<AppState>,
     Admin(admin): Admin,
     ApiJson(req): ApiJson<NewUserRequest>,
 ) -> ApiResult<(StatusCode, Json<CreatedUser>)> {
-    let username = req.username.trim().to_owned();
-    check_username(&username)?;
-    check_display_name(&req.display_name)?;
-    check_locale("locale", req.locale.as_deref())?;
-    let role = to_role(req.role)?;
-    let (password, generated) = match req.password {
-        Some(p) => {
-            crate::password::check_new("password", &p, &[&username, &req.display_name])?;
-            (Zeroizing::new(p), None)
+    let mut problem = ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+    let name = username(&req.username);
+    let display = display_name(&req.display_name);
+    if name.is_none() {
+        problem = problem.field("username", "username.invalid");
+    }
+    if display.is_none() {
+        problem = problem.field("displayName", "display_name.required");
+    }
+    if let Some(p) = &req.password
+        && let Err(e) = crate::password::check_new("password", p)
+    {
+        problem.fields.extend(e.fields);
+    }
+    if let Err(e) = check_language("language", req.language.as_deref()) {
+        problem.fields.extend(e.fields);
+    }
+    let role = match to_role(req.role) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            problem.fields.extend(e.fields);
+            None
         }
+    };
+    let (Some(name), Some(display), Some(role)) = (name, display, role) else {
+        return Err(problem);
+    };
+    if !problem.fields.is_empty() {
+        return Err(problem);
+    }
+    let (password, generated) = match req.password {
+        Some(p) => (Zeroizing::new(p), None),
         None => {
             let p = crate::password::generate();
             (Zeroizing::new(p.clone()), Some(p))
@@ -165,19 +192,21 @@ pub async fn create_user(
     };
     let hash = state.passwords().hash(password).await?;
     let actor = admin.actor();
-    let display = req.display_name.trim().to_owned();
-    let (locale, must) = (req.locale, req.must_change_password || generated.is_some());
+    let (language, must) = (
+        req.language,
+        req.must_change_password || generated.is_some(),
+    );
     let now = now_ms();
     let user = state
         .db(move |c| {
             let id = c.writer()?.create_user(
                 &actor,
                 &NewUser {
-                    username: &username,
+                    username: &name,
                     display_name: &display,
                     password_hash: Some(&hash),
                     role,
-                    locale: locale.as_deref(),
+                    locale: language.as_deref(),
                     must_change_password: must,
                 },
                 now,
@@ -187,7 +216,7 @@ pub async fn create_user(
         .await
         .map_err(|e| {
             if e.code == "conflict" {
-                ApiError::conflict("username_taken", "the username is already taken")
+                ApiError::validation("username", "username.taken")
             } else {
                 e
             }
@@ -202,8 +231,8 @@ pub async fn create_user(
     ))
 }
 
-async fn load(state: &AppState, id: i64) -> ApiResult<(User, Option<UserId>)> {
-    let uid = UserId::new(id);
+async fn load(state: &AppState, id: &str) -> ApiResult<(User, Option<UserId>)> {
+    let uid = UserId::new(parse_id("id", id).map_err(|_| ApiError::not_found())?);
     let (user, sa) = state
         .db(move |c| {
             let r = c.reader()?;
@@ -213,40 +242,41 @@ async fn load(state: &AppState, id: i64) -> ApiResult<(User, Option<UserId>)> {
     Ok((user.ok_or_else(ApiError::not_found)?, sa))
 }
 
+fn protected() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "user.super_admin_protected")
+}
+
 fn protect_super_admin(
     admin: &SessionAuth,
     target: &User,
     super_admin: Option<UserId>,
 ) -> ApiResult<()> {
     if super_admin == Some(target.id) && admin.user.id != target.id {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "super_admin_protected",
-        ));
+        return Err(protected());
     }
     Ok(())
 }
 
 fn not_self(admin: &SessionAuth, target: &User) -> ApiResult<()> {
     if admin.user.id == target.id {
-        return Err(ApiError::conflict(
-            "cannot_change_self",
-            "administrators cannot do this to their own user",
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "user.cannot_change_self",
         ));
     }
     Ok(())
 }
 
 /// A user and their access to iCloud accounts.
-#[utoipa::path(get, path = "/api/v1/users/{id}", tag = "users", params(("id" = i64, Path)),
+#[utoipa::path(get, path = "/api/v1/users/{id}", tag = "users", params(("id" = String, Path)),
     responses((status = 200, body = UserDetail), (status = 404, body = Problem)),
     security(("session" = [])))]
 pub async fn get_user(
     State(state): State<AppState>,
     _admin: Admin,
-    ApiPath(id): ApiPath<i64>,
+    ApiPath(id): ApiPath<String>,
 ) -> ApiResult<Json<UserDetail>> {
-    let (user, _) = load(&state, id).await?;
+    let (user, _) = load(&state, &id).await?;
     let uid = user.id;
     let (grants, sessions) = state
         .db(move |c| {
@@ -260,9 +290,9 @@ pub async fn get_user(
         grants: grants
             .into_iter()
             .map(|g| GrantView {
-                account_id: g.account.get(),
+                account_id: g.account.to_string(),
                 role: g.role.as_str().to_owned(),
-                granted_by: g.granted_by.map(UserId::get),
+                granted_by: g.granted_by.map(|u| u.to_string()),
                 granted_at: rfc3339(g.granted_at),
             })
             .collect(),
@@ -278,7 +308,7 @@ pub async fn get_user(
 
 /// Changes to a user; missing fields stay.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct UserUpdate {
     pub display_name: Option<String>,
     /// `admin` or `user`.
@@ -288,40 +318,40 @@ pub struct UserUpdate {
 }
 
 /// Changes a user's display name, role, or whether they are disabled.
-#[utoipa::path(patch, path = "/api/v1/users/{id}", tag = "users", params(("id" = i64, Path)),
+#[utoipa::path(patch, path = "/api/v1/users/{id}", tag = "users", params(("id" = String, Path)),
     request_body = UserUpdate,
     responses(
         (status = 200, body = UserView),
-        (status = 403, body = Problem, description = "`super_admin_protected`"),
-        (status = 409, body = Problem, description = "`cannot_change_self`, `last_admin`"),
+        (status = 403, body = Problem, description = "`user.super_admin_protected`"),
+        (status = 409, body = Problem, description = "`user.cannot_change_self`, `user.last_admin`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn update_user(
     State(state): State<AppState>,
     Admin(admin): Admin,
-    ApiPath(id): ApiPath<i64>,
+    ApiPath(id): ApiPath<String>,
     ApiJson(req): ApiJson<UserUpdate>,
 ) -> ApiResult<Json<UserView>> {
-    let (target, sa) = load(&state, id).await?;
+    let (target, sa) = load(&state, &id).await?;
     let role = req.role.map(to_role).transpose()?;
     if role.is_some() || req.disabled.is_some() {
         protect_super_admin(&admin, &target, sa)?;
         if sa == Some(target.id) {
             // The super administrator themself: the role moves by transfer.
-            return Err(
-                ApiError::new(StatusCode::FORBIDDEN, "super_admin_protected")
-                    .detail("transfer the super administrator role first"),
-            );
+            return Err(protected().detail("transfer the super administrator role first"));
         }
         if role.is_some_and(|r| r != target.role) || req.disabled == Some(true) {
             not_self(&admin, &target)?;
         }
     }
-    if let Some(n) = &req.display_name {
-        check_display_name(n)?;
-    }
+    let name = match &req.display_name {
+        Some(n) => Some(
+            display_name(n)
+                .ok_or_else(|| ApiError::validation("displayName", "display_name.required"))?,
+        ),
+        None => None,
+    };
     let actor = admin.actor();
     let uid = target.id;
-    let name = req.display_name.map(|n| n.trim().to_owned());
     let disabled = req.disabled;
     let now = now_ms();
     let updated = state
@@ -358,30 +388,27 @@ fn last_admin(e: ApiError) -> ApiError {
             .as_deref()
             .is_some_and(|d| d.contains("last administrator"))
     {
-        ApiError::conflict("last_admin", "the last administrator must stay")
+        ApiError::new(StatusCode::CONFLICT, "user.last_admin")
     } else {
         e
     }
 }
 
 /// Deletes a user (their iCloud accounts and photos stay).
-#[utoipa::path(delete, path = "/api/v1/users/{id}", tag = "users", params(("id" = i64, Path)),
+#[utoipa::path(delete, path = "/api/v1/users/{id}", tag = "users", params(("id" = String, Path)),
     responses(
         (status = 204),
-        (status = 403, body = Problem, description = "`super_admin_protected`"),
-        (status = 409, body = Problem, description = "`cannot_change_self`"),
+        (status = 403, body = Problem, description = "`user.super_admin_protected`"),
+        (status = 409, body = Problem, description = "`user.cannot_change_self`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn delete_user(
     State(state): State<AppState>,
     Admin(admin): Admin,
-    ApiPath(id): ApiPath<i64>,
+    ApiPath(id): ApiPath<String>,
 ) -> ApiResult<StatusCode> {
-    let (target, sa) = load(&state, id).await?;
+    let (target, sa) = load(&state, &id).await?;
     if sa == Some(target.id) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "super_admin_protected",
-        ));
+        return Err(protected());
     }
     not_self(&admin, &target)?;
     let actor = admin.actor();
@@ -395,7 +422,7 @@ pub async fn delete_user(
 
 /// A password set by an administrator.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PasswordReset {
     /// Leave out to have one made (and shown once).
     pub password: Option<String>,
@@ -406,6 +433,7 @@ pub struct PasswordReset {
 
 /// The outcome of a password reset.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct PasswordResetResult {
     /// The password that was made, when none was given. Shown only now.
     pub generated_password: Option<String>,
@@ -413,24 +441,24 @@ pub struct PasswordResetResult {
 
 /// Sets a user's password and signs them out everywhere. Not for the
 /// super administrator (unless it is the caller).
-#[utoipa::path(post, path = "/api/v1/users/{id}/password", tag = "users", params(("id" = i64, Path)),
+#[utoipa::path(post, path = "/api/v1/users/{id}/password", tag = "users", params(("id" = String, Path)),
     request_body = PasswordReset,
     responses(
         (status = 200, body = PasswordResetResult),
-        (status = 403, body = Problem, description = "`super_admin_protected`"),
-        (status = 422, body = Problem, description = "`weak_password`"),
+        (status = 403, body = Problem, description = "`user.super_admin_protected`"),
+        (status = 422, body = Problem, description = "`password.too_short`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn reset_user_password(
     State(state): State<AppState>,
     Admin(admin): Admin,
-    ApiPath(id): ApiPath<i64>,
+    ApiPath(id): ApiPath<String>,
     ApiJson(req): ApiJson<PasswordReset>,
 ) -> ApiResult<Json<PasswordResetResult>> {
-    let (target, sa) = load(&state, id).await?;
+    let (target, sa) = load(&state, &id).await?;
     protect_super_admin(&admin, &target, sa)?;
     let (password, generated) = match req.password {
         Some(p) => {
-            crate::password::check_new("password", &p, &[&target.username, &target.display_name])?;
+            crate::password::check_new("password", &p)?;
             (Zeroizing::new(p), None)
         }
         None => {
@@ -456,17 +484,17 @@ pub async fn reset_user_password(
     }))
 }
 
-/// Removes a user's second factor (when they lost it). Not for the super
+/// Turns off a user's second factor (when they lost it). Not for the super
 /// administrator.
-#[utoipa::path(delete, path = "/api/v1/users/{id}/totp", tag = "users", params(("id" = i64, Path)),
-    responses((status = 204), (status = 403, body = Problem, description = "`super_admin_protected`")),
+#[utoipa::path(delete, path = "/api/v1/users/{id}/totp", tag = "users", params(("id" = String, Path)),
+    responses((status = 204), (status = 403, body = Problem, description = "`user.super_admin_protected`")),
     security(("session" = []), ("csrf" = [])))]
 pub async fn remove_user_totp(
     State(state): State<AppState>,
     Admin(admin): Admin,
-    ApiPath(id): ApiPath<i64>,
+    ApiPath(id): ApiPath<String>,
 ) -> ApiResult<StatusCode> {
-    let (target, sa) = load(&state, id).await?;
+    let (target, sa) = load(&state, &id).await?;
     protect_super_admin(&admin, &target, sa)?;
     let actor = admin.actor();
     let now = now_ms();
@@ -477,15 +505,15 @@ pub async fn remove_user_totp(
 }
 
 /// Signs a user out everywhere. Not for the super administrator.
-#[utoipa::path(delete, path = "/api/v1/users/{id}/sessions", tag = "users", params(("id" = i64, Path)),
-    responses((status = 200, body = Count), (status = 403, body = Problem, description = "`super_admin_protected`")),
+#[utoipa::path(delete, path = "/api/v1/users/{id}/sessions", tag = "users", params(("id" = String, Path)),
+    responses((status = 200, body = Count), (status = 403, body = Problem, description = "`user.super_admin_protected`")),
     security(("session" = []), ("csrf" = [])))]
 pub async fn revoke_user_sessions(
     State(state): State<AppState>,
     Admin(admin): Admin,
-    ApiPath(id): ApiPath<i64>,
+    ApiPath(id): ApiPath<String>,
 ) -> ApiResult<Json<Count>> {
-    let (target, sa) = load(&state, id).await?;
+    let (target, sa) = load(&state, &id).await?;
     protect_super_admin(&admin, &target, sa)?;
     let keep = (admin.user.id == target.id).then_some(admin.session.id);
     let n = state
@@ -514,10 +542,10 @@ pub async fn get_super_admin(
 
 /// Hands the role on.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TransferRequest {
     /// The new super administrator (an enabled user).
-    pub user_id: i64,
+    pub user_id: String,
     /// The caller's password.
     pub password: String,
 }
@@ -527,25 +555,22 @@ pub struct TransferRequest {
 /// current holder, with their password.
 #[utoipa::path(post, path = "/api/v1/super-admin/transfer", tag = "users", request_body = TransferRequest,
     responses(
-        (status = 200, body = SessionStateView, description = "Transferred; the session cookie is renewed"),
-        (status = 403, body = Problem, description = "`wrong_password`, `forbidden` (not the super administrator)"),
+        (status = 200, body = SessionView, description = "Transferred; the session cookie is renewed"),
+        (status = 403, body = Problem, description = "`auth.forbidden` (not the super administrator)"),
         (status = 404, body = Problem, description = "No such enabled user"),
+        (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`, `fields.userId.code = user.same`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn transfer_super_admin(
     State(state): State<AppState>,
     SuperAdmin(s): SuperAdmin,
     ApiJson(req): ApiJson<TransferRequest>,
 ) -> ApiResult<Response> {
-    confirm_password(&state, &s, req.password).await?;
-    let actor = s.actor();
-    let to = UserId::new(req.user_id);
+    let to = UserId::new(parse_id("userId", &req.user_id)?);
     if to == s.user.id {
-        return Err(ApiError::invalid(
-            "user_id",
-            "same_user",
-            "you already hold the role",
-        ));
+        return Err(ApiError::validation("userId", "user.same"));
     }
+    confirm_password(&state, &s, "password", req.password).await?;
+    let actor = s.actor();
     let now = now_ms();
     state
         .db(move |c| c.writer()?.transfer_super_admin(&actor, to, now))
@@ -554,5 +579,6 @@ pub async fn transfer_super_admin(
         to = to.get(),
         "the super administrator role was transferred"
     );
-    renew(&state, &s, false, None).await
+    let token = rotate(&state, &s, false, None).await?;
+    answer_with_session(&state, &s.meta, &token, false, StatusCode::OK).await
 }

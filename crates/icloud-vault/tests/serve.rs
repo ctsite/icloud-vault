@@ -99,6 +99,23 @@ fn wait_for(what: &str, timeout: Duration, mut f: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
+/// A pre-session: its cookie (`name=value`) and CSRF token.
+fn pre_session(port: u16) -> (String, String) {
+    let (status, head, body) = http(port, "GET", "/api/v1/session", &[], None);
+    assert_eq!(status, 200, "{body}");
+    let cookie = head
+        .lines()
+        .filter_map(|l| l.strip_prefix("set-cookie: "))
+        .find(|c| c.starts_with("icv_anon="))
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let v: Value = serde_json::from_str(&body).unwrap();
+    (cookie, v["csrfToken"].as_str().unwrap().to_owned())
+}
+
 struct Server {
     child: Child,
     log: PathBuf,
@@ -189,18 +206,24 @@ fn serve_and_the_rescue_commands() {
     assert_eq!(run(&data, &["healthcheck"]).status.code(), Some(0));
     let out = run(&data, &["--json", "network", "show"]);
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["saved"]["http_port"], p2);
+    assert_eq!(v["saved"]["httpPort"], p2);
     assert_eq!(v["running"]["http_port"], p2);
 
-    // First-run setup over HTTP.
-    let body = format!(
-        r#"{{"code":"{code}","username":"root","display_name":"Root","password":"correct horse battery staple"}}"#
-    );
-    let (status, head, text_body) = http(p2, "POST", "/api/v1/setup", &[], Some(&body));
+    // First-run setup over HTTP, as a browser does it: the pre-session
+    // and its CSRF token, the code, then the administrator.
+    let (anon, csrf) = pre_session(p2);
+    let pre = [("Cookie", anon.as_str()), ("X-CSRF-Token", csrf.as_str())];
+    let body = format!(r#"{{"code":"{code}"}}"#);
+    let (status, _, b) = http(p2, "POST", "/api/v1/setup/code", &pre, Some(&body));
+    assert_eq!(status, 200, "{b}");
+    let body =
+        r#"{"username":"root","displayName":"Root","password":"correct horse battery staple"}"#;
+    let (status, head, text_body) = http(p2, "POST", "/api/v1/setup/admin", &pre, Some(body));
     assert_eq!(status, 201, "{head}\n{text_body}");
     let cookie = head
         .lines()
-        .find_map(|l| l.strip_prefix("set-cookie: "))
+        .filter_map(|l| l.strip_prefix("set-cookie: "))
+        .find(|c| c.starts_with("icv_session="))
         .unwrap()
         .split(';')
         .next()
@@ -225,9 +248,11 @@ fn serve_and_the_rescue_commands() {
         401
     );
     let body = format!(r#"{{"username":"root","password":"{password}"}}"#);
-    let (status, _, b) = http(p2, "POST", "/api/v1/session", &[], Some(&body));
+    let (anon, csrf) = pre_session(p2);
+    let pre = [("Cookie", anon.as_str()), ("X-CSRF-Token", csrf.as_str())];
+    let (status, _, b) = http(p2, "POST", "/api/v1/session", &pre, Some(&body));
     assert_eq!(status, 200, "{b}");
-    assert!(b.contains("password_change_required"));
+    assert!(b.contains("auth.password_change_required"));
     let out = run(&data, &["user", "list"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("super_admin"));
 

@@ -30,6 +30,7 @@ pub struct ListenerView {
 
 /// What runs now.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct EffectiveNetwork {
     pub http: Option<ListenerView>,
     pub https: Option<ListenerView>,
@@ -41,6 +42,7 @@ pub struct EffectiveNetwork {
 
 /// The network settings page.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct NetworkView {
     /// The saved settings (what the form edits).
     pub settings: NetworkSettings,
@@ -141,24 +143,12 @@ pub async fn get_network(
 
 /// A certificate and key to check.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CertificateCheck {
     /// Path of the PEM certificate chain inside the container.
     pub certificate_path: String,
     /// Path of the PEM private key inside the container.
     pub private_key_path: String,
-}
-
-fn cert_problem(e: &tls::CertError) -> ApiError {
-    let field = match e {
-        tls::CertError::KeyUnreadable { .. }
-        | tls::CertError::NoKey(_)
-        | tls::CertError::KeyInvalid { .. } => "private_key_path",
-        _ => "certificate_path",
-    };
-    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "certificate_invalid")
-        .detail(e.to_string())
-        .field(field, e.code(), Some(e.to_string()))
 }
 
 /// Reads a certificate and its key and says whether they can be used:
@@ -167,7 +157,7 @@ fn cert_problem(e: &tls::CertError) -> ApiError {
 #[utoipa::path(post, path = "/api/v1/settings/network/validate", tag = "settings", request_body = CertificateCheck,
     responses(
         (status = 200, body = CertificateInfo),
-        (status = 422, body = Problem, description = "`certificate_invalid`; `fields[0].code` says why: `certificate_unreadable`, `certificate_missing`, `key_unreadable`, `key_missing`, `key_invalid`, `key_mismatch`, `certificate_expired`, `certificate_not_yet_valid`, `path_not_absolute`"),
+        (status = 422, body = Problem, description = "`tls.certificate_invalid`; `fields.certificatePath` or `fields.privateKeyPath` says why: `tls.certificate_unreadable`, `tls.certificate_missing`, `tls.certificate_unparsable`, `tls.key_unreadable`, `tls.key_missing`, `tls.key_invalid`, `tls.key_mismatch`, `tls.certificate_expired`, `tls.certificate_not_yet_valid`, `tls.path_not_absolute`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn validate_certificate(
     State(_state): State<AppState>,
@@ -180,19 +170,23 @@ pub async fn validate_certificate(
     .await?;
     match loaded {
         Ok(c) => Ok(Json(c.info)),
-        Err(e) => Err(cert_problem(&e)),
+        Err(e) => Err(
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "tls.certificate_invalid")
+                .detail(e.to_string())
+                .field_message(e.field(), e.code(), e.message()),
+        ),
     }
 }
 
 /// Saves and applies network settings. Only listeners whose port changed
 /// are reopened; open requests finish. When the new settings cannot start
-/// (`network_apply_failed`, with the reason in `fields`), nothing is saved
-/// and the previous listeners stay in use.
+/// (`network.apply_failed`, the reason in `fields`), nothing is saved and
+/// the previous listeners stay in use.
 #[utoipa::path(put, path = "/api/v1/settings/network", tag = "settings", request_body = NetworkSettings,
     responses(
         (status = 200, body = NetworkView),
-        (status = 409, body = Problem, description = "`network_apply_failed`; `fields[0].code` is `port_in_use`, `cannot_listen`, `invalid_settings` or a certificate code"),
-        (status = 422, body = Problem, description = "`certificate_invalid`, `invalid_input`"),
+        (status = 409, body = Problem, description = "`network.apply_failed`; the field's code is `network.port_in_use`, `network.cannot_listen`, `network.port_invalid`, `network.ports_equal`, `network.path_required`, `network.redirect_needs_https`, `network.proxy_invalid` or a `tls.*` code"),
+        (status = 422, body = Problem, description = "`validation.failed`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn apply_network(
     State(state): State<AppState>,
@@ -232,20 +226,9 @@ pub async fn apply_network(
                 AuditEntry::new("network.apply_failed").detail(json!({ "reason": e.code() })),
             )
             .await;
-            let field = match &e {
-                crate::net::ApplyError::Invalid { field, .. } => *field,
-                crate::net::ApplyError::Certificate(_) => "certificate_path",
-                crate::net::ApplyError::Bind { which, .. } => {
-                    if *which == "https" {
-                        "https_port"
-                    } else {
-                        "http_port"
-                    }
-                }
-            };
-            Err(ApiError::new(StatusCode::CONFLICT, "network_apply_failed")
-                .detail(format!("{e}; the previous settings stay in use"))
-                .field(field, e.code(), Some(e.to_string())))
+            Err(ApiError::new(StatusCode::CONFLICT, "network.apply_failed")
+                .detail(e.to_string())
+                .field_message(e.field(), e.code(), e.message()))
         }
     }
 }

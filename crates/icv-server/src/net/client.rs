@@ -46,6 +46,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientMeta {
 }
 
 /// Parses the trusted-proxy setting: addresses or networks in CIDR form.
+/// The error is the entry that is neither.
 pub fn parse_proxies(items: &[String]) -> Result<Vec<IpNet>, String> {
     items
         .iter()
@@ -53,7 +54,7 @@ pub fn parse_proxies(items: &[String]) -> Result<Vec<IpNet>, String> {
             let s = s.trim();
             s.parse::<IpNet>()
                 .or_else(|_| s.parse::<IpAddr>().map(IpNet::from))
-                .map_err(|_| format!("{s:?} is not an address or network"))
+                .map_err(|_| s.to_owned())
         })
         .collect()
 }

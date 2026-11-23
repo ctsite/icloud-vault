@@ -16,6 +16,9 @@ use crate::password::{PasswordParams, Passwords};
 use crate::secrets::KeyRing;
 use crate::web::AssetSource;
 
+/// How long an entered setup code is remembered for its pre-session.
+const SETUP_ACCEPTED_FOR: Duration = Duration::from_secs(3600);
+
 /// How long sessions last.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionLifetimes {
@@ -171,7 +174,12 @@ pub(crate) struct Shared {
     pub network: Arc<NetworkManager>,
     pub setup: crate::setup::SetupCode,
     pub assets: Arc<dyn AssetSource>,
-    pub events: broadcast::Sender<ServerEvent>,
+    pub events: broadcast::Sender<(u64, ServerEvent)>,
+    /// The id of the last event sent.
+    pub event_id: std::sync::atomic::AtomicU64,
+    /// Pre-sessions (by token hash) that entered the right setup code, and
+    /// when.
+    pub setup_accepted: Mutex<std::collections::HashMap<Vec<u8>, std::time::Instant>>,
     pub shutdown: watch::Receiver<bool>,
     pub streams: Mutex<StreamCounts>,
     /// Sessions and tokens whose last use is being written (writes are
@@ -228,7 +236,37 @@ impl AppState {
 
     /// Sends an event to the open streams it is meant for.
     pub fn publish(&self, event: ServerEvent) {
-        let _ = self.inner.events.send(event);
+        let id = self
+            .inner
+            .event_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        let _ = self.inner.events.send((id, event));
+    }
+
+    /// Remembers that the pre-session `token` entered the setup code.
+    pub(crate) fn accept_setup(&self, token: &str) {
+        let mut m = self
+            .inner
+            .setup_accepted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        m.retain(|_, at| now.duration_since(*at) < SETUP_ACCEPTED_FOR);
+        if m.len() < 1000 {
+            m.insert(crate::auth::session_hash(token), now);
+        }
+    }
+
+    /// Whether the pre-session `token` entered the setup code recently.
+    pub(crate) fn setup_accepted(&self, token: &str) -> bool {
+        let m = self
+            .inner
+            .setup_accepted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        m.get(&crate::auth::session_hash(token))
+            .is_some_and(|at| at.elapsed() < SETUP_ACCEPTED_FOR)
     }
 
     /// Runs a catalog call on the blocking pool.

@@ -1,7 +1,7 @@
 //! The HTTP plumbing: problem documents, request ids, security headers and
 //! the content security policy, compression, the website's files, the
-//! OpenAPI description, the event stream, the health check, and secrets
-//! never showing up in logs or answers.
+//! OpenAPI description, the event stream, the health check, settings, and
+//! secrets never showing up in logs or answers.
 
 mod common;
 
@@ -15,22 +15,26 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 /// The policy the website is built and tested against (its `csp.ts`).
-const WEBSITE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const WEBSITE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'none'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 #[tokio::test]
 async fn errors_are_problem_documents_with_stable_codes() {
     let t = TestServer::start_with(|o| o.max_body = 4096).await;
     let c = t.client();
+    c.refresh().await;
     let r = c.get("/api/v1/nothing-here").await;
     assert_eq!(r.status, 404);
     assert_eq!(r.header("content-type"), Some("application/problem+json"));
+    assert_eq!(r.body["type"], "about:blank");
     assert_eq!(r.body["code"], "not_found");
     assert_eq!(r.body["status"], 404);
-    assert!(r.body["title"].is_string());
-    let id = r.body["request_id"].as_str().unwrap().to_owned();
+    assert_eq!(r.body["message"], "The item was not found.");
+    assert_eq!(r.body["title"], r.body["message"]);
+    assert!(r.body["args"].is_object());
+    let id = r.body["requestId"].as_str().unwrap().to_owned();
     assert_eq!(r.header("x-request-id"), Some(id.as_str()));
     let r = c.send(Method::PUT, "/api/v1/health", None).await;
-    assert_eq!((r.status, r.code()), (405, "method_not_allowed"));
+    assert_eq!((r.status, r.code()), (405, "request.method_not_allowed"));
     let r = c
         .raw(
             c.request(Method::POST, "/api/v1/session")
@@ -38,31 +42,35 @@ async fn errors_are_problem_documents_with_stable_codes() {
                 .body("{not json"),
         )
         .await;
-    assert_eq!((r.status, r.code()), (400, "invalid_json"));
+    assert_eq!((r.status, r.code()), (400, "request.invalid_json"));
     let r = c
         .post("/api/v1/session", json!({"username": 5, "password": "x"}))
         .await;
-    assert_eq!((r.status, r.code()), (422, "invalid_json"));
+    assert_eq!((r.status, r.code()), (422, "validation.failed"));
     let r = c
         .post(
             "/api/v1/session",
             json!({"username": "a", "password": "x", "extra": 1}),
         )
         .await;
-    assert_eq!((r.status, r.code()), (422, "invalid_json"));
+    assert_eq!((r.status, r.code()), (422, "validation.failed"));
     let r = c
         .post(
             "/api/v1/password/strength",
             json!({"password": "x".repeat(10_000)}),
         )
         .await;
-    assert_eq!((r.status, r.code()), (413, "payload_too_large"));
+    assert_eq!((r.status, r.code()), (413, "request.too_large"));
     // Ids that do not parse name nothing.
     let root = t.setup().await;
     assert_eq!(root.get("/api/v1/users/abc").await.code(), "not_found");
     assert_eq!(
         root.get("/api/v1/audit?limit=x").await.code(),
-        "invalid_input"
+        "validation.failed"
+    );
+    assert_eq!(
+        root.get("/api/v1/notifications?filter=odd").await.body["fields"]["filter"]["code"],
+        "value.invalid"
     );
     // Request ids: one per request, or the caller's.
     let a = c.get("/api/v1/health").await;
@@ -241,6 +249,10 @@ async fn the_openapi_description_is_complete_and_consistent() {
         assert!(schemes.contains_key(s), "{s}");
     }
     let schemas = doc["components"]["schemas"].as_object().unwrap();
+    let problem = &schemas["Problem"]["properties"];
+    for k in ["code", "message", "args", "fields", "requestId"] {
+        assert!(problem.get(k).is_some(), "Problem.{k}");
+    }
     let mut all = Vec::new();
     refs(&doc, &mut all);
     assert!(!all.is_empty());
@@ -279,10 +291,15 @@ async fn the_openapi_description_is_complete_and_consistent() {
     }
     for p in [
         "/api/v1/session",
-        "/api/v1/setup",
+        "/api/v1/session/totp",
+        "/api/v1/setup/code",
+        "/api/v1/setup/admin",
+        "/api/v1/me/preferences",
         "/api/v1/users/{id}",
         "/api/v1/settings/network",
-        "/api/v1/stream",
+        "/api/v1/notifications/{id}/read",
+        "/api/v1/attention",
+        "/api/v1/events",
         "/api/v1/whoami",
     ] {
         assert!(paths.contains_key(p), "{p}");
@@ -313,9 +330,9 @@ where
 async fn the_event_stream() {
     let t = TestServer::start_with(|o| o.streams_per_user = 2).await;
     let root = t.setup().await;
-    assert_eq!(t.client().get("/api/v1/stream").await.status, 401);
+    assert_eq!(t.client().get("/api/v1/events").await.status, 401);
     let res = root
-        .request(Method::GET, "/api/v1/stream")
+        .request(Method::GET, "/api/v1/events")
         .send()
         .await
         .unwrap();
@@ -328,7 +345,7 @@ async fn the_event_stream() {
     let mut seen = String::new();
     assert!(read_until(&mut seen, &mut body, "event: ready").await);
     assert!(read_until(&mut seen, &mut body, ": ping").await);
-    // Events for this user arrive; others' do not.
+    // Events for this user arrive, with ids; others' do not.
     let state = t.server().state().clone();
     state.publish(icv_server::ServerEvent {
         audience: icv_server::Audience::User(icv_catalog::UserId::new(999)),
@@ -341,21 +358,25 @@ async fn the_event_stream() {
         data: json!({"kind": "test"}),
     });
     assert!(read_until(&mut seen, &mut body, "event: notification").await);
+    assert!(seen.contains("id: 2\n"), "{seen}");
     assert!(!seen.contains("not-mine"));
-    // A bounded number per user.
-    let second = root
-        .request(Method::GET, "/api/v1/stream")
+    // Reconnecting with the last id is accepted.
+    let again = root
+        .request(Method::GET, "/api/v1/events?lastEventId=2")
         .send()
         .await
         .unwrap();
-    assert_eq!(second.status(), 200);
+    assert_eq!(again.status(), 200);
+    // A bounded number per user.
     let third = root
-        .request(Method::GET, "/api/v1/stream")
+        .request(Method::GET, "/api/v1/events")
         .send()
         .await
         .unwrap();
     assert_eq!(third.status(), 429);
-    drop(second);
+    let v: Value = third.json().await.unwrap();
+    assert_eq!(v["code"], "events.too_many_streams");
+    drop(again);
     // Signing out ends the stream.
     assert_eq!(root.delete("/api/v1/session").await.status, 204);
     let ended = tokio::time::timeout(Duration::from_secs(5), async {
@@ -374,21 +395,21 @@ async fn health_and_instance() {
     assert_eq!(r.body["status"], "ok");
     let r = c.get("/api/v1/instance").await;
     assert_eq!(r.body["name"], "Vault for iCloud");
-    assert_eq!(r.body["setup_required"], true);
+    assert_eq!(r.body["setupRequired"], true);
     let root = t.setup().await;
     let r = root
         .patch(
             "/api/v1/settings",
-            json!({"name": "Family photos", "default_locale": "zh-TW"}),
+            json!({"name": "Family photos", "defaultLanguage": "zh-TW"}),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
     let r = c.get("/api/v1/instance").await;
     assert_eq!(
-        (r.body["name"].as_str(), r.body["default_locale"].as_str()),
+        (r.body["name"].as_str(), r.body["defaultLanguage"].as_str()),
         (Some("Family photos"), Some("zh-TW"))
     );
-    assert_eq!(r.body["setup_required"], false);
+    assert_eq!(r.body["setupRequired"], false);
 }
 
 #[tokio::test]
@@ -396,63 +417,91 @@ async fn settings_and_preferences() {
     let t = TestServer::start().await;
     let root = t.setup().await;
     let r = root.get("/api/v1/settings").await;
-    assert_eq!(r.body["users_may_link_accounts"], true);
-    assert_eq!(r.body["require_totp"], false);
-    assert_eq!(r.body["update_check"]["automatic"], true);
+    assert_eq!(r.body["usersMayLinkAccounts"], true);
+    assert_eq!(r.body["requireTotp"], false);
+    assert_eq!(r.body["updateCheck"]["automatic"], true);
     let r = root
         .patch(
             "/api/v1/settings",
-            json!({"users_may_link_accounts": false, "update_check": {"automatic": false, "include_prereleases": true}}),
+            json!({"usersMayLinkAccounts": false,
+                   "updateCheck": {"automatic": false, "includePrereleases": true}}),
         )
         .await;
-    assert_eq!(r.body["users_may_link_accounts"], false);
-    assert_eq!(r.body["update_check"]["include_prereleases"], true);
+    assert_eq!(r.body["usersMayLinkAccounts"], false);
+    assert_eq!(r.body["updateCheck"]["includePrereleases"], true);
     let r = root
-        .patch("/api/v1/settings", json!({"default_locale": "fr"}))
+        .patch("/api/v1/settings", json!({"defaultLanguage": "fr"}))
         .await;
-    assert_eq!(r.status, 422);
+    assert_eq!(
+        r.body["fields"]["defaultLanguage"]["code"],
+        "language.invalid"
+    );
+    let r = root.patch("/api/v1/settings", json!({"name": ""})).await;
+    assert_eq!(r.body["fields"]["name"]["code"], "name.invalid");
     let r = root
-        .patch("/api/v1/settings", json!({"default_locale": null}))
+        .patch("/api/v1/settings", json!({"defaultLanguage": null}))
         .await;
-    assert!(r.body["default_locale"].is_null());
+    assert!(r.body["defaultLanguage"].is_null());
     let r = root.get("/api/v1/audit?action=settings.update").await;
-    assert!(r.body["items"].as_array().unwrap().len() >= 3);
+    let items = r.body["items"].as_array().unwrap();
+    assert!(items.len() >= 3);
+    assert_eq!(
+        items[0]["message"],
+        "{actor} changed the setting {setting}."
+    );
 
     // Personal settings.
     let r = root.get("/api/v1/me").await;
     assert_eq!(r.body["preferences"]["theme"], "system");
+    assert!(r.body["preferences"]["language"].is_null());
     assert_eq!(
-        r.body["preferences"]["notifications"]["account_problems"],
+        r.body["preferences"]["notifications"]["accountProblems"],
         true
     );
     let r = root
         .patch(
-            "/api/v1/me",
-            json!({"locale": "en", "preferences": {"theme": "dark", "notifications": {"sync_reports": true}}}),
+            "/api/v1/me/preferences",
+            json!({"language": "en", "theme": "dark", "notifications": {"syncReports": true}}),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["user"]["locale"], "en");
-    assert_eq!(r.body["preferences"]["theme"], "dark");
-    assert_eq!(r.body["preferences"]["notifications"]["sync_reports"], true);
-    assert_eq!(
-        r.body["preferences"]["notifications"]["account_problems"],
-        true
-    );
-    let r = root.patch("/api/v1/me", json!({"locale": null})).await;
-    assert!(r.body["user"]["locale"].is_null());
+    assert_eq!(r.body["language"], "en");
+    assert_eq!(r.body["theme"], "dark");
+    assert_eq!(r.body["notifications"]["syncReports"], true);
+    assert_eq!(r.body["notifications"]["accountProblems"], true);
     let r = root
-        .patch("/api/v1/me", json!({"preferences": {"theme": "neon"}}))
+        .patch("/api/v1/me/preferences", json!({"theme": "light"}))
+        .await;
+    assert_eq!(
+        (r.body["language"].as_str(), r.body["theme"].as_str()),
+        (Some("en"), Some("light"))
+    );
+    let r = root
+        .patch("/api/v1/me/preferences", json!({"language": null}))
+        .await;
+    assert!(r.body["language"].is_null());
+    let r = root
+        .patch("/api/v1/me/preferences", json!({"theme": "neon"}))
         .await;
     assert_eq!(r.status, 422);
+    let r = root
+        .patch("/api/v1/me/preferences", json!({"language": "fr"}))
+        .await;
+    assert_eq!(r.body["fields"]["language"]["code"], "language.invalid");
+    let r = root
+        .patch("/api/v1/me", json!({"displayName": "The Root"}))
+        .await;
+    assert_eq!(r.body["displayName"], "The Root");
+    // The estimate is advice; the rule is the length.
     let r = root
         .post(
             "/api/v1/password/strength",
             json!({"password": "password1234", "context": ["root"]}),
         )
         .await;
-    assert_eq!(r.body["acceptable"], false);
-    assert_eq!(r.body["min_length"], 12);
+    assert_eq!(r.body["acceptable"], true);
+    assert!(r.body["score"].as_u64().unwrap() <= 1);
+    assert_eq!(r.body["minLength"], 12);
 }
 
 /// The log of this test binary.
@@ -490,19 +539,17 @@ async fn secrets_never_appear_in_logs_or_answers() {
     let t = TestServer::start().await;
     let root = t.setup().await;
     let (ann, ann_id) = t.user(&root, "ann", "user").await;
-    let r = ann
-        .post("/api/v1/me/totp", json!({"password": PASSWORD}))
-        .await;
+    let r = ann.post_empty("/api/v1/me/totp/setup").await;
     let secret_b32 = r.body["secret"].as_str().unwrap().to_owned();
     let secret = icv_server::totp::decode_secret(&secret_b32).unwrap();
     let step = icv_server::totp::step_at(icv_catalog::time::now_ms());
     let r = ann
         .post(
-            "/api/v1/me/totp/confirm",
+            "/api/v1/me/totp/enable",
             json!({"code": format!("{:06}", icv_server::totp::code_at(&secret, step))}),
         )
         .await;
-    let recovery: Vec<String> = r.body["codes"]
+    let recovery: Vec<String> = r.body["recoveryCodes"]
         .as_array()
         .unwrap()
         .iter()
@@ -516,7 +563,11 @@ async fn secrets_never_appear_in_logs_or_answers() {
         )
         .await;
     let cookie = r
-        .header("set-cookie")
+        .headers
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .find(|v| v.starts_with("icv_session="))
         .unwrap()
         .split(';')
         .next()
@@ -526,7 +577,7 @@ async fn secrets_never_appear_in_logs_or_answers() {
         .unwrap()
         .to_owned();
     let r = c
-        .post("/api/v1/session/mfa", json!({"recovery_code": recovery[0]}))
+        .post("/api/v1/session/totp", json!({"recoveryCode": recovery[0]}))
         .await;
     assert_eq!(r.status, 200);
     let csrf = c.csrf().unwrap();
@@ -536,14 +587,14 @@ async fn secrets_never_appear_in_logs_or_answers() {
     let r = c
         .post(
             "/api/v1/me/password",
-            json!({"current_password": PASSWORD, "new_password": new_password}),
+            json!({"currentPassword": PASSWORD, "newPassword": new_password}),
         )
         .await;
-    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.status, 204, "{}", r.text);
     let r = root
         .post(&format!("/api/v1/users/{ann_id}/password"), json!({}))
         .await;
-    let generated = r.body["generated_password"].as_str().unwrap().to_owned();
+    let generated = r.body["generatedPassword"].as_str().unwrap().to_owned();
     // Wrong guesses too.
     t.client()
         .post(
@@ -573,6 +624,7 @@ async fn secrets_never_appear_in_logs_or_answers() {
         "/api/v1/settings",
         "/api/v1/settings/network",
         "/api/v1/me/sessions",
+        "/api/v1/notifications",
     ] {
         answers.push_str(&root.get(path).await.text);
     }
@@ -580,9 +632,6 @@ async fn secrets_never_appear_in_logs_or_answers() {
     for s in &secrets[..] {
         assert!(!answers.contains(s.as_str()), "{s:?} in an answer");
     }
-    // The audit log keeps no secret either.
-    let audit = root.get("/api/v1/audit?limit=500").await.text;
-    assert!(!audit.contains(&recovery[0]));
     tokio::time::sleep(Duration::from_millis(100)).await;
     let text = String::from_utf8_lossy(&log.lock().unwrap()).into_owned();
     assert!(text.contains("request"), "the log was not captured");

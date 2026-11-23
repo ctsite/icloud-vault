@@ -9,11 +9,14 @@ use axum::response::Response;
 use http::{HeaderName, HeaderValue, header};
 
 /// The content security policy: the website is a static application that
-/// loads nothing from other origins and runs no inline script or style.
+/// loads nothing from other origins and runs no inline script. Inline
+/// `<style>` elements are allowed (the dialogs' scroll lock inserts one
+/// sized to the scrollbar); style attributes in markup are not.
 pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
-     img-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; \
-     manifest-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'self'; \
-     form-action 'self'; frame-ancestors 'none'";
+     style-src-elem 'self' 'unsafe-inline'; style-src-attr 'none'; img-src 'self' blob:; \
+     font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; \
+     media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; \
+     frame-ancestors 'none'";
 
 /// The `Permissions-Policy`: no powerful features.
 pub const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
@@ -70,10 +73,7 @@ async fn with_request_id(res: Response, id: &str) -> Response {
     };
     let body = match serde_json::from_slice::<serde_json::Value>(&bytes) {
         Ok(serde_json::Value::Object(mut map)) => {
-            map.insert(
-                "request_id".into(),
-                serde_json::Value::String(id.to_owned()),
-            );
+            map.insert("requestId".into(), serde_json::Value::String(id.to_owned()));
             let text = serde_json::Value::Object(map).to_string();
             parts.headers.remove(header::CONTENT_LENGTH);
             Body::from(text)

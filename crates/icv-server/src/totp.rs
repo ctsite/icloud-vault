@@ -12,7 +12,7 @@ pub const PERIOD_SECONDS: i64 = 30;
 /// Steps accepted on each side of the current one (clock drift).
 pub const WINDOW: i64 = 1;
 /// Recovery codes made at a time.
-pub const RECOVERY_CODES: usize = 10;
+pub const RECOVERY_CODES: usize = 8;
 
 /// A new random secret (20 bytes, as RFC 4226 recommends).
 pub fn new_secret() -> [u8; 20] {

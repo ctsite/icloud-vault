@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use crate::auth::Admin;
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::ApiJson;
-use crate::routes::views::check_locale;
+use crate::routes::views::check_language;
 use crate::state::AppState;
 use crate::util::now_ms;
 
@@ -36,7 +36,7 @@ struct StoredSecurity {
 
 /// How the service looks for new versions (the check itself comes later).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct UpdateCheckSettings {
     /// Look for new versions when administrators open the website.
     pub automatic: bool,
@@ -55,12 +55,13 @@ impl Default for UpdateCheckSettings {
 
 /// Settings of the whole instance.
 #[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct InstanceSettings {
     /// The instance's name (title bar, authenticator apps).
     pub name: String,
     /// The language for people who chose none and whose browser asks for
     /// neither: `zh-TW`, `en`, or null to follow the browser.
-    pub default_locale: Option<String>,
+    pub default_language: Option<String>,
     /// Users may link their own iCloud accounts.
     pub users_may_link_accounts: bool,
     /// Everyone must set up a second factor.
@@ -81,7 +82,7 @@ fn read(r: &Reader<'_>) -> icv_catalog::Result<InstanceSettings> {
         .unwrap_or_default();
     Ok(InstanceSettings {
         name: inst.name.unwrap_or_else(|| DEFAULT_NAME.to_owned()),
-        default_locale: inst.default_locale,
+        default_language: inst.default_locale,
         users_may_link_accounts: r.setting::<bool>(SETTING_USERS_MAY_LINK)?.unwrap_or(true),
         require_totp: require_totp(r)?,
         update_check: r
@@ -108,12 +109,12 @@ pub async fn get_settings(
 
 /// Changes to the instance settings; missing fields stay.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InstanceSettingsUpdate {
     pub name: Option<String>,
     #[serde(default, deserialize_with = "crate::routes::views::double_option")]
     #[schema(value_type = Option<String>)]
-    pub default_locale: Option<Option<String>>,
+    pub default_language: Option<Option<String>>,
     pub users_may_link_accounts: Option<bool>,
     pub require_totp: Option<bool>,
     pub update_check: Option<UpdateCheckSettings>,
@@ -131,15 +132,11 @@ pub async fn update_settings(
     if let Some(n) = &req.name {
         let len = n.trim().chars().count();
         if len == 0 || len > 100 || n.chars().any(char::is_control) {
-            return Err(ApiError::invalid(
-                "name",
-                "length",
-                "a name has 1 to 100 characters",
-            ));
+            return Err(ApiError::validation("name", "name.invalid"));
         }
     }
-    if let Some(l) = &req.default_locale {
-        check_locale("default_locale", l.as_deref())?;
+    if let Some(l) = &req.default_language {
+        check_language("defaultLanguage", l.as_deref())?;
     }
     let actor = admin.actor();
     let now = now_ms();
@@ -155,12 +152,12 @@ pub async fn update_settings(
                 )
             };
             let mut w = c.writer()?;
-            if req.name.is_some() || req.default_locale.is_some() {
+            if req.name.is_some() || req.default_language.is_some() {
                 let mut inst = current.0;
                 if let Some(n) = req.name {
                     inst.name = Some(n.trim().to_owned());
                 }
-                if let Some(l) = req.default_locale {
+                if let Some(l) = req.default_language {
                     inst.default_locale = l;
                 }
                 w.set_setting(&actor, KEY_INSTANCE, &inst, now)?;
@@ -185,9 +182,10 @@ pub async fn update_settings(
 
 /// What anyone may know about the instance (for the sign-in page).
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct InstanceInfo {
     pub name: String,
-    pub default_locale: Option<String>,
+    pub default_language: Option<String>,
     /// The service's version.
     pub version: String,
     /// No administrator exists yet.
@@ -201,7 +199,7 @@ pub async fn get_instance(State(state): State<AppState>) -> ApiResult<Json<Insta
     let s = state.db(|c| read(&c.reader()?)).await?;
     Ok(Json(InstanceInfo {
         name: s.name,
-        default_locale: s.default_locale,
+        default_language: s.default_language,
         version: state.options().version.clone(),
         setup_required: state.inner.setup.current().is_some(),
     }))

@@ -119,6 +119,28 @@ fn a_confirmed_second_factor_is_not_replaced_by_starting_over() {
         b"two"
     );
     let mut wr = w.cat.writer().unwrap();
+    wr.replace_recovery_codes(w.bob, &[b"a".to_vec(), b"b".to_vec()], T0)
+        .unwrap();
+    assert!(wr.use_recovery_code(w.bob, b"a", T0).unwrap());
+    drop(wr);
+    assert_eq!(
+        w.cat
+            .reader()
+            .unwrap()
+            .recovery_codes_remaining(w.bob)
+            .unwrap(),
+        1
+    );
+    let mut wr = w.cat.writer().unwrap();
     wr.remove_totp(&Actor::user(w.bob), w.bob, T0).unwrap();
     wr.set_totp_secret(w.bob, b"three", "k", T0).unwrap();
+    drop(wr);
+    assert_eq!(
+        w.cat
+            .reader()
+            .unwrap()
+            .recovery_codes_remaining(w.bob)
+            .unwrap(),
+        0
+    );
 }

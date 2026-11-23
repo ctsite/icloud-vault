@@ -813,6 +813,17 @@ impl Reader<'_> {
         })
     }
 
+    /// How many of a user's recovery codes are still unused.
+    pub fn recovery_codes_remaining(&self, user: UserId) -> Result<i64> {
+        self.snapshot(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM totp_recovery_codes WHERE user_id = ?1 AND used_at IS NULL",
+                [user],
+                |r| r.get(0),
+            )?)
+        })
+    }
+
     pub fn totp_secret(&self, user: UserId) -> Result<Option<TotpSecret>> {
         self.snapshot(|c| {
             Ok(c.prepare_cached(

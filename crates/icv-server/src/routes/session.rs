@@ -6,8 +6,8 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use http::{HeaderMap, StatusCode, header};
-use icv_catalog::{Actor, AuditEntry, SessionId, User, UserId};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
+use icv_catalog::{Actor, AuditEntry, SessionId, UserId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
@@ -18,84 +18,110 @@ use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::ApiJson;
 use crate::limit::ip_key;
 use crate::net::client::ClientMeta;
-use crate::routes::views::{PasswordConfirmation, UserView};
+use crate::routes::views::{CurrentUser, PasswordConfirmation, current_user};
 use crate::state::AppState;
 use crate::util::{now_ms, random_token, rfc3339, rfc3339_opt};
 
 /// Where a browser stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum SessionStateKind {
+pub enum SessionState {
+    /// No administrator exists yet; only first-run setup works.
+    SetupRequired,
     Anonymous,
     /// The password was right; the second factor is due.
-    MfaRequired,
-    SignedIn,
+    TotpRequired,
+    Authenticated,
 }
 
-/// The browser's session. `csrf_token` goes into the `X-CSRF-Token`
-/// header of every request that changes something; it changes whenever
-/// the session is renewed (second factor, password confirmed, password
-/// changed), and each such answer carries the new one.
+/// Who the super administrator is.
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct SessionStateView {
-    pub state: SessionStateKind,
-    pub user: Option<UserView>,
-    pub csrf_token: Option<String>,
+#[serde(rename_all = "camelCase")]
+pub struct SuperAdministratorRef {
+    pub id: String,
+    pub display_name: String,
+}
+
+/// The browser's session. `csrfToken` goes into the `X-CSRF-Token` header
+/// of every request that changes something; it changes whenever the
+/// session does (signing in, the second factor, confirming or changing the
+/// password, signing out).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionView {
+    pub state: SessionState,
+    pub csrf_token: String,
+    /// When `authenticated`.
+    pub user: Option<CurrentUser>,
+    /// When `authenticated`.
+    pub super_administrator: Option<SuperAdministratorRef>,
+    /// When `totp_required`: the name the authenticator app shows.
+    pub pending_username: Option<String>,
     /// What the user has to do before anything else:
-    /// `password_change_required` or `totp_enrollment_required`.
+    /// `auth.password_change_required` or `auth.totp_enrollment_required`.
     pub restriction: Option<String>,
-    /// Until when the hidden area is open.
+    /// Until when the hidden area is open (password confirmed again).
     pub elevated_until: Option<String>,
     pub expires_at: Option<String>,
-    /// No administrator exists yet; the website shows the setup.
-    pub setup_required: bool,
 }
 
-pub(crate) fn state_view(state: &AppState, auth: &Auth) -> SessionStateView {
-    let setup_required = state.inner.setup.current().is_some();
-    match auth {
-        Auth::Anonymous(_) | Auth::Token(_) => SessionStateView {
-            state: SessionStateKind::Anonymous,
-            user: None,
-            csrf_token: None,
-            restriction: None,
-            elevated_until: None,
-            expires_at: None,
-            setup_required,
-        },
-        Auth::Pending(s) => SessionStateView {
-            state: SessionStateKind::MfaRequired,
-            user: None,
-            csrf_token: Some(s.csrf()),
-            restriction: None,
-            elevated_until: None,
-            expires_at: Some(rfc3339(s.session.expires_at)),
-            setup_required,
-        },
-        Auth::User(s) => signed_in_view(state, &s.user, &s.token, s, None),
+fn empty(state: SessionState, csrf: String) -> SessionView {
+    SessionView {
+        state,
+        csrf_token: csrf,
+        user: None,
+        super_administrator: None,
+        pending_username: None,
+        restriction: None,
+        elevated_until: None,
+        expires_at: None,
     }
 }
 
-fn signed_in_view(
+/// The session's view, and a pre-session cookie to set when one was made.
+pub(crate) async fn view(
     state: &AppState,
-    user: &User,
-    token: &str,
-    s: &SessionAuth,
-    elevated_until: Option<i64>,
-) -> SessionStateView {
-    let now = now_ms();
-    SessionStateView {
-        state: SessionStateKind::SignedIn,
-        user: Some(user.into()),
-        csrf_token: Some(auth::csrf_token(token)),
-        restriction: s.restriction.map(|r| r.code().to_owned()),
-        elevated_until: rfc3339_opt(
-            elevated_until
-                .or(s.session.elevated_until)
-                .filter(|t| *t > now),
-        ),
-        expires_at: Some(rfc3339(s.session.expires_at)),
-        setup_required: state.inner.setup.current().is_some(),
+    auth: &Auth,
+) -> ApiResult<(SessionView, Option<HeaderValue>)> {
+    match auth {
+        Auth::Anonymous(a) => {
+            let (token, cookie) = match &a.token {
+                Some(t) => (t.to_string(), None),
+                None => {
+                    let t = random_token();
+                    let c = auth::anon_cookie(&t, a.meta.https);
+                    (t, Some(c))
+                }
+            };
+            let st = if state.inner.setup.current().is_some() {
+                SessionState::SetupRequired
+            } else {
+                SessionState::Anonymous
+            };
+            Ok((empty(st, auth::csrf_token(&token)), cookie))
+        }
+        Auth::Token(_) => Ok((empty(SessionState::Anonymous, String::new()), None)),
+        Auth::Pending(s) => {
+            let mut v = empty(SessionState::TotpRequired, s.csrf());
+            v.pending_username = Some(s.user.username.clone());
+            v.expires_at = Some(rfc3339(s.session.expires_at));
+            Ok((v, None))
+        }
+        Auth::User(s) => {
+            let user = current_user(state, s.user.id).await?;
+            let sa = state.db(|c| c.reader()?.super_admin()).await?;
+            let now = now_ms();
+            let mut v = empty(SessionState::Authenticated, s.csrf());
+            v.user = Some(user);
+            v.super_administrator = sa.map(|x| SuperAdministratorRef {
+                id: x.id.to_string(),
+                display_name: x.display_name,
+            });
+            v.restriction = s.restriction.map(|r| r.code().to_owned());
+            v.elevated_until = rfc3339_opt(s.session.elevated_until.filter(|t| *t > now));
+            v.expires_at = Some(rfc3339(s.session.expires_at));
+            Ok((v, None))
+        }
     }
 }
 
@@ -110,7 +136,7 @@ pub(crate) async fn start_session(
     mfa_pending: bool,
     meta: &ClientMeta,
     headers: &HeaderMap,
-) -> ApiResult<(Zeroizing<String>, i64)> {
+) -> ApiResult<Zeroizing<String>> {
     let token = Zeroizing::new(random_token());
     let hash = auth::session_hash(&token);
     let lt = state.options().sessions;
@@ -142,7 +168,7 @@ pub(crate) async fn start_session(
             Ok(())
         })
         .await?;
-    Ok((token, expires))
+    Ok(token)
 }
 
 /// The `Set-Cookie` of a session's token.
@@ -151,51 +177,69 @@ pub(crate) fn cookie(
     meta: &ClientMeta,
     token: &str,
     pending: bool,
-) -> (header::HeaderName, http::HeaderValue) {
+) -> HeaderValue {
     let lt = state.options().sessions;
     let age = if pending { lt.mfa_pending } else { lt.absolute };
-    (
-        header::SET_COOKIE,
-        auth::session_cookie(token, meta.https, age),
-    )
+    auth::session_cookie(token, meta.https, age)
+}
+
+/// The [`Auth`] of a session just made or renewed (to describe it).
+pub(crate) async fn resolve_new(
+    state: &AppState,
+    meta: &ClientMeta,
+    token: &str,
+) -> ApiResult<Auth> {
+    let mut req = http::Request::builder()
+        .method(http::Method::GET)
+        .uri("/api/v1/session")
+        .header(
+            header::COOKIE,
+            format!("{}={token}", auth::cookie_name(meta.https)),
+        )
+        .body(())
+        .map_err(ApiError::internal)?;
+    req.extensions_mut().insert(meta.clone());
+    let (mut parts, ()) = req.into_parts();
+    auth::resolve(&mut parts, state).await
+}
+
+/// Answers with a session just made or renewed: its cookie, the
+/// pre-session cookie removed, and the new state.
+pub(crate) async fn answer_with_session(
+    state: &AppState,
+    meta: &ClientMeta,
+    token: &str,
+    pending: bool,
+    status: StatusCode,
+) -> ApiResult<Response> {
+    let resolved = resolve_new(state, meta, token).await?;
+    let (v, _) = view(state, &resolved).await?;
+    let mut res = (status, Json(v)).into_response();
+    let h = res.headers_mut();
+    h.append(header::SET_COOKIE, cookie(state, meta, token, pending));
+    h.append(header::SET_COOKIE, auth::clear_anon_cookie(meta.https));
+    Ok(res)
 }
 
 /// Gives the session a new token (and maybe completes its second factor
-/// or opens the hidden area); answers with the new state and cookie.
-pub(crate) async fn renew(
+/// or opens the hidden area). Returns the new token.
+pub(crate) async fn rotate(
     state: &AppState,
     s: &SessionAuth,
     complete_mfa: bool,
     elevate_until: Option<i64>,
-) -> ApiResult<Response> {
+) -> ApiResult<Zeroizing<String>> {
     let token = Zeroizing::new(random_token());
     let hash = auth::session_hash(&token);
     let id = s.session.id;
-    let user = s.user.id;
     let now = now_ms();
-    let fresh = state
+    state
         .db(move |c| {
             c.writer()?
-                .rotate_session(id, &hash, complete_mfa, elevate_until, now)?;
-            c.reader()?.user(user)
+                .rotate_session(id, &hash, complete_mfa, elevate_until, now)
         })
-        .await?
-        .ok_or_else(ApiError::unauthenticated)?;
-    let mut view = signed_in_view(state, &fresh, &token, s, elevate_until);
-    // The restriction is worked out again on the next request (the
-    // password or the second factor may just have changed); say what it
-    // will be.
-    let require = state
-        .db(|c| crate::routes::settings::require_totp(&c.reader()?))
         .await?;
-    view.restriction = if fresh.must_change_password {
-        Some("password_change_required".into())
-    } else if require && !fresh.totp_enabled {
-        Some("totp_enrollment_required".into())
-    } else {
-        None
-    };
-    Ok(([cookie(state, &s.meta, &token, false)], Json(view)).into_response())
+    Ok(token)
 }
 
 pub(crate) async fn audit(state: &AppState, actor: Actor, entry: AuditEntry<'static>) {
@@ -209,11 +253,7 @@ pub(crate) async fn audit(state: &AppState, actor: Actor, entry: AuditEntry<'sta
 }
 
 fn locked(seconds: u64) -> ApiError {
-    ApiError::new(StatusCode::TOO_MANY_REQUESTS, "account_locked").retry_after(seconds)
-}
-
-fn invalid_credentials() -> ApiError {
-    ApiError::new(StatusCode::UNAUTHORIZED, "invalid_credentials")
+    ApiError::new(StatusCode::TOO_MANY_REQUESTS, "auth.locked").retry_after(seconds)
 }
 
 /// Records a failed proof of who a user is (password or second factor):
@@ -274,10 +314,13 @@ pub(crate) async fn check_lock(state: &AppState, user: UserId) -> ApiResult<()> 
     }
 }
 
-/// Checks a user's password (counting a wrong one towards the lock).
+/// Checks a user's password. A wrong one counts towards the lock and is
+/// answered as `validation.failed` with `fields[field].code =
+/// auth.password_incorrect`.
 pub(crate) async fn confirm_password(
     state: &AppState,
     s: &SessionAuth,
+    field: &str,
     password: String,
 ) -> ApiResult<()> {
     let password = Zeroizing::new(password);
@@ -298,20 +341,26 @@ pub(crate) async fn confirm_password(
             user,
             &s.meta,
             "auth.password_confirm_failed",
-            ApiError::new(StatusCode::FORBIDDEN, "wrong_password"),
+            ApiError::validation(field, "auth.password_incorrect"),
         )
         .await)
     }
 }
 
-/// The browser's session.
+/// The browser's session, and its CSRF token. Before signing in this sets a
+/// pre-session cookie, so even the sign-in carries a token.
 #[utoipa::path(get, path = "/api/v1/session", tag = "session",
-    responses((status = 200, body = SessionStateView)), security(()))]
+    responses((status = 200, body = SessionView)), security(()))]
 pub async fn get_session(
     State(state): State<AppState>,
     MaybeAuth(auth): MaybeAuth,
-) -> Json<SessionStateView> {
-    Json(state_view(&state, &auth))
+) -> ApiResult<Response> {
+    let (v, cookie) = view(&state, &auth).await?;
+    let mut res = Json(v).into_response();
+    if let Some(c) = cookie {
+        res.headers_mut().append(header::SET_COOKIE, c);
+    }
+    Ok(res)
 }
 
 /// Sign-in.
@@ -323,17 +372,17 @@ pub struct SignInRequest {
 }
 
 /// Signs in with a username and password. With a second factor set up the
-/// session waits for it (`mfa_required`). Failed attempts are limited per
+/// session waits for it (`totp_required`). Failed attempts are limited per
 /// client address and per username; after five failures in a row the user
-/// is locked for 15 minutes (`account_locked`).
+/// is locked for 15 minutes (`auth.locked`). Wrong passwords and unknown
+/// usernames are answered alike.
 #[utoipa::path(post, path = "/api/v1/session", tag = "session", request_body = SignInRequest,
     responses(
-        (status = 200, body = SessionStateView, description = "Signed in, or waiting for the second factor; sets the session cookie"),
-        (status = 401, body = Problem, description = "`invalid_credentials`"),
-        (status = 403, body = Problem, description = "`account_disabled`, `csrf_failed`"),
-        (status = 409, body = Problem, description = "`setup_required`"),
-        (status = 429, body = Problem, description = "`rate_limited`, `account_locked`"),
-    ), security(()))]
+        (status = 200, body = SessionView, description = "Signed in, or waiting for the second factor; sets the session cookie"),
+        (status = 401, body = Problem, description = "`auth.invalid_credentials` (args `remainingAttempts`, `lockMinutes`)"),
+        (status = 403, body = Problem, description = "`auth.account_disabled`, `csrf.invalid`, `setup.code_required`"),
+        (status = 429, body = Problem, description = "`rate_limited`, `auth.locked` (args `retryAfterSeconds`)"),
+    ), security(("csrf" = [])))]
 pub async fn sign_in(
     State(state): State<AppState>,
     MaybeAuth(auth): MaybeAuth,
@@ -341,10 +390,7 @@ pub async fn sign_in(
     ApiJson(req): ApiJson<SignInRequest>,
 ) -> ApiResult<Response> {
     if state.inner.setup.current().is_some() {
-        return Err(ApiError::conflict(
-            "setup_required",
-            "first-run setup has not been done",
-        ));
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "setup.code_required"));
     }
     let meta = auth.meta().clone();
     let limits = state.limits();
@@ -354,25 +400,30 @@ pub async fn sign_in(
         .map_err(ApiError::rate_limited)?;
     let name_key = req.username.trim().to_lowercase();
     limits.sign_in_name.check(&name_key).map_err(locked)?;
+    let lock_minutes = state.options().sign_in.lock_for.as_secs().div_ceil(60);
+    // The same answer for every name, known or not.
+    let invalid = |name_key: &str| match limits.sign_in_name.hit(name_key) {
+        Err(s) => locked(s),
+        Ok(remaining) => ApiError::new(StatusCode::UNAUTHORIZED, "auth.invalid_credentials")
+            .arg("remainingAttempts", remaining)
+            .arg("lockMinutes", lock_minutes),
+    };
     let password = Zeroizing::new(req.password);
-    let username = req.username.trim().to_owned();
-    let lookup = username.clone();
+    let lookup = name_key.clone();
     let creds = state
         .db(move |c| c.reader()?.user_credentials(&lookup))
         .await?;
     let ip = meta.ip.to_string();
     let Some(creds) = creds.filter(|_| password.len() <= crate::password::MAX_BYTES) else {
         state.passwords().verify_nobody(password).await?;
+        let shown: String = name_key.chars().take(64).collect();
         audit(
             &state,
             Actor::system().with_ip(ip),
-            AuditEntry::new("auth.sign_in_failed").detail(json!({ "username": username })),
+            AuditEntry::new("auth.sign_in_failed").detail(json!({ "username": shown })),
         )
         .await;
-        return Err(match limits.sign_in_name.hit(&name_key) {
-            Err(s) => locked(s),
-            Ok(()) => invalid_credentials(),
-        });
+        return Err(invalid(&name_key));
     };
     let now = now_ms();
     if let Some(until) = creds.locked_until.filter(|t| *t > now) {
@@ -386,15 +437,8 @@ pub async fn sign_in(
         }
     };
     if !ok {
-        let _ = limits.sign_in_name.hit(&name_key);
-        return Err(failed_proof(
-            &state,
-            creds.id,
-            &meta,
-            "auth.sign_in_failed",
-            invalid_credentials(),
-        )
-        .await);
+        let answer = invalid(&name_key);
+        return Err(failed_proof(&state, creds.id, &meta, "auth.sign_in_failed", answer).await);
     }
     if creds.disabled {
         audit(
@@ -403,7 +447,10 @@ pub async fn sign_in(
             AuditEntry::new("auth.sign_in_refused").target("user", creds.id.get()),
         )
         .await;
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled"));
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "auth.account_disabled",
+        ));
     }
     limits.sign_in_name.clear(&name_key);
     // A browser that signs in again leaves its old session.
@@ -420,7 +467,7 @@ pub async fn sign_in(
             .db(move |c| c.writer()?.record_login_success(user_id, now))
             .await?;
     }
-    let (token, _) = start_session(&state, user_id, pending, &meta, &headers).await?;
+    let token = start_session(&state, user_id, pending, &meta, &headers).await?;
     audit(
         &state,
         Actor::user(user_id).with_ip(meta.ip.to_string()),
@@ -432,63 +479,35 @@ pub async fn sign_in(
         .target("user", user_id.get()),
     )
     .await;
-    let resolved = resolve_new(&state, &meta, &token).await?;
-    Ok((
-        [cookie(&state, &meta, &token, pending)],
-        Json(state_view(&state, &resolved)),
-    )
-        .into_response())
+    answer_with_session(&state, &meta, &token, pending, StatusCode::OK).await
 }
 
-/// The [`Auth`] of a session just made (to describe it in the answer).
-async fn resolve_new(
-    state: &AppState,
-    meta: &ClientMeta,
-    token: &Zeroizing<String>,
-) -> ApiResult<Auth> {
-    let mut req = http::Request::builder()
-        .method(http::Method::GET)
-        .uri("/api/v1/session")
-        .header(
-            header::COOKIE,
-            format!("{}={}", auth::cookie_name(meta.https), token.as_str()),
-        )
-        .body(())
-        .map_err(ApiError::internal)?;
-    req.extensions_mut().insert(meta.clone());
-    let (mut parts, ()) = req.into_parts();
-    auth::resolve(&mut parts, state).await
-}
-
-/// The second factor.
+/// The second factor: a code from the authenticator app, or a recovery
+/// code (each works once).
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MfaRequest {
-    /// The six digits from the authenticator app.
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TotpRequest {
     pub code: Option<String>,
-    /// Or one of the recovery codes (each works once).
     pub recovery_code: Option<String>,
 }
 
 /// Gives the second factor after the password. Five wrong codes end the
 /// waiting session; wrong codes also count towards the user's lock.
-#[utoipa::path(post, path = "/api/v1/session/mfa", tag = "session", request_body = MfaRequest,
+#[utoipa::path(post, path = "/api/v1/session/totp", tag = "session", request_body = TotpRequest,
     responses(
-        (status = 200, body = SessionStateView, description = "Signed in; the session cookie is renewed"),
-        (status = 401, body = Problem, description = "`invalid_code`, `unauthenticated`"),
-        (status = 409, body = Problem, description = "Already signed in"),
-        (status = 429, body = Problem, description = "`account_locked`, `rate_limited`"),
+        (status = 200, body = SessionView, description = "Signed in; the session cookie is renewed"),
+        (status = 401, body = Problem, description = "`auth.totp_invalid`, `auth.recovery_code_invalid`, `auth.unauthenticated` (no second step pending)"),
+        (status = 429, body = Problem, description = "`auth.locked`, `rate_limited`"),
     ), security(("session" = []), ("csrf" = [])))]
-pub async fn complete_mfa(
+pub async fn complete_totp(
     State(state): State<AppState>,
     MaybeAuth(auth): MaybeAuth,
-    ApiJson(req): ApiJson<MfaRequest>,
+    ApiJson(req): ApiJson<TotpRequest>,
 ) -> ApiResult<Response> {
-    let s = match &auth {
-        Auth::Pending(s) => s.clone(),
-        Auth::User(_) => return Err(ApiError::conflict("conflict", "already signed in")),
-        _ => return Err(ApiError::unauthenticated()),
+    let Auth::Pending(s) = &auth else {
+        return Err(ApiError::unauthenticated());
     };
+    let s = s.clone();
     let key = format!("session:{}", s.session.id);
     state
         .limits()
@@ -498,97 +517,85 @@ pub async fn complete_mfa(
     check_lock(&state, s.user.id).await?;
     let user = s.user.id;
     let now = now_ms();
-    let ok = match (req.code, req.recovery_code) {
+    let (ok, wrong) = match (req.code, req.recovery_code) {
         (Some(code), None) => {
             let keys = state.keys().clone();
-            state
+            let ok = state
                 .db(move |c| {
                     let Some(secret) = c.reader()?.totp_secret(user)? else {
-                        return Ok(None);
+                        return Ok(false);
                     };
                     if !secret.confirmed {
-                        return Ok(None);
+                        return Ok(false);
                     }
                     let Ok(plain) = keys.open(
                         &crate::secrets::totp_context(user),
                         &secret.secret,
                         &secret.key_id,
                     ) else {
-                        return Ok(None);
+                        return Ok(false);
                     };
-                    let Some(step) = crate::totp::verify(&plain, &code, now) else {
-                        return Ok(Some("totp_wrong"));
-                    };
-                    Ok(c.writer()?
-                        .use_totp_step(user, step, now)?
-                        .then_some("totp"))
+                    match crate::totp::verify(&plain, &code, now) {
+                        Some(step) => c.writer()?.use_totp_step(user, step, now),
+                        None => Ok(false),
+                    }
                 })
-                .await?
+                .await?;
+            (ok.then_some("totp"), "auth.totp_invalid")
         }
         (None, Some(rc)) => {
             let hash = crate::totp::recovery_code_hash(&rc);
-            state
-                .db(move |c| {
-                    Ok(c.writer()?
-                        .use_recovery_code(user, &hash, now)?
-                        .then_some("recovery_code"))
-                })
-                .await?
-        }
-        _ => {
-            return Err(ApiError::invalid(
-                "code",
-                "missing",
-                "give either code or recovery_code",
-            ));
-        }
-    };
-    match ok {
-        Some(method) if method != "totp_wrong" => {
-            state.limits().mfa.clear(&key);
-            state
-                .db(move |c| c.writer()?.record_login_success(user, now))
+            let ok = state
+                .db(move |c| c.writer()?.use_recovery_code(user, &hash, now))
                 .await?;
-            audit(
-                &state,
-                s.actor(),
-                AuditEntry::new("auth.sign_in")
-                    .target("user", user.get())
-                    .detail(json!({ "second_factor": method })),
-            )
-            .await;
-            renew(&state, &s, true, None).await
+            (ok.then_some("recovery_code"), "auth.recovery_code_invalid")
         }
-        _ => {
-            if state.limits().mfa.hit(&key).is_err() {
-                let id = s.session.id;
-                state.db(move |c| c.writer()?.delete_session(id)).await?;
-            }
-            Err(failed_proof(
-                &state,
-                user,
-                &s.meta,
-                "auth.mfa_failed",
-                ApiError::new(StatusCode::UNAUTHORIZED, "invalid_code"),
-            )
-            .await)
+        _ => return Err(ApiError::validation("code", "value.invalid")),
+    };
+    let Some(method) = ok else {
+        if state.limits().mfa.hit(&key).is_err() {
+            let id = s.session.id;
+            state.db(move |c| c.writer()?.delete_session(id)).await?;
         }
-    }
+        return Err(failed_proof(
+            &state,
+            user,
+            &s.meta,
+            "auth.mfa_failed",
+            ApiError::new(StatusCode::UNAUTHORIZED, wrong),
+        )
+        .await);
+    };
+    state.limits().mfa.clear(&key);
+    state
+        .db(move |c| c.writer()?.record_login_success(user, now))
+        .await?;
+    audit(
+        &state,
+        s.actor(),
+        AuditEntry::new("auth.sign_in")
+            .target("user", user.get())
+            .detail(json!({ "second_factor": method })),
+    )
+    .await;
+    let token = rotate(&state, &s, true, None).await?;
+    answer_with_session(&state, &s.meta, &token, false, StatusCode::OK).await
 }
 
-/// Confirms the password again: opens the hidden area for 15 minutes.
+/// Confirms the password again: opens the hidden area for 15 minutes (and
+/// counts as a fresh sign-in for setting up the second factor).
 #[utoipa::path(post, path = "/api/v1/session/elevate", tag = "session", request_body = PasswordConfirmation,
     responses(
-        (status = 200, body = SessionStateView, description = "`elevated_until` is set; the session cookie is renewed"),
-        (status = 403, body = Problem, description = "`wrong_password`"),
-        (status = 429, body = Problem, description = "`account_locked`"),
+        (status = 200, body = SessionView, description = "`elevatedUntil` is set; the session cookie is renewed"),
+        (status = 422, body = Problem, description = "`validation.failed`, `fields.password.code = auth.password_incorrect`"),
+        (status = 429, body = Problem, description = "`auth.locked`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn elevate_session(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
     ApiJson(req): ApiJson<PasswordConfirmation>,
 ) -> ApiResult<Response> {
-    confirm_password(&state, &s, req.password).await?;
+    confirm_password(&state, &s, "password", req.password).await?;
     let until = now_ms() + ms(state.options().sessions.elevation);
     audit(
         &state,
@@ -596,12 +603,13 @@ pub async fn elevate_session(
         AuditEntry::new("auth.elevate").target("user", s.user.id.get()),
     )
     .await;
-    renew(&state, &s, false, Some(until)).await
+    let token = rotate(&state, &s, false, Some(until)).await?;
+    answer_with_session(&state, &s.meta, &token, false, StatusCode::OK).await
 }
 
-/// Signs out this browser.
+/// Signs out this browser (also a sign-in waiting for its second factor).
 #[utoipa::path(delete, path = "/api/v1/session", tag = "session",
-    responses((status = 204, description = "Signed out; the cookie is removed")),
+    responses((status = 204, description = "Signed out; the cookie is replaced by a new pre-session cookie")),
     security(("session" = []), ("csrf" = [])))]
 pub async fn sign_out(
     State(state): State<AppState>,
@@ -618,9 +626,12 @@ pub async fn sign_out(
         )
         .await;
     }
-    Ok((
-        StatusCode::NO_CONTENT,
-        [(header::SET_COOKIE, auth::clear_session_cookie(meta.https))],
-    )
-        .into_response())
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    let h = res.headers_mut();
+    h.append(header::SET_COOKIE, auth::clear_session_cookie(meta.https));
+    h.append(
+        header::SET_COOKIE,
+        auth::anon_cookie(&random_token(), meta.https),
+    );
+    Ok(res)
 }

@@ -208,8 +208,11 @@ pub async fn serve(
     headers: HeaderMap,
 ) -> Response {
     if method != Method::GET && method != Method::HEAD {
-        return crate::error::ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
-            .into_response();
+        return crate::error::ApiError::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "request.method_not_allowed",
+        )
+        .into_response();
     }
     let assets = &state.inner.assets;
     let Some(key) = asset_key(uri.path()) else {

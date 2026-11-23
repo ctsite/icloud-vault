@@ -14,7 +14,17 @@ use tokio::sync::broadcast;
 
 use crate::auth::{SignedIn, session_hash};
 use crate::error::{ApiError, ApiResult, Problem};
+use crate::extract::ApiQuery;
 use crate::state::{AppState, Audience, ServerEvent};
+
+/// Where a reconnecting client left off.
+#[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct StreamQuery {
+    /// The last event id seen (when `Last-Event-ID` cannot be sent).
+    pub last_event_id: Option<String>,
+}
 
 /// Counts an open stream until dropped.
 struct StreamGuard {
@@ -33,7 +43,8 @@ impl StreamGuard {
         let mine = c.per_user.get(&user).copied().unwrap_or(0);
         if c.total >= opts.streams_total || mine >= opts.streams_per_user {
             return Err(
-                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "too_many_streams").retry_after(30),
+                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "events.too_many_streams")
+                    .retry_after(30),
             );
         }
         c.total += 1;
@@ -69,7 +80,7 @@ struct Feed {
     user: UserId,
     admin: bool,
     hash: Vec<u8>,
-    events: broadcast::Receiver<ServerEvent>,
+    events: broadcast::Receiver<(u64, ServerEvent)>,
     shutdown: tokio::sync::watch::Receiver<bool>,
     check: tokio::time::Interval,
     hello: Option<Event>,
@@ -83,14 +94,19 @@ impl Feed {
         loop {
             tokio::select! {
                 ev = self.events.recv() => match ev {
-                    Ok(ev) => {
+                    Ok((id, ev)) => {
                         let mine = match &ev.audience {
                             Audience::User(u) => *u == self.user,
                             Audience::Administrators => self.admin,
                             Audience::Everyone => true,
                         };
                         if mine {
-                            return Some(Event::default().event(ev.event).data(ev.data.to_string()));
+                            return Some(
+                                Event::default()
+                                    .id(id.to_string())
+                                    .event(ev.event)
+                                    .data(ev.data.to_string()),
+                            );
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -116,18 +132,22 @@ impl Feed {
     }
 }
 
-/// Opens the event stream. Events: `ready` first, then `notification`
-/// and others as they happen; comments (`: ping`) keep it open. Ends
-/// when the session ends.
-#[utoipa::path(get, path = "/api/v1/stream", tag = "events",
+/// Opens the event stream (server-sent events). Events have ids and
+/// names: `ready` first, then `notification` and others as they happen,
+/// with JSON data; comments (`: ping`) keep it open. It ends when the
+/// session does. `Last-Event-ID` (or `?lastEventId=`) is accepted; events
+/// missed while disconnected are not sent again yet (`ready` tells the
+/// website to reload what it shows).
+#[utoipa::path(get, path = "/api/v1/events", tag = "events", params(StreamQuery),
     responses(
         (status = 200, content_type = "text/event-stream", description = "Server-sent events"),
         (status = 401, body = Problem),
-        (status = 429, body = Problem, description = "`too_many_streams`"),
+        (status = 429, body = Problem, description = "`events.too_many_streams`"),
     ), security(("session" = [])))]
 pub async fn open_stream(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
+    ApiQuery(_q): ApiQuery<StreamQuery>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let guard = StreamGuard::acquire(&state, s.user.id)?;
     let heartbeat = state.options().stream_heartbeat;
@@ -143,6 +163,11 @@ pub async fn open_stream(
         check,
         hello: Some(
             Event::default()
+                .id(state
+                    .inner
+                    .event_id
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .to_string())
                 .event("ready")
                 .data(serde_json::json!({ "user_id": s.user.id.get() }).to_string()),
         ),

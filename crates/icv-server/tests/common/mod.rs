@@ -97,11 +97,12 @@ impl TestServer {
     pub async fn setup(&self) -> Client {
         let c = self.client();
         let code = self.server().setup_code().unwrap();
+        let r = c.post("/api/v1/setup/code", json!({"code": code})).await;
+        assert_eq!(r.status, 200, "{}", r.text);
         let r = c
             .post(
-                "/api/v1/setup",
-                json!({"code": code, "username": "root", "display_name": "Root",
-                       "password": ROOT_PASSWORD}),
+                "/api/v1/setup/admin",
+                json!({"username": "root", "displayName": "Root", "password": ROOT_PASSWORD}),
             )
             .await;
         assert_eq!(r.status, 201, "{}", r.text);
@@ -113,12 +114,12 @@ impl TestServer {
         let r = admin
             .post(
                 "/api/v1/users",
-                json!({"username": name, "display_name": name, "role": role,
-                       "password": PASSWORD, "must_change_password": false}),
+                json!({"username": name, "displayName": name, "role": role,
+                       "password": PASSWORD, "mustChangePassword": false}),
             )
             .await;
         assert_eq!(r.status, 201, "{}", r.text);
-        let id = r.body["user"]["id"].as_i64().unwrap();
+        let id = r.body["user"]["id"].as_str().unwrap().parse().unwrap();
         let c = self.client();
         c.sign_in(name, PASSWORD).await;
         (c, id)
@@ -215,14 +216,21 @@ impl Client {
         *self.csrf.lock().unwrap() = v;
     }
 
+    /// Sends a request as built, without the website's retry.
     pub async fn raw(&self, req: reqwest::RequestBuilder) -> Resp {
         let res = req.send().await.unwrap();
         let status = res.status().as_u16();
         let headers = res.headers().clone();
+        let path = res.url().path().to_owned();
         let text = res.text().await.unwrap();
         let body = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if let Some(t) = body.get("csrf_token") {
-            *self.csrf.lock().unwrap() = t.as_str().map(str::to_owned);
+        // Like the website: the token comes from session answers only.
+        if matches!(
+            path.as_str(),
+            "/api/v1/session" | "/api/v1/session/totp" | "/api/v1/setup/admin"
+        ) && let Some(t) = body.get("csrfToken").and_then(Value::as_str)
+        {
+            *self.csrf.lock().unwrap() = Some(t.to_owned());
         }
         Resp {
             status,
@@ -248,12 +256,31 @@ impl Client {
         r
     }
 
+    /// Reads the session (and its CSRF token), as the website does.
+    pub async fn refresh(&self) -> Resp {
+        self.raw(self.request(Method::GET, "/api/v1/session")).await
+    }
+
+    /// Like the website: fetches a CSRF token first if it has none, and
+    /// after `csrf.invalid` reads the session once and tries again.
     pub async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Resp {
-        let mut r = self.request(method, path);
-        if let Some(b) = body {
-            r = r.json(&b);
+        let unsafe_method = method != Method::GET && method != Method::HEAD;
+        if unsafe_method && self.csrf().is_none() {
+            self.refresh().await;
         }
-        self.raw(r).await
+        let build = || {
+            let mut r = self.request(method.clone(), path);
+            if let Some(b) = &body {
+                r = r.json(b);
+            }
+            r
+        };
+        let r = self.raw(build()).await;
+        if unsafe_method && r.status == 403 && r.code() == "csrf.invalid" {
+            self.refresh().await;
+            return self.raw(build()).await;
+        }
+        r
     }
 
     pub async fn get(&self, path: &str) -> Resp {
@@ -262,6 +289,11 @@ impl Client {
 
     pub async fn post(&self, path: &str, body: Value) -> Resp {
         self.send(Method::POST, path, Some(body)).await
+    }
+
+    /// A POST without a body (as the website sends some actions).
+    pub async fn post_empty(&self, path: &str) -> Resp {
+        self.send(Method::POST, path, None).await
     }
 
     pub async fn put(&self, path: &str, body: Value) -> Resp {

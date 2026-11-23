@@ -36,6 +36,7 @@ use utoipa::ToSchema;
 
 use self::client::ConnInfo;
 use self::tls::{CertError, CertResolver, CertificateInfo, FileStamp};
+use crate::messages::{self as m, Message};
 
 /// The catalog setting that holds [`NetworkSettings`].
 pub const SETTING: &str = "network";
@@ -48,7 +49,7 @@ pub const DEFAULT_HTTPS_PORT: u16 = 8485;
 /// inside its container; with Docker's bridge network the ports on the
 /// host are chosen when the container is made.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct NetworkSettings {
     /// The plain HTTP port. Always open (also for the health check).
     pub http_port: u16,
@@ -185,16 +186,13 @@ impl NetworkOverrides {
                 out.push(name.to_owned());
             }
         };
-        add(self.http_port.is_some(), "http_port");
-        add(self.https_enabled.is_some(), "https_enabled");
-        add(self.https_port.is_some(), "https_port");
-        add(self.certificate_path.is_some(), "certificate_path");
-        add(self.private_key_path.is_some(), "private_key_path");
-        add(
-            self.redirect_http_to_https.is_some(),
-            "redirect_http_to_https",
-        );
-        add(self.trusted_proxies.is_some(), "trusted_proxies");
+        add(self.http_port.is_some(), "httpPort");
+        add(self.https_enabled.is_some(), "httpsEnabled");
+        add(self.https_port.is_some(), "httpsPort");
+        add(self.certificate_path.is_some(), "certificatePath");
+        add(self.private_key_path.is_some(), "privateKeyPath");
+        add(self.redirect_http_to_https.is_some(), "redirectHttpToHttps");
+        add(self.trusted_proxies.is_some(), "trustedProxies");
         out
     }
 }
@@ -202,10 +200,12 @@ impl NetworkOverrides {
 /// Why settings could not be applied.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ApplyError {
-    #[error("{message}")]
+    /// A setting is not acceptable.
+    #[error("{field}: {code}")]
     Invalid {
         field: &'static str,
-        message: String,
+        code: &'static str,
+        message: Message,
     },
     #[error("{0}")]
     Certificate(CertError),
@@ -213,29 +213,63 @@ pub enum ApplyError {
     Bind {
         which: &'static str,
         port: u16,
+        in_use: bool,
         reason: String,
     },
 }
 
 impl ApplyError {
+    fn invalid(field: &'static str, code: &'static str, message: Message) -> Self {
+        Self::Invalid {
+            field,
+            code,
+            message,
+        }
+    }
+
     /// A stable code for the API.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Invalid { .. } => "invalid_settings",
+            Self::Invalid { code, .. } => code,
             Self::Certificate(e) => e.code(),
-            Self::Bind { reason, .. } if reason.contains("in use") => "port_in_use",
-            Self::Bind { .. } => "cannot_listen",
+            Self::Bind { in_use: true, .. } => "network.port_in_use",
+            Self::Bind { .. } => "network.cannot_listen",
+        }
+    }
+
+    /// The setting the problem is about.
+    pub fn field(&self) -> &'static str {
+        match self {
+            Self::Invalid { field, .. } => field,
+            Self::Certificate(e) => e.field(),
+            Self::Bind { which: "https", .. } => "httpsPort",
+            Self::Bind { .. } => "httpPort",
+        }
+    }
+
+    /// What to tell people.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Invalid { message, .. } => message.clone(),
+            Self::Certificate(e) => e.message(),
+            Self::Bind {
+                port, in_use: true, ..
+            } => Message::new(m::PORT_IN_USE).arg("port", *port),
+            Self::Bind { port, .. } => Message::new(m::CANNOT_LISTEN).arg("port", *port),
         }
     }
 }
 
 /// A problem with the network that people should know about.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct NetworkProblem {
-    /// A stable code, for example `port_in_use` or `certificate_expired`.
+    /// A stable code, for example `network.startup_failed` or
+    /// `tls.reload_failed`.
     pub code: String,
-    /// English text.
+    /// An English message key.
     pub message: String,
+    #[schema(value_type = Object)]
+    pub args: serde_json::Map<String, serde_json::Value>,
     /// When it was noticed (RFC 3339).
     pub at: String,
 }
@@ -346,13 +380,14 @@ impl NetworkManager {
     }
 
     /// Notes a problem (replacing one with the same code).
-    pub fn add_problem(&self, code: &str, message: String) {
+    pub fn add_problem(&self, code: &str, message: Message) {
         let at = crate::util::rfc3339(crate::util::now_ms());
         self.update(|s| {
             s.problems.retain(|p| p.code != code);
             s.problems.push(NetworkProblem {
                 code: code.to_owned(),
-                message,
+                message: message.message,
+                args: message.args,
                 at,
             });
         });
@@ -365,54 +400,64 @@ impl NetworkManager {
     /// Checks settings (after overrides) without applying them.
     pub fn validate(&self, s: &NetworkSettings) -> Result<Vec<IpNet>, ApplyError> {
         let port_ok = |p: u16| p > 0 || self.options.allow_any_port;
+        let invalid = ApplyError::invalid;
         if !port_ok(s.http_port) {
-            return Err(ApplyError::Invalid {
-                field: "http_port",
-                message: "the HTTP port must be between 1 and 65535".into(),
-            });
+            return Err(invalid(
+                "httpPort",
+                "network.port_invalid",
+                Message::new(m::PORT_INVALID),
+            ));
         }
         if s.https_enabled {
             if !port_ok(s.https_port) {
-                return Err(ApplyError::Invalid {
-                    field: "https_port",
-                    message: "the HTTPS port must be between 1 and 65535".into(),
-                });
+                return Err(invalid(
+                    "httpsPort",
+                    "network.port_invalid",
+                    Message::new(m::PORT_INVALID),
+                ));
             }
             if s.https_port == s.http_port && s.http_port != 0 {
-                return Err(ApplyError::Invalid {
-                    field: "https_port",
-                    message: "HTTP and HTTPS need different ports".into(),
-                });
+                return Err(invalid(
+                    "httpsPort",
+                    "network.ports_equal",
+                    Message::new(m::PORTS_EQUAL),
+                ));
             }
             for (field, p) in [
-                ("certificate_path", &s.certificate_path),
-                ("private_key_path", &s.private_key_path),
+                ("certificatePath", &s.certificate_path),
+                ("privateKeyPath", &s.private_key_path),
             ] {
                 match p.as_deref() {
                     Some(p) if Path::new(p).is_absolute() => {}
                     Some(_) => {
-                        return Err(ApplyError::Invalid {
+                        return Err(invalid(
                             field,
-                            message: "give an absolute path inside the container".into(),
-                        });
+                            "tls.path_not_absolute",
+                            Message::new(m::PATH_NOT_ABSOLUTE),
+                        ));
                     }
                     None => {
-                        return Err(ApplyError::Invalid {
+                        return Err(invalid(
                             field,
-                            message: "HTTPS needs a certificate and a private key".into(),
-                        });
+                            "network.path_required",
+                            Message::new(m::PATH_REQUIRED),
+                        ));
                     }
                 }
             }
         } else if s.redirect_http_to_https {
-            return Err(ApplyError::Invalid {
-                field: "redirect_http_to_https",
-                message: "redirecting to HTTPS needs HTTPS".into(),
-            });
+            return Err(invalid(
+                "redirectHttpToHttps",
+                "network.redirect_needs_https",
+                Message::new(m::REDIRECT_NEEDS_HTTPS),
+            ));
         }
-        client::parse_proxies(&s.trusted_proxies).map_err(|message| ApplyError::Invalid {
-            field: "trusted_proxies",
-            message,
+        client::parse_proxies(&s.trusted_proxies).map_err(|value| {
+            invalid(
+                "trustedProxies",
+                "network.proxy_invalid",
+                Message::new(m::PROXY_INVALID).arg("value", value),
+            )
         })
     }
 
@@ -511,7 +556,7 @@ impl NetworkManager {
             s.problems.retain(|p| {
                 !matches!(
                     p.code.as_str(),
-                    "apply_failed" | "startup_failed" | "certificate_reload_failed"
+                    "network.change_failed" | "network.startup_failed" | "tls.reload_failed"
                 )
             });
         });
@@ -525,11 +570,8 @@ impl NetworkManager {
             .map_err(|e| ApplyError::Bind {
                 which,
                 port,
-                reason: if e.kind() == std::io::ErrorKind::AddrInUse {
-                    "the port is in use".into()
-                } else {
-                    e.to_string()
-                },
+                in_use: e.kind() == std::io::ErrorKind::AddrInUse,
+                reason: e.to_string(),
             })
     }
 
@@ -583,8 +625,8 @@ impl NetworkManager {
         }
         drop(running);
         self.add_problem(
-            "startup_failed",
-            format!("The saved network settings could not start ({first}); a fallback is in use until they are fixed."),
+            "network.startup_failed",
+            Message::new(m::NETWORK_STARTUP_FAILED),
         );
         Ok(self.snapshot())
     }
@@ -606,9 +648,10 @@ impl NetworkManager {
             .await;
         drop(running);
         if let Err(e) = &r {
+            tracing::warn!(error = %e, "changed network settings could not be applied");
             self.add_problem(
-                "apply_failed",
-                format!("Changed network settings could not be applied ({e}); the previous ones stay in use."),
+                "network.change_failed",
+                Message::new(m::NETWORK_CHANGE_FAILED),
             );
         }
         Some(r)
@@ -660,16 +703,13 @@ impl NetworkManager {
                 self.resolver.set(Some(c.key.clone()));
                 let info = c.info.clone();
                 self.update(|s| s.certificate = Some(c.info));
-                self.clear_problems(&["certificate_reload_failed"]);
+                self.clear_problems(&["tls.reload_failed"]);
                 tracing::info!(not_after = %info.not_after, "reloaded the TLS certificate");
                 Some(Ok(info))
             }
             Err(e) => {
                 tracing::warn!(error = %e, "the changed certificate files cannot be used; keeping the old certificate");
-                self.add_problem(
-                    "certificate_reload_failed",
-                    format!("The changed certificate files cannot be used ({e}); the previous certificate stays in use."),
-                );
+                self.add_problem("tls.reload_failed", Message::new(m::TLS_RELOAD_FAILED));
                 Some(Err(e))
             }
         }
@@ -824,7 +864,7 @@ mod tests {
         assert_eq!(eff.trusted_proxies, vec!["10.0.0.0/8", "192.0.2.1"]);
         assert_eq!(
             o.fields(),
-            vec!["http_port", "https_enabled", "trusted_proxies"]
+            vec!["httpPort", "httpsEnabled", "trustedProxies"]
         );
         assert!(
             NetworkOverrides::from_lookup(|k| (k == "ICV_HTTP_PORT").then(|| "0".into())).is_err()
@@ -837,9 +877,9 @@ mod tests {
     #[test]
     fn stored_settings_reject_unknown_fields() {
         assert!(
-            serde_json::from_str::<NetworkSettings>(r#"{"http_port": 80, "bogus": 1}"#).is_err()
+            serde_json::from_str::<NetworkSettings>(r#"{"httpPort": 80, "bogus": 1}"#).is_err()
         );
-        let s: NetworkSettings = serde_json::from_str(r#"{"http_port": 80}"#).unwrap();
+        let s: NetworkSettings = serde_json::from_str(r#"{"httpPort": 80}"#).unwrap();
         assert_eq!(s.https_port, DEFAULT_HTTPS_PORT);
     }
 }

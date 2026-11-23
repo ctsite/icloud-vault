@@ -1,16 +1,22 @@
-//! The audit log (administrators) and the notification centre (each user
-//! their own).
+//! The audit log (administrators), the notification centre (each user
+//! their own), and what needs attention (badges).
+
+use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::State;
-use icv_catalog::{AccountId, AuditFilter, AuditId, NotificationId, UserId};
+use http::StatusCode;
+use icv_catalog::{
+    AccountId, AccountStatus, AuditFilter, AuditId, AuditRecord, NotificationId, UserId,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::auth::{Admin, SignedIn};
-use crate::error::{ApiResult, Problem};
-use crate::extract::{ApiJson, ApiQuery};
-use crate::routes::views::Count;
+use crate::error::{ApiError, ApiResult, Problem};
+use crate::extract::{ApiPath, ApiQuery, parse_id};
+use crate::messages::{self as m, Key, Message};
 use crate::state::AppState;
 use crate::util::{now_ms, rfc3339, rfc3339_opt};
 
@@ -25,7 +31,7 @@ pub struct AuditQuery {
     pub action: Option<String>,
     /// Only what this user did.
     pub actor: Option<i64>,
-    /// Entries older than this id (the `next_before` of the previous page).
+    /// Entries older than this id (the `nextBefore` of the previous page).
     pub before: Option<i64>,
     /// At most this many (1 to 500, default 100).
     pub limit: Option<usize>,
@@ -33,29 +39,107 @@ pub struct AuditQuery {
 
 /// One audit entry.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct AuditEntryView {
-    pub id: i64,
+    pub id: String,
     pub at: String,
-    pub actor_user_id: Option<i64>,
-    pub actor_token_id: Option<i64>,
+    pub actor_user_id: Option<String>,
+    pub actor_token_id: Option<String>,
     /// The actor's name when it was written (`system` for the service).
     pub actor_name: Option<String>,
+    /// What happened, for example `user.create`.
     pub action: String,
     pub target_type: Option<String>,
-    pub target_id: Option<i64>,
-    pub account_id: Option<i64>,
+    pub target_id: Option<String>,
+    pub account_id: Option<String>,
     /// The client's address.
     pub ip: Option<String>,
     #[schema(value_type = Object)]
-    pub detail: serde_json::Value,
+    pub detail: Value,
+    /// A summary: an English message key.
+    pub message: String,
+    #[schema(value_type = Object)]
+    pub args: serde_json::Map<String, Value>,
 }
 
 /// A page of the audit log.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct AuditPage {
     pub items: Vec<AuditEntryView>,
     /// Pass as `before` for the next page; null at the end.
-    pub next_before: Option<i64>,
+    pub next_before: Option<String>,
+}
+
+fn audit_key(action: &str) -> Key {
+    match action {
+        "auth.sign_in" => m::AUDIT_SIGN_IN,
+        "auth.password_ok" => m::AUDIT_PASSWORD_OK,
+        "auth.sign_in_failed" => m::AUDIT_SIGN_IN_FAILED,
+        "auth.sign_in_refused" => m::AUDIT_SIGN_IN_REFUSED,
+        "auth.locked" => m::AUDIT_LOCKED,
+        "auth.mfa_failed" => m::AUDIT_MFA_FAILED,
+        "auth.password_confirm_failed" => m::AUDIT_CONFIRM_FAILED,
+        "auth.elevate" => m::AUDIT_ELEVATE,
+        "auth.sign_out" => m::AUDIT_SIGN_OUT,
+        "auth.sessions_revoke" => m::AUDIT_SESSIONS_REVOKE,
+        "auth.session_revoke" => m::AUDIT_SESSION_REVOKE,
+        "setup.complete" => m::AUDIT_SETUP_COMPLETE,
+        "user.create" => m::AUDIT_USER_CREATE,
+        "user.update" => m::AUDIT_USER_UPDATE,
+        "user.role" => m::AUDIT_USER_ROLE,
+        "user.disable" => m::AUDIT_USER_DISABLE,
+        "user.enable" => m::AUDIT_USER_ENABLE,
+        "user.delete" => m::AUDIT_USER_DELETE,
+        "user.password_change" => m::AUDIT_PASSWORD_CHANGE,
+        "user.password_reset" => m::AUDIT_PASSWORD_RESET,
+        "user.super_admin_transfer" => m::AUDIT_SUPER_ADMIN_TRANSFER,
+        "user.totp_enable" => m::AUDIT_TOTP_ENABLE,
+        "user.totp_remove" => m::AUDIT_TOTP_REMOVE,
+        "user.totp_used" => m::AUDIT_TOTP_USED,
+        "user.recovery_code_used" => m::AUDIT_RECOVERY_CODE_USED,
+        "user.recovery_codes_replace" => m::AUDIT_RECOVERY_CODES_REPLACE,
+        "settings.update" => m::AUDIT_SETTINGS_UPDATE,
+        "network.apply" => m::AUDIT_NETWORK_APPLY,
+        "network.apply_failed" => m::AUDIT_NETWORK_APPLY_FAILED,
+        "network.certificate_reloaded" => m::AUDIT_CERTIFICATE_RELOADED,
+        "token.create" => m::AUDIT_TOKEN_CREATE,
+        "token.revoke" => m::AUDIT_TOKEN_REVOKE,
+        "access.grant" => m::AUDIT_ACCESS_GRANT,
+        "access.self_grant" => m::AUDIT_ACCESS_SELF_GRANT,
+        "access.revoke" => m::AUDIT_ACCESS_REVOKE,
+        "account.create" => m::AUDIT_ACCOUNT_CREATE,
+        "account.update" | "account.vault_policy" => m::AUDIT_ACCOUNT_UPDATE,
+        "account.delete" => m::AUDIT_ACCOUNT_DELETE,
+        _ => m::AUDIT_OTHER,
+    }
+}
+
+/// The summary of an entry: its key, with the names it needs.
+fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
+    let actor = r.actor_name.clone().unwrap_or_else(|| "system".into());
+    let target = match (r.target_type.as_deref(), r.target_id) {
+        (Some("user"), Some(id)) => names.get(&id).cloned().unwrap_or_else(|| format!("#{id}")),
+        (Some(kind), Some(id)) => format!("{kind} #{id}"),
+        _ => r
+            .detail
+            .get("username")
+            .and_then(Value::as_str)
+            .map_or_else(|| "?".to_owned(), str::to_owned),
+    };
+    let key = audit_key(&r.action);
+    let mut msg = Message::new(key);
+    for p in key.placeholders() {
+        let v: Value = match p {
+            "actor" => actor.clone().into(),
+            "target" => target.clone().into(),
+            "setting" => r.detail.get("key").cloned().unwrap_or(Value::from("?")),
+            "action" => r.action.clone().into(),
+            _ => Value::from("?"),
+        };
+        msg = msg.arg(p, v);
+    }
+    msg
 }
 
 /// The audit log: administrative actions and sign-ins, newest first.
@@ -68,148 +152,361 @@ pub async fn list_audit(
     ApiQuery(q): ApiQuery<AuditQuery>,
 ) -> ApiResult<Json<AuditPage>> {
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
-    let rows = state
+    let (rows, names) = state
         .db(move |c| {
-            c.reader()?.audit_log(&AuditFilter {
+            let r = c.reader()?;
+            let rows = r.audit_log(&AuditFilter {
                 account: q.account.map(AccountId::new),
                 action: q.action.as_deref(),
                 actor: q.actor.map(UserId::new),
                 before: q.before.map(AuditId::new),
                 limit,
-            })
+            })?;
+            let names: HashMap<i64, String> = r
+                .users()?
+                .into_iter()
+                .map(|u| (u.id.get(), u.username))
+                .collect();
+            Ok((rows, names))
         })
         .await?;
     let next_before = (rows.len() == limit)
-        .then(|| rows.last().map(|r| r.id.get()))
+        .then(|| rows.last().map(|r| r.id.to_string()))
         .flatten();
     Ok(Json(AuditPage {
         items: rows
             .into_iter()
-            .map(|r| AuditEntryView {
-                id: r.id.get(),
-                at: rfc3339(r.at),
-                actor_user_id: r.actor_user.map(UserId::get),
-                actor_token_id: r.actor_token.map(icv_catalog::TokenId::get),
-                actor_name: r.actor_name,
-                action: r.action,
-                target_type: r.target_type,
-                target_id: r.target_id,
-                account_id: r.account.map(AccountId::get),
-                ip: r.ip,
-                detail: r.detail,
+            .map(|r| {
+                let msg = audit_message(&r, &names);
+                AuditEntryView {
+                    id: r.id.to_string(),
+                    at: rfc3339(r.at),
+                    actor_user_id: r.actor_user.map(|u| u.to_string()),
+                    actor_token_id: r.actor_token.map(|t| t.to_string()),
+                    actor_name: r.actor_name,
+                    action: r.action,
+                    target_type: r.target_type,
+                    target_id: r.target_id.map(|t| t.to_string()),
+                    account_id: r.account.map(|a| a.to_string()),
+                    ip: r.ip,
+                    detail: r.detail,
+                    message: msg.message,
+                    args: msg.args,
+                }
             })
             .collect(),
         next_before,
     }))
 }
 
-/// Which notifications to list, newest first.
+/// Which notifications to list.
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct NotificationQuery {
-    /// Only unread ones.
-    #[serde(default)]
-    pub unread: bool,
-    /// Older than this id.
-    pub before: Option<i64>,
-    /// At most this many (1 to 200, default 50).
+    /// `all` (default) or `needs_action`.
+    pub filter: Option<String>,
+    /// At most this many (1 to 500, default 100).
     pub limit: Option<usize>,
 }
 
-/// A notification.
+/// The account a notification is about.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct NotificationView {
-    pub id: i64,
-    /// What it is about, for example `account.needs_reauth` or
-    /// `certificate.expiring`.
-    pub kind: String,
-    /// `info`, `warning` or `error`.
-    pub severity: String,
-    pub account_id: Option<i64>,
-    #[schema(value_type = Object)]
-    pub payload: serde_json::Value,
-    pub created_at: String,
-    pub read_at: Option<String>,
+pub struct NotificationAccount {
+    pub id: String,
+    pub name: String,
 }
 
-/// A page of notifications.
+/// Where a notification's action leads.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct NotificationPage {
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NotificationLink {
+    Account {
+        #[serde(rename = "accountId")]
+        account_id: String,
+    },
+    System {
+        /// `network`, `security`, `storage` or `notifications`.
+        section: String,
+    },
+    About,
+}
+
+/// A notification. `message` is an English message key with `args`.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationView {
+    pub id: String,
+    /// `account.needs_reauth`, `tls.expiring`, `network.change_failed`, …
+    pub kind: String,
+    /// `info`, `success`, `warning` or `error`.
+    pub severity: String,
+    /// Needs a person to do something (counted on the bell).
+    pub needs_action: bool,
+    pub created_at: String,
+    pub read_at: Option<String>,
+    pub account: Option<NotificationAccount>,
+    pub message: String,
+    #[schema(value_type = Object)]
+    pub args: serde_json::Map<String, Value>,
+    pub link: Option<NotificationLink>,
+}
+
+/// The notification centre.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationList {
+    /// Unread items that need action first, then the rest; newest first in
+    /// each.
     pub items: Vec<NotificationView>,
-    /// Unread notifications in all.
-    pub unread_count: i64,
-    pub next_before: Option<i64>,
+    pub unread_count: u64,
+    /// Unread items that need action (the number on the bell).
+    pub needs_action_count: u64,
+}
+
+fn needs_action(kind: &str) -> bool {
+    matches!(
+        kind,
+        "account.needs_reauth"
+            | "account.deletions_held"
+            | "sync.failed"
+            | "tls.expiring"
+            | "tls.reload_failed"
+            | "network.change_failed"
+    )
+}
+
+fn link(kind: &str, account: Option<AccountId>) -> Option<NotificationLink> {
+    if kind.starts_with("tls.") || kind.starts_with("network.") {
+        return Some(NotificationLink::System {
+            section: "network".into(),
+        });
+    }
+    if kind == "update.available" {
+        return Some(NotificationLink::About);
+    }
+    account.map(|a| NotificationLink::Account {
+        account_id: a.to_string(),
+    })
+}
+
+/// The message of a stored notification: as stored, or (for kinds that
+/// store only data) made from the data.
+fn notification_message(kind: &str, payload: &Value, account: Option<&str>) -> Message {
+    if let Some(m) = Message::from_value(payload) {
+        return m;
+    }
+    let name = account.unwrap_or("?");
+    match kind {
+        "account.needs_reauth" => Message::new(m::ACCOUNT_NEEDS_REAUTH).arg("account", name),
+        "account.deletions_held" => Message::new(m::ACCOUNT_DELETIONS_HELD)
+            .arg(
+                "count",
+                payload.get("due").cloned().unwrap_or(Value::from(0)),
+            )
+            .arg("account", name),
+        other => Message::new(m::NOTIFICATION_OTHER).arg("kind", other),
+    }
 }
 
 /// The own notifications.
 #[utoipa::path(get, path = "/api/v1/notifications", tag = "notifications", params(NotificationQuery),
-    responses((status = 200, body = NotificationPage), (status = 401, body = Problem)),
+    responses((status = 200, body = NotificationList), (status = 401, body = Problem)),
     security(("session" = [])))]
 pub async fn list_notifications(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
     ApiQuery(q): ApiQuery<NotificationQuery>,
-) -> ApiResult<Json<NotificationPage>> {
-    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+) -> ApiResult<Json<NotificationList>> {
+    let only_action = match q.filter.as_deref() {
+        None | Some("all") => false,
+        Some("needs_action") => true,
+        Some(_) => return Err(ApiError::validation("filter", "value.invalid")),
+    };
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
     let user = s.user.id;
-    let (rows, unread) = state
+    let (rows, names) = state
         .db(move |c| {
             let r = c.reader()?;
-            Ok((
-                r.notifications(user, q.unread, q.before.map(NotificationId::new), limit)?,
-                r.unread_notifications(user)?,
-            ))
+            let rows = r.notifications(user, false, None, limit)?;
+            let mut names = HashMap::new();
+            for a in rows.iter().filter_map(|n| n.account) {
+                if let std::collections::hash_map::Entry::Vacant(e) = names.entry(a)
+                    && let Some(acc) = r.account(a)?
+                {
+                    e.insert(acc.display_name);
+                }
+            }
+            Ok((rows, names))
         })
         .await?;
-    let next_before = (rows.len() == limit)
-        .then(|| rows.last().map(|r| r.id.get()))
-        .flatten();
-    Ok(Json(NotificationPage {
-        items: rows
-            .into_iter()
-            .map(|n| NotificationView {
-                id: n.id.get(),
-                kind: n.kind,
+    let mut items: Vec<NotificationView> = rows
+        .into_iter()
+        .map(|n| {
+            let name = n.account.and_then(|a| names.get(&a).cloned());
+            let msg = notification_message(&n.kind, &n.payload, name.as_deref());
+            NotificationView {
+                id: n.id.to_string(),
+                needs_action: needs_action(&n.kind),
                 severity: n.severity,
-                account_id: n.account.map(AccountId::get),
-                payload: n.payload,
                 created_at: rfc3339(n.created_at),
                 read_at: rfc3339_opt(n.read_at),
-            })
-            .collect(),
+                account: n.account.map(|a| NotificationAccount {
+                    id: a.to_string(),
+                    name: name.unwrap_or_default(),
+                }),
+                link: link(&n.kind, n.account),
+                kind: n.kind,
+                message: msg.message,
+                args: msg.args,
+            }
+        })
+        .collect();
+    let unread = items.iter().filter(|n| n.read_at.is_none()).count() as u64;
+    let action = items
+        .iter()
+        .filter(|n| n.needs_action && n.read_at.is_none())
+        .count() as u64;
+    // Stable: newest first within each group.
+    items.sort_by_key(|n| u8::from(!(n.needs_action && n.read_at.is_none())));
+    if only_action {
+        items.retain(|n| n.needs_action);
+    }
+    Ok(Json(NotificationList {
+        items,
         unread_count: unread,
-        next_before,
+        needs_action_count: action,
     }))
 }
 
-/// Notifications to mark read.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MarkRead {
-    /// These ids; leave out to mark all.
-    pub ids: Option<Vec<i64>>,
-}
-
-/// Marks own notifications read (others' ids are ignored).
-#[utoipa::path(post, path = "/api/v1/notifications/read", tag = "notifications", request_body = MarkRead,
-    responses((status = 200, body = Count), (status = 401, body = Problem)),
+/// Marks one of the own notifications read.
+#[utoipa::path(post, path = "/api/v1/notifications/{id}/read", tag = "notifications",
+    params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
-pub async fn mark_notifications_read(
+pub async fn mark_notification_read(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
-    ApiJson(req): ApiJson<MarkRead>,
-) -> ApiResult<Json<Count>> {
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<StatusCode> {
+    let id = NotificationId::new(parse_id("id", &id).map_err(|_| ApiError::not_found())?);
     let user = s.user.id;
-    let ids: Option<Vec<NotificationId>> = req
-        .ids
-        .map(|v| v.into_iter().take(1000).map(NotificationId::new).collect());
     let now = now_ms();
-    let n = state
+    let found = state
         .db(move |c| {
+            // Only the user's own: the newest of theirs at or below the id.
+            let mine = c.reader()?.notifications(
+                user,
+                false,
+                Some(NotificationId::new(id.get() + 1)),
+                1,
+            )?;
+            if mine.first().map(|n| n.id) != Some(id) {
+                return Ok(false);
+            }
             c.writer()?
-                .mark_notifications_read(user, ids.as_deref(), now)
+                .mark_notifications_read(user, Some(&[id]), now)?;
+            Ok(true)
         })
         .await?;
-    Ok(Json(Count { count: n as u64 }))
+    if found {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+/// Marks all own notifications read.
+#[utoipa::path(post, path = "/api/v1/notifications/read-all", tag = "notifications",
+    responses((status = 204), (status = 401, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn mark_all_notifications_read(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+) -> ApiResult<StatusCode> {
+    let user = s.user.id;
+    let now = now_ms();
+    state
+        .db(move |c| c.writer()?.mark_notifications_read(user, None, now))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// An account that needs attention.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AttentionAccount {
+    pub id: String,
+    pub name: String,
+    /// `needs_reauth` or `error`.
+    pub status: String,
+}
+
+/// A newer release (not looked for yet).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AvailableUpdate {
+    pub version: String,
+}
+
+/// What needs the signed-in user's attention, for the badges.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Attention {
+    /// Accounts the user may act on (administrators: all; users: those
+    /// they own) that need signing in again or stopped after errors.
+    pub accounts: Vec<AttentionAccount>,
+    /// Administrators: system warnings (network problems, a certificate
+    /// about to expire). Others: 0.
+    pub system_warnings: u64,
+    /// Administrators: a newer release, if any (always null for now).
+    pub update: Option<AvailableUpdate>,
+}
+
+/// What needs attention, for the navigation's badges.
+#[utoipa::path(get, path = "/api/v1/attention", tag = "notifications",
+    responses((status = 200, body = Attention), (status = 401, body = Problem)),
+    security(("session" = [])))]
+pub async fn get_attention(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+) -> ApiResult<Json<Attention>> {
+    let admin = s.user.role.is_admin();
+    let user = s.user.id;
+    let accounts = state
+        .db(move |c| {
+            let r = c.reader()?;
+            if admin {
+                return r.accounts();
+            }
+            let mut out = Vec::new();
+            for id in r.owned_accounts(user)? {
+                if let Some(a) = r.account(id)? {
+                    out.push(a);
+                }
+            }
+            Ok(out)
+        })
+        .await?;
+    let system_warnings = if admin {
+        let snap = state.network().snapshot();
+        let cert = snap
+            .certificate
+            .as_ref()
+            .is_some_and(|c| c.days_left <= state.options().certificate_warning_days);
+        snap.problems.len() as u64 + u64::from(cert)
+    } else {
+        0
+    };
+    Ok(Json(Attention {
+        accounts: accounts
+            .into_iter()
+            .filter(|a| matches!(a.status, AccountStatus::NeedsReauth | AccountStatus::Error))
+            .map(|a| AttentionAccount {
+                id: a.id.to_string(),
+                name: a.display_name,
+                status: a.status.as_str().to_owned(),
+            })
+            .collect(),
+        system_warnings,
+        update: None,
+    }))
 }

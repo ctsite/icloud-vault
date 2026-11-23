@@ -13,6 +13,7 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::messages::{self as m, Message};
 use crate::util::{hex, rfc3339, sha256};
 
 /// The crypto provider used for TLS.
@@ -22,6 +23,7 @@ pub fn provider() -> Arc<CryptoProvider> {
 
 /// What a certificate says, for the settings page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct CertificateInfo {
     /// DNS names and IP addresses it is valid for (subject alternative
     /// names, else the common name).
@@ -49,19 +51,43 @@ pub struct CertificateInfo {
     pub not_after_ms: i64,
 }
 
-/// Why a certificate or key cannot be used. Each has a stable code.
+/// Why a file could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadProblem {
+    Missing,
+    NotPermitted,
+    NotAFile,
+    TooLarge,
+    /// Another error, as the operating system said it (English).
+    Other(String),
+}
+
+impl std::fmt::Display for ReadProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing => f.write_str("no such file"),
+            Self::NotPermitted => f.write_str("permission denied"),
+            Self::NotAFile => f.write_str("not a file"),
+            Self::TooLarge => f.write_str("larger than 1 MiB"),
+            Self::Other(e) => f.write_str(e),
+        }
+    }
+}
+
+/// Why a certificate or key cannot be used. Each has a stable code and a
+/// message key.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CertError {
     #[error("{0} is not an absolute path")]
     NotAbsolute(String),
-    #[error("cannot read the certificate file {path}: {reason}")]
-    CertUnreadable { path: String, reason: String },
+    #[error("cannot read the certificate file {path}: {problem}")]
+    CertUnreadable { path: String, problem: ReadProblem },
     #[error("the certificate file {0} holds no PEM certificate")]
     NoCertificate(String),
     #[error("the certificate in {path} cannot be parsed: {reason}")]
     CertInvalid { path: String, reason: String },
-    #[error("cannot read the private key file {path}: {reason}")]
-    KeyUnreadable { path: String, reason: String },
+    #[error("cannot read the private key file {path}: {problem}")]
+    KeyUnreadable { path: String, problem: ReadProblem },
     #[error("the private key file {0} holds no PEM private key")]
     NoKey(String),
     #[error("the private key in {path} cannot be used: {reason}")]
@@ -78,16 +104,62 @@ impl CertError {
     /// A stable code for the API.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::NotAbsolute(_) => "path_not_absolute",
-            Self::CertUnreadable { .. } => "certificate_unreadable",
-            Self::NoCertificate(_) => "certificate_missing",
-            Self::CertInvalid { .. } => "certificate_invalid",
-            Self::KeyUnreadable { .. } => "key_unreadable",
-            Self::NoKey(_) => "key_missing",
-            Self::KeyInvalid { .. } => "key_invalid",
-            Self::KeyMismatch => "key_mismatch",
-            Self::Expired(_) => "certificate_expired",
-            Self::NotYetValid(_) => "certificate_not_yet_valid",
+            Self::NotAbsolute(_) => "tls.path_not_absolute",
+            Self::CertUnreadable { .. } => "tls.certificate_unreadable",
+            Self::NoCertificate(_) => "tls.certificate_missing",
+            Self::CertInvalid { .. } => "tls.certificate_unparsable",
+            Self::KeyUnreadable { .. } => "tls.key_unreadable",
+            Self::NoKey(_) => "tls.key_missing",
+            Self::KeyInvalid { .. } => "tls.key_invalid",
+            Self::KeyMismatch => "tls.key_mismatch",
+            Self::Expired(_) => "tls.certificate_expired",
+            Self::NotYetValid(_) => "tls.certificate_not_yet_valid",
+        }
+    }
+
+    /// The input the problem is about: `certificatePath` or
+    /// `privateKeyPath`.
+    pub fn field(&self) -> &'static str {
+        match self {
+            Self::KeyUnreadable { .. } | Self::NoKey(_) | Self::KeyInvalid { .. } => {
+                "privateKeyPath"
+            }
+            _ => "certificatePath",
+        }
+    }
+
+    /// What to tell people.
+    pub fn message(&self) -> Message {
+        let read = |path: &str, p: &ReadProblem| {
+            let key = match p {
+                ReadProblem::Missing => m::FILE_MISSING,
+                ReadProblem::NotPermitted => m::FILE_NOT_PERMITTED,
+                ReadProblem::NotAFile => m::NOT_A_FILE,
+                ReadProblem::TooLarge => m::FILE_TOO_LARGE,
+                ReadProblem::Other(_) => m::FILE_UNREADABLE,
+            };
+            Message::new(key).arg("path", path)
+        };
+        match self {
+            Self::NotAbsolute(_) => Message::new(m::PATH_NOT_ABSOLUTE),
+            Self::CertUnreadable { path, problem } | Self::KeyUnreadable { path, problem } => {
+                read(path, problem)
+            }
+            Self::NoCertificate(path) => {
+                Message::new(m::CERTIFICATE_MISSING).arg("path", path.as_str())
+            }
+            Self::CertInvalid { path, .. } => {
+                Message::new(m::CERTIFICATE_UNPARSABLE).arg("path", path.as_str())
+            }
+            Self::NoKey(path) => Message::new(m::KEY_MISSING).arg("path", path.as_str()),
+            Self::KeyInvalid { path, .. } => {
+                Message::new(m::KEY_UNUSABLE).arg("path", path.as_str())
+            }
+            Self::KeyMismatch => Message::new(m::KEY_MISMATCH),
+            Self::Expired(date) => Message::new(m::CERTIFICATE_EXPIRED).arg("date", date.as_str()),
+            Self::NotYetValid(date) => {
+                Message::new(m::CERTIFICATE_NOT_YET_VALID).arg("date", date.as_str())
+            }
         }
     }
 }
@@ -99,41 +171,39 @@ pub struct LoadedCert {
     pub info: CertificateInfo,
 }
 
-fn read(path: &str, unreadable: impl Fn(String) -> CertError) -> Result<Vec<u8>, CertError> {
+fn read(path: &str, unreadable: impl Fn(ReadProblem) -> CertError) -> Result<Vec<u8>, CertError> {
     if !Path::new(path).is_absolute() {
         return Err(CertError::NotAbsolute(path.to_owned()));
     }
-    let meta = std::fs::metadata(path).map_err(|e| unreadable(io_reason(&e)))?;
+    let meta = std::fs::metadata(path).map_err(|e| unreadable(io_problem(&e)))?;
     if !meta.is_file() {
-        return Err(unreadable("not a file".into()));
+        return Err(unreadable(ReadProblem::NotAFile));
     }
     // Certificates and keys are small; refuse to read anything large.
     if meta.len() > 1024 * 1024 {
-        return Err(unreadable("larger than 1 MiB".into()));
+        return Err(unreadable(ReadProblem::TooLarge));
     }
-    std::fs::read(path).map_err(|e| unreadable(io_reason(&e)))
+    std::fs::read(path).map_err(|e| unreadable(io_problem(&e)))
 }
 
-fn io_reason(e: &std::io::Error) -> String {
+fn io_problem(e: &std::io::Error) -> ReadProblem {
     match e.kind() {
-        std::io::ErrorKind::NotFound => "no such file".into(),
-        std::io::ErrorKind::PermissionDenied => {
-            "permission denied (check that the service's user may read it)".into()
-        }
-        _ => e.to_string(),
+        std::io::ErrorKind::NotFound => ReadProblem::Missing,
+        std::io::ErrorKind::PermissionDenied => ReadProblem::NotPermitted,
+        _ => ReadProblem::Other(e.to_string()),
     }
 }
 
 /// Loads a PEM certificate chain and private key, checks that they belong
 /// together and are valid at `now_ms`, and describes the certificate.
 pub fn load(cert_path: &str, key_path: &str, now_ms: i64) -> Result<LoadedCert, CertError> {
-    let cert_pem = read(cert_path, |reason| CertError::CertUnreadable {
+    let cert_pem = read(cert_path, |problem| CertError::CertUnreadable {
         path: cert_path.to_owned(),
-        reason,
+        problem,
     })?;
-    let key_pem = zeroize::Zeroizing::new(read(key_path, |reason| CertError::KeyUnreadable {
+    let key_pem = zeroize::Zeroizing::new(read(key_path, |problem| CertError::KeyUnreadable {
         path: key_path.to_owned(),
-        reason,
+        problem,
     })?);
     let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(&cert_pem)
         .collect::<Result<_, _>>()

@@ -207,8 +207,20 @@ pub fn user(settings: &Settings, c: UserCommand) -> Result<u8> {
                 let mut line = String::new();
                 std::io::stdin().lock().read_line(&mut line)?;
                 let p = line.trim_end_matches(['\r', '\n']).to_owned();
-                icv_server::password::check_new("password", &p, &[&u.username, &u.display_name])
-                    .map_err(|e| anyhow!(e.detail.unwrap_or_else(|| e.code.to_owned())))?;
+                icv_server::password::check_new("password", &p).map_err(|e| {
+                    anyhow!(
+                        "{}",
+                        e.fields
+                            .values()
+                            .map(|f| icv_server::messages::Message {
+                                message: f.message.clone(),
+                                args: f.args.clone(),
+                            }
+                            .english())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    )
+                })?;
                 (zeroize::Zeroizing::new(p), false)
             } else {
                 (

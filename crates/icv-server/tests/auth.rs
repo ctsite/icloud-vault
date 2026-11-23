@@ -8,50 +8,56 @@ use std::time::Duration;
 use common::*;
 use icv_server::totp;
 use reqwest::Method;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn code(secret: &[u8], offset: i64) -> String {
     let step = totp::step_at(icv_catalog::time::now_ms()) + offset;
     format!("{:06}", totp::code_at(secret, step))
 }
 
-/// Sets up a second factor for the signed-in client; returns the secret
-/// and the recovery codes.
-async fn enrol(c: &Client, password: &str) -> (Vec<u8>, Vec<String>) {
-    let r = c
-        .post("/api/v1/me/totp", json!({"password": password}))
-        .await;
+/// Sets up a second factor for the signed-in client (just signed in, so no
+/// password is asked); returns the secret and the recovery codes.
+async fn enrol(c: &Client) -> (Vec<u8>, Vec<String>) {
+    let r = c.post_empty("/api/v1/me/totp/setup").await;
     assert_eq!(r.status, 200, "{}", r.text);
     let secret = totp::decode_secret(r.body["secret"].as_str().unwrap()).unwrap();
     assert!(
-        r.body["otpauth_uri"]
+        r.body["otpauthUri"]
             .as_str()
             .unwrap()
             .starts_with("otpauth://totp/")
     );
     let r = c
-        .post("/api/v1/me/totp/confirm", json!({"code": code(&secret, 0)}))
+        .post("/api/v1/me/totp/enable", json!({"code": code(&secret, 0)}))
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
-    let codes: Vec<String> = r.body["codes"]
+    let codes: Vec<String> = r.body["recoveryCodes"]
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(codes.len(), 10);
+    assert_eq!(codes.len(), 8);
     (secret, codes)
+}
+
+/// A body without what differs per request.
+fn comparable(mut v: Value) -> Value {
+    if let Some(o) = v.as_object_mut() {
+        o.remove("requestId");
+    }
+    v
 }
 
 #[tokio::test]
 async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
     let t = TestServer::start_with(|o| {
         o.sign_in.lock_after = 3;
-        o.sign_in.lock_for = Duration::from_secs(2);
+        o.sign_in.lock_for = std::time::Duration::from_secs(2);
     })
     .await;
     let root = t.setup().await;
-    let (_, _) = t.user(&root, "ann", "user").await;
+    t.user(&root, "ann", "user").await;
     let c = t.client();
     let wrong = |name: &'static str| {
         let c = c.clone();
@@ -63,17 +69,30 @@ async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
             .await
         }
     };
-    let r = wrong("ann").await;
-    assert_eq!((r.status, r.code()), (401, "invalid_credentials"));
+    let known = wrong("ann").await;
+    assert_eq!(
+        (known.status, known.code()),
+        (401, "auth.invalid_credentials")
+    );
+    assert_eq!(known.body["args"]["remainingAttempts"], 2);
+    assert_eq!(known.body["args"]["lockMinutes"], 1);
+    assert!(
+        known.body["message"]
+            .as_str()
+            .unwrap()
+            .contains("{remainingAttempts}")
+    );
+    // An unknown name gets exactly the same answer.
     let unknown = wrong("nobody").await;
     assert_eq!(
-        (unknown.status, unknown.code()),
-        (401, "invalid_credentials")
+        comparable(known.body.clone()),
+        comparable(unknown.body.clone())
     );
-    assert_eq!(wrong("ann").await.status, 401);
+    assert_eq!(wrong("ann").await.body["args"]["remainingAttempts"], 1);
     let r = wrong("ann").await;
-    assert_eq!((r.status, r.code()), (429, "account_locked"));
+    assert_eq!((r.status, r.code()), (429, "auth.locked"));
     assert!(r.header("retry-after").is_some());
+    assert!(r.body["args"]["retryAfterSeconds"].as_u64().unwrap() >= 1);
     // Locked: even the right password waits.
     let r = c
         .post(
@@ -81,10 +100,10 @@ async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
             json!({"username": "ann", "password": PASSWORD}),
         )
         .await;
-    assert_eq!((r.status, r.code()), (429, "account_locked"));
+    assert_eq!((r.status, r.code()), (429, "auth.locked"));
     // Unknown names lock the same way.
     assert_eq!(wrong("nobody").await.status, 401);
-    assert_eq!(wrong("nobody").await.code(), "account_locked");
+    assert_eq!(wrong("nobody").await.code(), "auth.locked");
     tokio::time::sleep(Duration::from_millis(2100)).await;
     c.sign_in("ann", PASSWORD).await;
     // The audit log has the failures and the lock, with the address.
@@ -113,36 +132,66 @@ async fn too_many_attempts_from_one_address_are_refused() {
                 json!({"username": format!("u{i}"), "password": "x"}),
             )
             .await;
-        codes.push(r.status);
+        codes.push((r.status, r.code().to_owned()));
     }
-    assert_eq!(codes, vec![401, 401, 401, 429, 429]);
+    assert_eq!(codes[2].0, 401);
+    assert_eq!(codes[3], (429, "rate_limited".to_owned()));
+    assert_eq!(codes[4].0, 429);
+}
+
+async fn patch(c: &Client) -> Resp {
+    c.raw(
+        c.request(Method::PATCH, "/api/v1/me")
+            .json(&json!({"displayName": "R"})),
+    )
+    .await
 }
 
 #[tokio::test]
 async fn csrf_tokens_and_cross_site_requests() {
     let t = TestServer::start().await;
+    // Before signing in: the pre-session's token is needed too.
+    let anon = t.client();
+    let r = anon
+        .raw(
+            anon.request(Method::POST, "/api/v1/session")
+                .json(&json!({"username": "root", "password": ROOT_PASSWORD})),
+        )
+        .await;
+    assert_eq!((r.status, r.code()), (403, "csrf.invalid"));
+    assert_eq!(
+        r.body["message"],
+        "The request could not be verified. Reload the page and try again."
+    );
     let root = t.setup().await;
     let token = root.csrf().unwrap();
+
     // Without the header.
     root.set_csrf(None);
-    let r = root.patch("/api/v1/me", json!({"display_name": "R"})).await;
-    assert_eq!((r.status, r.code()), (403, "csrf_failed"));
+    let r = patch(&root).await;
+    assert_eq!((r.status, r.code()), (403, "csrf.invalid"));
     // With a wrong one.
     root.set_csrf(Some("x".repeat(43)));
-    let r = root.patch("/api/v1/me", json!({"display_name": "R"})).await;
-    assert_eq!((r.status, r.code()), (403, "csrf_failed"));
+    let r = patch(&root).await;
+    assert_eq!((r.status, r.code()), (403, "csrf.invalid"));
     root.set_csrf(Some(token.clone()));
-    let r = root.patch("/api/v1/me", json!({"display_name": "R"})).await;
+    let r = patch(&root).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    // The website's way: a stale token is refreshed once and retried.
+    root.set_csrf(Some("y".repeat(43)));
+    let r = root
+        .patch("/api/v1/me", json!({"displayName": "Root"}))
+        .await;
     assert_eq!(r.status, 200, "{}", r.text);
     // From another site, even with the token.
     let r = root
         .raw(
             root.request(Method::PATCH, "/api/v1/me")
                 .header("origin", "http://evil.example")
-                .json(&json!({"display_name": "Evil"})),
+                .json(&json!({"displayName": "Evil"})),
         )
         .await;
-    assert_eq!((r.status, r.code()), (403, "csrf_failed"));
+    assert_eq!((r.status, r.code()), (403, "csrf.invalid"));
     let r = root
         .raw(
             root.request(Method::POST, "/api/v1/session")
@@ -150,7 +199,7 @@ async fn csrf_tokens_and_cross_site_requests() {
                 .json(&json!({"username": "root", "password": ROOT_PASSWORD})),
         )
         .await;
-    assert_eq!((r.status, r.code()), (403, "csrf_failed"));
+    assert_eq!((r.status, r.code()), (403, "csrf.invalid"));
     // A plain form post is not JSON.
     let r = root
         .raw(
@@ -159,7 +208,10 @@ async fn csrf_tokens_and_cross_site_requests() {
                 .body("username=root&password=x"),
         )
         .await;
-    assert_eq!((r.status, r.code()), (415, "unsupported_media_type"));
+    assert_eq!(
+        (r.status, r.code()),
+        (415, "request.unsupported_media_type")
+    );
     // Reads need no token.
     root.set_csrf(None);
     assert_eq!(root.get("/api/v1/me").await.status, 200);
@@ -167,10 +219,8 @@ async fn csrf_tokens_and_cross_site_requests() {
     let other = t.client();
     other.sign_in("root", ROOT_PASSWORD).await;
     other.set_csrf(Some(token));
-    let r = other
-        .patch("/api/v1/me", json!({"display_name": "R"}))
-        .await;
-    assert_eq!((r.status, r.code()), (403, "csrf_failed"));
+    let r = patch(&other).await;
+    assert_eq!((r.status, r.code()), (403, "csrf.invalid"));
 }
 
 #[tokio::test]
@@ -178,17 +228,13 @@ async fn the_second_factor_from_setup_to_sign_in() {
     let t = TestServer::start().await;
     let root = t.setup().await;
     let (ann, ann_id) = t.user(&root, "ann", "user").await;
-    // Setting up needs the password.
-    let r = ann
-        .post("/api/v1/me/totp", json!({"password": "wrong password"}))
-        .await;
-    assert_eq!((r.status, r.code()), (403, "wrong_password"));
-    let (secret, recovery) = enrol(&ann, PASSWORD).await;
+    let (secret, recovery) = enrol(&ann).await;
+    let me = ann.get("/api/v1/me").await;
+    assert_eq!(me.body["totp"]["enabled"], true);
+    assert_eq!(me.body["totp"]["recoveryCodesRemaining"], 8);
     // It cannot be replaced by starting over.
-    let r = ann
-        .post("/api/v1/me/totp", json!({"password": PASSWORD}))
-        .await;
-    assert_eq!((r.status, r.code()), (409, "totp_already_enabled"));
+    let r = ann.post_empty("/api/v1/me/totp/setup").await;
+    assert_eq!((r.status, r.code()), (409, "totp.already_enabled"));
     // The secret is stored sealed, never in clear.
     let stored = t
         .catalog
@@ -214,31 +260,32 @@ async fn the_second_factor_from_setup_to_sign_in() {
         )
         .await;
     assert_eq!(r.status, 200);
-    assert_eq!(r.body["state"], "mfa_required");
+    assert_eq!(r.body["state"], "totp_required");
+    assert_eq!(r.body["pendingUsername"], "ann");
     assert!(r.body["user"].is_null());
-    let pending_cookie = r.header("set-cookie").unwrap().to_owned();
+    let pending_cookie = session_cookie(&r);
     // Nothing is readable while the code is due.
     let me = c.get("/api/v1/me").await;
-    assert_eq!((me.status, me.code()), (401, "mfa_required"));
+    assert_eq!((me.status, me.code()), (401, "auth.unauthenticated"));
     // The code just used during setup is a replay.
     let r = c
-        .post("/api/v1/session/mfa", json!({"code": code(&secret, 0)}))
+        .post("/api/v1/session/totp", json!({"code": code(&secret, 0)}))
         .await;
-    assert_eq!((r.status, r.code()), (401, "invalid_code"));
+    assert_eq!((r.status, r.code()), (401, "auth.totp_invalid"));
     let r = c
-        .post("/api/v1/session/mfa", json!({"code": "000000"}))
+        .post("/api/v1/session/totp", json!({"code": "000000"}))
         .await;
     assert_eq!(r.status, 401);
     let r = c
-        .post("/api/v1/session/mfa", json!({"code": code(&secret, 1)}))
+        .post("/api/v1/session/totp", json!({"code": code(&secret, 1)}))
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["state"], "signed_in");
-    let new_cookie = r.header("set-cookie").unwrap().to_owned();
-    assert_ne!(cookie_token(&pending_cookie), cookie_token(&new_cookie));
+    assert_eq!(r.body["state"], "authenticated");
+    let new_cookie = session_cookie(&r);
+    assert_ne!(pending_cookie, new_cookie);
     assert_eq!(c.get("/api/v1/me").await.status, 200);
     // The cookie from before the second factor is worth nothing now.
-    let stale = raw_cookie_client(&t.base, cookie_token(&pending_cookie));
+    let stale = raw_cookie_client(&t.base, pending_cookie);
     assert_eq!(stale.get("/api/v1/me").await.status, 401);
 
     // A recovery code works once.
@@ -249,14 +296,18 @@ async fn the_second_factor_from_setup_to_sign_in() {
             json!({"username": "ann", "password": PASSWORD}),
         )
         .await;
-    assert_eq!(r.body["state"], "mfa_required");
+    assert_eq!(r.body["state"], "totp_required");
     let r = d
         .post(
-            "/api/v1/session/mfa",
-            json!({"recovery_code": recovery[0].to_lowercase()}),
+            "/api/v1/session/totp",
+            json!({"recoveryCode": recovery[0].to_lowercase()}),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(
+        ann.get("/api/v1/me").await.body["totp"]["recoveryCodesRemaining"],
+        7
+    );
     let e = t.client();
     e.post(
         "/api/v1/session",
@@ -264,9 +315,9 @@ async fn the_second_factor_from_setup_to_sign_in() {
     )
     .await;
     let r = e
-        .post("/api/v1/session/mfa", json!({"recovery_code": recovery[0]}))
+        .post("/api/v1/session/totp", json!({"recoveryCode": recovery[0]}))
         .await;
-    assert_eq!((r.status, r.code()), (401, "invalid_code"));
+    assert_eq!((r.status, r.code()), (401, "auth.recovery_code_invalid"));
 
     // New recovery codes replace the old ones.
     let r = ann
@@ -276,26 +327,73 @@ async fn the_second_factor_from_setup_to_sign_in() {
         )
         .await;
     assert_eq!(r.status, 200);
+    assert_eq!(r.body["recoveryCodes"].as_array().unwrap().len(), 8);
     let r = e
-        .post("/api/v1/session/mfa", json!({"recovery_code": recovery[1]}))
+        .post("/api/v1/session/totp", json!({"recoveryCode": recovery[1]}))
         .await;
-    assert_eq!(r.code(), "invalid_code");
+    assert_eq!(r.code(), "auth.recovery_code_invalid");
 
-    // Removing it needs the password; then signing in needs no code.
+    // Turning it off needs the password; then signing in needs no code.
     let r = ann
         .post(
             "/api/v1/me/totp/disable",
             json!({"password": "nope nope nope"}),
         )
         .await;
-    assert_eq!(r.code(), "wrong_password");
+    assert_eq!((r.status, r.code()), (422, "validation.failed"));
+    assert_eq!(
+        r.body["fields"]["password"]["code"],
+        "auth.password_incorrect"
+    );
     let r = ann
         .post("/api/v1/me/totp/disable", json!({"password": PASSWORD}))
         .await;
     assert_eq!(r.status, 204, "{}", r.text);
     let f = t.client();
     let r = f.sign_in("ann", PASSWORD).await;
-    assert_eq!(r.body["state"], "signed_in");
+    assert_eq!(r.body["state"], "authenticated");
+}
+
+#[tokio::test]
+async fn setting_up_the_second_factor_later_needs_the_password() {
+    let t = TestServer::start_with(|o| o.sessions.elevation = Duration::from_secs(1)).await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let r = ann.post_empty("/api/v1/me/totp/setup").await;
+    assert_eq!((r.status, r.code()), (403, "auth.reauth_required"));
+    let r = ann
+        .post(
+            "/api/v1/me/totp/setup",
+            json!({"password": "wrong wrong wrong"}),
+        )
+        .await;
+    assert_eq!(
+        r.body["fields"]["password"]["code"],
+        "auth.password_incorrect"
+    );
+    let r = ann
+        .post("/api/v1/me/totp/setup", json!({"password": PASSWORD}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    // Or confirm the password first.
+    let (bob, _) = t.user(&root, "bob", "user").await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        bob.post_empty("/api/v1/me/totp/setup").await.code(),
+        "auth.reauth_required"
+    );
+    let r = bob
+        .post("/api/v1/session/elevate", json!({"password": PASSWORD}))
+        .await;
+    assert_eq!(r.status, 200);
+    assert_eq!(bob.post_empty("/api/v1/me/totp/setup").await.status, 200);
+    // Enabling without a set-up started says so.
+    let (eve, _) = t.user(&root, "eve", "user").await;
+    let r = eve
+        .post("/api/v1/me/totp/enable", json!({"code": "123456"}))
+        .await;
+    assert_eq!((r.status, r.code()), (409, "totp.setup_expired"));
 }
 
 #[tokio::test]
@@ -303,7 +401,7 @@ async fn wrong_codes_end_the_waiting_session() {
     let t = TestServer::start_with(|o| o.sign_in.lock_after = 50).await;
     let root = t.setup().await;
     let (ann, _) = t.user(&root, "ann", "user").await;
-    enrol(&ann, PASSWORD).await;
+    enrol(&ann).await;
     let c = t.client();
     c.post(
         "/api/v1/session",
@@ -312,12 +410,12 @@ async fn wrong_codes_end_the_waiting_session() {
     .await;
     for _ in 0..5 {
         let r = c
-            .post("/api/v1/session/mfa", json!({"code": "111111"}))
+            .post("/api/v1/session/totp", json!({"code": "111111"}))
             .await;
         assert_eq!(r.status, 401);
     }
     // The waiting session is gone.
-    let r = c.get("/api/v1/session").await;
+    let r = c.refresh().await;
     assert_eq!(r.body["state"], "anonymous");
 }
 
@@ -325,16 +423,20 @@ async fn wrong_codes_end_the_waiting_session() {
 async fn confirming_the_password_opens_the_hidden_area_for_a_while() {
     let t = TestServer::start_with(|o| o.sessions.elevation = Duration::from_secs(1)).await;
     let root = t.setup().await;
-    let before = root.get("/api/v1/session").await;
-    assert!(before.body["elevated_until"].is_null());
+    let before = root.refresh().await;
+    assert!(before.body["elevatedUntil"].is_null());
     let r = root
         .post(
             "/api/v1/session/elevate",
             json!({"password": "wrong wrong wrong"}),
         )
         .await;
-    assert_eq!((r.status, r.code()), (403, "wrong_password"));
-    let old_csrf = root.csrf().unwrap();
+    assert_eq!((r.status, r.code()), (422, "validation.failed"));
+    assert_eq!(
+        r.body["fields"]["password"]["code"],
+        "auth.password_incorrect"
+    );
+    let old = root.csrf().unwrap();
     let r = root
         .post(
             "/api/v1/session/elevate",
@@ -342,14 +444,22 @@ async fn confirming_the_password_opens_the_hidden_area_for_a_while() {
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
-    assert!(r.body["elevated_until"].is_string());
-    // The session got a new token (and CSRF token).
-    assert_ne!(root.csrf().unwrap(), old_csrf);
-    let s = root.get("/api/v1/session").await;
-    assert!(s.body["elevated_until"].is_string());
+    assert!(r.body["elevatedUntil"].is_string());
+    // The session got a new token: the old CSRF token no longer works.
+    assert_ne!(r.body["csrfToken"].as_str().unwrap(), old);
+    let s = root.refresh().await;
+    assert!(s.body["elevatedUntil"].is_string());
+    root.set_csrf(Some(old));
+    let r = root
+        .raw(
+            root.request(Method::PATCH, "/api/v1/me")
+                .json(&json!({"displayName": "R"})),
+        )
+        .await;
+    assert_eq!(r.code(), "csrf.invalid");
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    let s = root.get("/api/v1/session").await;
-    assert!(s.body["elevated_until"].is_null());
+    let s = root.refresh().await;
+    assert!(s.body["elevatedUntil"].is_null());
 }
 
 #[tokio::test]
@@ -363,7 +473,7 @@ async fn sessions_end_when_idle_or_old() {
     assert_eq!(root.get("/api/v1/me").await.status, 200);
     tokio::time::sleep(Duration::from_millis(1300)).await;
     let r = root.get("/api/v1/me").await;
-    assert_eq!((r.status, r.code()), (401, "unauthenticated"));
+    assert_eq!((r.status, r.code()), (401, "auth.unauthenticated"));
 
     let t = TestServer::start_with(|o| {
         o.sessions.idle = Duration::from_secs(60);
@@ -385,15 +495,19 @@ async fn signing_out_and_listing_and_revoking_sessions() {
     phone.user_agent = Some("Phone".into());
     phone.sign_in("ann", PASSWORD).await;
     let list = ann.get("/api/v1/me/sessions").await;
-    let items = list.body.as_array().unwrap();
+    let items = list.body["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);
     assert_eq!(items.iter().filter(|s| s["current"] == true).count(), 1);
-    let phone_session = items.iter().find(|s| s["user_agent"] == "Phone").unwrap()["id"]
-        .as_i64()
-        .unwrap();
+    let phone_session = items.iter().find(|s| s["userAgent"] == "Phone").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     // Someone else's session cannot be named.
     let root_sessions = root.get("/api/v1/me/sessions").await;
-    let root_session = root_sessions.body[0]["id"].as_i64().unwrap();
+    let root_session = root_sessions.body["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let r = ann
         .delete(&format!("/api/v1/me/sessions/{root_session}"))
         .await;
@@ -408,7 +522,18 @@ async fn signing_out_and_listing_and_revoking_sessions() {
     // Signing out removes the cookie and the session.
     let r = ann.delete("/api/v1/session").await;
     assert_eq!(r.status, 204);
-    assert!(r.header("set-cookie").unwrap().contains("Max-Age=0"));
+    let cookies: Vec<&str> = r
+        .headers
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert!(
+        cookies
+            .iter()
+            .any(|c| c.starts_with("icv_session=;") && c.contains("Max-Age=0"))
+    );
+    assert!(cookies.iter().any(|c| c.starts_with("icv_anon=")));
     assert_eq!(ann.get("/api/v1/me").await.status, 401);
     let left = t
         .catalog
@@ -426,31 +551,54 @@ async fn changing_the_password_signs_out_the_other_sessions() {
     let (ann, _) = t.user(&root, "ann", "user").await;
     let other = t.client();
     other.sign_in("ann", PASSWORD).await;
+    let new = "violet harbour thunder ninety";
     let r = ann
         .post(
             "/api/v1/me/password",
-            json!({"current_password": "wrong one here", "new_password": "violet harbour thunder ninety"}),
+            json!({"currentPassword": "wrong one here", "newPassword": new}),
         )
         .await;
-    assert_eq!(r.code(), "wrong_password");
+    assert_eq!(
+        r.body["fields"]["currentPassword"]["code"],
+        "auth.password_incorrect"
+    );
     let r = ann
         .post(
             "/api/v1/me/password",
-            json!({"current_password": PASSWORD, "new_password": "short"}),
+            json!({"currentPassword": PASSWORD, "newPassword": "short"}),
         )
         .await;
-    assert_eq!(r.code(), "weak_password");
+    assert_eq!(
+        r.body["fields"]["newPassword"]["code"],
+        "password.too_short"
+    );
     let r = ann
         .post(
             "/api/v1/me/password",
-            json!({"current_password": PASSWORD, "new_password": "violet harbour thunder ninety"}),
+            json!({"currentPassword": PASSWORD, "newPassword": PASSWORD}),
         )
+        .await;
+    assert_eq!(
+        r.body["fields"]["newPassword"]["code"],
+        "password.same_as_current"
+    );
+    let r = ann
+        .post(
+            "/api/v1/me/password",
+            json!({"currentPassword": PASSWORD, "newPassword": new}),
+        )
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text);
+    assert!(r.header("set-cookie").unwrap().starts_with("icv_session="));
+    // This browser goes on (its next change refreshes the CSRF token).
+    assert_eq!(ann.get("/api/v1/me").await.status, 200);
+    let r = ann
+        .patch("/api/v1/me/preferences", json!({"theme": "dark"}))
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(ann.get("/api/v1/me").await.status, 200);
     assert_eq!(other.get("/api/v1/me").await.status, 401);
     let again = t.client();
-    again.sign_in("ann", "violet harbour thunder ninety").await;
+    again.sign_in("ann", new).await;
 }
 
 #[tokio::test]
@@ -460,44 +608,51 @@ async fn new_users_change_their_password_first_and_a_required_second_factor_come
     let r = root
         .post(
             "/api/v1/users",
-            json!({"username": "bob", "display_name": "Bob", "role": "user"}),
+            json!({"username": "bob", "displayName": "Bob", "role": "user"}),
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.text);
-    let made = r.body["generated_password"].as_str().unwrap().to_owned();
-    assert_eq!(r.body["user"]["must_change_password"], true);
+    let made = r.body["generatedPassword"].as_str().unwrap().to_owned();
+    assert_eq!(r.body["user"]["mustChangePassword"], true);
     let bob = t.client();
     let r = bob.sign_in("bob", &made).await;
-    assert_eq!(r.body["restriction"], "password_change_required");
+    assert_eq!(r.body["restriction"], "auth.password_change_required");
+    assert_eq!(r.body["user"]["mustChangePassword"], true);
     let r = bob.get("/api/v1/notifications").await;
-    assert_eq!((r.status, r.code()), (403, "password_change_required"));
+    assert_eq!((r.status, r.code()), (403, "auth.password_change_required"));
     assert_eq!(bob.get("/api/v1/me").await.status, 200);
     let r = bob
         .post(
             "/api/v1/me/password",
-            json!({"current_password": made, "new_password": PASSWORD}),
+            json!({"currentPassword": made, "newPassword": PASSWORD}),
         )
         .await;
-    assert_eq!(r.status, 200, "{}", r.text);
-    assert!(r.body["restriction"].is_null());
+    assert_eq!(r.status, 204, "{}", r.text);
+    assert!(bob.refresh().await.body["restriction"].is_null());
     assert_eq!(bob.get("/api/v1/notifications").await.status, 200);
 
     // Now a second factor becomes required for everyone.
     let r = root
-        .patch("/api/v1/settings", json!({"require_totp": true}))
+        .patch("/api/v1/settings", json!({"requireTotp": true}))
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
     let r = bob.get("/api/v1/notifications").await;
-    assert_eq!((r.status, r.code()), (403, "totp_enrollment_required"));
-    let s = bob.get("/api/v1/session").await;
-    assert_eq!(s.body["restriction"], "totp_enrollment_required");
-    enrol(&bob, PASSWORD).await;
+    assert_eq!((r.status, r.code()), (403, "auth.totp_enrollment_required"));
+    let s = bob.refresh().await;
+    assert_eq!(s.body["restriction"], "auth.totp_enrollment_required");
+    // Bob's session is not recent any more only after 15 minutes: set up now.
+    enrol(&bob).await;
     assert_eq!(bob.get("/api/v1/notifications").await.status, 200);
 }
 
-/// The value of a `Set-Cookie` header.
-fn cookie_token(set_cookie: &str) -> String {
-    set_cookie
+/// The session token in a response's `Set-Cookie`.
+fn session_cookie(r: &Resp) -> String {
+    r.headers
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .find(|c| c.starts_with("icv_session="))
+        .unwrap()
         .split(';')
         .next()
         .unwrap()

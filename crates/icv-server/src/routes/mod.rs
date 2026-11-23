@@ -23,15 +23,18 @@ use crate::state::AppState;
 #[openapi(
     info(
         title = "Vault for iCloud",
-        description = "The HTTP API of Vault for iCloud. Errors are problem documents \
-            (application/problem+json) with a stable `code`. Web sessions use a cookie \
-            (`icv_session`, or `__Host-icv_session` over HTTPS); requests that change \
-            something also send `X-CSRF-Token` (the `csrf_token` of the session). Third \
-            parties use API tokens: `Authorization: Bearer icv_...`. Times are RFC 3339 in UTC.",
+        description = "The HTTP API of Vault for iCloud. Keys are camelCase, ids are \
+            strings, times are RFC 3339 in UTC. Errors are problem documents \
+            (application/problem+json) with a stable `code`, an English message key \
+            (`message`, with `{placeholders}`) and its `args`; the website translates \
+            the key. Web sessions use a cookie (`icv_session`, or `__Host-icv_session` \
+            over HTTPS); requests that change something send `X-CSRF-Token` (the \
+            `csrfToken` of `GET /session`, which also works before signing in). Third \
+            parties use API tokens: `Authorization: Bearer icv_...`.",
         license(name = "MIT OR Apache-2.0"),
     ),
     modifiers(&Security),
-    components(schemas(crate::error::Problem, crate::error::FieldProblem)),
+    components(schemas(crate::error::Problem, crate::error::FieldError, crate::messages::Message)),
     tags(
         (name = "session", description = "Signing in and out"),
         (name = "setup", description = "First-run setup"),
@@ -85,16 +88,18 @@ pub fn api() -> OpenApiRouter<AppState> {
             session::sign_in,
             session::sign_out
         ))
-        .routes(routes!(session::complete_mfa))
+        .routes(routes!(session::complete_totp))
         .routes(routes!(session::elevate_session))
-        .routes(routes!(setup::get_setup, setup::complete_setup))
+        .routes(routes!(setup::get_setup))
         .routes(routes!(setup::verify_setup_code))
+        .routes(routes!(setup::create_first_admin))
         .routes(routes!(me::get_me, me::update_me))
+        .routes(routes!(me::update_preferences))
         .routes(routes!(me::change_password))
         .routes(routes!(me::list_sessions, me::revoke_other_sessions))
         .routes(routes!(me::revoke_session))
         .routes(routes!(me::start_totp))
-        .routes(routes!(me::confirm_totp))
+        .routes(routes!(me::enable_totp))
         .routes(routes!(me::disable_totp))
         .routes(routes!(me::regenerate_recovery_codes))
         .routes(routes!(users::list_users, users::create_user))
@@ -114,7 +119,9 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(network::validate_certificate))
         .routes(routes!(activity::list_audit))
         .routes(routes!(activity::list_notifications))
-        .routes(routes!(activity::mark_notifications_read))
+        .routes(routes!(activity::mark_notification_read))
+        .routes(routes!(activity::mark_all_notifications_read))
+        .routes(routes!(activity::get_attention))
         .routes(routes!(stream::open_stream))
         .routes(routes!(meta::get_health))
         .routes(routes!(meta::get_openapi))

@@ -17,11 +17,13 @@
 //!
 //! # CSRF
 //!
-//! Requests that change something (`POST`, `PUT`, `PATCH`, `DELETE`) with a
-//! session cookie must carry `X-CSRF-Token`, a value derived from the
-//! session's token that the session endpoints return (`csrf_token`); it
-//! changes whenever the session's token does. All unsafe requests from
-//! browsers must also not come from another site (`Origin`,
+//! Requests that change something (`POST`, `PUT`, `PATCH`, `DELETE`) must
+//! carry `X-CSRF-Token`, a value derived from a cookie the page cannot
+//! read: the session's token once signed in, before that a pre-session
+//! cookie (`icv_anon`, `__Host-icv_anon` over HTTPS) that `GET
+//! /api/v1/session` sets. `GET /api/v1/session` returns the value
+//! (`csrfToken`); it changes whenever the session's token does. All unsafe
+//! requests from browsers must also not come from another site (`Origin`,
 //! `Sec-Fetch-Site`), and bodies must be JSON, which other sites cannot
 //! send without CORS (never allowed here). Requests with an API token
 //! (`Authorization: Bearer`) carry no ambient credentials and skip the
@@ -43,6 +45,10 @@ use crate::util::{b64url, constant_eq, now_ms, sha256_labelled};
 
 pub const SESSION_COOKIE: &str = "icv_session";
 pub const SESSION_COOKIE_SECURE: &str = "__Host-icv_session";
+/// The pre-session cookie: CSRF protection and setup progress before
+/// signing in.
+pub const ANON_COOKIE: &str = "icv_anon";
+pub const ANON_COOKIE_SECURE: &str = "__Host-icv_anon";
 pub const CSRF_HEADER: &str = "x-csrf-token";
 /// API tokens start with this.
 pub const TOKEN_PREFIX: &str = "icv_";
@@ -54,6 +60,35 @@ pub fn cookie_name(https: bool) -> &'static str {
     } else {
         SESSION_COOKIE
     }
+}
+
+/// The pre-session cookie's name for a request over HTTPS or not.
+pub fn anon_cookie_name(https: bool) -> &'static str {
+    if https {
+        ANON_COOKIE_SECURE
+    } else {
+        ANON_COOKIE
+    }
+}
+
+/// The `Set-Cookie` value of a pre-session cookie (a day).
+pub fn anon_cookie(token: &str, https: bool) -> HeaderValue {
+    let secure = if https { "; Secure" } else { "" };
+    let v = format!(
+        "{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400{secure}",
+        anon_cookie_name(https)
+    );
+    HeaderValue::from_str(&v).expect("cookie values are ASCII")
+}
+
+/// The `Set-Cookie` value that removes the pre-session cookie.
+pub fn clear_anon_cookie(https: bool) -> HeaderValue {
+    let secure = if https { "; Secure" } else { "" };
+    let v = format!(
+        "{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}",
+        anon_cookie_name(https)
+    );
+    HeaderValue::from_str(&v).expect("cookie values are ASCII")
 }
 
 /// The value of cookie `name` (the first one), if it looks like a token.
@@ -140,8 +175,8 @@ pub enum Restriction {
 impl Restriction {
     pub fn code(self) -> &'static str {
         match self {
-            Self::PasswordChange => "password_change_required",
-            Self::TotpEnrollment => "totp_enrollment_required",
+            Self::PasswordChange => "auth.password_change_required",
+            Self::TotpEnrollment => "auth.totp_enrollment_required",
         }
     }
 }
@@ -182,10 +217,18 @@ pub struct TokenAuth {
     pub meta: ClientMeta,
 }
 
+/// Nobody signed in.
+#[derive(Debug)]
+pub struct AnonAuth {
+    pub meta: ClientMeta,
+    /// The pre-session cookie's token, if the browser has one.
+    pub token: Option<Zeroizing<String>>,
+}
+
 /// Who is asking.
 #[derive(Debug, Clone)]
 pub enum Auth {
-    Anonymous(ClientMeta),
+    Anonymous(Arc<AnonAuth>),
     /// Password given, second factor still due.
     Pending(Arc<SessionAuth>),
     User(Arc<SessionAuth>),
@@ -195,7 +238,7 @@ pub enum Auth {
 impl Auth {
     pub fn meta(&self) -> &ClientMeta {
         match self {
-            Self::Anonymous(m) => m,
+            Self::Anonymous(a) => &a.meta,
             Self::Pending(s) | Self::User(s) => &s.meta,
             Self::Token(t) => &t.meta,
         }
@@ -242,7 +285,19 @@ fn same_site(headers: &HeaderMap, meta: &ClientMeta) -> bool {
 }
 
 fn csrf_failed() -> ApiError {
-    ApiError::new(StatusCode::FORBIDDEN, "csrf_failed")
+    ApiError::new(StatusCode::FORBIDDEN, "csrf.invalid")
+}
+
+/// Whether the request's `X-CSRF-Token` is the one derived from `token`.
+fn csrf_matches(headers: &HeaderMap, token: Option<&str>) -> bool {
+    let Some(token) = token else {
+        return false;
+    };
+    let sent = headers
+        .get(CSRF_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    constant_eq(sent.as_bytes(), csrf_token(token).as_bytes())
 }
 
 /// Resolves the request's principal (once per request).
@@ -270,12 +325,12 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
             .and_then(|v| v.strip_prefix("Bearer "))
             .map(str::trim)
             .filter(|t| t.starts_with(TOKEN_PREFIX) && t.len() < 128)
-            .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "invalid_token"))?;
+            .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "auth.token_invalid"))?;
         let hash = api_token_hash(token);
         let viewer = state
             .db(move |c| c.reader()?.viewer_for_api_token(&hash))
             .await?
-            .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "invalid_token"))?;
+            .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "auth.token_invalid"))?;
         let id = viewer
             .token()
             .ok_or_else(|| ApiError::internal("token viewer"))?;
@@ -294,8 +349,15 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
         return Err(csrf_failed());
     }
 
+    let anon = cookie_value(&parts.headers, anon_cookie_name(meta.https)).map(Zeroizing::new);
+    let anonymous = |meta: ClientMeta, anon: Option<Zeroizing<String>>| {
+        if unsafe_req && !csrf_matches(&parts.headers, anon.as_deref().map(String::as_str)) {
+            return Err(csrf_failed());
+        }
+        Ok(Auth::Anonymous(Arc::new(AnonAuth { meta, token: anon })))
+    };
     let Some(token) = cookie_value(&parts.headers, cookie_name(meta.https)) else {
-        return Ok(Auth::Anonymous(meta));
+        return anonymous(meta, anon);
     };
     let token = Zeroizing::new(token);
     let hash = session_hash(&token);
@@ -323,7 +385,7 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
         })
         .await?;
     let Some((session, user, viewer, require_totp)) = found else {
-        return Ok(Auth::Anonymous(meta));
+        return anonymous(meta, anon);
     };
     let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
     let expired = user.disabled
@@ -332,17 +394,10 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
         || (session.mfa_pending
             && session.created_at.saturating_add(ms(lifetimes.mfa_pending)) <= now);
     if expired {
-        return Ok(Auth::Anonymous(meta));
+        return anonymous(meta, anon);
     }
-    if unsafe_req {
-        let sent = parts
-            .headers
-            .get(CSRF_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        if !constant_eq(sent.as_bytes(), csrf_token(&token).as_bytes()) {
-            return Err(csrf_failed());
-        }
+    if unsafe_req && !csrf_matches(&parts.headers, Some(&token)) {
+        return Err(csrf_failed());
     }
     if !session.mfa_pending && now - session.last_seen_at > 60_000 {
         let id = session.id;
@@ -392,9 +447,13 @@ impl FromRequestParts<AppState> for MaybeAuth {
 fn session_only(auth: Auth) -> Result<Arc<SessionAuth>, ApiError> {
     match auth {
         Auth::User(s) => Ok(s),
-        Auth::Pending(_) => Err(ApiError::new(StatusCode::UNAUTHORIZED, "mfa_required")),
-        Auth::Token(_) => Err(ApiError::new(StatusCode::FORBIDDEN, "token_not_accepted")),
-        Auth::Anonymous(_) => Err(ApiError::unauthenticated()),
+        // Half signed in counts as not signed in; the session says what is
+        // due.
+        Auth::Pending(_) | Auth::Anonymous(_) => Err(ApiError::unauthenticated()),
+        Auth::Token(_) => Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "auth.token_not_accepted",
+        )),
     }
 }
 

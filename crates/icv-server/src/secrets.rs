@@ -576,4 +576,150 @@ mod tests {
         assert!(!debug.contains(key_line));
         assert!(!format!("{:?}", KeySource::Inline(Zeroizing::new("abc".into()))).contains("abc"));
     }
+
+    fn catalog_with_accounts(dir: &Path) -> (Catalog, AccountId, AccountId) {
+        use icv_catalog::{Actor, NewAccount, NewUser, Realm, Role};
+        let cat = Catalog::open(dir.join("c.db")).unwrap();
+        let owner = cat
+            .writer()
+            .unwrap()
+            .create_user(
+                &Actor::system(),
+                &NewUser {
+                    username: "owner",
+                    display_name: "owner",
+                    password_hash: None,
+                    role: Role::SuperAdmin,
+                    locale: None,
+                    must_change_password: false,
+                },
+                0,
+            )
+            .unwrap();
+        let mut ids = Vec::new();
+        for name in ["a", "b"] {
+            ids.push(
+                cat.writer()
+                    .unwrap()
+                    .create_account(
+                        &Actor::system(),
+                        owner,
+                        &NewAccount {
+                            display_name: name,
+                            apple_id: &format!("{name}@example.invalid"),
+                            realm: Realm::Global,
+                            backup_dir: &format!("/photos/{name}"),
+                            layout_template: "{yyyy}/{filename}",
+                            schedule: serde_json::json!({}),
+                            filters: serde_json::json!({}),
+                            options: serde_json::json!({}),
+                            save_password: true,
+                        },
+                        0,
+                    )
+                    .unwrap(),
+            );
+        }
+        (cat, ids[0], ids[1])
+    }
+
+    fn state(marker: &str) -> SessionState {
+        let mut s = SessionState::new();
+        s.client_id = Some(marker.to_owned());
+        s.trust_token = Some(format!("trust-{marker}"));
+        s
+    }
+
+    #[test]
+    fn the_session_store_seals_migrates_and_keeps_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cat, a, b) = catalog_with_accounts(dir.path());
+        let legacy = dir.path().join("sessions");
+        let files = FileSessionStore::new(&legacy).unwrap();
+        let keys = Arc::new(KeyRing::generate());
+        let store = CatalogSessionStore::new(cat.clone(), keys.clone(), Some(&legacy));
+
+        // A plain copy from an earlier version moves into the catalog.
+        let plain = legacy.join(format!("{a}.json"));
+        std::fs::write(&plain, serde_json::to_vec(&state("from-file")).unwrap()).unwrap();
+        let loaded = store.load(a).unwrap().unwrap();
+        assert_eq!(loaded.client_id.as_deref(), Some("from-file"));
+        assert!(!plain.exists(), "the plain copy is deleted once sealed");
+        let sealed = cat
+            .reader()
+            .unwrap()
+            .account_secret(a, ICLOUD_SESSION)
+            .unwrap()
+            .unwrap();
+        assert!(!sealed.ciphertext.windows(10).any(|w| w == b"trust-from"));
+        assert_eq!(sealed.key_id, keys.current_id());
+
+        // Saving and loading round-trips through the seal.
+        store.save(a, &state("renewed")).unwrap();
+        assert_eq!(
+            store.load(a).unwrap().unwrap().client_id.as_deref(),
+            Some("renewed")
+        );
+
+        // A linked file stays where it is and is written in place.
+        let elsewhere = dir.path().join("kept-elsewhere.json");
+        std::fs::write(&elsewhere, serde_json::to_vec(&state("linked")).unwrap()).unwrap();
+        files.link(b, &elsewhere).unwrap();
+        assert_eq!(
+            store.load(b).unwrap().unwrap().client_id.as_deref(),
+            Some("linked")
+        );
+        store.save(b, &state("linked-2")).unwrap();
+        let back: SessionState =
+            serde_json::from_str(&std::fs::read_to_string(&elsewhere).unwrap()).unwrap();
+        assert_eq!(back.client_id.as_deref(), Some("linked-2"));
+        assert!(
+            cat.reader()
+                .unwrap()
+                .account_secret(b, ICLOUD_SESSION)
+                .unwrap()
+                .is_none()
+        );
+
+        // Importing replaces the link with a sealed copy; forgetting drops it.
+        store.import(b, &state("imported")).unwrap();
+        assert!(!files.is_linked(b));
+        assert!(elsewhere.exists(), "a linked file itself is never deleted");
+        assert_eq!(
+            store.load(b).unwrap().unwrap().client_id.as_deref(),
+            Some("imported")
+        );
+        store.forget(b).unwrap();
+        assert!(store.load(b).unwrap().is_none());
+
+        // A ciphertext moved to another account does not open, and the
+        // error says nothing of the content.
+        let sealed = cat
+            .reader()
+            .unwrap()
+            .account_secret(a, ICLOUD_SESSION)
+            .unwrap()
+            .unwrap();
+        cat.writer()
+            .unwrap()
+            .put_account_secret(b, ICLOUD_SESSION, &sealed.ciphertext, &sealed.key_id, 0)
+            .unwrap();
+        let err = store.load(b).unwrap_err().to_string();
+        assert!(err.contains("could not be opened"), "{err}");
+        assert!(!err.contains("renewed") && !err.contains("trust"));
+
+        // Another master key cannot open anything.
+        let other = CatalogSessionStore::new(cat.clone(), Arc::new(KeyRing::generate()), None);
+        assert!(other.load(a).is_err());
+
+        // migrate_files moves every plain copy at once.
+        let plain_b = legacy.join(format!("{b}.json"));
+        cat.writer()
+            .unwrap()
+            .delete_account_secret(b, ICLOUD_SESSION)
+            .unwrap();
+        std::fs::write(&plain_b, serde_json::to_vec(&state("batch")).unwrap()).unwrap();
+        assert_eq!(store.migrate_files().unwrap(), vec![b]);
+        assert!(!plain_b.exists());
+    }
 }

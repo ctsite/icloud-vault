@@ -9,19 +9,21 @@ use serde_json::json;
 async fn the_first_user_becomes_super_administrator_once() {
     let t = TestServer::start().await;
     let c = t.client();
-    let r = c.get("/api/v1/setup").await;
-    assert_eq!(r.body["required"], true);
-    let r = c.get("/api/v1/session").await;
-    assert_eq!(r.body["state"], "anonymous");
-    assert_eq!(r.body["setup_required"], true);
-    // Signing in before setup says so.
+    // Before signing in there is a session too, with a CSRF token.
+    let r = c.refresh().await;
+    assert_eq!(r.body["state"], "setup_required");
+    assert!(r.body["csrfToken"].as_str().is_some_and(|t| !t.is_empty()));
+    assert!(r.header("set-cookie").unwrap().starts_with("icv_anon="));
+    assert_eq!(c.get("/api/v1/setup").await.body["step"], "code");
+    // Signing in before setup says what to do.
     let r = c
         .post(
             "/api/v1/session",
             json!({"username": "root", "password": ROOT_PASSWORD}),
         )
         .await;
-    assert_eq!((r.status, r.code()), (409, "setup_required"));
+    assert_eq!((r.status, r.code()), (403, "setup.code_required"));
+    assert_eq!(r.body["message"], "Enter the setup code first.");
 
     let code = t.server().setup_code().unwrap();
     // The code is in a private file for installers and the command line.
@@ -37,76 +39,99 @@ async fn the_first_user_becomes_super_administrator_once() {
         assert_eq!(mode & 0o777, 0o600);
     }
 
+    // The administrator cannot be made before the code.
+    let admin = json!({"username": "root", "displayName": "Root", "password": ROOT_PASSWORD});
+    let r = c.post("/api/v1/setup/admin", admin.clone()).await;
+    assert_eq!((r.status, r.code()), (403, "setup.code_required"));
     let r = c
-        .post("/api/v1/setup/verify", json!({"code": "AAAA-BBBB-CCCC"}))
+        .post("/api/v1/setup/code", json!({"code": "AAAA-BBBB-CCCC"}))
         .await;
-    assert_eq!((r.status, r.code()), (403, "invalid_setup_code"));
-    let r = c
-        .post("/api/v1/setup/verify", json!({"code": code.to_lowercase()}))
-        .await;
-    assert_eq!(r.status, 204, "{}", r.text);
-
-    // Weak passwords and odd names are refused before anything is made.
+    assert_eq!((r.status, r.code()), (400, "setup.code_invalid"));
     let r = c
         .post(
-            "/api/v1/setup",
-            json!({"code": code, "username": "root", "display_name": "Root", "password": "short"}),
+            "/api/v1/setup/code",
+            json!({"code": code.to_lowercase().replace('-', " ")}),
         )
         .await;
-    assert_eq!((r.status, r.code()), (422, "weak_password"));
+    assert_eq!((r.status, r.body["step"].as_str()), (200, Some("admin")));
+    assert_eq!(c.get("/api/v1/setup").await.body["step"], "admin");
+    // Another browser still needs the code.
+    assert_eq!(t.client().get("/api/v1/setup").await.body["step"], "code");
+
+    // Inputs are checked together, with a code and a message per field.
     let r = c
         .post(
-            "/api/v1/setup",
-            json!({"code": code, "username": "has space", "display_name": "Root",
-                   "password": ROOT_PASSWORD}),
+            "/api/v1/setup/admin",
+            json!({"username": "Has Space", "displayName": " ", "password": "short"}),
         )
         .await;
-    assert_eq!((r.status, r.code()), (422, "invalid_input"));
+    assert_eq!((r.status, r.code()), (422, "validation.failed"));
+    assert_eq!(r.body["fields"]["username"]["code"], "username.invalid");
+    assert_eq!(
+        r.body["fields"]["displayName"]["code"],
+        "display_name.required"
+    );
+    assert_eq!(r.body["fields"]["password"]["code"], "password.too_short");
+    assert_eq!(
+        r.body["fields"]["password"]["message"],
+        "Use at least {min} characters."
+    );
+    assert_eq!(r.body["fields"]["password"]["args"]["min"], 12);
 
     let r = c
         .post(
-            "/api/v1/setup",
-            json!({"code": code, "username": "root", "display_name": "Root",
-                   "password": ROOT_PASSWORD, "locale": "en"}),
+            "/api/v1/setup/admin",
+            json!({"username": "Root", "displayName": "Root", "password": ROOT_PASSWORD}),
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.text);
-    assert_eq!(r.body["state"], "signed_in");
+    assert_eq!(r.body["state"], "authenticated");
+    assert_eq!(r.body["user"]["username"], "root");
     assert_eq!(r.body["user"]["role"], "super_admin");
-    assert_eq!(r.body["setup_required"], false);
-    assert!(r.body["csrf_token"].is_string());
-    let cookie = r.header("set-cookie").unwrap();
-    assert!(cookie.starts_with("icv_session=") && cookie.contains("HttpOnly"));
+    assert_eq!(r.body["superAdministrator"]["displayName"], "Root");
+    let cookies: Vec<&str> = r
+        .headers
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert!(
+        cookies
+            .iter()
+            .any(|c| c.starts_with("icv_session=") && c.contains("HttpOnly"))
+    );
+    assert!(cookies.iter().any(|c| c.starts_with("icv_anon=;")));
     assert!(!t.dir.path().join("setup-code").exists());
     assert!(t.server().setup_code().is_none());
 
     // Signed in: the user's own view works.
     let me = c.get("/api/v1/me").await;
     assert_eq!(me.status, 200, "{}", me.text);
-    assert_eq!(me.body["user"]["username"], "root");
-    assert_eq!(me.body["super_admin"]["username"], "root");
+    assert_eq!(me.body["username"], "root");
+    assert_eq!(me.body["totp"]["enabled"], false);
+    assert!(me.body["totp"]["recoveryCodesRemaining"].is_null());
 
     // Afterwards setup refuses, with any code.
     let other = t.client();
-    for path in ["/api/v1/setup", "/api/v1/setup/verify"] {
-        let r = other
-            .post(
-                path,
-                json!({"code": code, "username": "evil", "display_name": "x", "password": ROOT_PASSWORD}),
-            )
-            .await;
-        assert!(r.status == 409 || r.status == 422, "{path}: {}", r.text);
-    }
     let r = other
-        .post("/api/v1/setup/verify", json!({"code": code}))
+        .post("/api/v1/setup/code", json!({"code": code}))
         .await;
-    assert_eq!((r.status, r.code()), (409, "setup_done"));
-    assert_eq!(other.get("/api/v1/setup").await.body["required"], false);
+    assert_eq!((r.status, r.code()), (409, "setup.already_complete"));
+    let r = other.post("/api/v1/setup/admin", admin).await;
+    assert_eq!((r.status, r.code()), (409, "setup.already_complete"));
+    assert_eq!(other.get("/api/v1/setup").await.body["step"], "done");
+    assert_eq!(other.refresh().await.body["state"], "anonymous");
 
     // The audit log has it.
     let r = c.get("/api/v1/audit?action=setup.complete").await;
     assert_eq!(r.status, 200, "{}", r.text);
-    assert_eq!(r.body["items"].as_array().unwrap().len(), 1);
+    let items = r.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0]["message"],
+        "First-run setup made {target} the super administrator."
+    );
+    assert_eq!(items[0]["args"]["target"], "root");
 }
 
 #[tokio::test]
@@ -116,20 +141,21 @@ async fn wrong_setup_codes_are_limited() {
     let mut limited = false;
     for _ in 0..12 {
         let r = c
-            .post("/api/v1/setup/verify", json!({"code": "WRONG-CODE-0000"}))
+            .post("/api/v1/setup/code", json!({"code": "WRONG-CODE-0000"}))
             .await;
         if r.status == 429 {
             assert_eq!(r.code(), "rate_limited");
             assert!(r.header("retry-after").is_some());
+            assert!(r.body["args"]["retryAfterSeconds"].as_u64().unwrap() > 0);
             limited = true;
             break;
         }
-        assert_eq!(r.code(), "invalid_setup_code");
+        assert_eq!(r.code(), "setup.code_invalid");
     }
     assert!(limited);
     // Even the right code waits now.
     let code = t.server().setup_code().unwrap();
-    let r = c.post("/api/v1/setup/verify", json!({"code": code})).await;
+    let r = c.post("/api/v1/setup/code", json!({"code": code})).await;
     assert_eq!(r.status, 429);
 }
 

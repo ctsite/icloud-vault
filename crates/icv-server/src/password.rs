@@ -15,8 +15,6 @@ pub const MIN_LENGTH: usize = 12;
 /// The longest password accepted, in bytes (hashing cost does not depend on
 /// it, but the strength estimate does).
 pub const MAX_BYTES: usize = 1024;
-/// The lowest zxcvbn score (0 to 4) accepted.
-pub const MIN_SCORE: u8 = 2;
 
 /// argon2id cost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,20 +140,16 @@ fn verify_now(params: PasswordParams, password: &str, hash: &str) -> bool {
         .is_ok()
 }
 
-/// What the strength check says about a password.
+/// What the strength estimate says about a password (advice only).
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Strength {
     /// zxcvbn's score, 0 (guessable) to 4 (very hard to guess).
     pub score: u8,
-    /// Whether the password would be accepted.
+    /// Whether the password meets the rule (its length).
     pub acceptable: bool,
     /// The shortest length accepted.
     pub min_length: usize,
-    /// A warning from the estimator (English), if any.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warning: Option<String>,
-    /// Suggestions from the estimator (English).
-    pub suggestions: Vec<String>,
 }
 
 /// Estimates a password's strength; `context` holds words the password
@@ -165,52 +159,34 @@ pub fn strength(password: &str, context: &[&str]) -> Strength {
     // The estimator's time grows with length; long passwords are strong
     // enough on length alone.
     let sample: String = password.chars().take(100).collect();
-    let (score, warning, suggestions) = if sample.is_empty() {
-        (0, None, Vec::new())
+    let score = if sample.is_empty() {
+        0
     } else {
-        let e = zxcvbn::zxcvbn(&sample, context);
-        let fb = e.feedback();
-        (
-            u8::from(e.score()),
-            fb.and_then(|f| f.warning()).map(|w| w.to_string()),
-            fb.map(|f| f.suggestions().iter().map(ToString::to_string).collect())
-                .unwrap_or_default(),
-        )
+        u8::from(zxcvbn::zxcvbn(&sample, context).score())
     };
     Strength {
         score,
-        acceptable: chars >= MIN_LENGTH && password.len() <= MAX_BYTES && score >= MIN_SCORE,
+        acceptable: chars >= MIN_LENGTH && password.len() <= MAX_BYTES,
         min_length: MIN_LENGTH,
-        warning,
-        suggestions,
     }
 }
 
-/// Errors unless the password may be used.
-pub fn check_new(field: &str, password: &str, context: &[&str]) -> Result<(), ApiError> {
+/// Errors unless the password may be used: at least [`MIN_LENGTH`]
+/// characters and at most [`MAX_BYTES`] bytes. The strength estimate is
+/// advice for the person choosing, not a rule.
+pub fn check_new(field: &str, password: &str) -> Result<(), ApiError> {
     if password.len() > MAX_BYTES {
-        return Err(ApiError::invalid(
-            field,
-            "too_long",
-            "the password is too long",
-        ));
+        return Err(ApiError::validation(field, "password.too_long"));
     }
     if password.chars().count() < MIN_LENGTH {
         return Err(
-            ApiError::new(http::StatusCode::UNPROCESSABLE_ENTITY, "weak_password")
-                .detail(format!("a password has at least {MIN_LENGTH} characters"))
-                .field(field, "too_short", None),
-        );
-    }
-    let s = strength(password, context);
-    if !s.acceptable {
-        return Err(
-            ApiError::new(http::StatusCode::UNPROCESSABLE_ENTITY, "weak_password")
-                .detail(
-                    s.warning
-                        .unwrap_or_else(|| "the password is too easy to guess".into()),
-                )
-                .field(field, "too_weak", None),
+            ApiError::new(http::StatusCode::UNPROCESSABLE_ENTITY, "validation.failed")
+                .field_message(
+                    field,
+                    "password.too_short",
+                    crate::messages::Message::new(crate::messages::PASSWORD_TOO_SHORT)
+                        .arg("min", MIN_LENGTH),
+                ),
         );
     }
     Ok(())
@@ -253,17 +229,22 @@ mod tests {
     }
 
     #[test]
-    fn the_strength_rule() {
-        assert!(check_new("p", "short", &[]).is_err());
-        assert!(check_new("p", "aaaaaaaaaaaaaaaa", &[]).is_err());
-        assert!(check_new("p", "password1234", &[]).is_err());
-        assert!(check_new("p", "qwertyuiop12", &[]).is_err());
-        assert!(check_new("p", "annabelle1990", &["annabelle"]).is_err());
-        assert!(check_new("p", "correct horse battery staple", &[]).is_ok());
-        assert!(check_new("p", &generate(), &[]).is_ok());
-        assert!(check_new("p", &"x".repeat(2000), &[]).is_err());
-        let s = strength("password1234", &[]);
-        assert!(!s.acceptable);
-        assert!(s.score < MIN_SCORE);
+    fn the_length_rule_and_the_estimate() {
+        let e = check_new("p", "short").unwrap_err();
+        assert_eq!(e.fields["p"].code, "password.too_short");
+        assert_eq!(e.fields["p"].args["min"], 12);
+        // Twelve characters, counted as characters, not bytes.
+        assert!(check_new("p", "ááááááááááá").is_err());
+        assert!(check_new("p", "áááááááááááá").is_ok());
+        assert!(check_new("p", "correct horse battery staple").is_ok());
+        assert!(check_new("p", &generate()).is_ok());
+        assert_eq!(
+            check_new("p", &"x".repeat(2000)).unwrap_err().fields["p"].code,
+            "password.too_long"
+        );
+        let weak = strength("password1234", &[]);
+        assert!(weak.acceptable && weak.score <= 1);
+        assert!(strength("correct horse battery staple", &[]).score >= 3);
+        assert!(!strength("short", &[]).acceptable);
     }
 }

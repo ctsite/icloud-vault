@@ -10,178 +10,139 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
-use crate::auth::{self, AnyUser, SignedIn};
+use crate::auth::{self, AnyUser, SessionAuth, SignedIn};
 use crate::error::{ApiError, ApiResult, Problem};
-use crate::extract::{ApiJson, ApiPath};
-use crate::routes::session::{SessionStateView, audit, confirm_password, renew};
+use crate::extract::{ApiJson, ApiPath, OptionalJson, parse_id};
+use crate::routes::session::{audit, confirm_password, cookie, rotate};
 use crate::routes::views::{
-    Count, PasswordConfirmation, SuperAdminView, UserView, check_display_name, check_locale,
-    double_option,
+    Count, CurrentUser, NotificationPreferences, PasswordConfirmation, Preferences,
+    StoredPreferences, Theme, check_language, current_user, display_name, double_option,
 };
 use crate::state::AppState;
 use crate::totp;
-use crate::util::{now_ms, rfc3339, rfc3339_opt};
-
-/// Light, dark, or as the system.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Theme {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
-/// Which notifications a user wants (in the notification centre and on
-/// the external channels).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(default)]
-pub struct NotificationPreferences {
-    /// An iCloud account needs signing in again, or its syncs keep failing.
-    pub account_problems: bool,
-    /// Each finished sync.
-    pub sync_reports: bool,
-    /// System matters (administrators): certificates, disk space, updates.
-    pub system: bool,
-}
-
-impl Default for NotificationPreferences {
-    fn default() -> Self {
-        Self {
-            account_problems: true,
-            sync_reports: false,
-            system: true,
-        }
-    }
-}
-
-/// Personal settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(default)]
-pub struct Preferences {
-    pub theme: Theme,
-    pub notifications: NotificationPreferences,
-}
+use crate::util::{now_ms, rfc3339};
 
 /// The signed-in user.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct MeView {
-    pub user: UserView,
-    pub preferences: Preferences,
-    /// Who sees every account's photos (the website says so).
-    pub super_admin: Option<SuperAdminView>,
-    /// Until when the hidden area is open.
-    pub elevated_until: Option<String>,
-}
-
-async fn me_view(state: &AppState, s: &auth::SessionAuth) -> ApiResult<MeView> {
-    let user = s.user.id;
-    let (u, sa) = state
-        .db(move |c| {
-            let r = c.reader()?;
-            Ok((r.user(user)?, r.super_admin()?))
-        })
-        .await?;
-    let u = u.ok_or_else(ApiError::unauthenticated)?;
-    let now = now_ms();
-    Ok(MeView {
-        preferences: serde_json::from_value(u.preferences.clone()).unwrap_or_default(),
-        user: (&u).into(),
-        super_admin: sa.map(Into::into),
-        elevated_until: rfc3339_opt(s.session.elevated_until.filter(|t| *t > now)),
-    })
-}
-
-/// The signed-in user, with preferences.
 #[utoipa::path(get, path = "/api/v1/me", tag = "me",
-    responses((status = 200, body = MeView), (status = 401, body = Problem)),
+    responses((status = 200, body = CurrentUser), (status = 401, body = Problem)),
     security(("session" = [])))]
-pub async fn get_me(State(state): State<AppState>, AnyUser(s): AnyUser) -> ApiResult<Json<MeView>> {
-    Ok(Json(me_view(&state, &s).await?))
+pub async fn get_me(
+    State(state): State<AppState>,
+    AnyUser(s): AnyUser,
+) -> ApiResult<Json<CurrentUser>> {
+    Ok(Json(current_user(&state, s.user.id).await?))
 }
 
-/// Changes to the own profile; missing fields stay.
+/// A new display name.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MeUpdate {
-    pub display_name: Option<String>,
-    /// `zh-TW`, `en`, or null to follow the browser.
-    #[serde(default, deserialize_with = "double_option")]
-    #[schema(value_type = Option<String>)]
-    pub locale: Option<Option<String>>,
-    pub preferences: Option<Preferences>,
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProfileUpdate {
+    pub display_name: String,
 }
 
-/// Changes the own display name, language or preferences.
-#[utoipa::path(patch, path = "/api/v1/me", tag = "me", request_body = MeUpdate,
-    responses((status = 200, body = MeView), (status = 422, body = Problem)),
+/// Changes the own display name.
+#[utoipa::path(patch, path = "/api/v1/me", tag = "me", request_body = ProfileUpdate,
+    responses((status = 200, body = CurrentUser), (status = 422, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn update_me(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
-    ApiJson(req): ApiJson<MeUpdate>,
-) -> ApiResult<Json<MeView>> {
-    if let Some(n) = &req.display_name {
-        check_display_name(n)?;
-    }
-    if let Some(l) = &req.locale {
-        check_locale("locale", l.as_deref())?;
-    }
+    ApiJson(req): ApiJson<ProfileUpdate>,
+) -> ApiResult<Json<CurrentUser>> {
+    let name = display_name(&req.display_name)
+        .ok_or_else(|| ApiError::validation("displayName", "display_name.required"))?;
     let user = s.user.id;
-    let name = req.display_name.map(|n| n.trim().to_owned());
-    let locale = req.locale;
-    let prefs = req
-        .preferences
-        .map(|p| serde_json::to_value(p).map_err(ApiError::internal))
-        .transpose()?;
     let now = now_ms();
     state
         .db(move |c| {
-            c.writer()?.update_profile(
-                user,
-                name.as_deref(),
-                locale.as_ref().map(|l| l.as_deref()),
-                prefs.as_ref(),
-                now,
-            )
+            c.writer()?
+                .update_profile(user, Some(&name), None, None, now)
         })
         .await?;
-    Ok(Json(me_view(&state, &s).await?))
+    Ok(Json(current_user(&state, user).await?))
+}
+
+/// Changes to the preferences; missing fields stay.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PreferencesUpdate {
+    /// `zh-TW`, `en`, or null to follow the browser.
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub language: Option<Option<String>>,
+    pub theme: Option<Theme>,
+    pub notifications: Option<NotificationPreferences>,
+}
+
+/// Changes the own language, theme or notification choices.
+#[utoipa::path(patch, path = "/api/v1/me/preferences", tag = "me", request_body = PreferencesUpdate,
+    responses((status = 200, body = Preferences), (status = 422, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn update_preferences(
+    State(state): State<AppState>,
+    AnyUser(s): AnyUser,
+    ApiJson(req): ApiJson<PreferencesUpdate>,
+) -> ApiResult<Json<Preferences>> {
+    if let Some(l) = &req.language {
+        check_language("language", l.as_deref())?;
+    }
+    let mut stored: StoredPreferences =
+        serde_json::from_value(s.user.preferences.clone()).unwrap_or_default();
+    if let Some(t) = req.theme {
+        stored.theme = t;
+    }
+    if let Some(n) = req.notifications {
+        stored.notifications = n;
+    }
+    let prefs = serde_json::to_value(&stored).map_err(ApiError::internal)?;
+    let user = s.user.id;
+    let language = req.language;
+    let now = now_ms();
+    let u = state
+        .db(move |c| {
+            c.writer()?.update_profile(
+                user,
+                None,
+                language.as_ref().map(|l| l.as_deref()),
+                Some(&prefs),
+                now,
+            )?;
+            c.reader()?.user(user)
+        })
+        .await?
+        .ok_or_else(ApiError::unauthenticated)?;
+    Ok(Json(Preferences::of(&u)))
 }
 
 /// A new password.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PasswordChange {
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ChangePasswordRequest {
     pub current_password: String,
     pub new_password: String,
 }
 
-/// Changes the own password. Signs out every other session and renews
-/// this one.
-#[utoipa::path(post, path = "/api/v1/me/password", tag = "me", request_body = PasswordChange,
+/// Changes the own password. Signs out every other session and gives this
+/// one a new cookie (so the CSRF token changes too: read `GET /session`
+/// again).
+#[utoipa::path(post, path = "/api/v1/me/password", tag = "me", request_body = ChangePasswordRequest,
     responses(
-        (status = 200, body = SessionStateView, description = "Changed; the session cookie is renewed"),
-        (status = 403, body = Problem, description = "`wrong_password`"),
-        (status = 422, body = Problem, description = "`weak_password`"),
+        (status = 204, description = "Changed; the session cookie is renewed"),
+        (status = 422, body = Problem, description = "`validation.failed`: `currentPassword` `auth.password_incorrect`; `newPassword` `password.too_short`, `password.too_long`, `password.same_as_current`"),
+        (status = 429, body = Problem, description = "`auth.locked`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn change_password(
     State(state): State<AppState>,
     AnyUser(s): AnyUser,
-    ApiJson(req): ApiJson<PasswordChange>,
+    ApiJson(req): ApiJson<ChangePasswordRequest>,
 ) -> ApiResult<Response> {
     let new = Zeroizing::new(req.new_password);
-    confirm_password(&state, &s, req.current_password.clone()).await?;
-    crate::password::check_new(
-        "new_password",
-        &new,
-        &[&s.user.username, &s.user.display_name],
-    )?;
+    crate::password::check_new("newPassword", &new)?;
+    confirm_password(&state, &s, "currentPassword", req.current_password.clone()).await?;
     if *new == req.current_password {
-        return Err(ApiError::invalid(
-            "new_password",
-            "unchanged",
-            "choose a new password",
+        return Err(ApiError::validation(
+            "newPassword",
+            "password.same_as_current",
         ));
     }
     let hash = state.passwords().hash(new).await?;
@@ -196,13 +157,19 @@ pub async fn change_password(
             Ok(())
         })
         .await?;
-    renew(&state, &s, false, None).await
+    let token = rotate(&state, &s, false, None).await?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(header::SET_COOKIE, cookie(&state, &s.meta, &token, false))],
+    )
+        .into_response())
 }
 
 /// One of the own sessions.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct SessionView {
-    pub id: i64,
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: String,
     /// This browser's session.
     pub current: bool,
     pub created_at: String,
@@ -213,20 +180,27 @@ pub struct SessionView {
 }
 
 /// The own sessions (signed-in browsers), the current one included.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SessionList {
+    pub items: Vec<SessionInfo>,
+}
+
+/// The own signed-in browsers.
 #[utoipa::path(get, path = "/api/v1/me/sessions", tag = "me",
-    responses((status = 200, body = Vec<SessionView>)), security(("session" = [])))]
+    responses((status = 200, body = SessionList)), security(("session" = [])))]
 pub async fn list_sessions(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
-) -> ApiResult<Json<Vec<SessionView>>> {
+) -> ApiResult<Json<SessionList>> {
     let user = s.user.id;
     let list = state.db(move |c| c.reader()?.sessions(user)).await?;
     let now = now_ms();
-    Ok(Json(
-        list.into_iter()
+    Ok(Json(SessionList {
+        items: list
+            .into_iter()
             .filter(|x| !x.mfa_pending && x.expires_at > now)
-            .map(|x| SessionView {
-                id: x.id.get(),
+            .map(|x| SessionInfo {
+                id: x.id.to_string(),
                 current: x.id == s.session.id,
                 created_at: rfc3339(x.created_at),
                 last_seen_at: rfc3339(x.last_seen_at),
@@ -235,7 +209,7 @@ pub async fn list_sessions(
                 user_agent: x.user_agent,
             })
             .collect(),
-    ))
+    }))
 }
 
 /// Signs out every other session.
@@ -261,14 +235,15 @@ pub async fn revoke_other_sessions(
 /// Signs out one of the own sessions (the current one signs this browser
 /// out).
 #[utoipa::path(delete, path = "/api/v1/me/sessions/{id}", tag = "me",
-    params(("id" = i64, Path)),
+    params(("id" = String, Path)),
     responses((status = 204), (status = 404, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn revoke_session(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
-    ApiPath(id): ApiPath<i64>,
+    ApiPath(id): ApiPath<String>,
 ) -> ApiResult<Response> {
+    let id = parse_id("id", &id).map_err(|_| ApiError::not_found())?;
     let user = s.user.id;
     let sid = SessionId::new(id);
     let gone = state
@@ -295,37 +270,46 @@ pub async fn revoke_session(
 
 /// What an authenticator app needs. `secret` is shown during set-up only.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct TotpEnrollment {
+#[serde(rename_all = "camelCase")]
+pub struct TotpSetup {
     /// The secret in base32, for typing in.
     pub secret: String,
     /// The `otpauth://` URI to show as a QR code.
     pub otpauth_uri: String,
-    pub algorithm: String,
-    pub digits: u32,
-    pub period: i64,
 }
 
-/// Starts setting up the second factor (needs the password). Confirm it
-/// with a first code. A second factor already set up must be removed
-/// first.
-#[utoipa::path(post, path = "/api/v1/me/totp", tag = "me", request_body = PasswordConfirmation,
+/// Whether the session signed in or confirmed its password recently.
+fn recently_proven(state: &AppState, s: &SessionAuth) -> bool {
+    let now = now_ms();
+    let window = i64::try_from(state.options().sessions.elevation.as_millis()).unwrap_or(i64::MAX);
+    s.session.created_at > now - window || s.session.elevated_until.is_some_and(|t| t > now)
+}
+
+/// Starts (or starts again) setting up the second factor. Needs a recent
+/// proof of the password: a sign-in or `POST /session/elevate` within the
+/// last 15 minutes, or `password` in the body; otherwise
+/// `auth.reauth_required`. A second factor already set up must be turned
+/// off first.
+#[utoipa::path(post, path = "/api/v1/me/totp/setup", tag = "me", request_body(content = Option<PasswordConfirmation>, description = "Optional: the password, when the session is not recent"),
     responses(
-        (status = 200, body = TotpEnrollment),
-        (status = 403, body = Problem, description = "`wrong_password`"),
-        (status = 409, body = Problem, description = "`totp_already_enabled`"),
+        (status = 200, body = TotpSetup),
+        (status = 403, body = Problem, description = "`auth.reauth_required`"),
+        (status = 409, body = Problem, description = "`totp.already_enabled`"),
+        (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn start_totp(
     State(state): State<AppState>,
     AnyUser(s): AnyUser,
-    ApiJson(req): ApiJson<PasswordConfirmation>,
-) -> ApiResult<Json<TotpEnrollment>> {
+    OptionalJson(req): OptionalJson<PasswordConfirmation>,
+) -> ApiResult<Json<TotpSetup>> {
     if s.user.totp_enabled {
-        return Err(ApiError::conflict(
-            "totp_already_enabled",
-            "remove the second factor first",
-        ));
+        return Err(ApiError::new(StatusCode::CONFLICT, "totp.already_enabled"));
     }
-    confirm_password(&state, &s, req.password).await?;
+    match req {
+        Some(p) => confirm_password(&state, &s, "password", p.password).await?,
+        None if recently_proven(&state, &s) => {}
+        None => return Err(ApiError::new(StatusCode::FORBIDDEN, "auth.reauth_required")),
+    }
     let secret = Zeroizing::new(totp::new_secret());
     let sealed = state
         .keys()
@@ -340,32 +324,30 @@ pub async fn start_totp(
         .await
         .map_err(|e| {
             if e.code == "conflict" {
-                ApiError::conflict("totp_already_enabled", "remove the second factor first")
+                ApiError::new(StatusCode::CONFLICT, "totp.already_enabled")
             } else {
                 e
             }
         })?;
     let issuer = crate::routes::settings::instance_name(&state).await?;
-    Ok(Json(TotpEnrollment {
+    Ok(Json(TotpSetup {
         secret: totp::encode_secret(&secret[..]),
         otpauth_uri: totp::provisioning_uri(&secret[..], &issuer, &s.user.username),
-        algorithm: "SHA1".into(),
-        digits: totp::DIGITS,
-        period: totp::PERIOD_SECONDS,
     }))
 }
 
 /// A code from the authenticator app.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct TotpCode {
+pub struct TotpEnableRequest {
     pub code: String,
 }
 
 /// Recovery codes, shown once. Each signs in once instead of a code.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct RecoveryCodes {
-    pub codes: Vec<String>,
+    pub recovery_codes: Vec<String>,
 }
 
 async fn new_recovery_codes(
@@ -378,27 +360,27 @@ async fn new_recovery_codes(
     state
         .db(move |c| c.writer()?.replace_recovery_codes(user, &hashes, now))
         .await?;
-    Ok(RecoveryCodes { codes })
+    Ok(RecoveryCodes {
+        recovery_codes: codes,
+    })
 }
 
-/// Confirms the second factor with a first code; answers the recovery
+/// Turns the second factor on with a first code; answers the recovery
 /// codes.
-#[utoipa::path(post, path = "/api/v1/me/totp/confirm", tag = "me", request_body = TotpCode,
+#[utoipa::path(post, path = "/api/v1/me/totp/enable", tag = "me", request_body = TotpEnableRequest,
     responses(
         (status = 200, body = RecoveryCodes),
-        (status = 401, body = Problem, description = "`invalid_code`"),
-        (status = 409, body = Problem, description = "`totp_already_enabled`, `totp_not_enabled` (not started)"),
+        (status = 409, body = Problem, description = "`totp.already_enabled`, `totp.setup_expired` (not started)"),
+        (status = 422, body = Problem, description = "`fields.code.code = auth.totp_invalid`"),
+        (status = 429, body = Problem, description = "`rate_limited`"),
     ), security(("session" = []), ("csrf" = [])))]
-pub async fn confirm_totp(
+pub async fn enable_totp(
     State(state): State<AppState>,
     AnyUser(s): AnyUser,
-    ApiJson(req): ApiJson<TotpCode>,
+    ApiJson(req): ApiJson<TotpEnableRequest>,
 ) -> ApiResult<Json<RecoveryCodes>> {
     if s.user.totp_enabled {
-        return Err(ApiError::conflict(
-            "totp_already_enabled",
-            "the second factor is already set up",
-        ));
+        return Err(ApiError::new(StatusCode::CONFLICT, "totp.already_enabled"));
     }
     let key = format!("enrol:{}", s.user.id);
     state
@@ -412,18 +394,18 @@ pub async fn confirm_totp(
     let outcome = state
         .db(move |c| {
             let Some(secret) = c.reader()?.totp_secret(user)? else {
-                return Ok(Err("totp_not_enabled"));
+                return Ok(Err("totp.setup_expired"));
             };
             let Ok(plain) = keys.open(
                 &crate::secrets::totp_context(user),
                 &secret.secret,
                 &secret.key_id,
             ) else {
-                return Ok(Err("totp_not_enabled"));
+                return Ok(Err("totp.setup_expired"));
             };
             match totp::verify(&plain, &req.code, now) {
                 Some(step) if c.writer()?.use_totp_step(user, step, now)? => Ok(Ok(())),
-                _ => Ok(Err("invalid_code")),
+                _ => Ok(Err("auth.totp_invalid")),
             }
         })
         .await?;
@@ -438,23 +420,20 @@ pub async fn confirm_totp(
             .await;
             Ok(Json(new_recovery_codes(&state, user).await?))
         }
-        Err("totp_not_enabled") => Err(ApiError::conflict(
-            "totp_not_enabled",
-            "start setting up the second factor first",
-        )),
+        Err("totp.setup_expired") => Err(ApiError::new(StatusCode::CONFLICT, "totp.setup_expired")),
         Err(_) => {
             let _ = state.limits().mfa.hit(&key);
-            Err(ApiError::new(StatusCode::UNAUTHORIZED, "invalid_code"))
+            Err(ApiError::validation("code", "auth.totp_invalid"))
         }
     }
 }
 
-/// Removes the own second factor (needs the password).
+/// Turns the own second factor off (needs the password).
 #[utoipa::path(post, path = "/api/v1/me/totp/disable", tag = "me", request_body = PasswordConfirmation,
     responses(
         (status = 204),
-        (status = 403, body = Problem, description = "`wrong_password`"),
-        (status = 409, body = Problem, description = "`totp_not_enabled`"),
+        (status = 409, body = Problem, description = "`totp.not_enabled`"),
+        (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn disable_totp(
     State(state): State<AppState>,
@@ -462,12 +441,9 @@ pub async fn disable_totp(
     ApiJson(req): ApiJson<PasswordConfirmation>,
 ) -> ApiResult<StatusCode> {
     if !s.user.totp_enabled {
-        return Err(ApiError::conflict(
-            "totp_not_enabled",
-            "the second factor is not set up",
-        ));
+        return Err(ApiError::new(StatusCode::CONFLICT, "totp.not_enabled"));
     }
-    confirm_password(&state, &s, req.password).await?;
+    confirm_password(&state, &s, "password", req.password).await?;
     let actor = s.actor();
     let user = s.user.id;
     let now = now_ms();
@@ -477,12 +453,13 @@ pub async fn disable_totp(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Replaces the recovery codes (needs the password).
+/// Replaces the recovery codes (needs the password); the old ones stop
+/// working.
 #[utoipa::path(post, path = "/api/v1/me/totp/recovery-codes", tag = "me", request_body = PasswordConfirmation,
     responses(
         (status = 200, body = RecoveryCodes),
-        (status = 403, body = Problem, description = "`wrong_password`"),
-        (status = 409, body = Problem, description = "`totp_not_enabled`"),
+        (status = 409, body = Problem, description = "`totp.not_enabled`"),
+        (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn regenerate_recovery_codes(
     State(state): State<AppState>,
@@ -490,12 +467,9 @@ pub async fn regenerate_recovery_codes(
     ApiJson(req): ApiJson<PasswordConfirmation>,
 ) -> ApiResult<Json<RecoveryCodes>> {
     if !s.user.totp_enabled {
-        return Err(ApiError::conflict(
-            "totp_not_enabled",
-            "the second factor is not set up",
-        ));
+        return Err(ApiError::new(StatusCode::CONFLICT, "totp.not_enabled"));
     }
-    confirm_password(&state, &s, req.password).await?;
+    confirm_password(&state, &s, "password", req.password).await?;
     audit(
         &state,
         s.actor(),

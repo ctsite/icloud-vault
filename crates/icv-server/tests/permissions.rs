@@ -1,18 +1,19 @@
 //! Who may call what: every route of the API against nobody, a plain
 //! user, an administrator without grants, the super administrator, an API
-//! token, and a session still waiting for its second factor. The table
+//! token, a session still waiting for its second factor, and users who
+//! must change their password or set up a second factor first. The table
 //! must name every route of the OpenAPI description, so a new route cannot
 //! be added without saying who may call it.
 //!
 //! Also: what principals see of each other (accounts, notifications,
-//! sessions).
+//! sessions, badges).
 
 mod common;
 
 use std::collections::BTreeSet;
 
 use common::*;
-use icv_catalog::{AccountId, Actor, NewApiToken, TokenScope, UserId};
+use icv_catalog::{AccountId, AccountStatus, Actor, NewApiToken, TokenScope, UserId};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -20,8 +21,7 @@ use serde_json::{Value, json};
 enum Who {
     /// Anyone, signed in or not.
     Public,
-    /// The browser waiting for its second factor (signed-in users get a
-    /// conflict; nobody and tokens are refused).
+    /// The browser waiting for its second factor (and only it).
     Pending,
     /// Any signed-in user.
     User,
@@ -37,6 +37,9 @@ struct Route {
     method: Method,
     path: &'static str,
     who: Who,
+    /// Also for users who must change their password or set up a second
+    /// factor first (their way out).
+    restricted_ok: bool,
     /// A request body that changes nothing important when allowed.
     body: Option<Value>,
 }
@@ -46,8 +49,14 @@ fn route(method: Method, path: &'static str, who: Who, body: Option<Value>) -> R
         method,
         path,
         who,
+        restricted_ok: false,
         body,
     }
+}
+
+fn way_out(mut r: Route) -> Route {
+    r.restricted_ok = true;
+    r
 }
 
 fn table() -> Vec<Route> {
@@ -64,7 +73,7 @@ fn table() -> Vec<Route> {
         route(Method::DELETE, "/api/v1/session", Public, None),
         route(
             Method::POST,
-            "/api/v1/session/mfa",
+            "/api/v1/session/totp",
             Pending,
             Some(json!({"code": "000000"})),
         ),
@@ -72,34 +81,45 @@ fn table() -> Vec<Route> {
         route(Method::GET, "/api/v1/setup", Public, None),
         route(
             Method::POST,
-            "/api/v1/setup",
-            Public,
-            Some(json!({"code": "x", "username": "x", "display_name": "x", "password": "x"})),
-        ),
-        route(
-            Method::POST,
-            "/api/v1/setup/verify",
+            "/api/v1/setup/code",
             Public,
             Some(json!({"code": "x"})),
         ),
-        route(Method::GET, "/api/v1/me", User, None),
-        route(Method::PATCH, "/api/v1/me", User, Some(json!({}))),
         route(
+            Method::POST,
+            "/api/v1/setup/admin",
+            Public,
+            Some(json!({"username": "x", "displayName": "x", "password": "x"})),
+        ),
+        way_out(route(Method::GET, "/api/v1/me", User, None)),
+        route(
+            Method::PATCH,
+            "/api/v1/me",
+            User,
+            Some(json!({"displayName": "Same"})),
+        ),
+        way_out(route(
+            Method::PATCH,
+            "/api/v1/me/preferences",
+            User,
+            Some(json!({})),
+        )),
+        way_out(route(
             Method::POST,
             "/api/v1/me/password",
             User,
-            Some(json!({"current_password": "not it", "new_password": "x"})),
-        ),
+            Some(json!({"currentPassword": "not it", "newPassword": "x"})),
+        )),
         route(Method::GET, "/api/v1/me/sessions", User, None),
         route(Method::DELETE, "/api/v1/me/sessions", User, None),
         route(Method::DELETE, "/api/v1/me/sessions/{id}", User, None),
-        route(Method::POST, "/api/v1/me/totp", User, pw()),
-        route(
+        way_out(route(Method::POST, "/api/v1/me/totp/setup", User, pw())),
+        way_out(route(
             Method::POST,
-            "/api/v1/me/totp/confirm",
+            "/api/v1/me/totp/enable",
             User,
             Some(json!({"code": "000000"})),
-        ),
+        )),
         route(Method::POST, "/api/v1/me/totp/disable", User, pw()),
         route(Method::POST, "/api/v1/me/totp/recovery-codes", User, pw()),
         route(Method::GET, "/api/v1/users", Admin, None),
@@ -107,7 +127,7 @@ fn table() -> Vec<Route> {
             Method::POST,
             "/api/v1/users",
             Admin,
-            Some(json!({"username": "", "display_name": "x", "role": "user"})),
+            Some(json!({"username": "", "displayName": "x", "role": "user"})),
         ),
         route(Method::GET, "/api/v1/users/{id}", Admin, None),
         route(Method::PATCH, "/api/v1/users/{id}", Admin, Some(json!({}))),
@@ -120,12 +140,12 @@ fn table() -> Vec<Route> {
         ),
         route(Method::DELETE, "/api/v1/users/{id}/totp", Admin, None),
         route(Method::DELETE, "/api/v1/users/{id}/sessions", Admin, None),
-        route(Method::GET, "/api/v1/super-admin", User, None),
+        way_out(route(Method::GET, "/api/v1/super-admin", User, None)),
         route(
             Method::POST,
             "/api/v1/super-admin/transfer",
             SuperAdmin,
-            Some(json!({"user_id": 999_999, "password": "not the password"})),
+            Some(json!({"userId": "999999", "password": "not the password"})),
         ),
         route(Method::GET, "/api/v1/settings", Admin, None),
         route(Method::PATCH, "/api/v1/settings", Admin, Some(json!({}))),
@@ -135,23 +155,20 @@ fn table() -> Vec<Route> {
             Method::PUT,
             "/api/v1/settings/network",
             Admin,
-            Some(json!({"http_port": 0, "redirect_http_to_https": true})),
+            Some(json!({"httpPort": 0, "redirectHttpToHttps": true})),
         ),
         route(
             Method::POST,
             "/api/v1/settings/network/validate",
             Admin,
-            Some(json!({"certificate_path": "/nonexistent", "private_key_path": "/nonexistent"})),
+            Some(json!({"certificatePath": "/nonexistent", "privateKeyPath": "/nonexistent"})),
         ),
         route(Method::GET, "/api/v1/audit", Admin, None),
         route(Method::GET, "/api/v1/notifications", User, None),
-        route(
-            Method::POST,
-            "/api/v1/notifications/read",
-            User,
-            Some(json!({"ids": [999_999]})),
-        ),
-        route(Method::GET, "/api/v1/stream", User, None),
+        route(Method::POST, "/api/v1/notifications/{id}/read", User, None),
+        route(Method::POST, "/api/v1/notifications/read-all", User, None),
+        route(Method::GET, "/api/v1/attention", User, None),
+        route(Method::GET, "/api/v1/events", User, None),
         route(Method::GET, "/api/v1/health", Public, None),
         route(Method::GET, "/api/v1/openapi.json", Public, None),
         route(Method::GET, "/api/v1/whoami", UserOrToken, None),
@@ -166,11 +183,12 @@ fn table() -> Vec<Route> {
 
 /// Codes that mean "not you".
 const DENIALS: &[&str] = &[
-    "unauthenticated",
-    "forbidden",
-    "token_not_accepted",
-    "mfa_required",
-    "invalid_token",
+    "auth.unauthenticated",
+    "auth.forbidden",
+    "auth.token_not_accepted",
+    "auth.token_invalid",
+    "auth.password_change_required",
+    "auth.totp_enrollment_required",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,13 +199,17 @@ enum As {
     Admin,
     SuperAdmin,
     Token,
+    /// A user who has to change their password first.
+    MustChange,
 }
 
-fn allowed(who: Who, as_: As) -> bool {
-    match who {
+fn allowed(r: &Route, as_: As) -> bool {
+    if as_ == As::MustChange {
+        return r.who == Who::Public || r.restricted_ok;
+    }
+    match r.who {
         Who::Public => true,
-        // Signed-in users are told they are signed in already (409).
-        Who::Pending => matches!(as_, As::Pending | As::User | As::Admin | As::SuperAdmin),
+        Who::Pending => as_ == As::Pending,
         Who::User => matches!(as_, As::User | As::Admin | As::SuperAdmin),
         Who::Admin => matches!(as_, As::Admin | As::SuperAdmin),
         Who::SuperAdmin => as_ == As::SuperAdmin,
@@ -197,6 +219,9 @@ fn allowed(who: Who, as_: As) -> bool {
 
 async fn call(c: &Client, r: &Route, id: i64, bearer: Option<&str>) -> (u16, String) {
     let path = r.path.replace("{id}", &id.to_string());
+    if r.method != Method::GET && c.csrf().is_none() {
+        c.refresh().await;
+    }
     let mut req = c.request(r.method.clone(), &path);
     if let Some(b) = &r.body {
         req = req.json(b);
@@ -204,7 +229,7 @@ async fn call(c: &Client, r: &Route, id: i64, bearer: Option<&str>) -> (u16, Str
     if let Some(t) = bearer {
         req = req.bearer_auth(t);
     }
-    if r.path == "/api/v1/stream" {
+    if r.path == "/api/v1/events" {
         // Only the status: the stream itself does not end.
         let res = req.send().await.unwrap();
         let status = res.status().as_u16();
@@ -220,6 +245,39 @@ async fn call(c: &Client, r: &Route, id: i64, bearer: Option<&str>) -> (u16, Str
     (res.status, res.code().to_owned())
 }
 
+/// Checks every route for every caller; returns what went wrong.
+async fn check(callers: &[(As, &Client, Option<&str>)]) -> Vec<String> {
+    let routes = table();
+    let mut failures = Vec::new();
+    // Denials first (they change nothing), then the allowed calls. A target
+    // id that does not exist keeps the allowed calls harmless.
+    for pass_allowed in [false, true] {
+        for r in &routes {
+            // Signing out is checked last, by itself.
+            if r.method == Method::DELETE && r.path == "/api/v1/session" && pass_allowed {
+                continue;
+            }
+            for (as_, c, bearer) in callers {
+                let ok = allowed(r, *as_);
+                if ok != pass_allowed {
+                    continue;
+                }
+                let (status, code) = call(c, r, 999_999, *bearer).await;
+                let denied = DENIALS.contains(&code.as_str()) || code == "csrf.invalid";
+                if ok == denied {
+                    failures.push(format!(
+                        "{} {} as {as_:?}: {status} {code} (expected {})",
+                        r.method,
+                        r.path,
+                        if ok { "allowed" } else { "denied" }
+                    ));
+                }
+            }
+        }
+    }
+    failures
+}
+
 #[tokio::test]
 async fn every_route_against_every_kind_of_caller() {
     let t = TestServer::start().await;
@@ -228,13 +286,11 @@ async fn every_route_against_every_kind_of_caller() {
     let (user, user_id) = t.user(&root, "ann", "user").await;
     // A user with a second factor, signed in only half way.
     let (bob, _) = t.user(&root, "bob", "user").await;
-    let r = bob
-        .post("/api/v1/me/totp", json!({"password": PASSWORD}))
-        .await;
+    let r = bob.post_empty("/api/v1/me/totp/setup").await;
     let secret = icv_server::totp::decode_secret(r.body["secret"].as_str().unwrap()).unwrap();
     let step = icv_server::totp::step_at(icv_catalog::time::now_ms());
     bob.post(
-        "/api/v1/me/totp/confirm",
+        "/api/v1/me/totp/enable",
         json!({"code": format!("{:06}", icv_server::totp::code_at(&secret, step))}),
     )
     .await;
@@ -245,11 +301,23 @@ async fn every_route_against_every_kind_of_caller() {
             json!({"username": "bob", "password": PASSWORD}),
         )
         .await;
-    assert_eq!(r.body["state"], "mfa_required");
+    assert_eq!(r.body["state"], "totp_required");
+    // A user who must change their password first.
+    let r = root
+        .post(
+            "/api/v1/users",
+            json!({"username": "cat", "displayName": "cat", "role": "user", "password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(r.body["user"]["mustChangePassword"], true);
+    let must_change = t.client();
+    must_change.sign_in("cat", PASSWORD).await;
     // An API token over one account.
     let acc = t.account(user_id, "family");
-    let root_id = root.get("/api/v1/me").await.body["user"]["id"]
-        .as_i64()
+    let root_id: i64 = root.get("/api/v1/me").await.body["id"]
+        .as_str()
+        .unwrap()
+        .parse()
         .unwrap();
     let (token, hash, hint) = icv_server::auth::new_api_token();
     t.catalog
@@ -282,8 +350,7 @@ async fn every_route_against_every_kind_of_caller() {
             }
         }
     }
-    let routes = table();
-    let tabled: BTreeSet<(String, String)> = routes
+    let tabled: BTreeSet<(String, String)> = table()
         .iter()
         .map(|r| (r.method.as_str().to_owned(), r.path.to_owned()))
         .collect();
@@ -292,41 +359,16 @@ async fn every_route_against_every_kind_of_caller() {
         "the permission table and the API differ"
     );
 
-    // Denials first (they change nothing), then the allowed calls. A
-    // target id that does not exist keeps the allowed calls harmless.
     let callers: Vec<(As, &Client, Option<&str>)> = vec![
         (As::Anonymous, &anonymous, None),
         (As::Pending, &pending, None),
         (As::Token, &token_client, Some(token.as_str())),
+        (As::MustChange, &must_change, None),
         (As::User, &user, None),
         (As::Admin, &admin, None),
         (As::SuperAdmin, &root, None),
     ];
-    let mut failures = Vec::new();
-    for pass_allowed in [false, true] {
-        for r in &routes {
-            // Signing out is checked last, by itself.
-            if r.method == Method::DELETE && r.path == "/api/v1/session" && pass_allowed {
-                continue;
-            }
-            for (as_, c, bearer) in &callers {
-                let ok = allowed(r.who, *as_);
-                if ok != pass_allowed {
-                    continue;
-                }
-                let (status, code) = call(c, r, 999_999, *bearer).await;
-                let denied = DENIALS.contains(&code.as_str());
-                if ok == denied {
-                    failures.push(format!(
-                        "{} {} as {as_:?}: {status} {code} (expected {})",
-                        r.method,
-                        r.path,
-                        if ok { "allowed" } else { "denied" }
-                    ));
-                }
-            }
-        }
-    }
+    let failures = check(&callers).await;
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     for (_, c, bearer) in &callers {
         let mut req = c.request(Method::DELETE, "/api/v1/session");
@@ -335,8 +377,7 @@ async fn every_route_against_every_kind_of_caller() {
         }
         assert_eq!(c.raw(req).await.status, 204);
     }
-    // A bad bearer token is refused outright, also on public routes it
-    // would not need.
+    // A bad bearer token is refused outright.
     let r = anonymous
         .raw(
             anonymous
@@ -344,15 +385,51 @@ async fn every_route_against_every_kind_of_caller() {
                 .bearer_auth("icv_not-a-token"),
         )
         .await;
-    assert_eq!((r.status, r.code()), (401, "invalid_token"));
+    assert_eq!((r.status, r.code()), (401, "auth.token_invalid"));
+}
+
+#[tokio::test]
+async fn users_without_a_required_second_factor_reach_only_their_way_out() {
+    let t = TestServer::start().await;
+    let root = t.setup().await;
+    let (user, _) = t.user(&root, "ann", "user").await;
+    let r = root
+        .patch("/api/v1/settings", json!({"requireTotp": true}))
+        .await;
+    assert_eq!(r.status, 200);
+    let routes = table();
+    let mut failures = Vec::new();
+    for r in &routes {
+        if r.method == Method::DELETE && r.path == "/api/v1/session" {
+            continue;
+        }
+        let ok = (r.who == Who::Public || r.restricted_ok) && r.who != Who::Pending;
+        let (status, code) = call(&user, r, 999_999, None).await;
+        let denied = DENIALS.contains(&code.as_str());
+        if ok == denied {
+            failures.push(format!("{} {}: {status} {code}", r.method, r.path));
+        }
+        // The answer says what to do (the second step of a sign-in is not
+        // this user's business at all).
+        if denied && r.who != Who::Pending {
+            assert_eq!(
+                code, "auth.totp_enrollment_required",
+                "{} {}",
+                r.method, r.path
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[tokio::test]
 async fn principals_see_only_their_own_accounts_and_notifications() {
     let t = TestServer::start().await;
     let root = t.setup().await;
-    let root_id = root.get("/api/v1/me").await.body["user"]["id"]
-        .as_i64()
+    let root_id: i64 = root.get("/api/v1/me").await.body["id"]
+        .as_str()
+        .unwrap()
+        .parse()
         .unwrap();
     let (admin, admin_id) = t.user(&root, "ada", "admin").await;
     let (ann, ann_id) = t.user(&root, "ann", "user").await;
@@ -366,7 +443,7 @@ async fn principals_see_only_their_own_accounts_and_notifications() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|v| v.as_i64().unwrap())
+                .map(|v| v.as_str().unwrap().parse::<i64>().unwrap())
                 .collect::<Vec<_>>()
         }
     };
@@ -419,7 +496,7 @@ async fn principals_see_only_their_own_accounts_and_notifications() {
         )
         .await;
     assert_eq!(r.body["kind"], "token");
-    assert_eq!(r.body["accounts"], json!([a]));
+    assert_eq!(r.body["accounts"], json!([a.to_string()]));
     assert_eq!(r.body["token"]["scopes"], json!(["catalog:read"]));
     // Bearer tokens open no session routes.
     let r = tc
@@ -428,49 +505,71 @@ async fn principals_see_only_their_own_accounts_and_notifications() {
                 .bearer_auth(token.as_str()),
         )
         .await;
-    assert_eq!((r.status, r.code()), (403, "token_not_accepted"));
+    assert_eq!((r.status, r.code()), (403, "auth.token_not_accepted"));
 
     // A notification about ann's account reaches ann and the
     // administrators, not bob.
     t.catalog
         .writer()
         .unwrap()
-        .notify_account(
+        .set_account_status(
             AccountId::new(a),
-            "account.needs_reauth",
-            "warning",
-            &json!({}),
+            AccountStatus::NeedsReauth,
+            Some("signed out"),
             0,
         )
         .unwrap();
-    let ids = |c: &Client| {
+    let list = |c: &Client| {
         let c = c.clone();
-        async move {
-            c.get("/api/v1/notifications").await.body["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|n| n["id"].as_i64().unwrap())
-                .collect::<Vec<_>>()
-        }
+        async move { c.get("/api/v1/notifications").await.body }
     };
-    let anns = ids(&ann).await;
-    assert_eq!(anns.len(), 1);
-    assert_eq!(ids(&bob).await.len(), 0);
-    assert_eq!(ids(&admin).await.len(), 1);
+    let anns = list(&ann).await;
+    let items = anns["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let n = &items[0];
+    assert_eq!(n["kind"], "account.needs_reauth");
+    assert_eq!(n["needsAction"], true);
+    assert_eq!(n["account"]["name"], "ann-photos");
+    assert_eq!(
+        n["message"],
+        "Sign in to the iCloud account {account} again. Its session has ended."
+    );
+    assert_eq!(n["args"]["account"], "ann-photos");
+    assert_eq!(
+        n["link"],
+        json!({"kind": "account", "accountId": a.to_string()})
+    );
+    let id = n["id"].as_str().unwrap().to_owned();
+    assert_eq!(list(&bob).await["items"].as_array().unwrap().len(), 0);
+    assert_eq!(list(&admin).await["items"].as_array().unwrap().len(), 1);
     // Bob cannot mark ann's as read.
     let r = bob
-        .post("/api/v1/notifications/read", json!({"ids": anns}))
+        .post_empty(&format!("/api/v1/notifications/{id}/read"))
         .await;
-    assert_eq!(r.body["count"], 0);
-    assert_eq!(
-        ann.get("/api/v1/notifications").await.body["unread_count"],
-        1
-    );
+    assert_eq!(r.status, 404);
+    assert_eq!(list(&ann).await["unreadCount"], 1);
     let r = ann
-        .post("/api/v1/notifications/read", json!({"ids": anns}))
+        .post_empty(&format!("/api/v1/notifications/{id}/read"))
         .await;
-    assert_eq!(r.body["count"], 1);
+    assert_eq!(r.status, 204);
+    assert_eq!(list(&ann).await["unreadCount"], 0);
+    // The badges: the owner and the administrators see the account, others
+    // do not.
+    let badge = |c: &Client| {
+        let c = c.clone();
+        async move {
+            c.get("/api/v1/attention").await.body["accounts"]
+                .as_array()
+                .unwrap()
+                .len()
+        }
+    };
+    assert_eq!(badge(&ann).await, 1);
+    assert_eq!(badge(&admin).await, 1);
+    assert_eq!(badge(&bob).await, 0);
+    let r = ann.get("/api/v1/attention").await;
+    assert_eq!(r.body["accounts"][0]["status"], "needs_reauth");
+    assert!(r.body["update"].is_null());
     // Users cannot read other users.
     assert_eq!(
         bob.get(&format!("/api/v1/users/{ann_id}")).await.status,

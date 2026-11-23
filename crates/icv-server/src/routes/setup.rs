@@ -1,37 +1,68 @@
-//! First-run setup: the setup code, then the first user, who becomes the
-//! super administrator.
+//! First-run setup: the setup code (remembered with the browser's
+//! pre-session), then the first user, who becomes the super administrator.
 
 use axum::Json;
 use axum::extract::State;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use http::{HeaderMap, StatusCode};
 use icv_catalog::{Actor, AuditEntry, NewUser, Role};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
-use crate::auth::MaybeAuth;
+use crate::auth::{Auth, MaybeAuth};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::ApiJson;
 use crate::limit::ip_key;
-use crate::net::client::ClientMeta;
-use crate::routes::session::{SessionStateView, audit, cookie, start_session, state_view};
-use crate::routes::views::{check_display_name, check_locale, check_username};
+use crate::routes::session::{SessionView, answer_with_session, audit, start_session};
+use crate::routes::views::{display_name, username};
 use crate::state::AppState;
 use crate::util::now_ms;
 
-/// Whether setup is due.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct SetupStatus {
-    pub required: bool,
+/// Which step of setup the browser is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupStep {
+    /// Enter the setup code.
+    Code,
+    /// Create the first administrator.
+    Admin,
+    /// Setup is complete.
+    Done,
 }
 
-/// Whether first-run setup is due.
+/// Where setup stands for this browser.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SetupStatus {
+    pub step: SetupStep,
+}
+
+fn pre_session(auth: &Auth) -> Option<&str> {
+    match auth {
+        Auth::Anonymous(a) => a.token.as_deref().map(String::as_str),
+        _ => None,
+    }
+}
+
+fn step(state: &AppState, auth: &Auth) -> SetupStep {
+    if state.inner.setup.current().is_none() {
+        SetupStep::Done
+    } else if pre_session(auth).is_some_and(|t| state.setup_accepted(t)) {
+        SetupStep::Admin
+    } else {
+        SetupStep::Code
+    }
+}
+
+/// Which step of first-run setup this browser is on.
 #[utoipa::path(get, path = "/api/v1/setup", tag = "setup",
     responses((status = 200, body = SetupStatus)), security(()))]
-pub async fn get_setup(State(state): State<AppState>) -> Json<SetupStatus> {
+pub async fn get_setup(
+    State(state): State<AppState>,
+    MaybeAuth(auth): MaybeAuth,
+) -> Json<SetupStatus> {
     Json(SetupStatus {
-        required: state.inner.setup.current().is_some(),
+        step: step(&state, &auth),
     })
 }
 
@@ -42,15 +73,30 @@ pub struct SetupCodeRequest {
     pub code: String,
 }
 
-fn check_code(state: &AppState, meta: &ClientMeta, code: &str) -> ApiResult<()> {
+/// Checks the setup code (printed in the service's log and kept in
+/// `<data>/setup-code`); the browser's pre-session remembers it for an
+/// hour. Case, spaces and dashes do not matter. Wrong codes are limited
+/// per client address and in all.
+#[utoipa::path(post, path = "/api/v1/setup/code", tag = "setup", request_body = SetupCodeRequest,
+    responses(
+        (status = 200, body = SetupStatus, description = "The code is right: `step` is `admin`"),
+        (status = 400, body = Problem, description = "`setup.code_invalid`"),
+        (status = 409, body = Problem, description = "`setup.already_complete`"),
+        (status = 429, body = Problem, description = "`rate_limited`"),
+    ), security(("csrf" = [])))]
+pub async fn verify_setup_code(
+    State(state): State<AppState>,
+    MaybeAuth(auth): MaybeAuth,
+    ApiJson(req): ApiJson<SetupCodeRequest>,
+) -> ApiResult<Json<SetupStatus>> {
     if state.inner.setup.current().is_none() {
-        return Err(ApiError::conflict(
-            "setup_done",
-            "first-run setup is already done",
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "setup.already_complete",
         ));
     }
     let limits = state.limits();
-    let key = ip_key(meta.ip);
+    let key = ip_key(auth.meta().ip);
     limits
         .setup_ip
         .check(&key)
@@ -59,73 +105,75 @@ fn check_code(state: &AppState, meta: &ClientMeta, code: &str) -> ApiResult<()> 
         .setup_all
         .check("all")
         .map_err(ApiError::rate_limited)?;
-    if state.inner.setup.matches(code) {
-        return Ok(());
+    // An unsafe request without a pre-session never gets here (CSRF).
+    let Some(token) = pre_session(&auth) else {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "setup.code_required"));
+    };
+    if !state.inner.setup.matches(&req.code) {
+        let _ = limits.setup_ip.hit(&key);
+        let _ = limits.setup_all.hit("all");
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "setup.code_invalid"));
     }
-    let _ = limits.setup_ip.hit(&key);
-    let _ = limits.setup_all.hit("all");
-    Err(ApiError::new(StatusCode::FORBIDDEN, "invalid_setup_code"))
-}
-
-/// Checks the setup code (the first step of the setup page). Wrong codes
-/// are limited per client address and in all.
-#[utoipa::path(post, path = "/api/v1/setup/verify", tag = "setup", request_body = SetupCodeRequest,
-    responses(
-        (status = 204, description = "The code is right"),
-        (status = 403, body = Problem, description = "`invalid_setup_code`"),
-        (status = 409, body = Problem, description = "`setup_done`"),
-        (status = 429, body = Problem, description = "`rate_limited`"),
-    ), security(()))]
-pub async fn verify_setup_code(
-    State(state): State<AppState>,
-    MaybeAuth(auth): MaybeAuth,
-    ApiJson(req): ApiJson<SetupCodeRequest>,
-) -> ApiResult<StatusCode> {
-    check_code(&state, auth.meta(), &req.code)?;
-    Ok(StatusCode::NO_CONTENT)
+    state.accept_setup(token);
+    Ok(Json(SetupStatus {
+        step: SetupStep::Admin,
+    }))
 }
 
 /// The first user.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SetupRequest {
-    pub code: String,
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CreateFirstAdminRequest {
+    /// 2 to 32 characters of `a-z 0-9 . _ -`; stored in lower case.
     pub username: String,
     pub display_name: String,
     pub password: String,
-    /// `zh-TW` or `en`; null follows the browser.
-    #[serde(default)]
-    pub locale: Option<String>,
 }
 
 /// Creates the first user, the super administrator (who sees every
-/// account's photos), and signs them in. Afterwards the setup routes
-/// answer `setup_done`.
-#[utoipa::path(post, path = "/api/v1/setup", tag = "setup", request_body = SetupRequest,
+/// account's photos), and signs them in. Needs the setup code first.
+#[utoipa::path(post, path = "/api/v1/setup/admin", tag = "setup", request_body = CreateFirstAdminRequest,
     responses(
-        (status = 201, body = SessionStateView, description = "Created and signed in; sets the session cookie"),
-        (status = 403, body = Problem, description = "`invalid_setup_code`"),
-        (status = 409, body = Problem, description = "`setup_done`"),
-        (status = 422, body = Problem, description = "`invalid_input`, `weak_password`"),
-        (status = 429, body = Problem, description = "`rate_limited`"),
-    ), security(()))]
-pub async fn complete_setup(
+        (status = 201, body = SessionView, description = "Created and signed in; sets the session cookie"),
+        (status = 403, body = Problem, description = "`setup.code_required`"),
+        (status = 409, body = Problem, description = "`setup.already_complete`"),
+        (status = 422, body = Problem, description = "`validation.failed`: `username.invalid`, `display_name.required`, `password.too_short`, `password.too_long`"),
+    ), security(("csrf" = [])))]
+pub async fn create_first_admin(
     State(state): State<AppState>,
     MaybeAuth(auth): MaybeAuth,
     headers: HeaderMap,
-    ApiJson(req): ApiJson<SetupRequest>,
+    ApiJson(req): ApiJson<CreateFirstAdminRequest>,
 ) -> ApiResult<Response> {
+    if state.inner.setup.current().is_none() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "setup.already_complete",
+        ));
+    }
+    if !pre_session(&auth).is_some_and(|t| state.setup_accepted(t)) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "setup.code_required"));
+    }
     let meta = auth.meta().clone();
-    check_code(&state, &meta, &req.code)?;
-    let username = req.username.trim().to_owned();
-    check_username(&username)?;
-    check_display_name(&req.display_name)?;
-    check_locale("locale", req.locale.as_deref())?;
-    let password = Zeroizing::new(req.password);
-    crate::password::check_new("password", &password, &[&username, &req.display_name])?;
-    let hash = state.passwords().hash(password).await?;
-    let display = req.display_name.trim().to_owned();
-    let locale = req.locale.clone();
+    let name = username(&req.username);
+    let display = display_name(&req.display_name);
+    let mut problem = ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+    if name.is_none() {
+        problem = problem.field("username", "username.invalid");
+    }
+    if display.is_none() {
+        problem = problem.field("displayName", "display_name.required");
+    }
+    if let Err(e) = crate::password::check_new("password", &req.password) {
+        problem.fields.extend(e.fields);
+    }
+    let (Some(name), Some(display)) = (name, display) else {
+        return Err(problem);
+    };
+    if !problem.fields.is_empty() {
+        return Err(problem);
+    }
+    let hash = state.passwords().hash(Zeroizing::new(req.password)).await?;
     let ip = meta.ip.to_string();
     let now = now_ms();
     let created = state
@@ -133,11 +181,11 @@ pub async fn complete_setup(
             c.writer()?.create_user(
                 &Actor::system().with_ip(ip),
                 &NewUser {
-                    username: &username,
+                    username: &name,
                     display_name: &display,
                     password_hash: Some(&hash),
                     role: Role::SuperAdmin,
-                    locale: locale.as_deref(),
+                    locale: None,
                     must_change_password: false,
                 },
                 now,
@@ -146,16 +194,22 @@ pub async fn complete_setup(
         .await;
     let user = match created {
         Ok(u) => u,
+        // Someone finished first.
         Err(e) if e.code == "conflict" => {
-            // Someone finished first.
-            return Err(ApiError::conflict(
-                "setup_done",
-                "first-run setup is already done",
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "setup.already_complete",
             ));
         }
         Err(e) => return Err(e),
     };
     state.inner.setup.finish();
+    state
+        .inner
+        .setup_accepted
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
     audit(
         &state,
         Actor::system().with_ip(meta.ip.to_string()),
@@ -163,27 +217,9 @@ pub async fn complete_setup(
     )
     .await;
     tracing::info!(user = user.get(), "first-run setup is done");
-    let (token, _) = start_session(&state, user, false, &meta, &headers).await?;
+    let session = start_session(&state, user, false, &meta, &headers).await?;
     state
         .db(move |c| c.writer()?.record_login_success(user, now))
         .await?;
-    let mut req = http::Request::new(());
-    req.extensions_mut().insert(meta.clone());
-    req.headers_mut().insert(
-        http::header::COOKIE,
-        http::HeaderValue::from_str(&format!(
-            "{}={}",
-            crate::auth::cookie_name(meta.https),
-            token.as_str()
-        ))
-        .map_err(ApiError::internal)?,
-    );
-    let (mut parts, ()) = req.into_parts();
-    let resolved = crate::auth::resolve(&mut parts, &state).await?;
-    Ok((
-        StatusCode::CREATED,
-        [cookie(&state, &meta, &token, false)],
-        Json(state_view(&state, &resolved)),
-    )
-        .into_response())
+    answer_with_session(&state, &meta, &session, false, StatusCode::CREATED).await
 }

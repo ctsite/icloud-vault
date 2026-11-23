@@ -26,6 +26,7 @@ pub mod error;
 pub mod extract;
 pub mod headers;
 pub mod limit;
+pub mod messages;
 pub mod net;
 pub mod password;
 pub mod routes;
@@ -200,6 +201,8 @@ pub async fn start(
                 .clone()
                 .unwrap_or_else(|| Arc::new(web::MemoryAssets::embedded())),
             events,
+            event_id: std::sync::atomic::AtomicU64::new(0),
+            setup_accepted: Mutex::new(Default::default()),
             shutdown: shutdown_rx,
             streams: Mutex::new(StreamCounts::default()),
             touching: Mutex::new(Default::default()),
@@ -256,7 +259,7 @@ fn app(state: &AppState) -> Router {
 }
 
 async fn method_not_allowed() -> ApiError {
-    ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
+    ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "request.method_not_allowed")
 }
 
 async fn fallback(state: State<AppState>, req: Request) -> Response {
@@ -293,17 +296,21 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
         if let Some(r) = state.network().check_certificate_files().await {
             match r {
                 Ok(info) => {
-                    record(&state, AuditEntry::new("network.certificate_reloaded").detail(
-                        serde_json::json!({ "not_after": info.not_after, "fingerprint": info.fingerprint_sha256 }),
-                    ))
+                    record(
+                        &state,
+                        AuditEntry::new("network.certificate_reloaded").detail(serde_json::json!({
+                            "not_after": info.not_after,
+                            "fingerprint": info.fingerprint_sha256,
+                        })),
+                    )
                     .await;
                 }
                 Err(e) => {
                     notify_admins(
                         &state,
-                        "certificate.reload_failed",
+                        "tls.reload_failed",
                         "error",
-                        serde_json::json!({ "reason": e.code(), "message": e.to_string() }),
+                        messages::Message::new(messages::TLS_RELOAD_FAILED),
                         Some(e.to_string()),
                     )
                     .await;
@@ -318,21 +325,25 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
         {
             notify_admins(
                 &state,
-                "network.apply_failed",
+                "network.change_failed",
                 "error",
-                serde_json::json!({ "reason": e.code(), "message": e.to_string() }),
-                None,
+                messages::Message::new(messages::NETWORK_CHANGE_FAILED),
+                Some(e.to_string()),
             )
             .await;
         }
         if let Some(cert) = state.network().snapshot().certificate.clone()
             && cert.days_left <= state.options().certificate_warning_days
         {
+            let domain = cert.names.first().cloned().unwrap_or_default();
             notify_admins(
                 &state,
-                "certificate.expiring",
+                "tls.expiring",
                 "warning",
-                serde_json::json!({ "not_after": cert.not_after, "days_left": cert.days_left, "names": cert.names }),
+                messages::Message::new(messages::TLS_EXPIRING)
+                    .arg("domain", domain)
+                    .arg("days", cert.days_left)
+                    .arg("expiresAt", cert.not_after.clone()),
                 Some(cert.fingerprint_sha256.clone()),
             )
             .await;
@@ -352,12 +363,13 @@ async fn record(state: &AppState, entry: AuditEntry<'static>) {
         .await;
 }
 
-/// Notifies the administrators, once per `dedupe` key per run.
+/// Notifies the administrators, once per `dedupe` key per run. The
+/// notification is stored as its message key and arguments.
 async fn notify_admins(
     state: &AppState,
     kind: &'static str,
     severity: &'static str,
-    payload: serde_json::Value,
+    message: messages::Message,
     dedupe: Option<String>,
 ) {
     if let Some(key) = dedupe {
@@ -371,6 +383,7 @@ async fn notify_admins(
         }
     }
     let now = util::now_ms();
+    let payload = message.to_value();
     let p = payload.clone();
     if state
         .db(move |c| c.writer()?.notify_admins(kind, severity, &p, now))
@@ -380,7 +393,8 @@ async fn notify_admins(
         state.publish(ServerEvent {
             audience: Audience::Administrators,
             event: "notification".into(),
-            data: serde_json::json!({ "kind": kind, "severity": severity, "payload": payload }),
+            data: serde_json::json!({ "kind": kind, "severity": severity,
+                                      "message": payload["message"], "args": payload["args"] }),
         });
     }
 }
