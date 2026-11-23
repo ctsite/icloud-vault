@@ -70,7 +70,6 @@ function UserMenu() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={t('shell.userMenu', { name: user.displayName })}
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg border-0 bg-transparent py-1 pr-1 pl-2 text-left hover:bg-muted"
         >
           <Avatar name={user.displayName} colorIndex={user.avatarColor} />

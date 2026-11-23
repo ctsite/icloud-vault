@@ -370,14 +370,11 @@ function NavIconTable() {
       <div>
         <Button onClick={() => setPlaying((n) => n + 1)}>{d('playAll')}</Button>
       </div>
-      <TableScroll
-        label={d('sections.navIcons')}
-        className="rounded-xl border border-border bg-card"
-      >
+      <TableScroll label={d('navIconTable')} className="rounded-xl border border-border bg-card">
         <Table className="min-w-[560px]">
           <thead>
             <tr>
-              <Th />
+              <Th>{d('icon')}</Th>
               <Th>{d('rest')}</Th>
               <Th>{d('mid')}</Th>
               <Th>{d('active')}</Th>
@@ -606,8 +603,9 @@ function Components() {
             <Avatar size="sm" name={c.meilingInitial} colorIndex={1} />
             {c.meiling}
           </Chip>
-          <Chip aria-label={c.removeFilter}>
+          <Chip>
             {c.filterChip}
+            <span className="sr-only">{c.removeFilter}</span>
             <Icons.CloseIcon />
           </Chip>
           <Checkbox aria-label={c.video} defaultChecked />

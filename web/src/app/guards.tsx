@@ -6,7 +6,7 @@ import { safeNext } from './next'
 import { usePreferenceSync } from './preferences'
 
 import { onUnauthenticated } from '@/api/client'
-import { queryKeys, useCurrentUser, useSession } from '@/api/queries'
+import { queryKeys, setupContinuesKey, useCurrentUser, useSession } from '@/api/queries'
 import type { Session } from '@/api/types'
 import { useQueryClient } from '@tanstack/react-query'
 import { ProductMark } from '@/components/icons/product-mark'
@@ -112,10 +112,22 @@ export function SignedOutOnly({ step }: { step: 'password' | 'totp' }) {
   return <Outlet />
 }
 
+function setupContinues(): boolean {
+  try {
+    return window.sessionStorage.getItem(setupContinuesKey) === '1'
+  } catch {
+    return false
+  }
+}
+
 /** Setup steps 1–2 only while the site has no administrator. */
 export function SetupOnly() {
   const { data } = useSession()
   if (!data) return null
+  if (data.state === 'authenticated' && setupContinues()) {
+    // The first administrator was just created: on to step 3.
+    return <Navigate to="/setup/totp" replace />
+  }
   if (data.state !== 'setup_required') {
     return <Navigate to={data.state === 'authenticated' ? '/' : '/login'} replace />
   }

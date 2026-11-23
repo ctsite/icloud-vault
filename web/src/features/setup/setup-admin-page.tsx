@@ -1,6 +1,6 @@
 import { useState, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Navigate, useNavigate } from 'react-router'
+import { Navigate } from 'react-router'
 
 import { PasswordMeter } from './password-meter'
 import { SetupLayout } from './setup-layout'
@@ -24,7 +24,6 @@ import { minPasswordLength } from '@/lib/password'
 export function Component() {
   const { t } = useTranslation()
   const dt = dynamicT(t)
-  const navigate = useNavigate()
   const status = useSetupStatus()
   const create = useCreateFirstAdmin()
   const [username, setUsername] = useState('')
@@ -61,10 +60,12 @@ export function Component() {
     event.preventDefault()
     setTried(true)
     if (!username.trim() || !displayName.trim() || tooShort || confirm !== password) return
-    create.mutate(
-      { username: username.trim().toLowerCase(), displayName: displayName.trim(), password },
-      { onSuccess: () => void navigate('/setup/totp', { replace: true }) },
-    )
+    // On success the setup guard moves on to step 3.
+    create.mutate({
+      username: username.trim().toLowerCase(),
+      displayName: displayName.trim(),
+      password,
+    })
   }
 
   return (

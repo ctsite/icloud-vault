@@ -83,7 +83,6 @@
     "attentionTitle_other": "{{count}} 個 iCloud 帳號需要處理",
     "attentionNeedsReauth": "{{account}} 需要重新驗證",
     "attentionError": "{{account}} 同步失敗",
-    "userMenu": "{{name}}的選單",
     "appearance": "外觀",
     "language": "語言",
     "toasts": "通知訊息"

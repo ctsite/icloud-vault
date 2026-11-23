@@ -19,8 +19,10 @@ export function Avatar({ name, colorIndex, size = 'default', className, ...props
   return (
     <span
       aria-hidden="true"
+      // The initial is drawn by CSS, so it is neither read out nor part of a control's visible label.
+      data-initial={initial.toLocaleUpperCase()}
       className={cn(
-        'inline-grid shrink-0 place-items-center rounded-full font-semibold text-white',
+        'inline-grid shrink-0 place-items-center rounded-full font-semibold text-white before:content-[attr(data-initial)]',
         size === 'sm' && 'size-6 text-[11px]',
         size === 'default' && 'size-8 text-[13px]',
         size === 'lg' && 'size-12 text-[18px]',
@@ -28,9 +30,7 @@ export function Avatar({ name, colorIndex, size = 'default', className, ...props
         className,
       )}
       {...props}
-    >
-      {initial.toLocaleUpperCase()}
-    </span>
+    />
   )
 }
 

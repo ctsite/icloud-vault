@@ -120,7 +120,7 @@
     "meiling": "Meiling's iCloud",
     "meilingInitial": "M",
     "filterChip": "Photos, videos",
-    "removeFilter": "Remove filter: photos and videos",
+    "removeFilter": ", remove this condition",
     "tabOverview": "Overview",
     "tabHistory": "Sync history",
     "tabViewers": "Who can see",
@@ -192,5 +192,7 @@
       "Run"
     ],
     "pillDone": "On"
-  }
+  },
+  "navIconTable": "The three states of each icon",
+  "icon": "Icon"
 }

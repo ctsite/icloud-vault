@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 
 import { SetupLayout } from './setup-layout'
 
+import { setupContinuesKey } from '@/api/queries'
 import { IdCardIcon } from '@/components/icons/icons'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/states'
@@ -25,7 +26,14 @@ export function Component() {
         variant="primary"
         size="lg"
         block
-        onClick={() => void navigate('/', { replace: true })}
+        onClick={() => {
+          try {
+            window.sessionStorage.removeItem(setupContinuesKey)
+          } catch {
+            // Nothing to clear.
+          }
+          void navigate('/', { replace: true })
+        }}
       >
         {t('setup.icloud.finish')}
       </Button>

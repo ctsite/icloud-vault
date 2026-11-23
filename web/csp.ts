@@ -6,7 +6,13 @@
 export const contentSecurityPolicy = [
   "default-src 'self'",
   "script-src 'self'",
+  // Styles: files from this origin, plus <style> elements. Radix's scroll lock
+  // (react-remove-scroll) inserts one whose content depends on the scrollbar
+  // width, so no hash fits. Style attributes in markup stay blocked; React and
+  // the positioning code set styles through the CSSOM, which CSP does not cover.
   "style-src 'self'",
+  "style-src-elem 'self' 'unsafe-inline'",
+  "style-src-attr 'none'",
   "img-src 'self' blob:",
   "font-src 'self'",
   "connect-src 'self'",

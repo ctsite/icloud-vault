@@ -116,11 +116,19 @@ export function useVerifySetupCode() {
   })
 }
 
+/** Set while first-run setup continues past the administrator step (steps 3 and 4). */
+export const setupContinuesKey = 'icloud-vault.setup-continues'
+
 export function useCreateFirstAdmin() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (body: CreateFirstAdminRequest) => api.setup.createAdmin(body),
     onSuccess: (session) => {
+      try {
+        window.sessionStorage.setItem(setupContinuesKey, '1')
+      } catch {
+        // Without storage the guard sends the new administrator to Photos instead.
+      }
       client.setQueryData(queryKeys.session, session)
       client.setQueryData(queryKeys.setup, { step: 'done' })
     },
@@ -131,6 +139,17 @@ export function useUpdatePreferences() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (body: Partial<Preferences>) => api.me.updatePreferences(body),
+    // Show the choice at once; the server's answer confirms it.
+    onMutate: (body) => {
+      client.setQueryData<Session>(queryKeys.session, (session) =>
+        session?.user
+          ? {
+              ...session,
+              user: { ...session.user, preferences: { ...session.user.preferences, ...body } },
+            }
+          : session,
+      )
+    },
     onSuccess: (preferences) => {
       client.setQueryData<Session>(queryKeys.session, (session) =>
         session?.user ? { ...session, user: { ...session.user, preferences } } : session,

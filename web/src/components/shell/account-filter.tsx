@@ -50,12 +50,9 @@ export function AccountFilterMenu({ className }: { className?: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`${t('shell.accountFilterLabel')}: ${selected ? selected.name : t('shell.allAccounts')}`}
-          className={cn(selectTriggerClass, 'min-w-[200px]', className)}
-        >
+        <button type="button" className={cn(selectTriggerClass, 'min-w-[200px]', className)}>
           <span className="inline-flex items-center gap-2">
+            <span className="sr-only">{`${t('shell.accountFilterLabel')}: `}</span>
             {selected ? (
               <Avatar
                 size="sm"
@@ -141,11 +138,8 @@ export function AccountFilterButton() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          className="h-11 gap-1.5 px-2.5"
-          aria-label={`${t('shell.accountFilterLabel')}: ${selected ? selected.name : t('shell.allAccountsShort')}`}
-        >
+        <Button variant="ghost" className="h-11 gap-1.5 px-2.5">
+          <span className="sr-only">{`${t('shell.accountFilterLabel')}: `}</span>
           <span className="max-w-[9rem] truncate">
             {selected ? selected.name : t('shell.allAccountsShort')}
           </span>

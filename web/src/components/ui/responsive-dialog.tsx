@@ -36,10 +36,12 @@ export function ResponsiveDialog({
   className,
 }: ResponsiveDialogProps) {
   const desktop = useIsDesktop()
+  // Without a description, say so explicitly (Radix warns otherwise).
+  const describedBy = description ? {} : { 'aria-describedby': undefined }
   if (desktop) {
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent showClose className={cn('max-w-[480px]', className)}>
+        <DialogContent showClose className={cn('max-w-[480px]', className)} {...describedBy}>
           <DialogHeader className="pr-14">
             <DialogTitle>{title}</DialogTitle>
             {description ? <DialogDescription>{description}</DialogDescription> : null}
@@ -52,7 +54,7 @@ export function ResponsiveDialog({
   }
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className={className}>
+      <SheetContent className={className} {...describedBy}>
         <div className="flex flex-col gap-1.5 px-5 pt-4 pb-2">
           <SheetTitle className="text-lg">{title}</SheetTitle>
           {description ? (

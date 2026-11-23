@@ -86,7 +86,7 @@ export function notificationText(t: DynamicT, item: Notification): { title: stri
     typeof reason === 'string' && i18n.exists(`${base}.body_${reason}`)
       ? `${base}.body_${reason}`
       : `${base}.body`
-  return { title: t(`${base}.title`, params), body: t(bodyKey, params) }
+  return { title: t(`${base}.title`, params), body: known ? t(bodyKey, params) : '' }
 }
 
 function isAdmin(role: Role): boolean {

@@ -92,7 +92,8 @@ async function send<T>(
 
   let response: Response
   try {
-    response = await fetch(`${apiBase}${path}`, {
+    // Absolute, so it also works where fetch has no page to resolve against (tests).
+    response = await fetch(new URL(`${apiBase}${path}`, window.location.href), {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),

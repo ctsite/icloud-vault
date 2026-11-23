@@ -87,7 +87,6 @@
     "attentionTitle_other": "{{count}} iCloud accounts need attention",
     "attentionNeedsReauth": "{{account}} needs sign-in",
     "attentionError": "{{account}} failed to sync",
-    "userMenu": "Menu for {{name}}",
     "appearance": "Appearance",
     "language": "Language",
     "toasts": "Notifications"

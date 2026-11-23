@@ -120,7 +120,7 @@
     "meiling": "美玲的 iCloud",
     "meilingInitial": "美",
     "filterChip": "照片、影片",
-    "removeFilter": "移除篩選：照片與影片",
+    "removeFilter": "，移除這個條件",
     "tabOverview": "概覽",
     "tabHistory": "同步歷史",
     "tabViewers": "誰看得到",
@@ -180,5 +180,7 @@
     "stepsLabel": "升級步驟",
     "freeSteps": ["挑選照片", "看清楚會發生什麼", "輸入張數", "輸入密碼", "執行"],
     "pillDone": "已啟用"
-  }
+  },
+  "navIconTable": "圖示的三個狀態",
+  "icon": "圖示"
 }
