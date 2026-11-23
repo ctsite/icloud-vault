@@ -83,46 +83,48 @@ export function TrashBar({
         <Button variant="ghost" onClick={onClear} disabled={count === 0 || busy}>
           {t('Clear selection')}
         </Button>
-        <Button
-          ref={clearNow}
-          variant="danger-ghost"
-          aria-expanded={confirming}
-          aria-describedby={check.allowed ? undefined : reasonId}
-          disabled={blocked || busy}
-          onClick={() => {
-            restore.reset()
-            setAskedFor(choice)
-          }}
-        >
-          {t('Clear now')}
-        </Button>
-        <Button
-          variant="primary"
-          aria-describedby={check.allowed ? undefined : reasonId}
-          disabled={blocked || busy}
-          onClick={() => {
-            setAskedFor(null)
-            restore.mutate(
-              items.map((item) => item.id),
-              {
-                onSuccess: (result) => {
-                  toast({
-                    title: t('Restored {n} items', {
-                      count: result.restored,
-                      n: formatNumber(result.restored),
-                      defaultValue_one: 'Restored {n} item',
-                    }),
-                  })
-                  onDone()
-                  focusHeading()
+        <div className="flex gap-3.5 max-md:w-full max-md:gap-2 max-md:[&>button]:h-11 max-md:[&>button]:flex-1">
+          <Button
+            ref={clearNow}
+            variant="danger-ghost"
+            aria-expanded={confirming}
+            aria-describedby={check.allowed ? undefined : reasonId}
+            disabled={blocked || busy}
+            onClick={() => {
+              restore.reset()
+              setAskedFor(choice)
+            }}
+          >
+            {t('Clear now')}
+          </Button>
+          <Button
+            variant="primary"
+            aria-describedby={check.allowed ? undefined : reasonId}
+            disabled={blocked || busy}
+            onClick={() => {
+              setAskedFor(null)
+              restore.mutate(
+                items.map((item) => item.id),
+                {
+                  onSuccess: (result) => {
+                    toast({
+                      title: t('Restored {n} items', {
+                        count: result.restored,
+                        n: formatNumber(result.restored),
+                        defaultValue_one: 'Restored {n} item',
+                      }),
+                    })
+                    onDone()
+                    focusHeading()
+                  },
                 },
-              },
-            )
-          }}
-        >
-          <RetryIcon />
-          {t('Restore')}
-        </Button>
+              )
+            }}
+          >
+            <RetryIcon />
+            {t('Restore')}
+          </Button>
+        </div>
         {check.allowed ? null : (
           <Reason id={reasonId}>
             {t(

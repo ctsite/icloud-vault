@@ -54,28 +54,28 @@ export function PageIntro({
   )
 }
 
-/** The heading of a day: what happened that day, a line under it, and the count at the end. */
+/**
+ * What a day's heading says in the grid (inside its heading, beside the
+ * grid's count): what happened that day and a line under it.
+ */
 export function DayHeading({
   title,
   line,
-  count,
   extra,
 }: {
   title: string
   line: string
-  count?: string
   /** Read to screen readers only (days left, shown on each photo). */
   extra?: string
 }) {
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 pb-3">
-      <h2 className="text-md">{title}</h2>
-      <span className="text-sm text-muted-foreground">{line}</span>
-      {extra ? <span className="sr-only">{extra}</span> : null}
-      {count ? (
-        <span className="ml-auto text-cap text-faint-foreground tabular-nums">{count}</span>
+    <span className="flex min-w-0 items-baseline gap-x-3">
+      <span className="shrink-0 text-md">{title}</span>
+      {line ? (
+        <span className="truncate text-sm font-normal text-muted-foreground">{line}</span>
       ) : null}
-    </div>
+      {extra ? <span className="sr-only">{extra}</span> : null}
+    </span>
   )
 }
 

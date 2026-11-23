@@ -119,24 +119,13 @@ export function removedByLine(
   return t('{people}, {accounts}', { people: joinNames(language, people), accounts: names })
 }
 
-/** Under a day photos left iCloud: the iCloud accounts, and how many items ("Ming's iCloud, 7 items"). */
+/** Under a day photos left iCloud: its iCloud accounts ("Ming's iCloud, Meiling's iCloud"). */
 export function leftLine(
-  t: TFunction,
   language: string,
   items: readonly Pick<AssetSummary, 'accountId'>[],
   accounts: readonly Pick<AccountSummary, 'id' | 'name'>[] | undefined,
-  count: number,
 ): string {
-  const n = formatNumber(count, language)
-  const names = accountNames(items, accounts)
-  // Until the day's items have arrived, only how many.
-  if (names.length === 0) return t('{n} items', { count, n, defaultValue_one: '{n} item' })
-  return t('{accounts}, {n} items', {
-    accounts: joinNames(language, names),
-    count,
-    n,
-    defaultValue_one: '{accounts}, {n} item',
-  })
+  return joinNames(language, accountNames(items, accounts))
 }
 
 /** How far back the review of what left iCloud reaches, in days (today included). */

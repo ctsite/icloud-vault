@@ -118,18 +118,16 @@ describe('the headings of a day', () => {
     expect(removedByLine(t, 'en', [{ accountId: 'a_ming' }], accounts)).toBe("Ming's iCloud")
   })
 
-  it('names the accounts and counts a day photos left iCloud', () => {
-    const items = [{ accountId: 'a_meiling' }, { accountId: 'a_ming' }]
-    expect(leftLine(t, 'en', items, accounts, 12)).toBe("Meiling's iCloud, Ming's iCloud, 12 items")
-    expect(leftLine(t, 'en', items.slice(0, 1), accounts, 1)).toBe("Meiling's iCloud, 1 item")
-    expect(leftLine(zh, 'zh-TW', items.slice(0, 1), accounts, 7)).toBe(
-      zhText('{accounts}, {n} items', { accounts: "Meiling's iCloud", n: '7' }),
+  it('names the accounts of a day photos left iCloud', () => {
+    const items = [{ accountId: 'a_meiling' }, { accountId: 'a_ming' }, { accountId: 'a_ming' }]
+    expect(leftLine('en', items, accounts)).toBe("Meiling's iCloud, Ming's iCloud")
+    expect(leftLine('zh-TW', items, accounts)).toBe(
+      joinNames('zh-TW', ["Meiling's iCloud", "Ming's iCloud"]),
     )
   })
 
-  it('says only how many while the items of a day have not arrived', () => {
-    expect(leftLine(t, 'en', [], accounts, 12)).toBe('12 items')
-    expect(leftLine(t, 'en', [], accounts, 1)).toBe('1 item')
+  it('says nothing more while the items of a day have not arrived', () => {
+    expect(leftLine('en', [], accounts)).toBe('')
     expect(removedByLine(t, 'en', [], accounts)).toBe('')
   })
 

@@ -20,11 +20,12 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { ErrorState } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
+import { useGridSelection } from '@/features/library/grid/selection'
 import { listSource } from '@/features/library/list-source'
 import { PhotoGrid } from '@/features/library/photo-grid'
 import { formatNumber } from '@/lib/format'
 
-import { focusHeading, useListAccount, usePageSelection } from './trash/hooks'
+import { focusHeading, startSelecting, useListAccount } from './trash/hooks'
 import { DayHeading, EmptyBox, FilterNote, PageIntro, Reason } from './trash/parts'
 import { TrashBar } from './trash/trash-bar'
 import {
@@ -41,7 +42,7 @@ export function Component() {
   const accounts = useAccounts().data?.items
   const trashDays = useTrashDays()
   const { accountId, name: accountName, showAll } = useListAccount()
-  const selection = usePageSelection()
+  const selection = useGridSelection()
   const days = formatNumber(trashDays)
   const title = t('Trash')
 
@@ -50,7 +51,6 @@ export function Component() {
     [accountId],
   )
   const buckets = useBuckets(source, 'day')
-  const perDay = new Map(buckets.data?.buckets.map((b) => [b.key, b.count]))
   const total = buckets.data?.total ?? 0
 
   // What the user may clear: the trash of the accounts they own (every one, for the super administrator).
@@ -82,19 +82,17 @@ export function Component() {
 
   const now = new Date()
   const header = (day: string, items: readonly AssetSummary[]) => {
-    const count = perDay.get(day) ?? items.length
     const first = items[0]
     const left = first ? purgeTime(first, trashDays) : null
     return (
       <DayHeading
         title={removedHeading(t, day, now, i18n.language)}
         line={removedByLine(t, i18n.language, items, accounts)}
-        count={t('{n} items', { count, n: formatNumber(count), defaultValue_one: '{n} item' })}
         extra={left === null ? undefined : daysLeftLabel(t, daysLeft(left, now))}
       />
     )
   }
-  const badge = (item: AssetSummary) => {
+  const corner = (item: AssetSummary) => {
     const left = purgeTime(item, trashDays)
     return left === null ? null : daysLeftLabel(t, daysLeft(left, now))
   }
@@ -102,7 +100,9 @@ export function Component() {
   const actions =
     total > 0 ? (
       <>
-        {selection.active ? null : <Button onClick={selection.start}>{t('Select')}</Button>}
+        {selection.active ? null : (
+          <Button onClick={() => startSelecting(selection.start, title)}>{t('Select')}</Button>
+        )}
         <Button
           variant="danger-ghost"
           className="border-st-err-dot"
@@ -183,7 +183,9 @@ export function Component() {
           source={source}
           label={title}
           header={header}
-          badge={badge}
+          corner={corner}
+          selection={selection}
+          scrubber={false}
           empty={
             <EmptyBox icon={<TrashIcon />} title={t('The trash is empty')}>
               {t(

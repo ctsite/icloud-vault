@@ -7,6 +7,7 @@
  */
 import { useId, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router'
 
 import { useAccounts, useCurrentUser } from '@/api/queries'
 import { changeCheck, useTrashDays } from '@/api/trash'
@@ -14,6 +15,7 @@ import type { AssetSummary } from '@/api/types'
 import { TrashIcon } from '@/components/icons/icons'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { toast } from '@/components/ui/toast'
 import { RemoveFromVaultDialog } from '@/features/library/remove-dialog'
 import { formatNumber } from '@/lib/format'
 
@@ -36,6 +38,7 @@ export function LeftBar({
   onDone: () => void
 }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const user = useCurrentUser()
   const accounts = useAccounts().data?.items
   const trashDays = useTrashDays()
@@ -60,17 +63,19 @@ export function LeftBar({
           />
         )}
       </p>
-      <Button variant="ghost" onClick={onCancel}>
-        {t('Cancel')}
-      </Button>
-      <Button
-        disabled={items.length === 0 || !check.allowed}
-        aria-describedby={check.allowed ? undefined : reasonId}
-        onClick={() => setRemoving(true)}
-      >
-        <TrashIcon />
-        {t('Remove from the vault')}
-      </Button>
+      <div className="flex gap-3.5 max-md:w-full max-md:gap-2 max-md:[&>button]:h-11 max-md:[&>button:last-child]:flex-1">
+        <Button variant="ghost" onClick={onCancel}>
+          {t('Cancel')}
+        </Button>
+        <Button
+          disabled={items.length === 0 || !check.allowed}
+          aria-describedby={check.allowed ? undefined : reasonId}
+          onClick={() => setRemoving(true)}
+        >
+          <TrashIcon />
+          {t('Remove from the vault')}
+        </Button>
+      </div>
       {check.allowed ? null : (
         <Reason id={reasonId}>
           {t(
@@ -84,7 +89,21 @@ export function LeftBar({
         open={removing}
         onOpenChange={setRemoving}
         trashDays={trashDays}
-        onRemoved={onDone}
+        onRemoved={(result) => {
+          onDone()
+          // As the timeline says it.
+          toast({
+            title: t('{count} items moved to the trash', {
+              count: result.removed,
+              defaultValue_one: '{count} item moved to the trash',
+            }),
+            action: {
+              label: t('Open the trash'),
+              altText: t('Open the trash'),
+              onClick: () => void navigate('/trash'),
+            },
+          })
+        }}
       />
     </Card>
   )

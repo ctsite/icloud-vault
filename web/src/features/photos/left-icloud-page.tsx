@@ -16,11 +16,12 @@ import { HistoryIcon } from '@/components/icons/icons'
 import { PageBody } from '@/components/shell/page'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/ui/states'
+import { useGridSelection } from '@/features/library/grid/selection'
 import { listSource } from '@/features/library/list-source'
 import { PhotoGrid } from '@/features/library/photo-grid'
 import { formatNumber } from '@/lib/format'
 
-import { focusHeading, useListAccount, usePageSelection } from './trash/hooks'
+import { focusHeading, startSelecting, useListAccount } from './trash/hooks'
 import { LeftBar } from './trash/left-bar'
 import { DayHeading, EmptyBox, FilterNote, PageIntro } from './trash/parts'
 import { leftHeading, leftLine, reviewDays, reviewFrom } from './trash/trash-text'
@@ -29,7 +30,7 @@ export function Component() {
   const { t, i18n } = useTranslation()
   const accounts = useAccounts().data?.items
   const { accountId, name: accountName, showAll } = useListAccount()
-  const selection = usePageSelection()
+  const selection = useGridSelection()
   const title = t('Recently deleted in iCloud')
   const from = reviewFrom()
 
@@ -44,7 +45,6 @@ export function Component() {
     [accountId, from],
   )
   const buckets = useBuckets(source, 'day')
-  const perDay = new Map(buckets.data?.buckets.map((b) => [b.key, b.count]))
   const total = buckets.data?.total ?? 0
 
   const chosen = [...selection.items.values()]
@@ -53,7 +53,7 @@ export function Component() {
   const header = (day: string, items: readonly AssetSummary[]) => (
     <DayHeading
       title={leftHeading(day, now, i18n.language)}
-      line={leftLine(t, i18n.language, items, accounts, perDay.get(day) ?? items.length)}
+      line={leftLine(i18n.language, items, accounts)}
     />
   )
 
@@ -66,7 +66,7 @@ export function Component() {
         )}
         actions={
           total > 0 && !selection.active ? (
-            <Button onClick={selection.start}>{t('Select')}</Button>
+            <Button onClick={() => startSelecting(selection.start, title)}>{t('Select')}</Button>
           ) : undefined
         }
       />
@@ -98,6 +98,8 @@ export function Component() {
           source={source}
           label={title}
           header={header}
+          selection={selection}
+          scrubber={false}
           empty={
             <EmptyBox
               icon={<HistoryIcon />}

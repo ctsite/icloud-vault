@@ -4,25 +4,20 @@
  * the trash period, only then are they deleted from the NAS; nothing changes
  * in iCloud; when some are kept only in the vault, it says so. Opened from
  * the selection bar, the viewer's "More actions" and the review of what
- * left iCloud. On success it reports the result in a toast that can undo
- * it, then calls `onRemoved` (to leave the viewer, clear the selection).
+ * left iCloud. On success it closes and calls `onRemoved`, where the caller
+ * reports the result (a toast) and leaves selection mode or the viewer.
  */
-import { useQueryClient } from '@tanstack/react-query'
 import { AlertDialog as AlertPrimitive } from 'radix-ui'
 import { useTranslation } from 'react-i18next'
 
-import { accountKeys } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
-import { libraryKeys } from '@/api/library'
-import { queryKeys } from '@/api/queries'
-import { trashApi, useRemoveFromVault, useTrashDays } from '@/api/trash'
+import { useRemoveFromVault, useTrashDays } from '@/api/trash'
 import type { AssetSummary, RemoveResult } from '@/api/types'
 import { CheckIcon, TrashIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { dialogSurfaceClass, overlayClass } from '@/components/ui/dialog'
 import { useFocusReturn } from '@/components/ui/focus-return'
-import { toast } from '@/components/ui/toast'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -33,6 +28,13 @@ export interface RemoveFromVaultDialogProps {
   /** Days the trash keeps items; the instance's policy (`GET /vault/summary`) when left out. */
   trashDays?: number
   onRemoved?: (result: RemoveResult) => void
+  /**
+   * Classes for the dialog's surface: the black viewer passes `dark` so the
+   * dialog takes its dark look whatever the page's theme.
+   */
+  className?: string
+  /** Where the dialog is rendered (the document's body by default). */
+  container?: HTMLElement | null
 }
 
 export function RemoveFromVaultDialog({
@@ -41,9 +43,10 @@ export function RemoveFromVaultDialog({
   onOpenChange,
   trashDays,
   onRemoved,
+  className,
+  container,
 }: RemoveFromVaultDialogProps) {
   const { t } = useTranslation()
-  const client = useQueryClient()
   const remove = useRemoveFromVault()
   const policyDays = useTrashDays()
   const returnFocus = useFocusReturn()
@@ -56,24 +59,6 @@ export function RemoveFromVaultDialog({
     remove.mutate(ids, {
       onSuccess: (result) => {
         onOpenChange(false)
-        toast({
-          title: t('Moved {n} items to the trash', {
-            count: result.removed,
-            n: formatNumber(result.removed),
-            defaultValue_one: 'Moved {n} item to the trash',
-          }),
-          action: {
-            label: t('Undo'),
-            altText: t('Restore them from the trash'),
-            onClick: () => {
-              void trashApi.restore(ids).then(() => {
-                void client.invalidateQueries({ queryKey: libraryKeys.all })
-                void client.invalidateQueries({ queryKey: queryKeys.vault })
-                void client.invalidateQueries({ queryKey: accountKeys.all })
-              })
-            },
-          },
-        })
         onRemoved?.(result)
       },
     })
@@ -87,10 +72,10 @@ export function RemoveFromVaultDialog({
         onOpenChange(next)
       }}
     >
-      <AlertPrimitive.Portal>
+      <AlertPrimitive.Portal container={container ?? undefined}>
         <AlertPrimitive.Overlay className={overlayClass} />
         <AlertPrimitive.Content
-          className={cn(dialogSurfaceClass, 'max-w-[500px]')}
+          className={cn(dialogSurfaceClass, 'max-w-[500px]', className)}
           {...returnFocus}
         >
           <div className="flex gap-4 px-6 pt-6 pb-2 max-md:px-5 max-md:pt-5">
