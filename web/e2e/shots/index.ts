@@ -7,6 +7,7 @@ import { linkShots } from './link'
 import { overviewShots } from './overview'
 import { personalShots } from './personal'
 import { systemShots } from './system'
+import { timelineShots } from './timeline'
 import { trashShots } from './trash'
 import { updatesShots } from './updates'
 import { usersShots } from './users'
@@ -17,7 +18,15 @@ import type { ShotList } from './types'
 export const shotLists: ShotList[] = [
   {
     shots: foundationShots,
-    overlays: ['notifications', 'change-password', 'account-filter', 'user-menu'],
+    // The timeline is far taller than a picture can be: its screens are the window.
+    overlays: [
+      'notifications',
+      'change-password',
+      'account-filter',
+      'user-menu',
+      'photos',
+      'photos-user',
+    ],
     english: [
       'login',
       'login-error',
@@ -48,4 +57,5 @@ export const shotLists: ShotList[] = [
   personalShots,
   viewerShots,
   trashShots,
+  timelineShots,
 ]
