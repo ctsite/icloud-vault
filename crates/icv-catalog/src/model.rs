@@ -222,6 +222,50 @@ word_enum! {
     }
 }
 
+word_enum! {
+    /// What happens to the local copy of an item once iCloud deleted it
+    /// for good. Items in Recently Deleted are never purged.
+    RetentionMode {
+        /// Keep it in the "deleted from iCloud" area until someone purges it.
+        Keep = "keep",
+        /// Purge it a number of days after iCloud removed it.
+        PurgeAfter = "purge_after",
+        /// Purge it as soon as iCloud removed it: a mirror, not a backup.
+        Mirror = "mirror",
+    }
+}
+
+/// An account's retention of items deleted from iCloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Retention {
+    pub mode: RetentionMode,
+    /// For [`RetentionMode::PurgeAfter`].
+    pub days: Option<i64>,
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Self {
+            mode: RetentionMode::Keep,
+            days: None,
+        }
+    }
+}
+
+impl Retention {
+    /// The removal time before which an item is due for purging at `now`;
+    /// `None` when the policy keeps everything.
+    pub fn purge_before(&self, now: i64) -> Option<i64> {
+        match self.mode {
+            RetentionMode::Keep => None,
+            RetentionMode::Mirror => Some(now),
+            RetentionMode::PurgeAfter => {
+                Some(now.saturating_sub(self.days.unwrap_or(0).max(0).saturating_mul(86_400_000)))
+            }
+        }
+    }
+}
+
 /// Where an asset is shown. Derived from iCloud's flags on every write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

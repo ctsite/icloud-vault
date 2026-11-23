@@ -50,6 +50,7 @@ pub mod migrations;
 mod model;
 mod notifications;
 mod query;
+mod retention;
 mod scope;
 mod settings;
 mod sql;
@@ -70,22 +71,27 @@ pub use events::{
     Delivery, DeliveryResult, DeliveryTask, Event, Integration, NewIntegration, SYNC_COMPLETED,
     SYNC_FAILED,
 };
-pub use files::{DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif};
+pub use files::{DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif, LocalFile};
 pub use ids::*;
 pub use ingest::{
     AlbumRecord, ApplyStats, AssetRecord, ChangeBatch, EnumerationCoverage, FaceCropRecord,
-    Location, MasterRecord, MembershipRecord, PersonRecord, RawRecord, RecordChange, RemoteFile,
+    Location, MasterRecord, MembershipRecord, PersonRecord, RawRecord, RecordChange, RecordState,
+    RemoteFile,
 };
 pub use model::{
     AccessRole, AccountStatus, Area, CkDatabase, DerivativeSource, DerivativeState, Destination,
     FileKind, FileState, IcloudState, LibraryKind, MediaFlags, MediaKind, Purpose, Realm,
-    RetryPolicy, Role, SmartAlbum, TokenScope,
+    Retention, RetentionMode, RetryPolicy, Role, SmartAlbum, TokenScope,
 };
 pub use notifications::{Channel, Notification};
 pub use query::{
     AlbumRef, AlbumSummary, AssetDetail, AssetFilter, AssetSummary, Bucket, BucketKey, Counts,
     Cursor, DerivativeLocation, DerivativeSummary, FileLocation, FileSummary, Granularity,
     MasterInfo, Page, Person, RawAsset, SearchQuery, ThumbRef,
+};
+pub use retention::{
+    ACCOUNT_DELETIONS_HELD, ASSET_PURGED, HeldDeletion, HoldSummary, PurgeFile, PurgePlan,
+    ReleaseStats,
 };
 pub use scope::{Narrowing, Principal, Session, Viewer};
 pub use tokens::{Annotation, ApiToken, MAX_ANNOTATION_BYTES, NewApiToken};

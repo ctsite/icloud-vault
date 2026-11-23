@@ -100,6 +100,7 @@ fn a_failed_batch_keeps_the_old_token() {
                 run: None,
                 extract_version: 1,
                 enumeration: Some(42),
+                hold_deletions: false,
             },
             T0,
         )
@@ -361,6 +362,7 @@ fn a_full_enumeration_finds_what_disappeared() {
                 run: None,
                 extract_version: 1,
                 enumeration: Some(generation),
+                hold_deletions: false,
             },
             T0,
         )
@@ -374,7 +376,15 @@ fn a_full_enumeration_finds_what_disappeared() {
         .cat
         .writer()
         .unwrap()
-        .finish_enumeration(w.lib_a, generation, &coverage, Some("fresh"), None, T0)
+        .finish_enumeration(
+            w.lib_a,
+            generation,
+            &coverage,
+            Some("fresh"),
+            None,
+            false,
+            T0,
+        )
         .unwrap();
     assert_eq!(stats.assets_gone, 1);
     let v = viewer(&w.cat, w.alice);
@@ -402,7 +412,7 @@ fn a_full_enumeration_finds_what_disappeared() {
         w.cat
             .writer()
             .unwrap()
-            .finish_enumeration(w.lib_a, generation, &coverage, None, None, T0)
+            .finish_enumeration(w.lib_a, generation, &coverage, None, None, false, T0)
             .is_err()
     );
 }
@@ -421,6 +431,7 @@ fn a_newer_parser_rewrites_unchanged_records() {
         run: None,
         extract_version: version,
         enumeration: None,
+        hold_deletions: false,
     };
     let stats = w
         .cat

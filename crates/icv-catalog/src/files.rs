@@ -341,8 +341,38 @@ pub struct DownloadTask {
     pub previous_path: Option<String>,
     /// An asset of the file (for masters, the first one), for the layout.
     pub asset: Option<AssetId>,
+    /// That asset's record name.
+    pub asset_record: Option<String>,
     pub local_ms: Option<i64>,
     pub filename: Option<String>,
+    /// That asset's kind.
+    pub media_kind: MediaKind,
+    /// The name of an album that asset is in (the first by name), for
+    /// layouts that sort by album.
+    pub album: Option<String>,
+}
+
+/// A written file, for checking it again or moving it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalFile {
+    pub file: FileId,
+    pub account: AccountId,
+    pub destination: Destination,
+    pub kind: FileKind,
+    /// Relative to the destination root.
+    pub local_path: String,
+    pub size: Option<i64>,
+    pub sha256: Option<Vec<u8>>,
+    pub checksum: Option<String>,
+    pub state: FileState,
+    /// For layouts: as in [`DownloadTask`].
+    pub asset: Option<AssetId>,
+    pub asset_record: Option<String>,
+    pub local_ms: Option<i64>,
+    pub filename: Option<String>,
+    pub uti: Option<String>,
+    pub media_kind: MediaKind,
+    pub album: Option<String>,
 }
 
 /// A finished download.
@@ -444,6 +474,7 @@ fn file_ctx<'s>(
             run,
             extract_version: 0,
             enumeration: None,
+            hold_deletions: false,
             now,
             stats,
             fts: Default::default(),
@@ -466,6 +497,36 @@ fn owner_assets(conn: &Connection, owner: Owner, library: LibraryId) -> Result<V
             .query_map(params![m, library], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?),
     }
+}
+
+/// What a layout needs to know about an asset: its record name, local
+/// capture time, kind and first album.
+fn layout_info(
+    conn: &Connection,
+    asset: AssetId,
+) -> Result<(Option<String>, Option<i64>, MediaKind, Option<String>)> {
+    let row: Option<(String, i64, i64, i64)> = conn
+        .prepare_cached(
+            "SELECT record_name, sort_key, media_kind, library_id FROM assets WHERE id = ?1",
+        )?
+        .query_row([asset], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?;
+    let Some((record, local, kind, library)) = row else {
+        return Ok((None, None, MediaKind::Unknown, None));
+    };
+    let album: Option<String> = conn
+        .prepare_cached(
+            "SELECT b.name FROM album_members m
+             JOIN albums b ON b.library_id = m.library_id AND b.record_name = m.album_record
+             WHERE m.library_id = ?1 AND m.asset_record = ?2 AND b.name IS NOT NULL
+               AND b.internal = 0 AND b.icloud_state = 0
+             ORDER BY b.name, b.id LIMIT 1",
+        )?
+        .query_row(params![library, record], |r| r.get(0))
+        .optional()?;
+    Ok((Some(record), Some(local), MediaKind::from_code(kind), album))
 }
 
 impl Writer<'_> {
@@ -543,18 +604,22 @@ impl Writer<'_> {
                         previous_path: r.get(16)?,
                         record_name: r.get(17)?,
                         asset: r.get(18)?,
+                        asset_record: None,
                         local_ms: None,
                         filename: r.get(19)?,
+                        media_kind: MediaKind::Unknown,
+                        album: None,
                     })
                 })?;
             tasks.push(task);
         }
         for t in &mut tasks {
             if let Some(asset) = t.asset {
-                t.local_ms = tx
-                    .prepare_cached("SELECT sort_key FROM assets WHERE id = ?1")?
-                    .query_row([asset], |r| r.get(0))
-                    .optional()?;
+                let info = layout_info(&tx, asset)?;
+                t.asset_record = info.0;
+                t.local_ms = info.1;
+                t.media_kind = info.2;
+                t.album = info.3;
             }
         }
         tx.commit()?;
@@ -701,6 +766,129 @@ impl Writer<'_> {
         };
         tx.commit()?;
         Ok(n)
+    }
+
+    /// Gives a claimed file back without counting a failed try: the
+    /// download was stopped (cancelled, throttled, its URL expired, the
+    /// session needs checking). A partial file stays recorded. It is due
+    /// again at `due_at` (now when `None`).
+    pub fn release_download(&mut self, file: FileId, due_at: Option<i64>, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        tx.prepare_cached(
+            "UPDATE asset_files SET state = 'pending', lease_until = NULL, next_attempt_at = ?2,
+                 updated_at = ?3 WHERE id = ?1 AND state = 'downloading'",
+        )?
+        .execute(params![file, due_at, now])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Whether another file row of the account already uses `path` under
+    /// the same root. Compared without regard to ASCII case, as the
+    /// folders are often shared to case-insensitive clients.
+    pub fn path_in_use(
+        &mut self,
+        account: AccountId,
+        destination: Destination,
+        path: &str,
+        except: FileId,
+    ) -> Result<bool> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT 1 FROM asset_files WHERE account_id = ?1 AND destination = ?2
+                 AND local_path = ?3 COLLATE NOCASE AND id <> ?4 LIMIT 1",
+            )?
+            .query_row(params![account, destination, path, except], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
+    /// Written files of an account (or of all accounts), in id order after
+    /// `after`, for checking them again or moving them.
+    pub fn local_files(
+        &mut self,
+        account: Option<AccountId>,
+        destination: Option<Destination>,
+        after: Option<FileId>,
+        limit: usize,
+    ) -> Result<Vec<LocalFile>> {
+        let conn = self.conn();
+        let rows: Vec<LocalFile> = conn
+            .prepare_cached(
+                "SELECT f.id, f.account_id, f.destination, f.kind, f.local_path, f.local_size,
+                        f.sha256, f.checksum, f.state, f.uti,
+                        coalesce(f.asset_id, (SELECT min(x.id) FROM assets x
+                                              WHERE x.library_id = f.library_id
+                                                AND x.master_record = m.record_name)),
+                        coalesce(m.filename, am.filename)
+                 FROM asset_files f
+                 LEFT JOIN masters m ON m.id = f.master_id
+                 LEFT JOIN assets a ON a.id = f.asset_id
+                 LEFT JOIN masters am ON am.library_id = a.library_id
+                                     AND am.record_name = a.master_record
+                 WHERE f.local_path IS NOT NULL AND (?1 IS NULL OR f.account_id = ?1)
+                   AND (?2 IS NULL OR f.destination = ?2) AND f.id > ?3
+                 ORDER BY f.id LIMIT ?4",
+            )?
+            .query_map(
+                params![
+                    account,
+                    destination,
+                    after.map_or(0, FileId::get),
+                    crate::audit::limit(limit)
+                ],
+                |r| {
+                    let dest: String = r.get(2)?;
+                    let kind: String = r.get(3)?;
+                    let state: String = r.get(8)?;
+                    Ok(LocalFile {
+                        file: r.get(0)?,
+                        account: r.get(1)?,
+                        destination: parse_word(&dest, Destination::parse)?,
+                        kind: parse_word(&kind, FileKind::parse)?,
+                        local_path: r.get(4)?,
+                        size: r.get(5)?,
+                        sha256: r.get(6)?,
+                        checksum: r.get(7)?,
+                        state: parse_word(&state, FileState::parse)?,
+                        uti: r.get(9)?,
+                        asset: r.get(10)?,
+                        asset_record: None,
+                        local_ms: None,
+                        filename: r.get(11)?,
+                        media_kind: MediaKind::Unknown,
+                        album: None,
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut rows = rows;
+        for f in &mut rows {
+            if let Some(asset) = f.asset {
+                let info = layout_info(conn, asset)?;
+                f.asset_record = info.0;
+                f.local_ms = info.1;
+                f.media_kind = info.2;
+                f.album = info.3;
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Records that a written file was moved (re-arranged) to `new_path`.
+    pub fn move_local_file(&mut self, file: FileId, new_path: &str, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "UPDATE asset_files SET local_path = ?2, updated_at = ?3
+             WHERE id = ?1 AND local_path IS NOT NULL",
+            params![file, new_path, now],
+        )?;
+        if n == 0 {
+            return Err(Error::NotFound("file"));
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// The account's options changed: want (or stop wanting) every file of

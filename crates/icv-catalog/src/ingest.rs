@@ -112,6 +112,12 @@ pub struct MasterRecord {
     pub original_orientation: Option<i64>,
     pub trashed: bool,
     pub expunged: bool,
+    /// What kind of item the master holds, as the engine decided it from
+    /// its type and files. An asset whose own record does not say
+    /// ([`MediaKind::Unknown`]) takes it, whichever arrives first.
+    pub media_kind: MediaKind,
+    /// Flags the master implies (Live Photo, RAW); added to its assets'.
+    pub flags: MediaFlags,
     /// The original, its alternate, the Live Photo video, Apple's
     /// renditions.
     pub files: Vec<RemoteFile>,
@@ -212,6 +218,12 @@ pub struct ChangeBatch<'a> {
     /// The generation from [`Writer::begin_enumeration`] while a full
     /// enumeration is running.
     pub enumeration: Option<i64>,
+    /// Stage deletions instead of applying them: an asset in the library
+    /// that iCloud moved to Recently Deleted, expunged or deleted for good
+    /// stays where it is, and the deletion waits in a hold until
+    /// [`Writer::release_deletion_holds`]. Lets the engine look at all the
+    /// deletions of a sync before any takes effect.
+    pub hold_deletions: bool,
 }
 
 /// What a batch did.
@@ -229,6 +241,10 @@ pub struct ApplyStats {
     pub people: u64,
     pub face_crops: u64,
     pub gone_unknown: u64,
+    /// Deletions staged in a hold instead of applied.
+    pub deletions_held: u64,
+    /// Deleted records of items purged here, ignored.
+    pub purged_skipped: u64,
     pub events: u64,
 }
 
@@ -255,6 +271,20 @@ impl EnumerationCoverage {
     }
 }
 
+/// What the catalog holds of a record, for planning without writing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordState {
+    pub record_name: String,
+    /// `CPLAsset` or `CPLMaster`.
+    pub record_type: &'static str,
+    pub change_tag: Option<String>,
+    pub icloud_state: IcloudState,
+    /// For an asset.
+    pub area: Option<Area>,
+    /// The record's files that are written.
+    pub files_written: i64,
+}
+
 /// A stored raw record, for re-parsing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawRecord {
@@ -270,6 +300,7 @@ pub(crate) struct Ctx<'a> {
     pub run: Option<SyncRunId>,
     pub extract_version: i64,
     pub enumeration: Option<i64>,
+    pub hold_deletions: bool,
     pub now: i64,
     pub stats: &'a mut ApplyStats,
     /// Assets whose search text must be rebuilt.
@@ -423,6 +454,14 @@ fn unchanged(
 }
 
 fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result<()> {
+    if is_purged(conn, ctx.library, &a.record_name)? {
+        if a.trashed || a.expunged {
+            ctx.stats.purged_skipped += 1;
+            return Ok(());
+        }
+        // Back in iCloud's library after all: track it again.
+        unpurge(conn, ctx.library, &a.record_name)?;
+    }
     let old = stored_asset(conn, ctx.library, &a.record_name)?;
     if let Some(o) = &old
         && o.area != Area::DeletedInIcloud
@@ -437,11 +476,36 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
         ctx.stats.assets_unchanged += 1;
         return Ok(());
     }
-    let state = state_of(a.trashed, a.expunged);
+    let mut state = state_of(a.trashed, a.expunged);
+    let mut date_expunged = a.date_expunged;
+    // A deletion of an item in the library waits in a hold: the row keeps
+    // its place, everything else about it is updated.
+    match &old {
+        Some(o)
+            if ctx.hold_deletions
+                && state != IcloudState::Present
+                && matches!(o.area, Area::Library | Area::Hidden) =>
+        {
+            hold_deletion(conn, ctx, o.id, &a.record_name, state, a.date_expunged)?;
+            state = IcloudState::Present;
+            date_expunged = None;
+        }
+        Some(_) => drop_hold(conn, ctx.library, &a.record_name)?,
+        None => {}
+    }
     let area = state.area(a.hidden);
     let first_seen = old.as_ref().map_or(ctx.now, |o| o.first_seen_at);
     let key = sort_key(a.taken_at, a.tz_offset, a.added_at, first_seen);
     let hash = visible_hash(a)?;
+    // What the asset's own record leaves open, its master may know.
+    let shape = master_shape(conn, ctx.library, a.master_record.as_deref())?;
+    let media_kind = match (a.media_kind, shape) {
+        (MediaKind::Unknown, Some(s)) => s.media_kind,
+        (k, _) => k,
+    };
+    let flags = MediaFlags(a.flags.0 | shape.map_or(0, |s| s.flags.0));
+    let width = a.width.or(shape.and_then(|s| s.width));
+    let height = a.height.or(shape.and_then(|s| s.height));
     let id: i64 = conn
         .prepare_cached(
             "INSERT INTO assets (library_id, account_id, record_name, change_tag, master_record,
@@ -496,14 +560,14 @@ fn upsert_asset(conn: &Connection, ctx: &mut Ctx<'_>, a: &AssetRecord) -> Result
                 a.tz_name,                                   // 9
                 key,                                         // 10
                 area.code(),                                 // 11
-                a.media_kind.code(),                         // 12
-                a.flags.0,                                   // 13
+                media_kind.code(),                           // 12
+                flags.0,                                     // 13
                 a.favorite,                                  // 14
                 a.hidden,                                    // 15
                 state.code(),                                // 16
-                a.date_expunged,                             // 17
-                a.width,                                     // 18
-                a.height,                                    // 19
+                date_expunged,                               // 17
+                width,                                       // 18
+                height,                                      // 19
                 a.orientation,                               // 20
                 a.duration_ms,                               // 21
                 a.title,                                     // 22
@@ -610,6 +674,13 @@ pub(crate) fn emit_asset_event(
 }
 
 fn upsert_master(conn: &Connection, ctx: &mut Ctx<'_>, m: &MasterRecord) -> Result<()> {
+    if is_purged(conn, ctx.library, &m.record_name)? {
+        if m.trashed || m.expunged {
+            ctx.stats.purged_skipped += 1;
+            return Ok(());
+        }
+        unpurge(conn, ctx.library, &m.record_name)?;
+    }
     let old: Option<(i64, Option<String>, i64, i64)> = conn
         .prepare_cached(
             "SELECT id, change_tag, extract_version, icloud_state FROM masters
@@ -631,13 +702,15 @@ fn upsert_master(conn: &Connection, ctx: &mut Ctx<'_>, m: &MasterRecord) -> Resu
         .prepare_cached(
             "INSERT INTO masters (library_id, account_id, record_name, change_tag, filename,
                  item_type, width, height, original_orientation, icloud_state, extract_version,
-                 seen_enumeration, first_seen_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, coalesce(?12, 0), ?13, ?13)
+                 seen_enumeration, first_seen_at, updated_at, media_kind, flags)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, coalesce(?12, 0), ?13, ?13,
+                     ?14, ?15)
              ON CONFLICT (library_id, record_name) DO UPDATE SET
                  change_tag = excluded.change_tag, filename = excluded.filename,
                  item_type = excluded.item_type, width = excluded.width, height = excluded.height,
                  original_orientation = excluded.original_orientation,
                  icloud_state = excluded.icloud_state, extract_version = excluded.extract_version,
+                 media_kind = excluded.media_kind, flags = excluded.flags,
                  seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
                  updated_at = excluded.updated_at
              RETURNING id",
@@ -656,10 +729,26 @@ fn upsert_master(conn: &Connection, ctx: &mut Ctx<'_>, m: &MasterRecord) -> Resu
                 state.code(),
                 ctx.extract_version,
                 ctx.enumeration,
-                ctx.now
+                ctx.now,
+                m.media_kind.code(),
+                m.flags.0
             ],
             |r| r.get(0),
         )?;
+    // Assets that arrived first learn their kind and size now.
+    conn.prepare_cached(
+        "UPDATE assets SET media_kind = CASE WHEN media_kind = 0 THEN ?3 ELSE media_kind END,
+             flags = flags | ?4, width = coalesce(width, ?5), height = coalesce(height, ?6)
+         WHERE library_id = ?1 AND master_record = ?2",
+    )?
+    .execute(params![
+        ctx.library,
+        m.record_name,
+        m.media_kind.code(),
+        m.flags.0,
+        m.width,
+        m.height
+    ])?;
     put_raw(
         conn,
         ctx,
@@ -914,7 +1003,12 @@ fn gone(conn: &Connection, ctx: &mut Ctx<'_>, record_name: &str) -> Result<()> {
         })
         .optional()?;
     if let Some((id, area, announced, hidden)) = asset {
-        asset_gone(conn, ctx, id, Area::from_code(area), announced, hidden)?;
+        let area = Area::from_code(area);
+        if ctx.hold_deletions && matches!(area, Area::Library | Area::Hidden) {
+            hold_deletion(conn, ctx, id, record_name, IcloudState::Gone, None)?;
+        } else {
+            asset_gone(conn, ctx, id, area, announced, hidden)?;
+        }
         return Ok(());
     }
     let master: Option<i64> = conn
@@ -959,13 +1053,97 @@ fn gone(conn: &Connection, ctx: &mut Ctx<'_>, record_name: &str) -> Result<()> {
     Ok(())
 }
 
+/// What an asset can take from its master.
+#[derive(Debug, Clone, Copy)]
+struct MasterShape {
+    media_kind: MediaKind,
+    flags: MediaFlags,
+    width: Option<i64>,
+    height: Option<i64>,
+}
+
+fn master_shape(
+    conn: &Connection,
+    library: LibraryId,
+    master: Option<&str>,
+) -> Result<Option<MasterShape>> {
+    let Some(name) = master else {
+        return Ok(None);
+    };
+    Ok(conn
+        .prepare_cached(
+            "SELECT media_kind, flags, width, height FROM masters
+             WHERE library_id = ?1 AND record_name = ?2",
+        )?
+        .query_row(params![library, name], |r| {
+            Ok(MasterShape {
+                media_kind: MediaKind::from_code(r.get(0)?),
+                flags: MediaFlags(r.get(1)?),
+                width: r.get(2)?,
+                height: r.get(3)?,
+            })
+        })
+        .optional()?)
+}
+
+fn is_purged(conn: &Connection, library: LibraryId, record_name: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM purged_records WHERE library_id = ?1 AND record_name = ?2")?
+        .query_row(params![library, record_name], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
+fn unpurge(conn: &Connection, library: LibraryId, record_name: &str) -> Result<()> {
+    conn.prepare_cached("DELETE FROM purged_records WHERE library_id = ?1 AND record_name = ?2")?
+        .execute(params![library, record_name])?;
+    Ok(())
+}
+
+/// Stages (or updates) the deletion of an asset that is in the library.
+fn hold_deletion(
+    conn: &Connection,
+    ctx: &mut Ctx<'_>,
+    asset: i64,
+    record_name: &str,
+    target: IcloudState,
+    date_expunged: Option<i64>,
+) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO deletion_holds (library_id, record_name, account_id, asset_id, target_state,
+             date_expunged, run_id, detected_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (library_id, record_name) DO UPDATE SET target_state = excluded.target_state,
+             date_expunged = excluded.date_expunged, run_id = coalesce(excluded.run_id, run_id)",
+    )?
+    .execute(params![
+        ctx.library,
+        record_name,
+        ctx.account,
+        asset,
+        target.code(),
+        date_expunged,
+        ctx.run,
+        ctx.now
+    ])?;
+    ctx.stats.deletions_held += 1;
+    Ok(())
+}
+
+/// A newer change of the record supersedes a staged deletion.
+fn drop_hold(conn: &Connection, library: LibraryId, record_name: &str) -> Result<()> {
+    conn.prepare_cached("DELETE FROM deletion_holds WHERE library_id = ?1 AND record_name = ?2")?
+        .execute(params![library, record_name])?;
+    Ok(())
+}
+
 fn drop_raw(conn: &Connection, library: LibraryId, record_name: &str) -> Result<()> {
     conn.prepare_cached("DELETE FROM raw_records WHERE library_id = ?1 AND record_name = ?2")?
         .execute(params![library, record_name])?;
     Ok(())
 }
 
-fn asset_gone(
+pub(crate) fn asset_gone(
     conn: &Connection,
     ctx: &mut Ctx<'_>,
     id: i64,
@@ -973,6 +1151,8 @@ fn asset_gone(
     announced: bool,
     hidden: bool,
 ) -> Result<()> {
+    conn.prepare_cached("DELETE FROM deletion_holds WHERE asset_id = ?1")?
+        .execute([id])?;
     if old_area == Area::DeletedInIcloud {
         return Ok(());
     }
@@ -1044,6 +1224,70 @@ fn finish(conn: &Connection, ctx: &mut Ctx<'_>) -> Result<()> {
     Ok(())
 }
 
+impl crate::db::Reader<'_> {
+    /// What the catalog holds of these assets and masters of a library
+    /// (names it does not know are left out). For a dry run.
+    pub fn record_states(&self, library: LibraryId, names: &[&str]) -> Result<Vec<RecordState>> {
+        self.snapshot(|c| {
+            let mut out = Vec::new();
+            for name in names {
+                let asset: Option<(i64, Option<String>, i64, i64)> = c
+                    .prepare_cached(
+                        "SELECT id, change_tag, icloud_state, area FROM assets
+                         WHERE library_id = ?1 AND record_name = ?2",
+                    )?
+                    .query_row(params![library, name], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    })
+                    .optional()?;
+                if let Some((id, tag, state, area)) = asset {
+                    let written: i64 = c
+                        .prepare_cached(
+                            "SELECT count(*) FROM asset_files WHERE asset_id = ?1
+                             AND local_path IS NOT NULL",
+                        )?
+                        .query_row([id], |r| r.get(0))?;
+                    out.push(RecordState {
+                        record_name: (*name).to_owned(),
+                        record_type: "CPLAsset",
+                        change_tag: tag,
+                        icloud_state: IcloudState::from_code(state),
+                        area: Some(Area::from_code(area)),
+                        files_written: written,
+                    });
+                    continue;
+                }
+                let master: Option<(i64, Option<String>, i64)> = c
+                    .prepare_cached(
+                        "SELECT id, change_tag, icloud_state FROM masters
+                         WHERE library_id = ?1 AND record_name = ?2",
+                    )?
+                    .query_row(params![library, name], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })
+                    .optional()?;
+                if let Some((id, tag, state)) = master {
+                    let written: i64 = c
+                        .prepare_cached(
+                            "SELECT count(*) FROM asset_files WHERE master_id = ?1
+                             AND local_path IS NOT NULL",
+                        )?
+                        .query_row([id], |r| r.get(0))?;
+                    out.push(RecordState {
+                        record_name: (*name).to_owned(),
+                        record_type: "CPLMaster",
+                        change_tag: tag,
+                        icloud_state: IcloudState::from_code(state),
+                        area: None,
+                        files_written: written,
+                    });
+                }
+            }
+            Ok(out)
+        })
+    }
+}
+
 impl Writer<'_> {
     /// Applies a batch of changes and saves the zone's new token, all in
     /// one transaction.
@@ -1070,6 +1314,7 @@ impl Writer<'_> {
             run: batch.run,
             extract_version: batch.extract_version,
             enumeration: batch.enumeration,
+            hold_deletions: batch.hold_deletions,
             now,
             stats: &mut stats,
             fts: BTreeSet::new(),
@@ -1122,8 +1367,11 @@ impl Writer<'_> {
     }
 
     /// Ends a full enumeration: rows of the covered types that it did not
-    /// see are deleted in iCloud and treated like [`RecordChange::Gone`].
-    /// Saves the token and the completion time.
+    /// see are deleted in iCloud and treated like [`RecordChange::Gone`]
+    /// (staged in a hold for assets in the library when `hold_deletions`,
+    /// as for [`ChangeBatch::hold_deletions`]). Saves the token and the
+    /// completion time.
+    #[allow(clippy::too_many_arguments)]
     pub fn finish_enumeration(
         &mut self,
         library: LibraryId,
@@ -1131,6 +1379,7 @@ impl Writer<'_> {
         coverage: &EnumerationCoverage,
         sync_token: Option<&str>,
         run: Option<SyncRunId>,
+        hold_deletions: bool,
         now: i64,
     ) -> Result<ApplyStats> {
         let tx = self.tx()?;
@@ -1152,6 +1401,7 @@ impl Writer<'_> {
             run,
             extract_version: 0,
             enumeration: None,
+            hold_deletions,
             now,
             stats: &mut stats,
             fts: BTreeSet::new(),

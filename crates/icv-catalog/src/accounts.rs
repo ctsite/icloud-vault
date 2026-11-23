@@ -12,7 +12,9 @@ use crate::db::{Reader, Writer};
 use crate::error::{Error, Result, conflict_on_unique};
 use crate::events::{self, EventDraft};
 use crate::ids::{AccountId, LibraryId, UserId};
-use crate::model::{AccessRole, AccountStatus, CkDatabase, LibraryKind, Realm, parse_word};
+use crate::model::{
+    AccessRole, AccountStatus, CkDatabase, LibraryKind, Realm, Retention, RetentionMode, parse_word,
+};
 use crate::notifications;
 use crate::scope::Viewer;
 use crate::settings;
@@ -67,6 +69,10 @@ pub struct Account {
     pub last_success_at: Option<i64>,
     pub owner: Option<UserId>,
     pub created_at: i64,
+    /// What happens to local copies of items iCloud deleted for good.
+    pub retention: Retention,
+    /// Set while deletions found by a sync wait for confirmation.
+    pub deletions_held_at: Option<i64>,
 }
 
 /// An account as a viewer sees it in the album: no settings.
@@ -123,6 +129,9 @@ pub struct Library {
     pub sync_token_at: Option<i64>,
     pub full_sync_at: Option<i64>,
     pub enumerating: bool,
+    /// The generation of the latest full enumeration (the running one
+    /// while [`Self::enumerating`]).
+    pub enumeration: i64,
     pub info: Value,
     pub removed_at: Option<i64>,
 }
@@ -180,7 +189,11 @@ fn account_exists(conn: &Connection, account: AccountId) -> Result<()> {
 }
 
 /// Administrators, or the account's owner.
-fn require_admin_or_owner(conn: &Connection, actor: &Actor, account: AccountId) -> Result<()> {
+pub(crate) fn require_admin_or_owner(
+    conn: &Connection,
+    actor: &Actor,
+    account: AccountId,
+) -> Result<()> {
     if require_admin(conn, actor).is_ok() {
         return Ok(());
     }
@@ -196,7 +209,7 @@ const ACCOUNT_COLUMNS: &str = "a.id, a.display_name, a.apple_id, a.realm, a.back
      a.layout_template, a.schedule, a.filters, a.options, a.save_password, a.enabled, a.status,
      a.status_detail, a.last_sync_at, a.last_success_at,
      (SELECT g.user_id FROM account_access g WHERE g.account_id = a.id AND g.role = 'owner'),
-     a.created_at";
+     a.created_at, a.retention_mode, a.retention_days, a.deletions_held_at";
 
 fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let realm: String = r.get(3)?;
@@ -223,11 +236,16 @@ fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         last_success_at: r.get(14)?,
         owner: r.get(15)?,
         created_at: r.get(16)?,
+        retention: Retention {
+            mode: parse_word(&r.get::<_, String>(17)?, RetentionMode::parse)?,
+            days: r.get(18)?,
+        },
+        deletions_held_at: r.get(19)?,
     })
 }
 
 const LIBRARY_COLUMNS: &str = "id, account_id, ck_database, zone_name, zone_owner, zone_type,
-     kind, sync_token, sync_token_at, full_sync_at, enumerating, info, removed_at";
+     kind, sync_token, sync_token_at, full_sync_at, enumerating, info, removed_at, enumeration";
 
 fn library_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Library> {
     let db: String = r.get(2)?;
@@ -247,6 +265,7 @@ fn library_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Library> {
         enumerating: r.get(10)?,
         info: parse_json(info.as_deref()),
         removed_at: r.get(12)?,
+        enumeration: r.get(13)?,
     })
 }
 
@@ -307,6 +326,56 @@ impl Writer<'_> {
                 .target("account", id.get())
                 .account(id)
                 .detail(json!({ "owner": owner, "backup_dir": account.backup_dir })),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Adds an iCloud account without an owner. Only the service itself
+    /// (its command line, before any user exists) may; an administrator
+    /// assigns an owner later with [`Writer::grant_access`]. Until then
+    /// only the super administrator sees its photos.
+    pub fn create_unowned_account(
+        &mut self,
+        actor: &Actor,
+        account: &NewAccount<'_>,
+        now: i64,
+    ) -> Result<AccountId> {
+        if !actor.is_system() {
+            return Err(Error::Forbidden(
+                "only the service itself may add an account without an owner",
+            ));
+        }
+        let tx = self.tx()?;
+        check_backup_dir(&tx, account.backup_dir, None)?;
+        tx.execute(
+            "INSERT INTO accounts (display_name, apple_id, realm, backup_dir, layout_template,
+                                   schedule, filters, options, save_password, created_at,
+                                   updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+            params![
+                account.display_name,
+                account.apple_id.trim(),
+                account.realm,
+                account.backup_dir,
+                account.layout_template,
+                account.schedule.to_string(),
+                account.filters.to_string(),
+                account.options.to_string(),
+                account.save_password,
+                now
+            ],
+        )
+        .map_err(|e| conflict_on_unique(e, "this Apple ID or backup folder is already used"))?;
+        let id = AccountId::new(tx.last_insert_rowid());
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new("account.create")
+                .target("account", id.get())
+                .account(id)
+                .detail(json!({ "owner": null, "backup_dir": account.backup_dir })),
             now,
         )?;
         tx.commit()?;
