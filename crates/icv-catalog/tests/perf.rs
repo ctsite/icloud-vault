@@ -1,0 +1,352 @@
+//! A synthetic library of 100,000 assets in two accounts, to measure the
+//! catalog. Slow, so ignored by default; run it in release mode:
+//!
+//! ```sh
+//! cargo test --release -p icv-catalog --test perf -- --ignored --nocapture
+//! ```
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::*;
+use icv_catalog::*;
+use serde_json::json;
+
+const ASSETS_PER_ACCOUNT: usize = 50_000;
+const ALBUMS_PER_ACCOUNT: usize = 200;
+const BATCH: usize = 500;
+
+/// Raw JSON of a plausible size: iCloud records carry about a hundred
+/// fields.
+fn raw(kind: &str, name: &str, bytes: usize) -> String {
+    let mut fields = serde_json::Map::new();
+    let mut i = 0;
+    while serde_json::to_string(&fields).unwrap().len() < bytes {
+        fields.insert(
+            format!("field{i:03}"),
+            json!({"type": "STRING", "value": format!("{name}-{i}-value")}),
+        );
+        i += 1;
+    }
+    json!({"recordName": name, "recordType": kind, "fields": fields}).to_string()
+}
+
+fn generate(prefix: &str, i: usize, asset_raw: &str, master_raw: &str) -> [RecordChange; 2] {
+    let name = format!("{prefix}{i:06}");
+    // About 16 years of photos, newest first, a few per day.
+    let taken =
+        T0 - i64::try_from(i).unwrap() * (DAY / 9) - i64::try_from(i % 97).unwrap() * 60_000;
+    let mut a = asset(&name, taken);
+    a.tz_offset = Some(if i.is_multiple_of(3) { 8 * 3600 } else { 0 });
+    a.favorite = i.is_multiple_of(50);
+    a.media_kind = if i.is_multiple_of(12) {
+        MediaKind::Video
+    } else {
+        MediaKind::Photo
+    };
+    a.flags = if i.is_multiple_of(400) {
+        MediaFlags::PANORAMA
+    } else if i.is_multiple_of(5) {
+        MediaFlags::LIVE_PHOTO
+    } else {
+        MediaFlags::empty()
+    };
+    if i.is_multiple_of(10) {
+        a.title = Some(format!("Sunset over the harbour {i}"));
+        a.keywords = vec!["holiday".into(), format!("trip{}", i % 40)];
+    }
+    if i % 1000 == 7 {
+        a.description = Some("A rare zeppelin overhead".into());
+    }
+    if i.is_multiple_of(333) {
+        a.place = Some("\u{53f0}\u{5317}\u{5e02}".into());
+    }
+    a.raw = Some(asset_raw.replace("NAME", &name));
+    let mut m = master(&name, &format!("IMG_{i:06}.HEIC"));
+    m.files.push(file(
+        FileKind::Medium,
+        Destination::Cache,
+        &format!("med-{name}"),
+    ));
+    m.raw = Some(master_raw.replace("NAME", &name));
+    [
+        RecordChange::Asset(Box::new(a)),
+        RecordChange::Master(Box::new(m)),
+    ]
+}
+
+fn timed<T>(runs: usize, mut f: impl FnMut() -> T) -> (Duration, Duration, T) {
+    let start = Instant::now();
+    let mut last = f();
+    let first = start.elapsed();
+    let mut samples = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        let s = Instant::now();
+        last = f();
+        samples.push(s.elapsed());
+    }
+    samples.sort();
+    (first, samples[samples.len() / 2], last)
+}
+
+fn ms(d: Duration) -> String {
+    format!("{:.2} ms", d.as_secs_f64() * 1000.0)
+}
+
+#[test]
+#[ignore = "slow: builds a 100,000-asset catalog"]
+fn hundred_thousand_assets() {
+    let w = world();
+    let asset_raw = raw("CPLAsset", "NAME", 1500);
+    let master_raw = raw("CPLMaster", "NAME", 1500);
+    println!(
+        "raw JSON per record: asset {} bytes, master {} bytes",
+        asset_raw.len(),
+        master_raw.len()
+    );
+
+    // Bulk load: assets and masters, then albums and memberships.
+    let mut records = 0usize;
+    let load = Instant::now();
+    for (lib, prefix) in [(w.lib_a, "a"), (w.lib_b, "b")] {
+        let mut changes = Vec::with_capacity(BATCH * 2);
+        for i in 0..ASSETS_PER_ACCOUNT {
+            changes.extend(generate(prefix, i, &asset_raw, &master_raw));
+            if changes.len() >= BATCH * 2 {
+                records += changes.len();
+                apply_with(&w.cat, lib, &changes, Some("token"), None);
+                changes.clear();
+            }
+        }
+        records += changes.len();
+        apply_with(&w.cat, lib, &changes, Some("token"), None);
+    }
+    let asset_load = load.elapsed();
+    let album_load = Instant::now();
+    let mut album_records = 0usize;
+    for (lib, prefix) in [(w.lib_a, "a"), (w.lib_b, "b")] {
+        let mut changes = Vec::new();
+        for k in 0..ALBUMS_PER_ACCOUNT {
+            changes.push(RecordChange::Album(AlbumRecord {
+                record_name: format!("{prefix}-album-{k}"),
+                name: Some(format!("Album {k}")),
+                kind: Some(0),
+                position: Some(i64::try_from(k).unwrap()),
+                ..AlbumRecord::default()
+            }));
+        }
+        // 30% of the assets are in an album.
+        for i in (0..ASSETS_PER_ACCOUNT).filter(|i| i % 10 < 3) {
+            let album = i % ALBUMS_PER_ACCOUNT;
+            changes.push(RecordChange::Membership(MembershipRecord {
+                record_name: format!("{prefix}{i:06}-IN-{prefix}-album-{album}"),
+                album_record: format!("{prefix}-album-{album}"),
+                asset_record: format!("{prefix}{i:06}"),
+                position: Some(i64::try_from(i).unwrap()),
+                is_key: i < ALBUMS_PER_ACCOUNT,
+                ..MembershipRecord::default()
+            }));
+            if changes.len() >= BATCH * 2 {
+                album_records += changes.len();
+                apply(&w.cat, lib, &changes);
+                changes.clear();
+            }
+        }
+        album_records += changes.len();
+        apply(&w.cat, lib, &changes);
+    }
+    let album_load = album_load.elapsed();
+    let per_sec = |n: usize, d: Duration| f64::from(u32::try_from(n).unwrap()) / d.as_secs_f64();
+    println!(
+        "bulk upsert: {records} asset+master records in {:.1} s = {:.0} records/s",
+        asset_load.as_secs_f64(),
+        per_sec(records, asset_load)
+    );
+    println!(
+        "bulk upsert: {album_records} album+membership records in {:.1} s = {:.0} records/s",
+        album_load.as_secs_f64(),
+        per_sec(album_records, album_load)
+    );
+
+    // An incremental pass over unchanged records (same change tags).
+    let again = Instant::now();
+    let mut changes = Vec::with_capacity(BATCH * 2);
+    let mut unchanged = 0usize;
+    for i in 0..ASSETS_PER_ACCOUNT {
+        changes.extend(generate("a", i, &asset_raw, &master_raw));
+        if changes.len() >= BATCH * 2 {
+            unchanged += changes.len();
+            apply(&w.cat, w.lib_a, &changes);
+            changes.clear();
+        }
+    }
+    let again = again.elapsed();
+    println!(
+        "unchanged re-sync: {unchanged} records in {:.1} s = {:.0} records/s",
+        again.as_secs_f64(),
+        per_sec(unchanged, again)
+    );
+
+    {
+        let mut wr = w.cat.writer().unwrap();
+        wr.optimize().unwrap();
+        wr.checkpoint().unwrap();
+    }
+    let size = std::fs::metadata(w.cat.path().unwrap()).unwrap().len();
+    println!(
+        "database size: {:.1} MiB ({} bytes)",
+        size as f64 / 1048576.0,
+        size
+    );
+    for (name, bytes) in w
+        .cat
+        .reader()
+        .unwrap()
+        .storage_stats()
+        .unwrap()
+        .iter()
+        .take(12)
+    {
+        println!("  {name}: {:.1} MiB", *bytes as f64 / 1048576.0);
+    }
+
+    // Downloads: claim and complete 5,000 files.
+    let dl = Instant::now();
+    let mut done = 0;
+    while done < 5000 {
+        let tasks = w
+            .cat
+            .writer()
+            .unwrap()
+            .claim_downloads(w.acc_a, 100, 60_000, T0)
+            .unwrap();
+        for t in tasks {
+            w.cat
+                .writer()
+                .unwrap()
+                .complete_download(
+                    t.file,
+                    &Downloaded {
+                        local_path: "x",
+                        size: 1,
+                        sha256: &[0; 32],
+                        checksum_ok: Some(true),
+                        verified: true,
+                    },
+                    None,
+                    T0,
+                )
+                .unwrap();
+            done += 1;
+        }
+    }
+    let dl = dl.elapsed();
+    println!(
+        "downloads: claim + complete {done} files (one transaction each) in {:.2} s = {:.0} files/s",
+        dl.as_secs_f64(),
+        per_sec(done, dl)
+    );
+
+    // Reads, through the scoped API.
+    w.cat
+        .writer()
+        .unwrap()
+        .grant_access(
+            &Actor::user(w.bob),
+            w.acc_b,
+            w.alice,
+            AccessRole::Viewer,
+            T0,
+        )
+        .unwrap();
+    let both = viewer(&w.cat, w.alice);
+    let one = viewer(&w.cat, w.bob);
+    let r = w.cat.reader().unwrap();
+    let runs = 25;
+    let all = AssetFilter::default();
+    for (label, v) in [("2 accounts", &both), ("1 account", &one)] {
+        println!("-- viewer sees {label} (first run / median of {runs})");
+        let (f, m, page) = timed(runs, || r.timeline(v, &all, None, 100).unwrap());
+        println!("timeline first page (100): {} / {}", ms(f), ms(m));
+        // A cursor 90% deep.
+        let buckets = r.timeline_buckets(v, &all, Granularity::Month).unwrap();
+        let total: i64 = buckets.iter().map(|b| b.count).sum();
+        let mut seen = 0;
+        let deep = buckets
+            .iter()
+            .find(|b| {
+                seen += b.count;
+                seen >= total * 9 / 10
+            })
+            .unwrap()
+            .start;
+        let (f, m, deep_page) = timed(runs, || r.timeline(v, &all, Some(deep), 100).unwrap());
+        assert_eq!(deep_page.items.len(), 100);
+        println!("timeline page 90% deep (100): {} / {}", ms(f), ms(m));
+        let next = page.next.unwrap();
+        let (f, m, _) = timed(runs, || r.timeline(v, &all, Some(next), 100).unwrap());
+        println!("timeline second page (100): {} / {}", ms(f), ms(m));
+        let (f, m, months) = timed(runs, || {
+            r.timeline_buckets(v, &all, Granularity::Month).unwrap()
+        });
+        println!("month buckets ({}): {} / {}", months.len(), ms(f), ms(m));
+        let (f, m, days) = timed(runs, || {
+            r.timeline_buckets(v, &all, Granularity::Day).unwrap()
+        });
+        println!("day buckets ({}): {} / {}", days.len(), ms(f), ms(m));
+        let (f, m, albums) = timed(runs, || r.albums(v, &Narrowing::default()).unwrap());
+        println!(
+            "album list with counts and covers ({}): {} / {}",
+            albums.len(),
+            ms(f),
+            ms(m)
+        );
+        let album = albums[0].id;
+        let (f, m, _) = timed(runs, || {
+            r.album_assets(v, album, None, 100).unwrap().unwrap()
+        });
+        println!("album contents first page (100): {} / {}", ms(f), ms(m));
+        let pano = AssetFilter {
+            smart: Some(SmartAlbum::Panoramas),
+            ..AssetFilter::default()
+        };
+        let (f, m, p) = timed(runs, || r.timeline(v, &pano, None, 100).unwrap());
+        println!(
+            "smart album, rare (panoramas, {} items): {} / {}",
+            p.items.len(),
+            ms(f),
+            ms(m)
+        );
+        let favs = AssetFilter {
+            smart: Some(SmartAlbum::Favorites),
+            ..AssetFilter::default()
+        };
+        let (f, m, _) = timed(runs, || r.timeline(v, &favs, None, 100).unwrap());
+        println!("smart album, favourites first page: {} / {}", ms(f), ms(m));
+        let (f, m, _) = timed(runs, || r.counts(v, &Narrowing::default()).unwrap());
+        println!("area and smart album counts: {} / {}", ms(f), ms(m));
+        for (what, text) in [
+            ("common word", "harbour"),
+            ("rare word", "zeppelin"),
+            ("prefix", "holi"),
+            ("Han characters", "\u{53f0}\u{5317}"),
+            ("two words", "sunset trip1"),
+        ] {
+            let q = SearchQuery {
+                text: Some(text),
+                ..SearchQuery::default()
+            };
+            let (f, m, hits) = timed(runs, || r.search(v, &q, None, 100).unwrap());
+            println!(
+                "search, {what} ({} on page 1): {} / {}",
+                hits.items.len(),
+                ms(f),
+                ms(m)
+            );
+        }
+        let id = page.items[0].id;
+        let (f, m, _) = timed(runs, || r.asset(v, id).unwrap().unwrap());
+        println!("single asset with everything: {} / {}", ms(f), ms(m));
+    }
+}
