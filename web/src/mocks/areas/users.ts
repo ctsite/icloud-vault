@@ -80,7 +80,8 @@ function seed(db: MockDb): UsersState {
       'a_ming:u_meiling': { grantedBy: 'u_ming', grantedAt: past(2, 21, 15, now) },
       'a_meiling:u_ming': { grantedBy: 'u_meiling', grantedAt: new Date(2025, 1, 4).getTime() },
     },
-    sessions: { u_ming: 1, u_meiling: 2, u_hua: 1, u_qiang: 0 },
+    // The browsers are listed in the personal area (personal.ts), which keeps these in step.
+    sessions: { u_ming: 3, u_meiling: 4, u_hua: 1, u_qiang: 0 },
   }
 }
 

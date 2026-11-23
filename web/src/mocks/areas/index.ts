@@ -19,6 +19,7 @@ import * as trash from './trash'
 import * as updates from './updates'
 import * as freeSpace from './free-space'
 import * as overview from './overview'
+import * as personal from './personal'
 
 const areas = [
   library,
@@ -33,6 +34,7 @@ const areas = [
   updates,
   freeSpace,
   overview,
+  personal,
 ]
 
 export function areaHandlers(kit: MockKit): HttpHandler[] {

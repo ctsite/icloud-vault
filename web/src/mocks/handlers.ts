@@ -6,6 +6,7 @@
 import { http, HttpResponse, sse, type HttpResponseResolver } from 'msw'
 
 import { areaHandlers } from './areas'
+import { preferencesRefusal } from './areas/personal'
 
 import {
   lockMinutes,
@@ -628,6 +629,8 @@ export function createHandlers(store: MockStore) {
       route(async ({ request }) => {
         const user = signedIn(store.get())
         if (!user) return problem(401, 'auth.unauthenticated')
+        const refused = preferencesRefusal(store.get())
+        if (refused) return refused
         const body = await readJson<Preferences>(request)
         if ('language' in body) {
           if (body.language !== null && body.language !== 'zh-TW' && body.language !== 'en') {
@@ -641,8 +644,11 @@ export function createHandlers(store: MockStore) {
           }
           user.theme = body.theme
         }
-        if (body.notifications)
-          user.notifications = { ...user.notifications, ...body.notifications }
+        // As the server: the choices are replaced as a whole; a kind left out takes its default.
+        if (body.notifications) {
+          const sent: Partial<Preferences['notifications']> = body.notifications
+          user.notifications = { accountProblems: true, syncReports: false, system: true, ...sent }
+        }
         return HttpResponse.json<Preferences>({
           language: user.language,
           theme: user.theme,

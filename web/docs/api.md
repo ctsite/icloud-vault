@@ -242,7 +242,72 @@ below.
 website has a translation for (`en`, `zh-TW`). The server stores it without
 judging it.
 
-`PATCH /me/preferences` `{ language?, theme?, notifications? }` → `200 Preferences`.
+`PATCH /me/preferences` `{ language?, theme?, notifications? }` → `200 Preferences`
+(the `preferences` object above). A field left out stays as it is, but
+`notifications` is replaced as a whole: a kind left out of it takes its
+default, not its saved value. So the website always sends all three kinds,
+as they are shown, even the ones the user did not change (and `system` for a
+user, who is never sent system notices). Errors: `422 validation.failed`
+(`fields.language`, or a body that is not this shape).
+
+**Notification choices** (`preferences.notifications`). Who is told what is
+the server's (crates/icv-server `src/notify.rs`); the choices only narrow it:
+
+| Kind              | Default | What                                                                                          | Who                                                                                                   | Where                                                                      |
+| ----------------- | ------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `accountProblems` | on      | An iCloud account needs signing in again, is on hold, or stopped after repeated failures      | The account's owner and every administrator                                                           | Always in the notification centre; on: also on the user's outside channels |
+| `syncReports`     | off     | A sync finished (`sync.completed`); the first sync of a newly linked account (`sync.started`) | Finished syncs: the owner and the administrators; first syncs: the administrators who did not link it | Only when on: in the notification centre and on the outside channels       |
+| `system`          | on      | HTTPS certificates (`tls.*`), network settings (`network.*`) and updates (`update.*`)         | Administrators only                                                                                   | Always in the notification centre; on: also on the user's outside channels |
+
+The outside channels are the ones an administrator set up (System settings,
+`docs/api/system.md`) and the user receives (`/me/notification-channels`
+below). The website saves a choice as soon as a switch changes, shows it at
+once, and puts the switch back if the save fails. It offers `system` to
+administrators only.
+
+**Signed-in browsers.** Each sign-in is a session: a browser signed in as the
+user. A session ends 7 days after its last use, and 30 days after signing in
+at most; signing out, a new password (`POST /me/password` ends every other
+session) and an administrator (`DELETE /users/{id}/sessions`, disabling the
+user, setting their password) end them too. These need a full sign-in: with
+a restriction set they answer `403` with its code (see Session).
+
+`GET /me/sessions` → `200 { items: SessionInfo[] }`, the user's sessions, this
+browser's included, newest sign-in first, without sign-ins still waiting for
+their second step and without expired ones.
+
+```ts
+SessionInfo = {
+  id: string, // opaque (the server's are numbers written as strings)
+  current: boolean, // this browser's session
+  createdAt: string, // when it signed in
+  lastSeenAt: string, // the last request, kept to within about a minute
+  expiresAt: string, // when it ends unless used: lastSeenAt + 7 days, createdAt + 30 days at most
+  ip: string | null, // where it signed in from (the client's, behind a trusted proxy)
+  userAgent: string | null, // the browser's User-Agent, its first 256 characters
+}
+```
+
+The website reads the browser and the system from `userAgent` itself, and
+lists this browser first, then the rest by last use.
+
+`DELETE /me/sessions` → `200 { count }`: signs out every other session of the
+user and says how many. Audited as `auth.sessions_revoke` ("{actor} signed
+{target} out of every browser.").
+
+`DELETE /me/sessions/{id}` → `204`: signs out one of the user's sessions.
+Audited as `auth.session_revoke` ("{actor} signed out one of their
+browsers."). The current session's id signs this browser out (the cookie is
+cleared, as `DELETE /session` does); the website does not offer that from the
+list, where signing out does it. Errors: `404 not_found` for an id that is not
+a positive number, another user's session or one already ended (the website
+then drops it from the list and says it was already signed out).
+
+No event is sent: a browser that was signed out finds out with its next
+request (`401 auth.unauthenticated`).
+
+Nothing about the notification choices or the signed-in browsers is an
+addition: the server implements all of it as written here.
 
 `POST /me/password` `{ currentPassword, newPassword }` → `204`. The session is
 renewed (new cookie and CSRF token: read `GET /session` again), other sessions

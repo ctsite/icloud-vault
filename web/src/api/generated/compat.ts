@@ -58,6 +58,7 @@ export const responses: {
   instanceSettings: Fits<Server.InstanceSettings, Web.InstanceSettings>
   networkView: Fits<Server.NetworkView, Web.NetworkView>
   certificateInfo: Fits<Server.CertificateInfo, Web.CertificateInfo>
+  sessionList: Fits<Server.SessionList, Web.SessionList>
 } = {
   session: true,
   currentUser: true,
@@ -81,6 +82,7 @@ export const responses: {
   instanceSettings: true,
   networkView: true,
   certificateInfo: true,
+  sessionList: true,
 }
 
 // What the website sends, as the server reads it.
@@ -99,6 +101,7 @@ export const requests: {
   settingsUpdate: Fits<Web.InstanceSettingsUpdate, Server.InstanceSettingsUpdate>
   networkSettings: Fits<Web.NetworkSettings, Server.NetworkSettings>
   certificateCheck: Fits<Web.CertificateCheck, Server.CertificateCheck>
+  notificationPreferences: Fits<Web.NotificationPreferencesUpdate, Server.PreferencesUpdate>
 } = {
   signIn: true,
   totp: true,
@@ -114,4 +117,5 @@ export const requests: {
   settingsUpdate: true,
   networkSettings: true,
   certificateCheck: true,
+  notificationPreferences: true,
 }
