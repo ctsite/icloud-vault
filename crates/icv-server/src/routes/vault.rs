@@ -394,3 +394,284 @@ pub async fn layout_preview(
         examples,
     }))
 }
+
+/// An account's backup folder on a root's disk.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageAccount {
+    pub id: String,
+    pub name: String,
+    pub used_bytes: i64,
+    pub disabled: bool,
+}
+
+/// An allowed backup root and its disk.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageRoot {
+    pub path: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub accounts: Vec<StorageAccount>,
+}
+
+/// Thumbnails, previews and Apple's renditions.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageCache {
+    pub path: String,
+    pub used_bytes: u64,
+}
+
+/// Where the backups and the cache are, and how full their disks are.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StorageSummary {
+    pub roots: Vec<StorageRoot>,
+    pub cache: StorageCache,
+}
+
+/// Bytes of the regular files under `dir` (links not followed; at most
+/// `limit` entries looked at).
+fn tree_bytes(dir: &std::path::Path, limit: usize) -> u64 {
+    let mut total = 0u64;
+    let mut seen = 0usize;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > limit {
+                return total;
+            }
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() {
+                stack.push(e.path());
+            } else if t.is_file() {
+                total += e.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    total
+}
+
+/// The backup roots with their disks and the accounts under each, and
+/// the cache. Administrators.
+#[utoipa::path(get, path = "/api/v1/storage", tag = "accounts",
+    responses((status = 200, body = StorageSummary), (status = 403, body = Problem)),
+    security(("session" = [])))]
+pub async fn storage(
+    State(state): State<AppState>,
+    Admin(_admin): Admin,
+) -> ApiResult<Json<StorageSummary>> {
+    let roots = roots(&state).await?;
+    let accounts = state
+        .db(|c| {
+            let r = c.reader()?;
+            let mut out = Vec::new();
+            for a in r.accounts()? {
+                let used = r.account_figures(a.id)?.backup_bytes;
+                out.push((a, used));
+            }
+            Ok(out)
+        })
+        .await?;
+    let cache_dir = state.engine().config().cache_dir.clone();
+    let summary = tokio::task::spawn_blocking(move || {
+        let roots = roots
+            .into_iter()
+            .map(|root| {
+                let (total, free) = backup::disk_bytes(&root).unwrap_or((0, 0));
+                StorageRoot {
+                    path: root.display().to_string(),
+                    total_bytes: total,
+                    free_bytes: free,
+                    accounts: accounts
+                        .iter()
+                        .filter(|(a, _)| std::path::Path::new(&a.backup_dir).starts_with(&root))
+                        .map(|(a, used)| StorageAccount {
+                            id: a.id.to_string(),
+                            name: a.display_name.clone(),
+                            used_bytes: *used,
+                            disabled: !a.enabled,
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        StorageSummary {
+            roots,
+            cache: StorageCache {
+                path: cache_dir.display().to_string(),
+                used_bytes: tree_bytes(&cache_dir, 1_000_000),
+            },
+        }
+    })
+    .await?;
+    Ok(Json(summary))
+}
+
+/// Something that happened to the backups or to access.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityItem {
+    pub id: String,
+    pub at: String,
+    /// `ok`, `sync`, `neutral` or `err`.
+    pub tone: String,
+    /// An English message key.
+    pub message: String,
+    #[schema(value_type = Object)]
+    pub args: serde_json::Map<String, serde_json::Value>,
+    pub account_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ActivityList {
+    pub items: Vec<ActivityItem>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ActivityQuery {
+    /// 1 to 50 (default 10).
+    pub limit: Option<usize>,
+}
+
+/// The overview's recent activity, newest first: syncs that finished,
+/// started for the first time or failed, and viewers added. The audit log
+/// keeps the full record. Administrators.
+#[utoipa::path(get, path = "/api/v1/activity", tag = "accounts", params(ActivityQuery),
+    responses((status = 200, body = ActivityList), (status = 403, body = Problem)),
+    security(("session" = [])))]
+pub async fn activity(
+    State(state): State<AppState>,
+    Admin(_admin): Admin,
+    ApiQuery(q): ApiQuery<ActivityQuery>,
+) -> ApiResult<Json<ActivityList>> {
+    use crate::messages as m;
+    use crate::util::rfc3339;
+    use icv_catalog::RunStatus;
+    let limit = q.limit.unwrap_or(10).clamp(1, 50);
+    let items = state
+        .db(move |c| {
+            let r = c.reader()?;
+            let users: std::collections::HashMap<_, _> = r
+                .users()?
+                .into_iter()
+                .map(|u| (u.id, u.display_name))
+                .collect();
+            let accounts = r.accounts()?;
+            let names: std::collections::HashMap<_, _> = accounts
+                .iter()
+                .map(|a| (a.id, a.display_name.clone()))
+                .collect();
+            let mut items: Vec<(i64, ActivityItem)> = Vec::new();
+            let mut item = |at: i64, id: String, tone: &str, key: m::Key, args: serde_json::Value, account: Option<AccountId>| {
+                items.push((
+                    at,
+                    ActivityItem {
+                        id,
+                        at: rfc3339(at),
+                        tone: tone.into(),
+                        message: key.text().into(),
+                        args: match args {
+                            serde_json::Value::Object(o) => o,
+                            _ => serde_json::Map::new(),
+                        },
+                        account_id: account.map(|a| a.to_string()),
+                    },
+                ));
+            };
+            for a in &accounts {
+                let runs = r.sync_runs(a.id, None, limit)?;
+                let first_real = runs
+                    .iter()
+                    .filter(|x| x.kind != icv_catalog::RunKind::DryRun)
+                    .min_by_key(|x| x.id.get());
+                for run in &runs {
+                    if run.kind == icv_catalog::RunKind::DryRun {
+                        continue;
+                    }
+                    let name = a.display_name.clone();
+                    let id = format!("run-{}", run.id);
+                    match run.status {
+                        RunStatus::Succeeded => item(
+                            run.finished_at.unwrap_or(run.started_at),
+                            id,
+                            "ok",
+                            m::ACTIVITY_SYNC_DONE,
+                            serde_json::json!({
+                                "account": name,
+                                "added": run.counts["apply"]["assets_new"].as_u64().unwrap_or(0),
+                                "updated": run.counts["apply"]["assets_changed"].as_u64().unwrap_or(0),
+                            }),
+                            Some(a.id),
+                        ),
+                        RunStatus::Failed => item(
+                            run.finished_at.unwrap_or(run.started_at),
+                            id,
+                            "err",
+                            if run.error_code.as_deref() == Some("sync.disk_full") {
+                                m::ACTIVITY_DISK_FULL
+                            } else {
+                                m::ACTIVITY_SYNC_FAILED
+                            },
+                            serde_json::json!({ "account": name }),
+                            Some(a.id),
+                        ),
+                        RunStatus::Running
+                            if first_real.is_some_and(|f| f.id == run.id)
+                                && a.last_success_at.is_none() =>
+                        {
+                            item(
+                                run.started_at,
+                                id,
+                                "sync",
+                                m::NOTE_SYNC_STARTED_TITLE,
+                                serde_json::json!({ "account": name }),
+                                Some(a.id),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let grants = r.audit_log(&icv_catalog::AuditFilter {
+                account: None,
+                action: Some("access.grant"),
+                actor: None,
+                before: None,
+                limit,
+            })?;
+            for g in grants {
+                if g.detail.get("role").and_then(serde_json::Value::as_str) != Some("viewer") {
+                    continue;
+                }
+                let target = g
+                    .target_id
+                    .and_then(|t| users.get(&icv_catalog::UserId::new(t)).cloned())
+                    .unwrap_or_default();
+                let actor = g
+                    .actor_user
+                    .and_then(|u| users.get(&u).cloned())
+                    .or(g.actor_name.clone())
+                    .unwrap_or_default();
+                let account = g.account.and_then(|a| names.get(&a).cloned()).unwrap_or_default();
+                item(
+                    g.at,
+                    format!("audit-{}", g.id),
+                    "neutral",
+                    m::ACTIVITY_VIEWER,
+                    serde_json::json!({ "actor": actor, "target": target, "account": account }),
+                    g.account,
+                );
+            }
+            items.sort_by_key(|a| std::cmp::Reverse(a.0));
+            items.truncate(limit);
+            Ok(items.into_iter().map(|(_, i)| i).collect())
+        })
+        .await?;
+    Ok(Json(ActivityList { items }))
+}

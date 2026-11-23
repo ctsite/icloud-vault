@@ -154,6 +154,8 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(accounts::held_items))
         .routes(routes!(accounts::get_schedule))
         .routes(routes!(accounts::viewer_candidates))
+        .routes(routes!(vault::storage))
+        .routes(routes!(vault::activity))
         .routes(routes!(link::link_context))
         .routes(routes!(link::start_apple_session))
         .routes(routes!(link::get_apple_session, link::drop_apple_session))

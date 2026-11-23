@@ -286,6 +286,7 @@ pub async fn start(
     apple_limits::prune(&state).await;
     network.set_app(app(&state));
     network.start(stored).await?;
+    adopt_ownerless_accounts(&state).await;
     let watcher = tokio::spawn(watch_loop(state.clone(), shutdown_tx.subscribe()));
     let forwarder = tokio::spawn(sync::forward_engine_events(state.clone()));
     let dispatcher = tokio::spawn(notify::dispatch_loop(state.clone()));
@@ -407,6 +408,54 @@ async fn timeout(State(state): State<AppState>, req: Request, next: Next) -> Res
 
 /// Looks at the certificate files and the stored network settings, warns
 /// about expiring certificates, and removes ended sessions.
+/// Accounts added from the command line have no owner; once there is a
+/// super administrator, they become theirs (audited as a grant by the
+/// system), so every account the website shows has an owner.
+pub(crate) async fn adopt_ownerless_accounts(state: &AppState) {
+    let now = util::now_ms();
+    let adopted = state
+        .db(move |c| {
+            let r = c.reader()?;
+            let Some(sa) = r.super_admin()? else {
+                return Ok(Vec::new());
+            };
+            let ownerless: Vec<_> = r
+                .accounts()?
+                .into_iter()
+                .filter(|a| a.owner.is_none())
+                .map(|a| a.id)
+                .collect();
+            let mut w = c.writer()?;
+            for a in &ownerless {
+                w.grant_access(
+                    &icv_catalog::Actor::system(),
+                    *a,
+                    sa.id,
+                    icv_catalog::AccessRole::Owner,
+                    now,
+                )?;
+            }
+            Ok(ownerless)
+        })
+        .await;
+    match adopted {
+        Ok(ids) if !ids.is_empty() => {
+            tracing::info!(
+                accounts = ids.len(),
+                "accounts without an owner now belong to the super administrator"
+            );
+            state.access_changed();
+            for id in ids {
+                state.account_updated(id);
+            }
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!(error = %e.code, "could not give accounts without an owner to the super administrator")
+        }
+    }
+}
+
 async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
     let mut tick = tokio::time::interval(state.options().watch_interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

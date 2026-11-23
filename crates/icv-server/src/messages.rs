@@ -245,6 +245,11 @@ messages! {
     NOTE_SYNC_DONE_BODY = "{added} added, {updated} updated.";
     NOTE_SYNC_STARTED_TITLE = "{account} started its first sync";
     NOTE_SYNC_STARTED_BODY = "{owner} just linked this account. Photos will appear as they arrive.";
+    // The overview's recent activity (lines, without a full stop).
+    ACTIVITY_SYNC_DONE = "{account} finished syncing: {added} added, {updated} updated";
+    ACTIVITY_DISK_FULL = "{account} failed to sync: not enough disk space";
+    ACTIVITY_SYNC_FAILED = "{account} failed to sync";
+    ACTIVITY_VIEWER = "{actor} made {target} a viewer of {account}";
     NOTE_TEST_TITLE = "Test message from {instance}";
     NOTE_TEST_BODY = "Notifications from this service reach you here.";
 
@@ -298,7 +303,8 @@ messages! {
     AUDIT_OTHER = "{actor}: {action}.";
 }
 
-/// The keys used as notification titles (short, without a full stop).
+/// The keys used as notification titles and activity lines (short,
+/// without a full stop).
 pub const ALL_TITLES: &[Key] = &[
     NOTE_REAUTH_TITLE,
     NOTE_HELD_TITLE,
@@ -311,6 +317,10 @@ pub const ALL_TITLES: &[Key] = &[
     NOTE_SYNC_DONE_TITLE,
     NOTE_SYNC_STARTED_TITLE,
     NOTE_TEST_TITLE,
+    ACTIVITY_SYNC_DONE,
+    ACTIVITY_DISK_FULL,
+    ACTIVITY_SYNC_FAILED,
+    ACTIVITY_VIEWER,
 ];
 
 /// The message of a code the engine or the catalog stores (why an

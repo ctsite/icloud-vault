@@ -253,6 +253,8 @@ fn table() -> Vec<Route> {
         ),
         route(Method::GET, "/api/v1/sync/schedule", Admin, None),
         route(Method::GET, "/api/v1/link", User, None),
+        route(Method::GET, "/api/v1/storage", Admin, None),
+        route(Method::GET, "/api/v1/activity", Admin, None),
         route(
             Method::POST,
             "/api/v1/apple/sessions",

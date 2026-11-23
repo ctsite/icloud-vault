@@ -757,7 +757,27 @@
     "args": [
       "account"
     ],
+    "message": "{account} failed to sync"
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "{account} failed to sync: not enough disk space"
+  },
+  {
+    "args": [
+      "account"
+    ],
     "message": "{account} finished syncing"
+  },
+  {
+    "args": [
+      "account",
+      "added",
+      "updated"
+    ],
+    "message": "{account} finished syncing: {added} added, {updated} updated"
   },
   {
     "args": [
@@ -916,6 +936,14 @@
       "actor"
     ],
     "message": "{actor} made new recovery codes."
+  },
+  {
+    "args": [
+      "actor",
+      "target",
+      "account"
+    ],
+    "message": "{actor} made {target} a viewer of {account}"
   },
   {
     "args": [

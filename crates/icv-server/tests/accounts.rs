@@ -730,3 +730,82 @@ async fn the_scheduler_says_what_runs_when() {
     assert!(d["nextRunAt"].is_string());
     tokio::time::sleep(Duration::from_millis(1)).await;
 }
+
+#[tokio::test]
+async fn accounts_added_from_the_command_line_belong_to_the_super_administrator() {
+    let fake = fake(&[], 0);
+    let t = TestServer::with_fake(&fake, |_| {}).await;
+    let added = |name: &str| {
+        let folder = t.photos().join(name).display().to_string();
+        t.catalog
+            .writer()
+            .unwrap()
+            .create_unowned_account(
+                &icv_catalog::Actor::system(),
+                &icv_catalog::NewAccount {
+                    display_name: name,
+                    apple_id: &format!("{name}@example.invalid"),
+                    realm: icv_catalog::Realm::Global,
+                    backup_dir: &folder,
+                    layout_template: icv_engine::DEFAULT_TEMPLATE,
+                    schedule: json!({}),
+                    filters: json!({}),
+                    options: json!({}),
+                    save_password: false,
+                },
+                1,
+            )
+            .unwrap()
+    };
+    // Before setup: added, nobody to own it yet.
+    let first = added("first");
+    let root = t.setup().await;
+    let r = root.get(&format!("/api/v1/accounts/{first}")).await;
+    assert_eq!(r.body["owner"]["username"], "root", "{}", r.text);
+    // After setup: owned when the server starts again.
+    let second = added("second");
+    let mut t = t;
+    t.stop().await;
+    let t = t.restart(&fake, |_| {}).await;
+    let root = t.client();
+    root.sign_in("root", ROOT_PASSWORD).await;
+    let r = root.get(&format!("/api/v1/accounts/{second}")).await;
+    assert_eq!(r.body["owner"]["username"], "root", "{}", r.text);
+    assert_eq!(r.body["access"], "owner");
+}
+
+#[tokio::test]
+async fn the_overview_shows_storage_and_recent_activity_to_administrators() {
+    let w = world(2).await;
+    for path in ["/api/v1/storage", "/api/v1/activity"] {
+        assert_eq!(w.ann.get(path).await.status, 403, "{path}");
+    }
+    let r = w.ada.get("/api/v1/storage").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let root = &r.body["roots"][0];
+    assert_eq!(root["path"], w.t.photos().display().to_string());
+    assert!(root["totalBytes"].as_u64().unwrap() >= root["freeBytes"].as_u64().unwrap());
+    assert_eq!(root["accounts"][0]["id"], w.account);
+    assert!(root["accounts"][0]["usedBytes"].as_i64().unwrap() > 0);
+    assert_eq!(root["accounts"][0]["disabled"], false);
+    assert!(r.body["cache"]["path"].is_string());
+    let r = w.ada.get("/api/v1/activity?limit=10").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let items = r.body["items"].as_array().unwrap();
+    let done = items
+        .iter()
+        .find(|i| i["message"] == "{account} finished syncing: {added} added, {updated} updated")
+        .unwrap_or_else(|| panic!("{}", r.text));
+    assert_eq!(done["tone"], "ok");
+    assert_eq!(done["args"]["added"], 2);
+    assert_eq!(done["accountId"], w.account);
+    let viewer = items
+        .iter()
+        .find(|i| i["message"] == "{actor} made {target} a viewer of {account}")
+        .unwrap_or_else(|| panic!("{}", r.text));
+    assert_eq!(viewer["args"]["target"], "bob");
+    assert_eq!(viewer["tone"], "neutral");
+    let _ = (
+        &w.fake, &w.root, &w.bob, &w.cat, w.ada_id, w.bob_id, w.cat_id,
+    );
+}

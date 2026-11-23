@@ -217,6 +217,7 @@ pub async fn create_first_admin(
     )
     .await;
     tracing::info!(user = user.get(), "first-run setup is done");
+    crate::adopt_ownerless_accounts(&state).await;
     let session = start_session(&state, user, false, &meta, &headers).await?;
     state
         .db(move |c| c.writer()?.record_login_success(user, now))
