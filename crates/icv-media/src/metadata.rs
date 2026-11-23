@@ -57,7 +57,8 @@ pub struct MediaMetadata {
     pub longitude: Option<f64>,
     /// Metres above sea level.
     pub altitude: Option<f64>,
-    /// Pixel size as displayed (after the orientation is applied).
+    /// Pixel size as displayed: after the EXIF orientation, or for HEIF
+    /// after its `irot` box (HEIF ignores the EXIF orientation).
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub duration_ms: Option<i64>,
@@ -208,7 +209,11 @@ pub fn read_metadata(path: &Path, file_type: FileType) -> Result<MediaMetadata> 
                 // the sensor's output, when given.
                 m.extra.insert("size_source".into(), json!("unknown"));
             }
-            if matches!(m.orientation, Some(5..=8))
+            // HEIF sizes come rotated by the `irot` box already, and HEIF
+            // decoders follow that box, not the EXIF orientation.
+            let heif = matches!(file_type, FileType::Heic | FileType::Heif | FileType::Avif);
+            if !heif
+                && matches!(m.orientation, Some(5..=8))
                 && let (Some(w), Some(h)) = (m.width, m.height)
             {
                 m.width = Some(h);

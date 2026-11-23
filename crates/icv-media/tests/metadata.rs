@@ -197,8 +197,11 @@ fn words_match_the_catalog() {
 }
 
 /// The two pure-Rust EXIF readers on the same synthetic files. kamadak-exif
-/// reads the stills as well; nom-exif also reads video metadata, which is
-/// why it was chosen (see the container tests for HEIC and video).
+/// reads these stills as well; nom-exif also reads WebP (see the container
+/// tests) and QuickTime metadata laid out as cameras write it
+/// (`quicktime_keys_like_a_camera_writes_them`), which is why it was
+/// chosen. (ffmpeg writes its metadata elsewhere in the file; for such
+/// videos ffprobe supplies it.)
 #[test]
 fn kamadak_exif_agrees_on_stills() {
     for (name, bytes) in [

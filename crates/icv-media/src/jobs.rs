@@ -466,7 +466,7 @@ impl MediaProcessor {
         let out = TempOutput::new(output_dir, Purpose::Video.as_str(), "mp4")?;
         let tonemap = action == WebVideoAction::Transcode && info.is_hdr() && ff.can_tonemap();
         let inv = match action {
-            WebVideoAction::Remux => ffmpeg::remux_invocation(ff, input, out.path()),
+            WebVideoAction::Remux => ffmpeg::remux_invocation(ff, &info, input, out.path()),
             _ => ffmpeg::web_video_invocation(
                 ff,
                 self.threads(),

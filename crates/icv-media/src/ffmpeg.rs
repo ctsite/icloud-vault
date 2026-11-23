@@ -213,15 +213,27 @@ pub fn web_video_invocation(
 }
 
 /// Copies the first video and audio stream of `input` into MP4.
-pub fn remux_invocation(ff: &FfmpegCaps, input: &Path, output: &Path) -> Invocation {
-    base(ff, 1)
+/// The video is tagged the way browsers expect it in MP4: `avc1` for
+/// H.264, `hvc1` for HEVC (Safari plays HEVC only with that tag).
+pub fn remux_invocation(
+    ff: &FfmpegCaps,
+    info: &VideoInfo,
+    input: &Path,
+    output: &Path,
+) -> Invocation {
+    let mut inv = base(ff, 1)
         .arg("-i")
         .arg(file_url(input))
         .args([
             "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-c", "copy",
         ])
-        .args(["-map_metadata", "-1", "-map_chapters", "-1"])
-        .args(["-tag:v", "avc1", "-movflags", "+faststart", "-f", "mp4"])
+        .args(["-map_metadata", "-1", "-map_chapters", "-1"]);
+    match info.video_codec.as_deref() {
+        Some("h264") => inv = inv.args(["-tag:v", "avc1"]),
+        Some("hevc") => inv = inv.args(["-tag:v", "hvc1"]),
+        _ => {}
+    }
+    inv.args(["-movflags", "+faststart", "-f", "mp4"])
         .arg(file_url(output))
 }
 
@@ -410,12 +422,19 @@ mod tests {
 
     #[test]
     fn remux_command() {
-        let joined = strings(&remux_invocation(
-            &caps(),
-            Path::new("/a.mov"),
-            Path::new("/b.mp4"),
-        ))
-        .join(" ");
+        let remux = |codec: &str| {
+            strings(&remux_invocation(
+                &caps(),
+                &info(codec, "yuv420p", Some("aac"), "qt  "),
+                Path::new("/a.mov"),
+                Path::new("/b.mp4"),
+            ))
+            .join(" ")
+        };
+        assert!(remux("hevc").contains("-tag:v hvc1"));
+        assert!(!remux("vp9").contains("-tag:v"));
+        let joined = remux("h264");
+        assert!(joined.contains("-tag:v avc1"), "{joined}");
         assert!(joined.contains("-c copy"), "{joined}");
         assert!(
             joined.contains("-movflags +faststart -f mp4 file:/b.mp4"),

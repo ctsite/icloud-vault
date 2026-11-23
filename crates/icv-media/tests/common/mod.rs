@@ -217,7 +217,8 @@ pub fn skeleton_jpeg(width: u16, height: u16, spec: &ExifSpec) -> Vec<u8> {
 
 /// A minimal DNG: `width`×`height` LinearRaw RGB at 16 bits, uncompressed,
 /// with a gradient, an identity colour matrix and the EXIF of `spec`.
-/// Enough for RAW decoders that accept linear DNG (libraw does).
+/// A linear (already demosaiced) DNG is also a plain RGB TIFF, so this
+/// tests the RAW code path, not the decoding of a camera's mosaic data.
 pub fn synthetic_dng(width: u32, height: u32, spec: &ExifSpec) -> Vec<u8> {
     let mut pixels = Vec::with_capacity((width * height * 6) as usize);
     for y in 0..height {

@@ -146,6 +146,21 @@ fn heic_metadata_and_derivatives() {
     assert_eq!(thumb.source_type, FileType::Heic);
     let preview = p.still(&heic, &out, Purpose::Preview, None).unwrap();
     assert_eq!((preview.width, preview.height), (1600, 1200));
+    // EXIF orientation 6 in a HEIF without an `irot` box: HEIF decoders
+    // ignore the EXIF tag, and the metadata must agree with the pixels.
+    let jpeg6 = make_jpeg_with_exif(dir.path(), "src6.jpg", 1600, 1200, &ExifSpec::phone(6));
+    let heic6 = dir.path().join("IMG_0006.HEIC");
+    vips_copy(&jpeg6, &heic6, "[compression=hevc,Q=60]");
+    let m6 = p.metadata(&heic6, None).unwrap();
+    assert_eq!(m6.orientation, Some(6));
+    let t6 = p.still(&heic6, &out, Purpose::Thumb, None).unwrap();
+    let meta_landscape = m6.width > m6.height;
+    let thumb_landscape = t6.width > t6.height;
+    assert_eq!(
+        meta_landscape, thumb_landscape,
+        "metadata {m6:?} vs thumb {}x{}",
+        t6.width, t6.height
+    );
     assert_clean(&out);
 }
 
@@ -161,6 +176,8 @@ fn png_tiff_and_odd_names() {
         ("-leading dash [1] %d.png", ""),
         ("ends with bracket [2]", ""),
         ("plain.tif", "[compression=deflate]"),
+        // A name in another script (these are CJK ideographs).
+        ("\u{7167}\u{7247} \u{6e2c}\u{8a66}.png", ""),
     ] {
         let target = dir.path().join(name);
         // `vips copy` picks the format from the name; write a PNG for the
@@ -293,6 +310,13 @@ fn h264_mp4_plays_as_it_is_and_mov_is_remuxed() {
     assert!(moov < mdat, "not faststart: {boxes:?}");
     let again = p.probe(&d.path, None).unwrap();
     assert_eq!(again.web_video, Some(WebVideoAction::UseSource));
+    // A file name in another script (CJK ideographs), for ffmpeg.
+    let named = dir.path().join("\u{5f71}\u{7247} \u{4e00}.mov");
+    std::fs::copy(&mov, &named).unwrap();
+    let poster = p.poster(&named, &out).unwrap();
+    assert_eq!((poster.width, poster.height), (640, 360));
+    let m = p.metadata(&named, None).unwrap();
+    assert_eq!(m.video_codec.as_deref(), Some("h264"));
     assert_clean(&out);
 }
 

@@ -6,7 +6,8 @@
 #   docker build -f docker/dev.Dockerfile --target debian -t icv-dev:debian docker
 #
 # scripts/container-test.sh builds them and runs the workspace tests in
-# them. Besides what the runtime needs (decoders), the images carry the
+# them. Besides what the runtime needs (decoders, and ImageMagick with
+# libraw for camera RAW through libvips' magickload), the images carry the
 # encoders the tests use to make their sample media (x265 for HEIC and HEVC).
 
 ARG ALPINE_RUST=rust:1.99-alpine3.24
@@ -16,6 +17,7 @@ FROM ${ALPINE_RUST} AS alpine
 RUN apk add --no-cache \
         musl-dev gcc g++ make cmake perl pkgconf linux-headers \
         vips-tools vips-heif libheif-libde265 libheif-x265 libheif-tools \
+        vips-magick imagemagick-raw \
         ffmpeg \
     && rustup component add clippy rustfmt \
     && vips --version && ffmpeg -hide_banner -version | head -n 1
