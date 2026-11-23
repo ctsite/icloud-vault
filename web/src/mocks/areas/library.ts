@@ -77,6 +77,12 @@ export interface LibraryState {
   version: number
   /** No thumbnails at all (the performance harness measures the grid without them). */
   noThumbs?: boolean
+  /**
+   * Thumbnails as small JPEG pictures instead of drawings: the browser
+   * decodes them off the main thread, as it does the server's, so the
+   * performance harness measures what people will see.
+   */
+  rasterThumbs?: boolean
 }
 
 export function libraryState(db: MockDb): LibraryState {
@@ -885,6 +891,67 @@ export function thumbnailSvg(
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="#1d2a2e"/></linearGradient></defs><rect width="${w}" height="${h}" fill="url(#g)"/><circle cx="${sun.x.toFixed(1)}" cy="${sun.y.toFixed(1)}" r="${sun.r.toFixed(1)}" fill="#f6e7c8" opacity="0.85"/><path d="${hill(0.68, 0.18)}" fill="#000" opacity="0.28"/><path d="${hill(0.82, 0.12)}" fill="#000" opacity="0.38"/></svg>`
 }
 
+const rasterHues = 24
+const rasterPictures = new Map<string, Promise<ArrayBuffer>>()
+
+function hueOf(color: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255) as [
+    number,
+    number,
+    number,
+  ]
+  const max = Math.max(r, g, b)
+  const d = max - Math.min(r, g, b)
+  if (d === 0) return 0
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return (h * 60 + 360) % 360
+}
+
+/** A JPEG picture for a hue and width (a sky, a sun, hills), made once and kept. */
+function rasterPicture(hueIndex: number, w: number): Promise<ArrayBuffer> {
+  const key = `${hueIndex}:${w}`
+  let picture = rasterPictures.get(key)
+  if (!picture) {
+    const h = Math.round((w * 3) / 4)
+    const canvas = new OffscreenCanvas(w, h)
+    const context = canvas.getContext('2d')
+    if (context) {
+      const hue = (hueIndex * 360) / rasterHues
+      const sky = context.createLinearGradient(0, 0, 0, h)
+      sky.addColorStop(0, `hsl(${hue} 45% 55%)`)
+      sky.addColorStop(1, '#1d2a2e')
+      context.fillStyle = sky
+      context.fillRect(0, 0, w, h)
+      context.fillStyle = 'rgba(246, 231, 200, 0.85)'
+      context.beginPath()
+      context.arc(w * 0.68, h * 0.3, h * 0.1, 0, Math.PI * 2)
+      context.fill()
+      context.fillStyle = 'rgba(0, 0, 0, 0.35)'
+      context.beginPath()
+      context.moveTo(0, h)
+      for (let i = 0; i <= 5; i += 1) {
+        context.lineTo((i / 5) * w, h * (0.7 + 0.08 * Math.sin(i * 1.7 + hueIndex)))
+      }
+      context.lineTo(w, h)
+      context.fill()
+    }
+    picture = canvas
+      .convertToBlob({ type: 'image/jpeg', quality: 0.8 })
+      .then((blob) => blob.arrayBuffer())
+    rasterPictures.set(key, picture)
+  }
+  return picture
+}
+
+/** Makes every raster picture now, so none is made while the harness measures. */
+export function prepareRasterThumbs(): Promise<unknown> {
+  const all: Promise<ArrayBuffer>[] = []
+  for (let hue = 0; hue < rasterHues; hue += 1) {
+    for (const w of thumbWidths) all.push(rasterPicture(hue, w))
+  }
+  return Promise.all(all)
+}
+
 /**
  * Time spent in the library's handlers, which run on the page's main thread:
  * the performance harness reads it to tell the mock's cost from the grid's.
@@ -940,6 +1007,18 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (!item) return kit.problem(404, 'not_found')
         const asked = Number(new URL(request.url).searchParams.get('w') ?? 320)
         const w = thumbWidths.find((width) => width >= asked) ?? thumbWidths.at(-1) ?? 320
+        if (libraryState(db).rasterThumbs) {
+          const hue = Math.floor(hueOf(item.color) / (360 / rasterHues)) % rasterHues
+          return rasterPicture(hue, w).then(
+            (picture) =>
+              new HttpResponse(picture, {
+                headers: {
+                  'Content-Type': 'image/jpeg',
+                  'Cache-Control': 'private, max-age=31536000, immutable',
+                },
+              }),
+          )
+        }
         return new HttpResponse(thumbnailSvg(item.id, item.color, item.width, item.height, w), {
           headers: {
             'Content-Type': 'image/svg+xml',
@@ -976,5 +1055,13 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
   /** Items without thumbnails (the grid's own cost, without the drawn images). */
   'library-no-thumbs': (db) => {
     libraryState(db).noThumbs = true
+  },
+  /** Thumbnails as JPEG pictures, decoded off the main thread like the server's (the harness). */
+  'library-raster-thumbs': (db) => {
+    libraryState(db).rasterThumbs = true
+    if (typeof OffscreenCanvas !== 'undefined') {
+      const ready = prepareRasterThumbs().then(() => true)
+      ;(globalThis as { icvRasterReady?: Promise<boolean> }).icvRasterReady = ready
+    }
   },
 }

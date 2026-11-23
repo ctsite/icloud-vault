@@ -30,6 +30,15 @@ interface Profile {
 const profiles: Profile[] = [
   { name: 'desktop', width: 1440, height: 900, phone: false, throttle: 1, tweaks: [] },
   {
+    // JPEG thumbnails, decoded off the main thread as the server's will be.
+    name: 'desktop, JPEG thumbnails',
+    width: 1440,
+    height: 900,
+    phone: false,
+    throttle: 1,
+    tweaks: ['library-raster-thumbs'],
+  },
+  {
     name: 'desktop, no thumbnails',
     width: 1440,
     height: 900,
@@ -38,6 +47,14 @@ const profiles: Profile[] = [
     tweaks: ['library-no-thumbs'],
   },
   { name: 'phone ×4', width: 390, height: 844, phone: true, throttle: 4, tweaks: [] },
+  {
+    name: 'phone ×4, JPEG thumbnails',
+    width: 390,
+    height: 844,
+    phone: true,
+    throttle: 4,
+    tweaks: ['library-raster-thumbs'],
+  },
   {
     name: 'phone ×4, no thumbnails',
     width: 390,
@@ -138,6 +155,8 @@ for (const profile of profiles) {
     const cdp = await context.newCDPSession(page)
     const tweaks = ['library-150k', ...profile.tweaks].map((t) => `&tweak=${t}`).join('')
     await page.goto(`/?mock=super-admin${tweaks}`)
+    // The JPEG thumbnails are made before measuring.
+    await page.evaluate(() => (globalThis as { icvRasterReady?: Promise<boolean> }).icvRasterReady)
     const grid = page.locator('main section[aria-label]').last()
     await expect(grid.locator('[data-index]').first()).toBeVisible({ timeout: 30_000 })
     await page.waitForTimeout(1500)
