@@ -465,6 +465,49 @@ mod tests {
         }
     }
 
+    /// macOS's own extractor (`ditto`, as the Finder's Archive Utility)
+    /// takes the archive, with and without ZIP64, where it exists.
+    #[test]
+    fn ditto_extracts_the_archive() {
+        if std::process::Command::new("ditto")
+            .arg("-h")
+            .output()
+            .is_err()
+        {
+            eprintln!("ditto_extracts_the_archive: SKIPPED (no ditto)");
+            return;
+        }
+        for force in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("a.zip");
+            let files = [
+                ("IMG_0001.HEIC", vec![3u8; 90_000]),
+                ("\u{53f0}\u{5317} (2).jpg", b"photo".to_vec()),
+            ];
+            let list: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, d)| (*n, d.clone())).collect();
+            std::fs::write(&path, build(force, &list)).unwrap();
+            let out = dir.path().join("out");
+            let t = std::process::Command::new("ditto")
+                .args(["-x", "-k"])
+                .arg(&path)
+                .arg(&out)
+                .output()
+                .unwrap();
+            assert!(
+                t.status.success(),
+                "zip64 {force}: {}",
+                String::from_utf8_lossy(&t.stderr)
+            );
+            for (n, d) in &files {
+                assert_eq!(
+                    std::fs::read(out.join(n)).unwrap(),
+                    *d,
+                    "zip64 {force}: {n}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_short_source_is_an_error() {
         let mut z = ZipWriter::new(Vec::new());
