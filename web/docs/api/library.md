@@ -19,6 +19,22 @@ The shapes follow the catalog's read API (`crates/icv-catalog/src/query.rs`:
 `SmartAlbum`). Ids and cursors are opaque strings. None of these endpoints
 is on the server yet: all of them are additions.
 
+**What the server will have to add beyond the catalog.** The catalog pages
+**forward only** (from the newest item, `after` a cursor) and **sorts by
+capture time** only. So these are server additions, settled with the
+backend, which the website relies on:
+
+- paging backwards (`before=<cursor>`) and around an item (`around=<id>`,
+  with its `offset`);
+- lists in other orders: by when items went to the trash (`order=removed`)
+  and by when they left iCloud (`order=left`);
+- grouping those orders by local day (buckets of the server's local day for
+  removal and leaving iCloud; capture days are the items' own local days);
+- the summary's `color`, `trashedAt`, `trashedBy`, `purgeAt` and
+  `leftIcloudAt`, and the day buckets' `place`.
+
+The mock does all of it, so the grids work today; the details are below.
+
 ## Who sees what
 
 A user sees the items of the iCloud accounts they own, of those shared with

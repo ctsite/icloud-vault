@@ -47,7 +47,8 @@ export const responses: {
   preferences: Fits<Server.Preferences, Web.Preferences>
   // The server has two schemas named UserList (the users list and the
   // viewer candidates) and its description keeps only the second, so the
-  // users list is checked through its items.
+  // users list is checked through its items. The backend will rename one;
+  // until that lands this stays as it is.
   userList: Fits<{ items: Server.UserListItem[] }, Web.UserList>
   viewerCandidates: Fits<Server.UserList, Web.ViewerCandidates>
   accountList: Fits<Server.AccountList, Web.AccountList>

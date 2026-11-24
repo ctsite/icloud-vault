@@ -83,9 +83,10 @@ AlbumCover = {
 - **Albums keep their last known content.** An item deleted in iCloud
   stays in the albums it was in. An album deleted in iCloud stays in the
   list while it holds items kept only in the vault, and goes once they are
-  gone (purged). It looks like any other album. **Server change**:
-  `Reader::album_assets` answers nothing for an album whose `icloud_state`
-  is not 0; it must list such an album as well.
+  gone (purged). It looks like any other album. **Server change**, which
+  the backend will make: `Reader::album_assets` answers nothing for an
+  album whose `icloud_state` is not 0 (deleted in iCloud); it must list
+  such an album's items as well.
 
 `GET /albums/{id}` → `200 AlbumSummary`, or `404 not_found` (also for an
 album of an account the user does not see, and for an album deleted in
