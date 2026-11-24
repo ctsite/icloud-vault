@@ -68,15 +68,13 @@ message the server can send is in `crates/icv-server/messages.json` and
 translated. For actions the server words only as "{actor}: {action}." the
 page has its own sentences, which the server could adopt as message keys:
 
-| Action                | Sentence                                |
-| --------------------- | --------------------------------------- |
-| `integration.create`  | {actor} added a webhook.                |
-| `integration.update`  | {actor} changed a webhook.              |
-| `integration.enable`  | {actor} turned on a webhook.            |
-| `integration.disable` | {actor} turned off a webhook.           |
-| `integration.delete`  | {actor} removed a webhook.              |
-| `channel.create`      | {actor} added a notification channel.   |
-| `channel.delete`      | {actor} removed a notification channel. |
+| Action                | Sentence                      |
+| --------------------- | ----------------------------- |
+| `integration.create`  | {actor} added a webhook.      |
+| `integration.update`  | {actor} changed a webhook.    |
+| `integration.enable`  | {actor} turned on a webhook.  |
+| `integration.disable` | {actor} turned off a webhook. |
+| `integration.delete`  | {actor} removed a webhook.    |
 
 Who writes which entries: [users.md](users.md) (users, passwords, two-step
 verification, the super administrator), [accounts.md](accounts.md) (access:
@@ -85,7 +83,10 @@ verification, the super administrator), [accounts.md](accounts.md) (access:
 [trash.md](trash.md) (`assets.trash`, `assets.restore`, `assets.purge`:
 removing photos from the vault, restoring and clearing them), the session
 endpoints (`auth.sign_in`, `auth.sign_in_failed`, `auth.locked`, …) and
-settings (`settings.update`, `network.apply`, …).
+settings (`settings.update`, `network.apply`, …), the notification channels
+(`channel.create`, `channel.update`, `channel.delete`, worded by the server
+with the channel's name, [system.md](system.md)) and the backup roots
+(`roots.add`, `roots.remove`).
 
 ## Events
 

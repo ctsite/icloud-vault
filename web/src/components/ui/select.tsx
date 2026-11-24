@@ -17,6 +17,8 @@ export const selectTriggerClass = cn(
 export interface SelectOption {
   value: string
   label: ReactNode
+  /** Shown, but cannot be chosen. */
+  disabled?: boolean
 }
 
 export interface SelectProps extends Omit<ComponentProps<typeof SelectPrimitive.Root>, 'children'> {
@@ -64,6 +66,7 @@ export function Select({
               <SelectPrimitive.Item
                 key={option.value}
                 value={option.value}
+                disabled={option.disabled}
                 className={cn(menuItemClass, 'pr-8')}
               >
                 <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>

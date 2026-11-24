@@ -541,7 +541,9 @@ function StorageRootView({
   const { t } = useTranslation()
   const used = root.accounts.reduce((sum, a) => sum + a.usedBytes, 0)
   const only = root.accounts[0]
-  if (root.freeBytes < root.totalBytes * lowShare) {
+  // The server could not read the disk: both sizes are 0.
+  const unknown = root.totalBytes <= 0
+  if (!unknown && root.freeBytes < root.totalBytes * lowShare) {
     return (
       <div className={cn('flex flex-col gap-2', !first && 'border-t border-border pt-4')}>
         <p className="flex items-center justify-between gap-3">
@@ -578,34 +580,48 @@ function StorageRootView({
   return (
     <div className={cn('flex flex-col gap-3', !first && 'border-t border-border pt-4')}>
       <p className="flex items-baseline justify-between gap-3">
-        <Trans
-          i18nKey="<big>{used}</big> used, {free} left"
-          values={{ used: formatBytes(used), free: formatBytes(root.freeBytes) }}
-          components={{
-            big: <span className="text-lg font-semibold text-foreground tabular-nums" />,
-          }}
-          parent="span"
-          className="text-sm text-muted-foreground"
-        />
+        {unknown ? (
+          <Trans
+            i18nKey="<big>{used}</big> used; the disk's free space can't be read"
+            values={{ used: formatBytes(used) }}
+            components={{
+              big: <span className="text-lg font-semibold text-foreground tabular-nums" />,
+            }}
+            parent="span"
+            className="text-sm text-muted-foreground"
+          />
+        ) : (
+          <Trans
+            i18nKey="<big>{used}</big> used, {free} left"
+            values={{ used: formatBytes(used), free: formatBytes(root.freeBytes) }}
+            components={{
+              big: <span className="text-lg font-semibold text-foreground tabular-nums" />,
+            }}
+            parent="span"
+            className="text-sm text-muted-foreground"
+          />
+        )}
         <span className="mono text-cap text-muted-foreground">{root.path}</span>
       </p>
-      <div
-        role="img"
-        aria-label={t('{path}: {used} used, {free} left', {
-          path: root.path,
-          used: formatBytes(used),
-          free: formatBytes(root.freeBytes),
-        })}
-        className="flex h-2 overflow-hidden rounded-full bg-muted-2"
-      >
-        {root.accounts.map((a) => (
-          <span
-            key={a.id}
-            className={cn('h-full', colour(a.id, a.disabled))}
-            style={{ width: `${(a.usedBytes / root.totalBytes) * 100}%` }}
-          />
-        ))}
-      </div>
+      {unknown ? null : (
+        <div
+          role="img"
+          aria-label={t('{path}: {used} used, {free} left', {
+            path: root.path,
+            used: formatBytes(used),
+            free: formatBytes(root.freeBytes),
+          })}
+          className="flex h-2 overflow-hidden rounded-full bg-muted-2"
+        >
+          {root.accounts.map((a) => (
+            <span
+              key={a.id}
+              className={cn('h-full', colour(a.id, a.disabled))}
+              style={{ width: `${(a.usedBytes / root.totalBytes) * 100}%` }}
+            />
+          ))}
+        </div>
+      )}
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {root.accounts.map((a) => (
           <li key={a.id} className="flex items-center gap-2.5 text-sm">

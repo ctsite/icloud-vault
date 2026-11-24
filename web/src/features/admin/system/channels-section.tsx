@@ -232,9 +232,14 @@ function ChannelDialog({
             <Select
               value={draft.kind}
               onValueChange={(kind) => set({ kind: kind as ChannelKind })}
+              // The service sends through ntfy only for now; the others are shown, not offered.
               options={(['ntfy', 'email', 'telegram', 'discord', 'webhook'] as const).map((k) => ({
                 value: k,
-                label: channelKindLabel(t, k),
+                label:
+                  k === 'ntfy'
+                    ? channelKindLabel(t, k)
+                    : t('{kind}, not available yet', { kind: channelKindLabel(t, k) }),
+                disabled: k !== 'ntfy',
               }))}
             />
           </Field>
@@ -248,7 +253,7 @@ function ChannelDialog({
             {text('topic', t('Topic'), {
               mono: true,
               hint: t(
-                'Use a topic that is hard to guess: anyone who knows it can read the messages.',
+                'Letters, digits, dashes or underscores, up to 64. Make it hard to guess: anyone who knows it can read the messages.',
               ),
             })}
             {text('token', t('Access token (optional)'), {
@@ -333,7 +338,8 @@ function ChannelRow({
   const toggle = useToggleChannel()
   const test = useTestChannel()
   const labelId = `channel-admin-${channel.id}`
-  const delivery = channel.lastDelivery
+  // A test that just failed says why itself, under the buttons.
+  const delivery = test.data && !test.data.ok ? null : channel.lastDelivery
   return (
     <li className="flex flex-col gap-3 p-5 [&+&]:border-t [&+&]:border-border">
       <div className="flex items-start gap-4">
@@ -380,10 +386,12 @@ function ChannelRow({
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
-          disabled={test.isPending || !channel.enabled}
+          // The server sends a test through a channel that is off too.
+          disabled={test.isPending}
           onClick={() =>
             test.mutate(channel.id, {
               onSuccess: (result) => {
+                // A failure is an answer too (`ok: false`); it shows under the row.
                 if (result.ok) toast({ title: t('Test message sent') })
               },
             })
@@ -402,6 +410,12 @@ function ChannelRow({
       {test.isError ? (
         <p role="alert" className="text-cap text-st-err">
           {errorMessage(t, test.error)}
+        </p>
+      ) : test.data && !test.data.ok ? (
+        <p role="alert" className="text-cap text-st-err">
+          {test.data.error
+            ? serverText(t, test.data.error.message, test.data.error.args)
+            : t('The last message could not be sent.')}
         </p>
       ) : null}
     </li>
@@ -440,9 +454,7 @@ export function ChannelsSection() {
         </ErrorState>
       ) : items.length === 0 ? (
         <EmptyState icon={<SendIcon />} title={t('No channels yet')}>
-          {t(
-            'Add ntfy, email, Telegram, Discord or a webhook to reach people outside the website.',
-          )}
+          {t('Add an ntfy channel to reach people on their phones, outside the website.')}
         </EmptyState>
       ) : (
         <Card>

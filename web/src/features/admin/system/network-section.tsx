@@ -4,7 +4,6 @@ import { Trans, useTranslation } from 'react-i18next'
 
 import {
   afterApply,
-  certificateInput,
   changedFields,
   commonName,
   draftOf,
@@ -23,7 +22,7 @@ import { RecoveryDialog } from './recovery-dialog'
 import { TwoSentences } from './two-sentences'
 
 import { errorMessage, isApiError, serverText } from '@/api/errors'
-import { useApplyNetwork, useNetwork, useValidateCertificate } from '@/api/system'
+import { useApplyNetwork, useFiles, useNetwork, useValidateCertificate } from '@/api/system'
 import type { CertificateInfo, MessageArgs, NetworkView } from '@/api/types'
 import {
   AlertCircleIcon,
@@ -299,6 +298,10 @@ function NetworkForm({ view }: { view: NetworkView }) {
   const [verification, setVerification] = useState<Verification | null>(null)
   const [outcome, setOutcome] = useState<Outcome>(null)
   const [chooser, setChooser] = useState<'certificatePath' | 'privateKeyPath' | null>(null)
+  // The file chooser is the website's addition: a server without it answers
+  // 404, and the paths are typed instead.
+  const listing = useFiles(null, draft.httpsEnabled)
+  const noChooser = isApiError(listing.error) && listing.error.status === 404
 
   const changed = changedFields(draft, view.settings)
   const fixed = (field: DraftField) => view.overriddenByEnvironment.includes(field)
@@ -330,9 +333,9 @@ function NetworkForm({ view }: { view: NetworkView }) {
   const applyError = outcome?.kind === 'failed' && isApiError(outcome.error) ? outcome.error : null
   const serverField = applyError ? Object.keys(applyError.fields)[0] : undefined
   const serverCode = applyError && serverField ? applyError.field(serverField)?.code : undefined
-  const markedByServer: DraftField | undefined = serverCode?.startsWith('tls.')
-    ? certificateInput(serverCode, serverField)
-    : (serverField as DraftField | undefined)
+  // The server names the input each problem is about (a key that does not
+  // match the certificate is on the key).
+  const markedByServer = serverCode ? (serverField as DraftField | undefined) : undefined
 
   const verifyShown: Verification | null =
     verification?.paths === pathsKey
@@ -347,7 +350,7 @@ function NetworkForm({ view }: { view: NetworkView }) {
     verifyShown?.kind === 'error' && isApiError(verifyShown.error) ? verifyShown.error : null
   const verifyField = verifyError ? Object.keys(verifyError.fields)[0] : undefined
   const verifyCode = verifyError && verifyField ? verifyError.field(verifyField)?.code : undefined
-  const markedByVerify = verifyCode ? certificateInput(verifyCode, verifyField) : undefined
+  const markedByVerify = verifyCode ? (verifyField as DraftField | undefined) : undefined
 
   const invalid = (field: DraftField) =>
     !!checked[field] || markedByServer === field || markedByVerify === field
@@ -488,7 +491,7 @@ function NetworkForm({ view }: { view: NetworkView }) {
                 disabled={fixed('certificatePath')}
                 onChange={(value) => edit({ certificatePath: value })}
                 chooseLabel={t('Choose file for the certificate')}
-                onChoose={() => setChooser('certificatePath')}
+                onChoose={noChooser ? undefined : () => setChooser('certificatePath')}
               />
               <PathField
                 label={t('Private key file')}
@@ -500,8 +503,15 @@ function NetworkForm({ view }: { view: NetworkView }) {
                 disabled={fixed('privateKeyPath')}
                 onChange={(value) => edit({ privateKeyPath: value })}
                 chooseLabel={t('Choose file for the private key')}
-                onChoose={() => setChooser('privateKeyPath')}
+                onChoose={noChooser ? undefined : () => setChooser('privateKeyPath')}
               />
+              {noChooser ? (
+                <p className="text-cap text-muted-foreground">
+                  {t(
+                    "Type the full paths inside the container: this server can't list the files to choose from yet.",
+                  )}
+                </p>
+              ) : null}
               <div className="flex flex-col gap-3">
                 <div>
                   <Button
@@ -672,14 +682,15 @@ function PathField({
   disabled: boolean
   onChange: (value: string) => void
   chooseLabel: string
-  onChoose: () => void
+  /** Left out when the server has no file chooser. */
+  onChoose?: () => void
 }) {
   const { t } = useTranslation()
   return (
     <Field label={<LabelWithBadge label={label} changed={changed} />} hint={hint} error={error}>
       <div className="flex min-w-0 items-stretch">
         <Input
-          className="min-w-0 flex-1 rounded-r-none md:rounded-r-none"
+          className={cn('min-w-0 flex-1', onChoose && 'rounded-r-none md:rounded-r-none')}
           autoComplete="off"
           spellCheck={false}
           value={value}
@@ -687,15 +698,17 @@ function PathField({
           aria-invalid={invalid || undefined}
           onChange={(e) => onChange(e.target.value)}
         />
-        <Button
-          className="h-12 shrink-0 rounded-l-none border-l-0 md:h-10"
-          disabled={disabled}
-          aria-label={chooseLabel}
-          onClick={onChoose}
-        >
-          <FolderIcon size={16} />
-          <span aria-hidden="true">{t('Choose file')}</span>
-        </Button>
+        {onChoose ? (
+          <Button
+            className="h-12 shrink-0 rounded-l-none border-l-0 md:h-10"
+            disabled={disabled}
+            aria-label={chooseLabel}
+            onClick={onChoose}
+          >
+            <FolderIcon size={16} />
+            <span aria-hidden="true">{t('Choose file')}</span>
+          </Button>
+        ) : null}
       </div>
     </Field>
   )

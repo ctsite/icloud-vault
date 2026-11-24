@@ -6,12 +6,11 @@ Conventions, errors and the event stream are in [../api.md](../api.md).
 Types: `src/api/model/system.ts`; calls: `src/api/system.ts`; mock:
 `src/mocks/areas/system.ts`.
 
-The server already implements `GET /instance`, `GET`/`PATCH /settings`,
-`GET`/`PUT /settings/network` and `POST /settings/network/validate`
-(`crates/icv-server/src/routes/settings.rs`, `network.rs`, `src/net/`). This
-document repeats what the website relies on and follows the server's paths,
-fields, codes and messages exactly. Everything else is marked
-**addition**.
+The server implements every endpoint here
+(`crates/icv-server/src/routes/settings.rs`, `network.rs`, `vault.rs`,
+`channels.rs`, `src/net/`) except the certificate file chooser, which is the
+website's **addition**. This document repeats what the website relies on and
+follows the server's paths, fields, codes and messages exactly.
 
 ## Who may do what
 
@@ -52,7 +51,7 @@ two-step verification, the administrator who turned it on included (see
 "Restrictions" in [../api.md](../api.md)). The website says so before it
 sends the change and then reloads the session.
 
-### Two-step verification summary (addition)
+### Two-step verification summary
 
 `GET /settings/security` → `200 { userCount: number, withoutTotp: UserSummary[] }`:
 how many users there are and which enabled users have no two-step
@@ -138,22 +137,24 @@ certificate is valid now. Nothing changes. Otherwise `422
 tls.certificate_invalid` ("The certificate cannot be used. See the fields for
 the reason."), `detail`, and one field. The server checks in this order:
 
-| Code                            | Field                               | Message                                                                                                                                                                                                                  |
-| ------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tls.path_not_absolute`         | `certificatePath` (for either path) | Give the full path inside the container, starting with /.                                                                                                                                                                |
-| `tls.certificate_unreadable`    | `certificatePath`                   | The file {path} does not exist. / The service may not read {path}. Check the file's owner and permissions. / {path} is not a file. / {path} is too large to be a certificate or a key. / The file {path} cannot be read. |
-| `tls.key_unreadable`            | `privateKeyPath`                    | the same five                                                                                                                                                                                                            |
-| `tls.certificate_unparsable`    | `certificatePath`                   | The certificate in {path} cannot be read.                                                                                                                                                                                |
-| `tls.certificate_missing`       | `certificatePath`                   | No certificate was found in {path}. Use a PEM file.                                                                                                                                                                      |
-| `tls.key_missing`               | `privateKeyPath`                    | No private key was found in {path}. Use a PEM file.                                                                                                                                                                      |
-| `tls.key_invalid`               | `privateKeyPath`                    | The private key in {path} cannot be used.                                                                                                                                                                                |
-| `tls.certificate_not_yet_valid` | `certificatePath`                   | The certificate is valid only from {date}.                                                                                                                                                                               |
-| `tls.key_mismatch`              | `certificatePath`                   | The private key does not belong to the certificate. Use the two files of the same pair.                                                                                                                                  |
-| `tls.certificate_expired`       | `certificatePath`                   | The certificate expired on {date}.                                                                                                                                                                                       |
+| Code                             | Field                               | Message                                                                                                                                                                                                                  |
+| -------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tls.path_not_absolute`          | `certificatePath` (for either path) | Give the full path inside the container, starting with /.                                                                                                                                                                |
+| `tls.certificate_unreadable`     | `certificatePath`                   | The file {path} does not exist. / The service may not read {path}. Check the file's owner and permissions. / {path} is not a file. / {path} is too large to be a certificate or a key. / The file {path} cannot be read. |
+| `tls.key_unreadable`             | `privateKeyPath`                    | the same five                                                                                                                                                                                                            |
+| `tls.certificate_missing`        | `certificatePath`                   | No certificate was found in {path}. Use a PEM file.                                                                                                                                                                      |
+| `tls.key_missing`                | `privateKeyPath`                    | No private key was found in {path}. Use a PEM file.                                                                                                                                                                      |
+| `tls.key_invalid`                | `privateKeyPath`                    | The private key in {path} cannot be used.                                                                                                                                                                                |
+| `tls.certificate_unparsable`     | `certificatePath`                   | The certificate in {path} cannot be read.                                                                                                                                                                                |
+| `tls.certificate_version`        | `certificatePath`                   | This is an X.509 version {version} certificate, which cannot be used. Issue a version 3 certificate (one with a subjectAltName extension). (`args.version`)                                                              |
+| `tls.certificate_explicit_curve` | `certificatePath`                   | The certificate's key spells out its elliptic curve instead of naming it, which browsers refuse. Make the key with a named curve (with OpenSSL: -pkeyopt ec_param_enc:named_curve).                                      |
+| `tls.certificate_not_yet_valid`  | `certificatePath`                   | The certificate is valid only from {date}.                                                                                                                                                                               |
+| `tls.key_mismatch`               | `privateKeyPath`                    | The private key does not belong to the certificate. Use the two files of the same pair.                                                                                                                                  |
+| `tls.certificate_expired`        | `certificatePath`                   | The certificate expired on {date}.                                                                                                                                                                                       |
 
 `{date}` is an RFC 3339 time; the website shows it as a date. The website
-marks the input by the code (`tls.key_*` and `tls.key_mismatch` mark the key
-file) and adds a next step of its own for unreadable files and a mismatch.
+marks the input the server names in `fields` and adds a next step of its own
+for unreadable files, a mismatch and an expired certificate.
 
 The certificate files are looked at every `certificateCheckSeconds`; a renewed
 pair is loaded without applying anything (audit entry `network.certificate_reloaded`).
@@ -169,6 +170,11 @@ page shows those fields as fixed. `icloud-vault network reset` puts the stored
 settings back to the defaults; a running service applies it by itself.
 
 ### The certificate file chooser (addition)
+
+**Not on the server yet**: it answers `404 not_found` for this path. The
+website then hides the "Choose file" buttons and says to type the full paths
+(it asks for the allowed folders once while HTTPS is on, to know); the mock
+answers like that with the tweak `no-file-chooser`.
 
 `GET /settings/network/files?path=<folder>` → `200 FileListing`, the folders
 and files directly in a folder under `/data` or a certificate folder mounted
@@ -190,10 +196,12 @@ Folders come first, then files, by name. Errors: `403 files.outside_allowed`
 container.") for any other path (also `..`), `404 not_found`. Nothing about a
 file's content is sent.
 
-## Allowed backup roots (addition)
+## Allowed backup roots
 
 The folders mounted into the container under which iCloud accounts' backup
-folders may go (the engine's allowed roots).
+folders may go (the engine's allowed roots). Any folder in the container may
+be allowed (the environment does not limit them), as long as it is a real
+folder: a symbolic link is refused as missing.
 
 `GET /settings/roots` → `200 { items: BackupRoot[] }`
 
@@ -205,21 +213,26 @@ BackupRoot = {
 }
 ```
 
-An account uses a root when its backup folder starts with `<root>/`.
+An account uses a root when its backup folder starts with `<root>/`. A disk
+the server cannot read has `totalBytes` and `freeBytes` 0; the website then
+says its free space can't be read (here, on the overview and in the link
+flow).
 
 `POST /settings/roots` `{ path }` → `201 BackupRoot`. The path is trimmed and
 loses a trailing `/`. Errors: `422 validation.failed` with `fields.path`:
 
-| Code                | Message                                                                        | `args`          |
-| ------------------- | ------------------------------------------------------------------------------ | --------------- |
-| `root.not_absolute` | Give the full path inside the container, starting with /.                      |                 |
-| `root.system`       | {path} is a system folder; backups cannot go there.                            | `path`          |
-| `root.overlaps`     | {path} overlaps {other}, which is already allowed.                             | `path`, `other` |
-| `root.missing`      | There is no folder {path} in the container. Mount it first.                    | `path`          |
-| `root.not_writable` | The service may not write to {path}. Check the folder's owner and permissions. | `path`          |
+| Code                | Message                                                                                                                                                                  | `args`          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------- |
+| `root.not_absolute` | Give the full path inside the container, starting with /. (or, with `.` or `..` parts: Give the full path inside the container, starting with /, without . or .. parts.) |                 |
+| `root.system`       | {path} is a system folder; backups cannot go there.                                                                                                                      | `path`          |
+| `root.overlaps`     | {path} overlaps {other}, which is already allowed.                                                                                                                       | `path`, `other` |
+| `root.missing`      | There is no folder {path} in the container. Mount it first. (also a link)                                                                                                | `path`          |
+| `root.not_writable` | The service may not write to {path}. Check the folder's owner and permissions.                                                                                           | `path`          |
 
-System folders: `/`, `/data`, `/cache` and the operating system's (`/etc`,
-`/usr`, `/proc`, …). A root may not contain or be inside another root.
+System folders: `/`, `/var`, `/tmp`, `/home`, `/opt`, `/srv`, `/mnt`, `/media`,
+`/data`, `/cache` themselves, anything inside the operating system's (`/etc`,
+`/usr`, `/proc`, …), and the service's own data and cache folders, also
+where a link leads. A root may not contain or be inside another root.
 Audit: `roots.add`, "{actor} allowed backups under {path}."
 
 `DELETE /settings/roots?path=<path>` → `204`. Files under it are not touched;
@@ -230,7 +243,7 @@ iCloud account backs up under {path}. Move its backup folder first.", `args`
 `count`, `path`); `409 root.last` ("At least one backup root must remain.").
 Audit: `roots.remove`, "{actor} removed {path} from the backup roots."
 
-## Notification channels (addition)
+## Notification channels
 
 The outside channels administrators set up. Each user then chooses on Me
 which of the switched-on channels they receive (`GET
@@ -242,46 +255,59 @@ back.
 
 ```ts
 ChannelConfig = {
-  id, kind: 'ntfy' | 'email' | 'telegram' | 'discord' | 'webhook', name,
+  id,
+  kind: 'ntfy',
+  name,
   enabled: boolean,
-  settings: ChannelSettings,
-  recipients: number,                 // users who chose it on Me
-  lastDelivery: { at, ok: boolean, error: Message | null } | null
+  settings: { kind: 'ntfy', serverUrl, topic, tokenSet: boolean }, // the token is never sent back
+  recipients: number, // enabled users who receive it (chose it on Me, or take the shared topic)
+  lastDelivery: { at, ok: boolean, error: Message | null } | null, // error: channel.send_failed
 }
-
-ChannelSettings =                     // secrets are never sent back, only whether one is set
-  | { kind: 'ntfy', serverUrl, topic, tokenSet: boolean }
-  | { kind: 'email', host, port, security: 'starttls' | 'tls' | 'none', username: string | null, passwordSet: boolean, from }
-  | { kind: 'telegram', chatId, botTokenSet: boolean }
-  | { kind: 'discord', webhookUrlSet: boolean }
-  | { kind: 'webhook', url, secretSet: boolean }
 ```
 
-`POST /settings/notification-channels` `{ name, enabled, settings }` → `201
-ChannelConfig`. `settings` has the kind and its fields, with the secrets as
-plain values: `token` (ntfy, optional), `password` (email, optional),
-`botToken` (Telegram), `webhookUrl` (Discord), `secret` (webhook,
-optional). `PATCH /settings/notification-channels/{id}` `{ name?, enabled?,
-settings? }` → `200 ChannelConfig`; the kind cannot change, and in `settings`
-a secret left out is kept, `null` clears it. Errors: `404`, `422
-validation.failed` with fields `name` (`channel.name_required`, "Enter a
-name."), `settings.<field>` (`channel.required`, "Fill this in.";
-`channel.url_invalid`, "Enter a full address starting with https:// or
-http://."; `network.port_invalid` for the mail port).
+**Only ntfy for now.** Any other kind answers `422` with
+`fields['settings.kind'].code` `channel.kind_unsupported` ("Only ntfy
+channels can be added for now."). The website lists email, Telegram, Discord
+and webhooks in the kind menu as "not available yet" and does not offer them;
+its types keep their settings for later (server addition).
+
+`POST /settings/notification-channels` `{ name, enabled?, settings: { kind:
+'ntfy', serverUrl, topic, token? } }` → `201 ChannelConfig` (`enabled`
+defaults to true). `PATCH /settings/notification-channels/{id}` `{ name?,
+enabled?, settings? }` → `200 ChannelConfig`; the kind cannot change
+(`channel.kind_unsupported`), and in `settings` a field left out is kept, a
+`token` of `null` clears it. Errors: `404`, `422 validation.failed` with
+fields:
+
+| Field                | Code                    | Message                                                               |
+| -------------------- | ----------------------- | --------------------------------------------------------------------- |
+| `name`               | `channel.name_required` | Enter a name.                                                         |
+| `settings.serverUrl` | `channel.required`      | Fill this in.                                                         |
+| `settings.serverUrl` | `channel.url_invalid`   | Enter a full address starting with https:// or http://.               |
+| `settings.topic`     | `channel.required`      | Fill this in. (the topic is required)                                 |
+| `settings.topic`     | `channel.topic_invalid` | Use 1 to 64 letters, digits, dashes or underscores.                   |
+| `settings.token`     | `value.invalid`         | This value is not valid. (over 512 characters, or control characters) |
 
 `DELETE /settings/notification-channels/{id}` → `204`.
 
 `POST /settings/notification-channels/{id}/test` → `200 { ok: boolean, error:
-Message | null }`: sends a test message now and records it as the last
-delivery. A failure is `ok: false` with `channel.test_failed` ("The test
-message could not be sent. Check the settings and try again."); the
-technical reason goes to the log.
+Message | null }`: sends a test message now (also through a channel that is
+off) and records it as the last delivery. A failure is `ok: false` with
+`channel.test_failed` ("The test message could not be sent. Check the
+settings and try again."), not an error status; the website shows it under
+the channel at once. The technical reason goes to the log and to `GET
+/settings/notification-channels/{id}/deliveries` (the latest deliveries with
+their errors, which the website does not show yet; the last delivery's
+`channel.send_failed` says "See the details.").
 
-Audit: `channels.add`, `channels.update`, `channels.remove` with "{actor}
-added / changed / removed the notification channel {name}."
+Audit: `channel.create`, `channel.update`, `channel.delete` with "{actor}
+added / changed / removed the notification channel {name}." (args `actor`,
+`name`).
 
-Per-user destinations (a user's email address, an ntfy topic of their own)
-are not designed yet: email goes to the address on the user (server addition).
+On Me each user receives a channel at the shared topic or at a topic of
+their own (`GET`/`PATCH /me/notification-channels` with `address` and
+`defaultAddress`, `POST /me/notification-channels/{id}/test`; see the
+server's description). The Me page shows only the switch for now.
 
 ## Events
 

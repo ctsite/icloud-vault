@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   afterApply,
-  certificateInput,
   changedFields,
   commonName,
   draftOf,
@@ -101,13 +100,6 @@ describe('the network form', () => {
       redirectHttpToHttps: false,
       certificatePath: null,
     })
-  })
-
-  it('marks the key for key problems and a mismatch, the certificate otherwise', () => {
-    expect(certificateInput('tls.key_mismatch', 'certificatePath')).toBe('privateKeyPath')
-    expect(certificateInput('tls.key_unreadable', 'privateKeyPath')).toBe('privateKeyPath')
-    expect(certificateInput('tls.certificate_expired', 'certificatePath')).toBe('certificatePath')
-    expect(certificateInput('tls.path_not_absolute', 'privateKeyPath')).toBe('privateKeyPath')
   })
 
   it('shows the issuer by its common name', () => {

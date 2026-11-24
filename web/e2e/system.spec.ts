@@ -112,6 +112,61 @@ test.describe('network and HTTPS', () => {
     await scan(page)
   })
 
+  test('certificates browsers refuse are named on the certificate file', async ({ page }) => {
+    await openNetwork(page, zhT, 'refused-certificates')
+    const cert = page.getByRole('textbox', { name: zhT('Certificate file') })
+    const key = page.getByRole('textbox', { name: zhT('Private key file') })
+    await cert.fill('/data/tls/v1-cert.pem')
+    await key.fill('/data/tls/v1-key.pem')
+    await page.getByRole('button', { name: zhT('Verify') }).click()
+    await expect(
+      page.getByText(
+        zhT(
+          'This is an X.509 version {version} certificate, which cannot be used. Issue a version 3 certificate (one with a subjectAltName extension).',
+          { version: 1 },
+        ),
+      ),
+    ).toBeVisible()
+    await expect(cert).toHaveAttribute('aria-invalid', 'true')
+    await scan(page)
+    await cert.fill('/data/tls/ec-cert.pem')
+    await key.fill('/data/tls/ec-key.pem')
+    await page.getByRole('button', { name: zhT('Verify') }).click()
+    await expect(
+      page.getByText(
+        zhT(
+          "The certificate's key spells out its elliptic curve instead of naming it, which browsers refuse. Make the key with a named curve (with OpenSSL: -pkeyopt ec_param_enc:named_curve).",
+        ),
+      ),
+    ).toBeVisible()
+  })
+
+  test('without a file chooser on the server, the paths are typed', async ({ page }) => {
+    await openNetwork(page, zhT, 'no-file-chooser')
+    await expect(
+      page.getByText(
+        zhT(
+          "Type the full paths inside the container: this server can't list the files to choose from yet.",
+        ),
+      ),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: zhT('Choose file for the certificate') }),
+    ).toHaveCount(0)
+    await page
+      .getByRole('textbox', { name: zhT('Certificate file') })
+      .fill('/data/tls/old-fullchain.pem')
+    await page
+      .getByRole('textbox', { name: zhT('Private key file') })
+      .fill('/data/tls/old-privkey.pem')
+    await page.getByRole('button', { name: zhT('Verify') }).click()
+    await expect(page.getByRole('textbox', { name: zhT('Certificate file') })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
+    await scan(page)
+  })
+
   test('a key of another pair marks the key file', async ({ page }) => {
     await openNetwork(page, zhT, 'private-key-mismatch')
     await page.getByRole('button', { name: zhT('Verify') }).click()
@@ -350,29 +405,72 @@ test.describe('the other sections', () => {
     await open(page, '/admin/system/notifications', 'admin')
     await page.getByRole('button', { name: zhT('Add a channel') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Add a channel') })
+    // The service sends through ntfy only: the other kinds are shown, not offered.
     await dialog.getByRole('combobox', { name: zhT('Kind') }).click()
-    await page.getByRole('option', { name: zhT('Webhook') }).click()
+    await expect(
+      page.getByRole('option', { name: zhT('{kind}, not available yet', { kind: 'Telegram' }) }),
+    ).toHaveAttribute('aria-disabled', 'true')
+    await expect(page.getByRole('option', { name: 'ntfy', exact: true })).not.toHaveAttribute(
+      'aria-disabled',
+    )
+    await page.keyboard.press('Escape')
     await dialog.getByRole('textbox', { name: zhT('Name') }).fill('Photo robot')
-    await dialog.getByRole('textbox', { name: zhT('Address') }).fill('not a url')
+    await dialog.getByRole('textbox', { name: zhT('Server address') }).fill('not a url')
+    await dialog.getByRole('textbox', { name: zhT('Topic') }).fill('not a topic!')
     await dialog.getByRole('button', { name: zhT('Add', {}, 'channel') }).click()
     await expect(
       dialog.getByText(zhT('Enter a full address starting with https:// or http://.')),
     ).toBeVisible()
+    await expect(
+      dialog.getByText(zhT('Use 1 to 64 letters, digits, dashes or underscores.')),
+    ).toBeVisible()
     await scan(page)
     await dialog
-      .getByRole('textbox', { name: zhT('Address') })
-      .fill('http://192.168.1.20:9000/hook')
+      .getByRole('textbox', { name: zhT('Server address') })
+      .fill('http://192.168.1.20:9000')
+    await dialog.getByRole('textbox', { name: zhT('Topic') }).fill('photo-robot')
     await dialog.getByRole('button', { name: zhT('Add', {}, 'channel') }).click()
     await expect(dialog).toHaveCount(0)
     const row = page.getByRole('listitem').filter({ hasText: 'Photo robot' })
-    await expect(row).toContainText('http://192.168.1.20:9000/hook')
+    await expect(row).toContainText('photo-robot')
     await row.getByRole('button', { name: zhT('Send a test') }).click()
     await expect(page.getByText(zhT('Test message sent')).first()).toBeVisible()
-    await page.getByRole('listitem').filter({ hasText: 'ntfy' }).getByRole('switch').click()
+    await page
+      .getByRole('listitem')
+      .filter({ hasText: 'wang-family-vault' })
+      .getByRole('switch')
+      .click()
     await page.goto('/me')
     const me = page.getByRole('region', { name: zhT('Notifications') })
     await expect(me.getByText('Photo robot')).toBeVisible()
-    await expect(me.getByText('ntfy')).toHaveCount(0)
+    await expect(me.getByText('wang-family-vault')).toHaveCount(0)
+  })
+
+  test('a failed test message says why under the channel', async ({ page }) => {
+    await open(page, '/admin/system/notifications', 'admin', 'channel-test-fails')
+    const row = page.getByRole('listitem').filter({ hasText: 'wang-family-vault' })
+    await row.getByRole('button', { name: zhT('Send a test') }).click()
+    await expect(row.getByRole('alert')).toHaveText(
+      zhT('The test message could not be sent. Check the settings and try again.'),
+    )
+    await scan(page)
+  })
+
+  test('a root that is a link is not a folder, and an unreadable disk says so', async ({
+    page,
+  }) => {
+    await open(page, '/admin/system/storage', 'admin', 'root-disk-unreadable')
+    await expect(page.getByText(zhT("This disk's free space can't be read."))).toBeVisible()
+    await scan(page)
+    await page.getByRole('textbox', { name: zhT('Folder in the container') }).fill('/photos-link')
+    await page.getByRole('button', { name: zhT('Add', {}, 'root') }).click()
+    await expect(
+      page.getByText(
+        zhT('There is no folder {path} in the container. Mount it first.', {
+          path: '/photos-link',
+        }),
+      ),
+    ).toBeVisible()
   })
 
   test('general: the name and the default language', async ({ page }) => {

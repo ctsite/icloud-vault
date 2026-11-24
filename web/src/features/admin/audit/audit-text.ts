@@ -22,10 +22,6 @@ function ownSentence(t: TFunction, action: string, args: MessageArgs): string | 
       return t('{actor} turned off a webhook.', args)
     case 'integration.delete':
       return t('{actor} removed a webhook.', args)
-    case 'channel.create':
-      return t('{actor} added a notification channel.', args)
-    case 'channel.delete':
-      return t('{actor} removed a notification channel.', args)
     default:
       return null
   }

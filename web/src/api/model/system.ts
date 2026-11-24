@@ -101,7 +101,11 @@ export interface BackupRootList {
 
 export type EmailSecurity = 'starttls' | 'tls' | 'none'
 
-/** Addition: what each kind of channel needs. Secrets are write-only: the server says only whether one is set. */
+/**
+ * What each kind of channel needs. Secrets are write-only: the server says
+ * only whether one is set. The server has ntfy only (others answer `422
+ * channel.kind_unsupported`); the other kinds are kept for later.
+ */
 export type ChannelSettings =
   | { kind: 'ntfy'; serverUrl: string; topic: string; tokenSet: boolean }
   | {
@@ -117,7 +121,7 @@ export type ChannelSettings =
   | { kind: 'discord'; webhookUrlSet: boolean }
   | { kind: 'webhook'; url: string; secretSet: boolean }
 
-/** Addition: a notification channel as administrators set it up. */
+/** A notification channel as administrators set it up. */
 export interface ChannelConfig {
   id: string
   kind: ChannelKind
@@ -159,7 +163,7 @@ export interface ChannelInput {
   settings: ChannelSettingsInput
 }
 
-/** Addition: `POST /settings/notification-channels/{id}/test`. */
+/** `POST /settings/notification-channels/{id}/test`: a failure is `ok: false` (`channel.test_failed`). */
 export interface ChannelTestResult {
   ok: boolean
   error: Message | null
@@ -178,6 +182,9 @@ export const systemMessages = {
     'Certificates must be under /data or a certificate folder mounted into the container.',
   ),
   rootMissing: msg('There is no folder {path} in the container. Mount it first.'),
+  rootPathInvalid: msg(
+    'Give the full path inside the container, starting with /, without . or .. parts.',
+  ),
   rootNotWritable: msg(
     "The service may not write to {path}. Check the folder's owner and permissions.",
   ),
@@ -190,6 +197,10 @@ export const systemMessages = {
   channelUrlInvalid: msg('Enter a full address starting with https:// or http://.'),
   channelRequired: msg('Fill this in.'),
   channelTestFailed: msg('The test message could not be sent. Check the settings and try again.'),
+  channelSendFailed: msg('The test message could not be sent. See the details.'),
+  channelTopicInvalid: msg('Use 1 to 64 letters, digits, dashes or underscores.'),
+  channelKindUnsupported: msg('Only ntfy channels can be added for now.'),
+  valueInvalid: msg('This value is not valid.'),
   auditRootAdd: msg('{actor} allowed backups under {path}.'),
   auditRootRemove: msg('{actor} removed {path} from the backup roots.'),
   auditChannelAdd: msg('{actor} added the notification channel {name}.'),

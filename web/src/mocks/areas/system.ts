@@ -58,6 +58,10 @@ export const serverText = {
   keyMismatch:
     'The private key does not belong to the certificate. Use the two files of the same pair.',
   certificateExpired: 'The certificate expired on {date}.',
+  certificateVersion:
+    'This is an X.509 version {version} certificate, which cannot be used. Issue a version 3 certificate (one with a subjectAltName extension).',
+  certificateExplicitCurve:
+    "The certificate's key spells out its elliptic curve instead of naming it, which browsers refuse. Make the key with a named curve (with OpenSSL: -pkeyopt ec_param_enc:named_curve).",
   certificateNotYetValid: 'The certificate is valid only from {date}.',
   tlsReloadFailed:
     'The changed certificate files cannot be used, so the previous certificate is still in use. Check the files.',
@@ -74,6 +78,10 @@ interface MockCertificate {
   notAfter: number
   chainLength: number
   fingerprint: string
+  /** X.509 version (3 when left out); only 3 can be used. */
+  version?: number
+  /** Its key spells out the elliptic curve instead of naming it. */
+  explicitCurve?: boolean
 }
 
 type MockFile =
@@ -111,11 +119,20 @@ interface SystemState {
   /** Folders the chooser may show (`/data` and mounted certificate folders). */
   fileRoots: string[]
   /** Folders mounted into the container that could hold backups, with their disks. */
-  mounts: { path: string; totalBytes: number; freeBytes: number; writable: boolean }[]
+  mounts: {
+    path: string
+    totalBytes: number
+    freeBytes: number
+    writable: boolean
+    /** A symbolic link, not a folder: the server answers `root.missing` for it. */
+    link?: boolean
+  }[]
   channels: MockChannel[]
   /** Users' choices for channels that are switched off (Me hides those). */
   parked: Record<string, MockUser['channels']>
   channelTestFails: boolean
+  /** Answer the file chooser as the server does today: 404 (a tweak). */
+  noFileChooser?: boolean
 }
 
 function seed(now: number): SystemState {
@@ -256,6 +273,13 @@ function seed(now: number): SystemState {
         freeBytes: 900_000_000_000,
         writable: false,
       },
+      {
+        path: '/photos-link',
+        totalBytes: 8_000_000_000_000,
+        freeBytes: 7_120_000_000_000,
+        writable: true,
+        link: true,
+      },
     ],
     channels: [
       {
@@ -265,21 +289,6 @@ function seed(now: number): SystemState {
         enabled: true,
         settings: { serverUrl: 'https://ntfy.sh', topic: 'wang-family-vault', token: null },
         lastDelivery: { at: now - 2 * day, ok: true },
-      },
-      {
-        id: 'ch_email',
-        kind: 'email',
-        name: 'Email',
-        enabled: true,
-        settings: {
-          host: 'smtp.example.com',
-          port: 587,
-          security: 'starttls',
-          username: 'vault@example.com',
-          password: 'mail password',
-          from: 'Vault for iCloud <vault@example.com>',
-        },
-        lastDelivery: null,
       },
     ],
     parked: {},
@@ -447,6 +456,23 @@ export function loadCertificate(
       }),
     }
   }
+  // As the server reads the certificate: its version, its key, its dates.
+  if ((cert.version ?? 3) !== 3) {
+    return {
+      error: issue('certificatePath', 'tls.certificate_version', serverText.certificateVersion, {
+        version: cert.version ?? 1,
+      }),
+    }
+  }
+  if (cert.explicitCurve) {
+    return {
+      error: issue(
+        'certificatePath',
+        'tls.certificate_explicit_curve',
+        serverText.certificateExplicitCurve,
+      ),
+    }
+  }
   if (cert.notBefore > now) {
     return {
       error: issue(
@@ -458,10 +484,10 @@ export function loadCertificate(
     }
   }
   if (keyFile.cert !== certFile.cert) {
-    // As the server: a mismatch is reported on the certificate field.
+    // As the server: a key that does not belong is reported on the key.
     return {
       error: issue(
-        'certificatePath',
+        'privateKeyPath',
         'tls.key_mismatch',
         serverText.keyMismatch,
         {},
@@ -757,18 +783,10 @@ function channelBody(db: MockDb, channel: MockChannel): ChannelConfig {
           ok: channel.lastDelivery.ok,
           error: channel.lastDelivery.ok
             ? null
-            : { code: 'channel.test_failed', message: systemMessages.channelTestFailed, args: {} },
+            : { code: 'channel.send_failed', message: systemMessages.channelSendFailed, args: {} },
         }
       : null,
   }
-}
-
-const secretKeys: Record<ChannelKind, string[]> = {
-  ntfy: ['token'],
-  email: ['password'],
-  telegram: ['botToken'],
-  discord: ['webhookUrl'],
-  webhook: ['secret'],
 }
 
 const isUrl = (v: unknown) => typeof v === 'string' && /^https?:\/\/[^\s/]+/.test(v)
@@ -790,15 +808,33 @@ function channelIssues(
   if (!s) return out
   const has = (key: string) => typeof s[key] === 'string' && s[key].trim() !== ''
   const secretKept = (key: string) => !(key in s) && !!existing?.settings[key]
+  // As the server: a field left out keeps the stored value.
+  const value = (key: string) =>
+    typeof s[key] === 'string' ? s[key].trim() : (existing?.settings[key] ?? '')
   switch (kind) {
-    case 'ntfy':
-      if (!isUrl(s.serverUrl))
+    case 'ntfy': {
+      const server = String(value('serverUrl'))
+      if (!server) required('settings.serverUrl')
+      else if (!isUrl(server))
         out['settings.serverUrl'] = {
           code: 'channel.url_invalid',
           message: systemMessages.channelUrlInvalid,
         }
-      if (!has('topic')) required('settings.topic')
+      const topic = String(value('topic'))
+      if (!topic) required('settings.topic')
+      else if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic))
+        out['settings.topic'] = {
+          code: 'channel.topic_invalid',
+          message: systemMessages.channelTopicInvalid,
+        }
+      const token = s.token
+      const control =
+        typeof token === 'string' &&
+        Array.from({ length: token.length }, (_, i) => token.charCodeAt(i)).some((c) => c < 32)
+      if (typeof token === 'string' && (token.length > 512 || control))
+        out['settings.token'] = { code: 'value.invalid', message: systemMessages.valueInvalid }
       break
+    }
     case 'email':
       if (!has('host')) required('settings.host')
       if (typeof s.port !== 'number' || s.port < 1 || s.port > 65_535)
@@ -862,6 +898,15 @@ function syncUserChannels(db: MockDb, state: SystemState) {
 
 export function handlers(kit: MockKit): HttpHandler[] {
   const { base, route, store } = kit
+
+  function kindUnsupported() {
+    return kit.validation({
+      'settings.kind': {
+        code: 'channel.kind_unsupported',
+        message: systemMessages.channelKindUnsupported,
+      },
+    })
+  }
 
   /** Administrators only, as the server's `Admin` extractor. */
   function admin(): { db: MockDb; user: MockUser } | Response {
@@ -1049,6 +1094,8 @@ export function handlers(kit: MockKit): HttpHandler[] {
       route(({ request }) => {
         const found = admin()
         if (found instanceof Response) return found
+        // The server has no file chooser yet: it answers 404 for this path.
+        if (systemState(found.db).noFileChooser) return kit.problem(404, 'not_found')
         const path = new URL(request.url).searchParams.get('path')
         const listing = listFiles(systemState(found.db), path)
         if (listing === 'outside') {
@@ -1081,8 +1128,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const path = raw.length > 1 ? raw.replace(/\/+$/, '') : raw
         const field = (code: string, message: string, args: MessageArgs = {}) =>
           kit.validation({ path: { code, message, args } })
-        if (!path.startsWith('/') || path.split('/').includes('..')) {
-          return field('root.not_absolute', serverText.pathNotAbsolute)
+        if (!path.startsWith('/')) return field('root.not_absolute', serverText.pathNotAbsolute)
+        if (path.split('/').some((part) => part === '.' || part === '..')) {
+          return field('root.not_absolute', systemMessages.rootPathInvalid)
         }
         if (systemFolders.some((f) => path === f || (f !== '/' && inside(path, f)))) {
           return field('root.system', systemMessages.rootSystem, { path })
@@ -1091,7 +1139,8 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (other)
           return field('root.overlaps', systemMessages.rootOverlaps, { path, other: other.path })
         const mount = state.mounts.find((m) => inside(path, m.path))
-        if (!mount) return field('root.missing', systemMessages.rootMissing, { path })
+        // As the server: a link is not a folder of its own.
+        if (!mount || mount.link) return field('root.missing', systemMessages.rootMissing, { path })
         if (!mount.writable)
           return field('root.not_writable', systemMessages.rootNotWritable, { path })
         const root = { path, totalBytes: mount.totalBytes, freeBytes: mount.freeBytes }
@@ -1159,9 +1208,11 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const state = systemState(db)
         const body = await kit.readJson<ChannelInput>(request)
         const settings = body.settings
-        if (!settings || !(settings.kind in secretKeys) || typeof body.name !== 'string') {
+        if (!settings || typeof body.name !== 'string') {
           return kit.problem(422, 'validation.failed')
         }
+        // The server has ntfy channels only.
+        if (settings.kind !== 'ntfy') return kindUnsupported()
         const kind = settings.kind
         const problems = channelIssues(body, kind, null)
         if (Object.keys(problems).length > 0) return kit.validation(problems)
@@ -1179,7 +1230,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         syncUserChannels(db, state)
         kit.audit(db, {
           actor: user,
-          action: 'channels.add',
+          action: 'channel.create',
           message: systemMessages.auditChannelAdd,
           args: { actor: user.displayName, name: channel.name },
           detail: { kind },
@@ -1198,9 +1249,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const channel = state.channels.find((c) => c.id === params.id)
         if (!channel) return kit.problem(404, 'not_found')
         const body = await kit.readJson<ChannelInput>(request)
-        if (body.settings && body.settings.kind !== channel.kind) {
-          return kit.problem(422, 'validation.failed')
-        }
+        if (body.settings && body.settings.kind !== channel.kind) return kindUnsupported()
         const problems = channelIssues(body, channel.kind, channel)
         if (Object.keys(problems).length > 0) return kit.validation(problems)
         if (typeof body.name === 'string') channel.name = body.name.trim()
@@ -1209,7 +1258,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         syncUserChannels(db, state)
         kit.audit(db, {
           actor: user,
-          action: 'channels.update',
+          action: 'channel.update',
           message: systemMessages.auditChannelChange,
           args: { actor: user.displayName, name: channel.name },
           detail: { kind: channel.kind },
@@ -1231,7 +1280,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         syncUserChannels(db, state)
         kit.audit(db, {
           actor: user,
-          action: 'channels.remove',
+          action: 'channel.delete',
           message: systemMessages.auditChannelRemove,
           args: { actor: user.displayName, name: channel.name },
           detail: { kind: channel.kind },
@@ -1278,6 +1327,24 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     const file = systemState(db).files['/data/tls/privkey.pem']
     if (file?.kind === 'key') file.cert = 'expired'
   },
+  /**
+   * Two pairs browsers refuse, under `/data/tls`: `v1-*.pem` (an X.509
+   * version 1 certificate, as LibreSSL's `req -x509` makes) and `ec-*.pem`
+   * (an elliptic-curve key with explicit parameters).
+   */
+  'refused-certificates': (db) => {
+    const state = systemState(db)
+    const current = state.certificates.current
+    if (!current) return
+    const now = Date.now()
+    state.certificates.v1 = { ...current, version: 1, fingerprint: 'a1'.repeat(32) }
+    state.certificates.ec = { ...current, explicitCurve: true, fingerprint: 'e2'.repeat(32) }
+    for (const id of ['v1', 'ec']) {
+      const file = { readable: true, sizeBytes: 1_200, modifiedAt: now - day }
+      state.files[`/data/tls/${id}-cert.pem`] = { kind: 'cert', cert: id, ...file }
+      state.files[`/data/tls/${id}-key.pem`] = { kind: 'key', cert: id, ...file }
+    }
+  },
   /** The certificate in use was renewed: no warning. */
   'certificate-renewed': (db) => {
     const state = systemState(db)
@@ -1318,6 +1385,18 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
       at: new Date(Date.now() - 3_600_000).toISOString(),
     })
     syncSystemWarnings(db)
+  },
+  /** The disk of `/photos-2` cannot be read: the server reports 0 for both of its sizes. */
+  'root-disk-unreadable': (db) => {
+    const root = db.roots.find((r) => r.path === '/photos-2')
+    if (root) {
+      root.totalBytes = 0
+      root.freeBytes = 0
+    }
+  },
+  /** As the server today: no file chooser (`GET /settings/network/files` answers 404). */
+  'no-file-chooser': (db) => {
+    systemState(db).noFileChooser = true
   },
   /** Sending a test message through any channel fails. */
   'channel-test-fails': (db) => {

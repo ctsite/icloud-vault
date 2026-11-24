@@ -89,19 +89,6 @@ export function settingsFrom(draft: NetworkDraft, stored: NetworkSettings): Netw
   }
 }
 
-/**
- * The input a certificate problem is about. The server reports a key that
- * does not match on the certificate field; the page marks the key, as the
- * person has to replace one of the two and the key is the usual suspect.
- */
-export function certificateInput(
-  code: string,
-  field: string | undefined,
-): 'certificatePath' | 'privateKeyPath' {
-  if (code.startsWith('tls.key_')) return 'privateKeyPath'
-  return field === 'privateKeyPath' ? 'privateKeyPath' : 'certificatePath'
-}
-
 /** The environment variable that fixes a field (`overriddenByEnvironment`). */
 export function environmentVariable(field: DraftField): string {
   switch (field) {

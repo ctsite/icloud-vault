@@ -44,18 +44,27 @@ function RootRow({
           {tone === 'warn' ? <Pill tone="warn">{t('Low on space')}</Pill> : null}
           {tone === 'err' ? <Pill tone="err">{t('Almost full')}</Pill> : null}
         </div>
-        <Progress
-          value={used}
-          tone={tone === 'ok' ? 'brand' : tone}
-          className="max-w-[360px]"
-          label={t('Space used on {path}', { path: root.path })}
-        />
-        <p className="text-cap text-muted-foreground tabular-nums">
-          {t('{free} free of {total}', {
-            free: formatBytes(root.freeBytes),
-            total: formatBytes(root.totalBytes),
-          })}
-        </p>
+        {root.totalBytes > 0 ? (
+          <>
+            <Progress
+              value={used}
+              tone={tone === 'ok' ? 'brand' : tone}
+              className="max-w-[360px]"
+              label={t('Space used on {path}', { path: root.path })}
+            />
+            <p className="text-cap text-muted-foreground tabular-nums">
+              {t('{free} free of {total}', {
+                free: formatBytes(root.freeBytes),
+                total: formatBytes(root.totalBytes),
+              })}
+            </p>
+          </>
+        ) : (
+          // The server could not read the disk (it reports 0 for both sizes).
+          <p className="text-cap text-muted-foreground">
+            {t("This disk's free space can't be read.")}
+          </p>
+        )}
         <p className="text-sm">
           {root.accounts.length > 0
             ? t('Used by {accounts}', {

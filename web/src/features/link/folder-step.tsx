@@ -32,7 +32,11 @@ export function FolderStep({ frame, context, draft, update, next }: StepProps) {
   const newName = draft.folderTouched ? draft.newFolder : suggestion
   const library = draft.session?.library ?? null
   const used = root?.folders.filter((folder) => folder.inUse).map((folder) => folder.name) ?? []
-  const tooSmall = root && library?.approxBytes ? library.approxBytes > root.freeBytes : false
+  // A disk the server could not read reports 0 for both sizes.
+  const tooSmall =
+    root && root.totalBytes > 0 && library?.approxBytes
+      ? library.approxBytes > root.freeBytes
+      : false
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -120,10 +124,12 @@ export function FolderStep({ frame, context, draft, update, next }: StepProps) {
               title={<span className="mono">{option.path}</span>}
               description={
                 <span className="tabular-nums">
-                  {t('{free} free of {total}', {
-                    free: formatBytes(option.freeBytes),
-                    total: formatBytes(option.totalBytes),
-                  })}
+                  {option.totalBytes > 0
+                    ? t('{free} free of {total}', {
+                        free: formatBytes(option.freeBytes),
+                        total: formatBytes(option.totalBytes),
+                      })
+                    : t("This disk's free space can't be read.")}
                 </span>
               }
             />

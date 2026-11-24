@@ -185,16 +185,8 @@ function user(
     failedSignIns: 0,
     lockedUntil: null,
     mustChangePassword: false,
-    channels: [
-      { id: 'ch_ntfy', kind: 'ntfy', name: 'ntfy', address: null, enabled: true },
-      {
-        id: 'ch_email',
-        kind: 'email',
-        name: 'Email',
-        address: `${partial.username}@example.com`,
-        enabled: false,
-      },
-    ],
+    // The server has ntfy channels only.
+    channels: [{ id: 'ch_ntfy', kind: 'ntfy', name: 'ntfy', address: null, enabled: true }],
     ...partial,
   }
 }

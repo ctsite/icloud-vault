@@ -132,7 +132,7 @@ describe('network and HTTPS in the mock', () => {
         'redirectHttpToHttps',
         'network.redirect_needs_https',
       ],
-      [{ privateKeyPath: '/data/tls/old-privkey.pem' }, 'certificatePath', 'tls.key_mismatch'],
+      [{ privateKeyPath: '/data/tls/old-privkey.pem' }, 'privateKeyPath', 'tls.key_mismatch'],
     ]
     for (const [change, field, code] of cases) {
       const error = await failure(systemApi.applyNetwork({ ...settings, ...change }))
@@ -194,7 +194,28 @@ describe('network and HTTPS in the mock', () => {
     )
     await as('admin', 'private-key-mismatch')
     const mismatch = await failure(systemApi.validateCertificate(paths))
-    expect(mismatch.field('certificatePath')?.code).toBe('tls.key_mismatch')
+    expect(mismatch.field('privateKeyPath')?.code).toBe('tls.key_mismatch')
+  })
+
+  it('refuses a version 1 certificate and a key with an explicit curve', async () => {
+    await as('admin', 'refused-certificates')
+    const v1 = await failure(
+      systemApi.validateCertificate({
+        certificatePath: '/data/tls/v1-cert.pem',
+        privateKeyPath: '/data/tls/v1-key.pem',
+      }),
+    )
+    expect(v1.field('certificatePath')).toMatchObject({
+      code: 'tls.certificate_version',
+      args: { version: 1 },
+    })
+    const ec = await failure(
+      systemApi.validateCertificate({
+        certificatePath: '/data/tls/ec-cert.pem',
+        privateKeyPath: '/data/tls/ec-key.pem',
+      }),
+    )
+    expect(ec.field('certificatePath')?.code).toBe('tls.certificate_explicit_curve')
   })
 
   it('lists only the allowed folders in the file chooser', async () => {
@@ -220,6 +241,7 @@ describe('backup roots and channels in the mock', () => {
     expect(await field('/etc/backups')).toBe('root.system')
     expect(await field('/photos/family')).toBe('root.overlaps')
     expect(await field('/volume9')).toBe('root.missing')
+    expect(await field('/photos-link')).toBe('root.missing')
     expect(await field('/media')).toBe('root.not_writable')
     const added = await systemApi.addRoot('/backup/')
     expect(added).toMatchObject({ path: '/backup', accounts: [] })
@@ -242,14 +264,30 @@ describe('backup roots and channels in the mock', () => {
   it("keeps Me's channel list in step with the channels set up here", async () => {
     await as('admin')
     const created = await systemApi.addChannel({
-      name: 'Family chat',
+      name: 'Family phones',
       enabled: true,
-      settings: { kind: 'telegram', chatId: '-1001234', botToken: 'secret' },
+      settings: {
+        kind: 'ntfy',
+        serverUrl: 'https://ntfy.example.com/',
+        topic: 'family-2',
+        token: 'secret',
+      },
     })
-    expect(created.settings).toEqual({ kind: 'telegram', chatId: '-1001234', botTokenSet: true })
+    expect(created.settings).toEqual({
+      kind: 'ntfy',
+      serverUrl: 'https://ntfy.example.com/',
+      topic: 'family-2',
+      tokenSet: true,
+    })
     expect(JSON.stringify(created)).not.toContain('secret')
-    expect((await api.me.channels()).items.map((c) => c.name)).toContain('Family chat')
+    expect(mock.db.audit.at(-1)).toMatchObject({
+      action: 'channel.create',
+      message: '{actor} added the notification channel {name}.',
+      args: { name: 'Family phones' },
+    })
+    expect((await api.me.channels()).items.map((c) => c.name)).toContain('Family phones')
     await systemApi.updateChannel('ch_ntfy', { enabled: false })
+    expect(mock.db.audit.at(-1)?.action).toBe('channel.update')
     expect((await api.me.channels()).items.map((c) => c.id)).not.toContain('ch_ntfy')
     await systemApi.updateChannel('ch_ntfy', { enabled: true })
     // The user's choice came back with the channel.
@@ -258,22 +296,57 @@ describe('backup roots and channels in the mock', () => {
       systemApi.addChannel({
         name: ' ',
         enabled: true,
-        settings: { kind: 'webhook', url: 'nope' },
+        settings: { kind: 'ntfy', serverUrl: 'nope', topic: 'not a topic!' },
       }),
     )
     expect(invalid.field('name')?.code).toBe('channel.name_required')
-    expect(invalid.field('settings.url')?.code).toBe('channel.url_invalid')
+    expect(invalid.field('settings.serverUrl')?.code).toBe('channel.url_invalid')
+    expect(invalid.field('settings.topic')).toMatchObject({
+      code: 'channel.topic_invalid',
+      message: 'Use 1 to 64 letters, digits, dashes or underscores.',
+    })
+    const noTopic = await failure(
+      systemApi.addChannel({
+        name: 'No topic',
+        enabled: true,
+        settings: { kind: 'ntfy', serverUrl: 'https://ntfy.sh', topic: '' },
+      }),
+    )
+    expect(noTopic.field('settings.topic')?.code).toBe('channel.required')
     await systemApi.removeChannel(created.id)
-    expect((await systemApi.channels()).items.map((c) => c.id)).toEqual(['ch_ntfy', 'ch_email'])
+    expect(mock.db.audit.at(-1)?.action).toBe('channel.delete')
+    expect((await systemApi.channels()).items.map((c) => c.id)).toEqual(['ch_ntfy'])
+  })
+
+  it('has ntfy channels only, as the server', async () => {
+    await as('admin')
+    const refused = await failure(
+      systemApi.addChannel({
+        name: 'Family chat',
+        enabled: true,
+        settings: { kind: 'telegram', chatId: '-1001234', botToken: 'secret' },
+      }),
+    )
+    expect(refused.status).toBe(422)
+    expect(refused.field('settings.kind')).toMatchObject({
+      code: 'channel.kind_unsupported',
+      message: 'Only ntfy channels can be added for now.',
+    })
   })
 
   it('reports a failed test message on the channel', async () => {
     await as('admin', 'channel-test-fails')
-    expect(await systemApi.testChannel('ch_email')).toMatchObject({
+    expect(await systemApi.testChannel('ch_ntfy')).toMatchObject({
       ok: false,
       error: { code: 'channel.test_failed' },
     })
-    const email = (await systemApi.channels()).items.find((c) => c.id === 'ch_email')
-    expect(email?.lastDelivery).toMatchObject({ ok: false })
+    const ntfy = (await systemApi.channels()).items.find((c) => c.id === 'ch_ntfy')
+    expect(ntfy?.lastDelivery).toMatchObject({
+      ok: false,
+      error: {
+        code: 'channel.send_failed',
+        message: 'The test message could not be sent. See the details.',
+      },
+    })
   })
 })
