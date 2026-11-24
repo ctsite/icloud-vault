@@ -100,10 +100,11 @@ export const linkShots: ShotList = {
         await expect(heading(page, tr, 'Owner and viewers')).toBeVisible()
       },
     ],
-    ['link-folder', '/link', 'user', (page) => toFolder(page, tr)],
+    // As drawn, iCloud tells the library's size (a server addition).
+    ['link-folder', '/link?tweak=apple-library-known', 'user', (page) => toFolder(page, tr)],
     [
       'link-folder-small',
-      '/link',
+      '/link?tweak=apple-library-known',
       'user',
       async (page) => {
         await toFolder(page, tr)
@@ -197,7 +198,9 @@ export const linkShots: ShotList = {
       async (page) => {
         await page.getByRole('button', { name: tr('Send the code') }).click()
         await typeCode(page, tr)
-        await expect(page.getByRole('button', { name: tr('Sync now') })).toBeVisible()
+        await expect(
+          page.getByText(tr('A sync has started to catch up on what changed meanwhile.')),
+        ).toBeVisible()
       },
     ],
     ['link-verify-refused', '/accounts/a_ming/verify?tweak=hua-sees-ming', 'user'],

@@ -117,6 +117,59 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.getByLabel(zhT('Apple ID'), { exact: true })).toHaveValue('adp@example.com')
     })
 
+    test('an Apple ID that needs attention at icloud.com is found after the code', async ({
+      page,
+    }) => {
+      await open(page, '/link', 'user')
+      await pastCode(page, zhT, 'repair@example.com')
+      await expect(heading(page, zhT, "This Apple ID can't be backed up yet")).toBeVisible()
+      await expect(page.getByRole('alert')).toHaveText(
+        zhT(
+          'This Apple ID needs attention at icloud.com first, for example new terms to accept. Sign in there, then try again.',
+        ),
+      )
+      await scan(page)
+    })
+
+    test('someone else signing in to the same Apple ID here is named, not overtaken', async ({
+      page,
+    }) => {
+      await open(page, '/link', 'user')
+      await toSignIn(page, zhT)
+      // Another sign-in to this Apple ID is under way (another tab of the same person).
+      await page.evaluate(async (appleId) => {
+        const session = (await (await fetch('/api/v1/session')).json()) as { csrfToken: string }
+        await fetch('/api/v1/apple/sessions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
+          body: JSON.stringify({
+            appleId,
+            password: 'correct horse battery staple',
+            realm: 'global',
+            keepPassword: true,
+          }),
+        })
+      }, apple.id)
+      await fillSignIn(page, zhT)
+      await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
+      await expect(page.getByRole('alert')).toHaveText(
+        zhT('Someone is already signing in to this Apple ID here. Finish or cancel that first.'),
+      )
+      await scan(page)
+    })
+
+    test('going back from the code and signing in again replaces the sign-in', async ({ page }) => {
+      await open(page, '/link', 'user')
+      await toCode(page, zhT)
+      await page.getByRole('button', { name: zhT('Back', {}, 'step') }).click()
+      await expect(heading(page, zhT, 'Sign in to Apple')).toBeVisible()
+      await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
+      // The sign-in before was dropped first, so this one is not refused as under way.
+      await expect(heading(page, zhT, 'Enter the code')).toBeVisible()
+      await typeCode(page, zhT)
+      await expect(heading(page, zhT, 'Choose a backup folder')).toBeVisible()
+    })
+
     test('the wrong region is found after the code', async ({ page }) => {
       await open(page, '/link', 'user')
       await toSignIn(page, zhT)
@@ -135,7 +188,12 @@ for (const scheme of ['light', 'dark'] as const) {
       await toCode(page, zhT)
       for (let i = 0; i < 5; i += 1) {
         await typeCode(page, zhT, '000000')
-        if (i < 4) await expect(page.getByRole('alert')).toBeVisible()
+        if (i < 4) {
+          await expect(page.getByRole('alert')).toBeVisible()
+          await expect(
+            page.getByText(zhT('{count} more wrong codes end this sign-in.', { count: 4 - i })),
+          ).toBeVisible()
+        }
       }
       await expect(page.getByRole('alert')).toHaveText(
         zhT(
@@ -164,6 +222,19 @@ for (const scheme of ['light', 'dark'] as const) {
         page.getByText(zhT('A new code was sent. The code before it no longer works.')),
       ).toBeVisible()
       await expect(page.getByLabel(zhT('Digit {n}', { n: 1 }))).toHaveValue('')
+      await expect(resend).toBeDisabled()
+      // Five new codes at most: then the button stays off and says why.
+      for (let i = 0; i < 4; i += 1) {
+        await page.clock.fastForward('00:31')
+        await resend.click()
+        await expect(resend).toBeDisabled()
+      }
+      await page.clock.fastForward('00:31')
+      await expect(
+        page.getByText(
+          zhT('No more codes can be sent for this sign-in. Cancel it and start again later.'),
+        ),
+      ).toBeVisible()
       await expect(resend).toBeDisabled()
       await page.clock.fastForward('10:01')
       await expect(page.getByRole('alert')).toHaveText(

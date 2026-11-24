@@ -88,7 +88,7 @@ export function SignInStep({
     }
     if (draft.session) {
       // Signing in again replaces the session before.
-      cancelAppleSession(draft.session.id)
+      void cancelAppleSession(draft.session.id)
       update({ session: null })
     }
     start.mutate(

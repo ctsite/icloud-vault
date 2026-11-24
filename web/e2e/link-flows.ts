@@ -42,7 +42,8 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
     await expectNoHorizontalScroll(page)
     if (checkA11y) await scan(page)
   }
-  await open(page, '/me', 'user')
+  // iCloud tells the library's size here (a server addition), so the folder step can warn.
+  await open(page, '/me', 'user', 'apple-library-known')
   await page.getByRole('link', { name: tr('Link another iCloud account') }).click()
   await expect(heading(page, tr, 'Before you start')).toBeVisible()
   await expect(page.getByText(tr('Step {n} of {total}', { n: 1, total: 6 }))).toBeVisible()
@@ -387,7 +388,7 @@ export async function signInAgainWithPasswordByKeyboard(page: Page, tr: Translat
   await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
 }
 
-/** Signing in again with the keyboard only: the code, then Sync now. */
+/** Signing in again with the keyboard only: the code, then on to the account, which syncs. */
 export async function signInAgainWithKeyboard(page: Page, tr: Translate) {
   await open(page, '/accounts/a_meiling/verify', 'admin')
   await expect(heading(page, tr, 'Sign in to Apple again')).toBeVisible()
@@ -397,7 +398,7 @@ export async function signInAgainWithKeyboard(page: Page, tr: Translate) {
   await expect(
     heading(page, tr, '{account} is signed in again', { account: "Meiling's iCloud" }),
   ).toBeFocused()
-  await press(page, page.getByRole('button', { name: tr('Sync now') }))
+  await press(page, page.getByRole('link', { name: tr('Go to the account') }))
   await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
 }
 

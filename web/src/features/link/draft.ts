@@ -8,6 +8,7 @@ import { joinPath, suggestFolderName, suggestRoot } from './flow'
 import type {
   AppleSession,
   Filters,
+  FirstRun,
   LinkContext,
   NewAccountRequest,
   Realm,
@@ -82,7 +83,7 @@ export function newAccountRequest(
   draft: LinkDraft,
   name: string,
   ownerId: string,
-  firstRun: NewAccountRequest['firstRun'],
+  firstRun: FirstRun,
 ): NewAccountRequest | null {
   const folder = backupFolderOf(draft)
   if (!draft.session || !folder) return null

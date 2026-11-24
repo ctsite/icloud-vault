@@ -3,22 +3,39 @@ import { Trans, useTranslation } from 'react-i18next'
 
 import { useNow } from './use-now'
 
-import { errorMessage, fieldMessage, hasCode, isApiError, type ApiError } from '@/api/errors'
-import { useResendCode, useVerifyCode } from '@/api/link'
-import type { AppleSession } from '@/api/types'
+import {
+  errorMessage,
+  fieldMessage,
+  hasCode,
+  isApiError,
+  serverText,
+  type ApiError,
+} from '@/api/errors'
+import { linkApi, useResendCode, useVerifyCode } from '@/api/link'
+import { linkMessages, type AppleSession } from '@/api/types'
 import { AlertCircleIcon, PhoneIcon, RetryIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { errorClass, hintClass, labelClass } from '@/components/ui/field'
 import { OtpInput } from '@/components/ui/otp-input'
 
-/** Errors after which the session is gone: the person starts the sign-in again. */
-const endingCodes = [
-  'link.session_expired',
-  'apple.too_many_codes',
+/** Apple refused the Apple ID itself: another one, or a change on Apple's side, is needed. */
+const refusalCodes = [
   'apple.adp',
   'apple.web_access_off',
   'apple.wrong_region',
+  'apple.repair_needed',
+  'apple.sms_only',
+  'apple.security_key',
+]
+
+/** Errors after which the session is gone: the person starts the sign-in again. */
+const endingCodes = [
+  ...refusalCodes,
+  'link.session_expired',
+  'apple.too_many_codes',
+  'apple.unavailable',
+  'apple.account_locked',
 ]
 
 export interface CodeStep {
@@ -71,6 +88,23 @@ export function useCodeStep({
     ? Math.max(0, Math.ceil((Date.parse(session.resendAt) - now) / 1000))
     : 0
 
+  /**
+   * Reads the session again: how many tries are left after a wrong code, or
+   * where it is after an answer that did not fit (`link.wrong_step`). If it
+   * is gone, the sign-in ended with `why`.
+   */
+  function reload(why: ApiError | null) {
+    linkApi.session(session.id).then(
+      (next) => {
+        if (next.state === 'verified') onVerified(next)
+        else onSession(next)
+      },
+      (error: unknown) => {
+        if (hasCode(error, 'link.session_expired')) setEnded(why ?? (error as ApiError))
+      },
+    )
+  }
+
   function failed(error: unknown) {
     if (isApiError(error) && endingCodes.includes(error.code)) {
       setEnded(error)
@@ -80,9 +114,13 @@ export function useCodeStep({
     if (field) {
       setFieldError(field)
       setProblem(null)
+      reload(null)
       return
     }
     setProblem(errorMessage(t, error))
+    // Anything else may have ended the sign-in on the server (Apple asked to
+    // slow down while sending a code), or found it further along.
+    if (isApiError(error) && error.code !== 'apple.code_too_soon') reload(error)
   }
 
   function submit(value: string) {
@@ -120,8 +158,10 @@ export function useCodeStep({
         setResent(true)
       },
       onError: (error) => {
-        if (hasCode(error, 'apple.code_too_soon')) setProblem(errorMessage(t, error))
-        else failed(error)
+        if (hasCode(error, 'apple.code_too_soon', 'link.resend_limit')) {
+          setProblem(errorMessage(t, error))
+          if (hasCode(error, 'link.resend_limit')) onSession({ ...session, resendsLeft: 0 })
+        } else failed(error)
       },
     })
   }
@@ -130,7 +170,7 @@ export function useCodeStep({
     const message = ended
       ? errorMessage(t, ended)
       : t("Apple's sign-in for this account timed out. Sign in again to continue.")
-    const refused = ended && !hasCode(ended, 'link.session_expired', 'apple.too_many_codes')
+    const refused = ended !== null && hasCode(ended, ...refusalCodes)
     return {
       content: (
         <form id={formId} className="flex flex-col gap-5" onSubmit={(e) => e.preventDefault()}>
@@ -150,6 +190,9 @@ export function useCodeStep({
     }
   }
 
+  // Shown once a code was wrong (the server counts them; five end the sign-in).
+  const triesShown = session.attemptsLeft > 0 && session.attemptsLeft < 5
+  const noMoreCodes = session.resendsLeft === 0
   const describedBy = [fieldError ? errorId : null, fieldError ? null : hintId]
     .filter(Boolean)
     .join(' ')
@@ -206,19 +249,31 @@ export function useCodeStep({
               {t('You can paste the whole code.')}
             </p>
           )}
+          {triesShown ? (
+            <p className="text-cap text-muted-foreground tabular-nums">
+              {t('{count} more wrong codes end this sign-in.', {
+                count: session.attemptsLeft,
+                defaultValue_one: 'One more wrong code ends this sign-in.',
+              })}
+            </p>
+          ) : null}
         </fieldset>
         <div className="mt-6 flex flex-col items-start gap-0.5">
           <p className="text-sm text-muted-foreground">{t("Didn't get it?")}</p>
           <Button
             variant="ghost"
             className="-ml-2 h-11 px-2 text-primary"
-            disabled={resendIn > 0 || resend.isPending}
+            disabled={resendIn > 0 || resend.isPending || noMoreCodes}
             onClick={sendAgain}
           >
             <RetryIcon />
             {t('Send a new code')}
           </Button>
-          {resendIn > 0 ? (
+          {noMoreCodes ? (
+            <p className="text-cap text-muted-foreground">
+              {serverText(t, linkMessages.resendLimit)}
+            </p>
+          ) : resendIn > 0 ? (
             <p className="text-cap text-muted-foreground tabular-nums">
               {t('You can ask for a new code in {count} seconds.', {
                 count: resendIn,

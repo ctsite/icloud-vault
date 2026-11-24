@@ -7,7 +7,7 @@ import { FlowFrame } from './flow-frame'
 import { useStepFocus } from './use-step-focus'
 import { KeepPasswordSwitch } from './sign-in-step'
 
-import { useAccountDetail, useSyncControl } from '@/api/accounts'
+import { useAccountDetail } from '@/api/accounts'
 import { errorMessage, fieldMessage, hasCode, isApiError, serverText } from '@/api/errors'
 import { cancelAppleSession, useSignInAgain } from '@/api/link'
 import { useCurrentUser } from '@/api/queries'
@@ -20,7 +20,7 @@ import { Field } from '@/components/ui/field'
 import { PasswordInput } from '@/components/ui/password-input'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatusPill } from '@/components/ui/status'
-import { formatDate, formatDateTime } from '@/lib/format'
+import { formatDate } from '@/lib/format'
 
 const formId = 'sign-in-again'
 
@@ -100,11 +100,9 @@ function CodePhase({
 
 function SignInAgain({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const user = useCurrentUser()
   const admin = user.role === 'admin' || user.role === 'super_admin'
   const signIn = useSignInAgain(account.id)
-  const sync = useSyncControl(account.id)
   const [phase, setPhase] = useState<'start' | 'code' | 'done'>('start')
   const [session, setSession] = useState<AppleSession | null>(null)
   // Apple refused the stored password: ask for the current one.
@@ -118,7 +116,7 @@ function SignInAgain({ account }: { account: AccountDetail }) {
   useStepFocus(`${phase}-${needsPassword ? 'password' : 'stored'}`)
 
   const cancel = () => {
-    if (session && phase === 'code') cancelAppleSession(session.id)
+    if (session && phase === 'code') void cancelAppleSession(session.id)
     leave()
   }
 
@@ -155,38 +153,16 @@ function SignInAgain({ account }: { account: AccountDetail }) {
   if (phase === 'done') {
     const trustUntil = account.signIn.trustExpiresAt
     const disabled = account.status === 'disabled'
+    // The server starts a sync at once after signing in again, so there is
+    // nothing to start here: the way on is the account, where it shows.
     return (
       <FlowFrame
         title={t('Sign in again')}
         onCancel={leave}
         primary={
-          disabled || account.sync ? (
-            <Button variant="primary" size="lg" block className="md:w-auto" asChild>
-              <Link to={accountPath(admin, account.id)}>{t('Go to the account')}</Link>
-            </Button>
-          ) : (
-            <Button
-              variant="primary"
-              size="lg"
-              block
-              className="md:w-auto"
-              disabled={sync.isPending}
-              onClick={() =>
-                sync.mutate('start', {
-                  onSuccess: () => void navigate(accountPath(admin, account.id), { replace: true }),
-                })
-              }
-            >
-              {t('Sync now')}
-            </Button>
-          )
-        }
-        secondary={
-          disabled || account.sync ? undefined : (
-            <Button variant="ghost" size="lg" block className="text-primary md:w-auto" asChild>
-              <Link to={accountPath(admin, account.id)}>{t('Go to the account')}</Link>
-            </Button>
-          )
+          <Button variant="primary" size="lg" block className="md:w-auto" asChild>
+            <Link to={accountPath(admin, account.id)}>{t('Go to the account')}</Link>
+          </Button>
         }
       >
         <div className="flex flex-col gap-2.5">
@@ -204,18 +180,9 @@ function SignInAgain({ account }: { account: AccountDetail }) {
           <p className="text-body text-muted-foreground">
             {disabled
               ? t("This account is turned off, so it won't sync until it's turned on.")
-              : account.nextRunAt
-                ? t('Syncing resumes on schedule; the next sync starts on {when}.', {
-                    when: formatDateTime(account.nextRunAt),
-                  })
-                : t('Syncing resumes on schedule.')}
+              : t('A sync has started to catch up on what changed meanwhile.')}
           </p>
         </div>
-        {sync.error ? (
-          <Alert tone="err" role="alert">
-            <p>{errorMessage(t, sync.error)}</p>
-          </Alert>
-        ) : null}
       </FlowFrame>
     )
   }
@@ -231,7 +198,7 @@ function SignInAgain({ account }: { account: AccountDetail }) {
           setPhase('done')
         }}
         onBack={() => {
-          cancelAppleSession(session.id)
+          void cancelAppleSession(session.id)
           setSession(null)
           signIn.reset()
           setPhase('start')

@@ -21,12 +21,28 @@ export const linkKeys = {
 
 const session = (id: string) => `/apple/sessions/${encodeURIComponent(id)}`
 
+/**
+ * Sign-ins being dropped. A new one waits for them: the server allows one
+ * sign-in per Apple ID at a time (`409 link.in_progress`), so going back and
+ * signing in again must not overtake the drop of the one before.
+ */
+let dropping: Promise<void> = Promise.resolve()
+
 export const linkApi = {
   context: (options?: RequestOptions) =>
     apiRequest<LinkContext>('GET', '/link', undefined, options),
-  start: (body: StartLinkRequest) => apiRequest<AppleSession>('POST', '/apple/sessions', body),
-  signInAgain: (accountId: string, body: SignInAgainRequest) =>
-    apiRequest<AppleSession>('POST', `/accounts/${encodeURIComponent(accountId)}/sign-in`, body),
+  start: async (body: StartLinkRequest) => {
+    await dropping
+    return apiRequest<AppleSession>('POST', '/apple/sessions', body)
+  },
+  signInAgain: async (accountId: string, body: SignInAgainRequest) => {
+    await dropping
+    return apiRequest<AppleSession>(
+      'POST',
+      `/accounts/${encodeURIComponent(accountId)}/sign-in`,
+      body,
+    )
+  },
   session: (id: string, options?: RequestOptions) =>
     apiRequest<AppleSession>('GET', session(id), undefined, options),
   resend: (id: string) => apiRequest<AppleSession>('POST', `${session(id)}/code`),
@@ -50,10 +66,24 @@ export function useStartLink() {
   return useMutation({ mutationFn: (body: StartLinkRequest) => linkApi.start(body) })
 }
 
+/**
+ * Signs an account in again. When the answer is `verified` at once (the
+ * stored web session or Apple's trust was enough) the account is renewed
+ * already, so everything showing it reloads.
+ */
 export function useSignInAgain(accountId: string) {
+  const client = useQueryClient()
   return useMutation({
     mutationFn: (body: SignInAgainRequest) => linkApi.signInAgain(accountId, body),
+    onSuccess: (session) => {
+      if (session.state === 'verified') invalidateAccounts(client, accountId)
+    },
   })
+}
+
+/** A session the website can still ask about or drop: not one that ended as it answered. */
+export function sessionLives(session: AppleSession): boolean {
+  return session.id !== '' && !(session.purpose === 'sign_in_again' && session.state === 'verified')
 }
 
 export function useResendCode() {
@@ -73,9 +103,18 @@ export function useVerifyCode() {
   })
 }
 
-/** Drops a session the person walked away from; nothing to report if it is gone already. */
-export function cancelAppleSession(id: string): void {
-  linkApi.cancel(id).catch(() => undefined)
+/**
+ * Drops a session the person walked away from; nothing to report if it is
+ * gone already. A new sign-in waits until this is done.
+ */
+export function cancelAppleSession(id: string): Promise<void> {
+  if (!id) return dropping
+  const drop = linkApi.cancel(id).then(
+    () => undefined,
+    () => undefined,
+  )
+  dropping = Promise.all([dropping, drop]).then(() => undefined)
+  return drop
 }
 
 export function useCreateAccount() {

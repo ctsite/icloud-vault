@@ -113,10 +113,71 @@ describe('the link mock', () => {
       code: 'apple.already_linked',
       args: { account: "Hua's iCloud" },
     })
-    // Five wrong passwords: Apple limits sign-ins.
-    for (let i = 0; i < 4; i += 1) await start('b@example.com', 'nope')
-    await expect(start('b@example.com', 'nope')).resolves.toMatchObject({ code: 'apple.throttled' })
-    await expect(start('b@example.com')).resolves.toMatchObject({ code: 'apple.throttled' })
+    // Two wrong passwords within a day: the server itself refuses more for a day.
+    await start('b@example.com', 'nope')
+    await start('b@example.com', 'nope')
+    await expect(start('b@example.com')).resolves.toMatchObject({
+      status: 429,
+      code: 'apple.throttled',
+      args: { minutes: 1440, count: 2 },
+    })
+    // Apple said it is locked: the server answers that itself for a day, without asking.
+    await expect(start('locked@example.com')).resolves.toMatchObject({
+      status: 409,
+      code: 'apple.account_locked',
+      args: { minutes: 1440 },
+    })
+  })
+
+  it('checks one field at a time, as the server does', async () => {
+    mock.reset('user')
+    await api.session.get()
+    const start = (body: Partial<Parameters<typeof linkApi.start>[0]>) =>
+      failure(
+        linkApi.start({
+          appleId: 'c@example.com',
+          password: mockPassword,
+          realm: 'global',
+          keepPassword: true,
+          ...body,
+        }),
+      )
+    await expect(start({ appleId: '', password: '' })).resolves.toMatchObject({
+      fields: { appleId: { code: 'apple_id.required' } },
+    })
+    expect(
+      ((await start({ appleId: '', password: '' })) as { fields: object }).fields,
+    ).not.toHaveProperty('password')
+    await expect(start({ appleId: 'not an id' })).resolves.toMatchObject({
+      fields: { appleId: { code: 'apple_id.invalid' } },
+    })
+    await expect(start({ realm: 'moon' as 'global' })).resolves.toMatchObject({
+      fields: { realm: { code: 'value.invalid', message: 'This value is not valid.' } },
+    })
+    await expect(start({ password: 'x'.repeat(1025) })).resolves.toMatchObject({
+      fields: { password: { code: 'value.invalid' } },
+    })
+  })
+
+  it('allows one sign-in per Apple ID and two per person at a time', async () => {
+    mock.reset('user')
+    await api.session.get()
+    const start = (appleId: string) =>
+      linkApi.start({ appleId, password: mockPassword, realm: 'global', keepPassword: true })
+    const first = await start('d@example.com')
+    await expect(failure(start('d@example.com'))).resolves.toMatchObject({
+      status: 409,
+      code: 'link.in_progress',
+    })
+    await start('e@example.com')
+    await expect(failure(start('f@example.com'))).resolves.toMatchObject({
+      status: 429,
+      code: 'link.too_many',
+      args: { minutes: 1 },
+    })
+    // Dropping one makes room again.
+    await linkApi.cancel(first.id)
+    await expect(start('d@example.com')).resolves.toMatchObject({ state: 'code_sent' })
   })
 
   it('takes the code, refuses wrong ones, and ends the session after five', async () => {
@@ -128,11 +189,21 @@ describe('the link mock', () => {
       realm: 'global',
       keepPassword: true,
     })
-    expect(session).toMatchObject({ state: 'code_sent', codeLength: 6, library: null })
+    expect(session).toMatchObject({
+      state: 'code_sent',
+      codeLength: 6,
+      library: null,
+      attemptsLeft: 5,
+      resendsLeft: 5,
+    })
     await expect(failure(linkApi.verify(session.id, '000000'))).resolves.toMatchObject({
       status: 422,
       fields: { code: { code: 'apple.code_wrong' } },
     })
+    await expect(linkApi.session(session.id)).resolves.toMatchObject({ attemptsLeft: 4 })
+    // Not digits: refused without counting.
+    await failure(linkApi.verify(session.id, 'abc'))
+    await expect(linkApi.session(session.id)).resolves.toMatchObject({ attemptsLeft: 4 })
     for (let i = 0; i < 3; i += 1) await failure(linkApi.verify(session.id, '000000'))
     await expect(failure(linkApi.verify(session.id, '000000'))).resolves.toMatchObject({
       status: 409,
@@ -162,6 +233,22 @@ describe('the link mock', () => {
     vi.setSystemTime(Date.now() + 31_000)
     const again = await linkApi.resend(session.id)
     expect(Date.parse(again.codeSentAt ?? '')).toBeGreaterThan(Date.parse(session.codeSentAt ?? ''))
+    expect(again.resendsLeft).toBe(4)
+    for (let i = 0; i < 4; i += 1) {
+      vi.setSystemTime(Date.now() + 31_000)
+      await linkApi.resend(session.id)
+    }
+    vi.setSystemTime(Date.now() + 31_000)
+    await expect(failure(linkApi.resend(session.id))).resolves.toMatchObject({
+      status: 429,
+      code: 'link.resend_limit',
+    })
+    // A code older than five minutes is refused without asking Apple.
+    vi.setSystemTime(Date.now() + 5 * 60_000)
+    await expect(failure(linkApi.verify(session.id, mockAppleCode))).resolves.toMatchObject({
+      status: 422,
+      fields: { code: { code: 'apple.code_wrong' } },
+    })
     vi.setSystemTime(Date.now() + 11 * 60_000)
     await expect(failure(linkApi.verify(session.id, mockAppleCode))).resolves.toMatchObject({
       status: 410,
@@ -187,8 +274,12 @@ describe('the link mock', () => {
     mock.reset('user')
     await api.session.get()
     const session = await verified()
-    expect(session).toMatchObject({ state: 'verified', firstName: 'Hua' })
-    expect(session.library?.itemCount).toBe(4_812)
+    expect(session).toMatchObject({ state: 'verified', firstName: 'Hua', library: null })
+    // Another code for a verified session does not fit.
+    await expect(failure(linkApi.resend(session.id))).resolves.toMatchObject({
+      status: 409,
+      code: 'link.wrong_step',
+    })
     const detail = await linkApi.create(request(session.id))
     expect(detail).toMatchObject({
       name: 'Hua family',
@@ -199,7 +290,7 @@ describe('the link mock', () => {
       canManage: true,
     })
     expect(detail.sync?.cause).toBe('manual')
-    expect(mock.db.audit.at(-1)).toMatchObject({
+    expect(mock.db.audit.at(-2)).toMatchObject({
       action: 'account.create',
       message: '{actor} added an iCloud account.',
       args: { actor: 'Hua Wang' },
@@ -261,8 +352,10 @@ describe('the link mock', () => {
     expect(detail.owner.id).toBe('u_qiang')
     expect(detail.viewers.map((v) => v.id)).toEqual(['u_meiling', 'u_hua'])
     // The household's history comes first; then what this request did.
-    expect(mock.db.audit.slice(-3).map((a) => a.action)).toEqual([
+    expect(detail.policy.trashDays).toBe(30)
+    expect(mock.db.audit.slice(-4).map((a) => a.action)).toEqual([
       'account.create',
+      'account.vault_policy',
       'access.self_grant',
       'access.grant',
     ])
@@ -285,17 +378,24 @@ describe('the link mock', () => {
     })
   })
 
-  it('renews the sign-in with the stored password and resumes the schedule', async () => {
+  it('renews the sign-in with the stored password and syncs at once', async () => {
     mock.reset('admin')
     await api.session.get()
     const session = await linkApi.signInAgain('a_meiling', {})
     expect(session).toMatchObject({ purpose: 'sign_in_again', accountId: 'a_meiling' })
     await linkApi.verify(session.id, mockAppleCode)
     const account = mock.db.accounts.find((a) => a.id === 'a_meiling')
-    expect(account?.status).toBe('ok')
+    expect(account?.status).toBe('syncing')
+    expect(account?.detail.run).toMatchObject({ cause: 'manual', startedById: null })
     expect(account?.detail.statusDetail).toBeNull()
-    expect(account?.nextRunAt).not.toBeNull()
     expect(account?.detail.trustExpiresAt).toBeGreaterThan(Date.now() + 29 * 86_400_000)
+    expect(mock.db.audit.at(-1)).toMatchObject({
+      action: 'account.sign_in',
+      message: '{actor} signed in to Apple for an iCloud account.',
+      args: { actor: 'Meiling Chen' },
+    })
+    // The session is over.
+    await expect(failure(linkApi.session(session.id))).resolves.toMatchObject({ status: 410 })
     expect(
       mock.db.notifications.filter((n) => n.accountId === 'a_meiling' && n.needsAction),
     ).toEqual([])
@@ -324,7 +424,78 @@ describe('the link mock', () => {
   it('needs no code while Apple still trusts the host', async () => {
     mock.reset('super-admin', 'apple-trusted')
     await api.session.get()
+    const before = mock.db.accounts.find((a) => a.id === 'a_ming')?.detail.trustExpiresAt
     const session = await linkApi.signInAgain('a_ming', {})
     expect(session.state).toBe('verified')
+    expect(session.id).not.toBe('')
+    // The trust runs on as it was; the session ended as it answered.
+    expect(mock.db.accounts.find((a) => a.id === 'a_ming')?.detail.trustExpiresAt).toBe(before)
+    await expect(failure(linkApi.session(session.id))).resolves.toMatchObject({ status: 410 })
+  })
+
+  it('needs nothing while the stored web session still works', async () => {
+    mock.reset('admin', 'apple-session-valid')
+    await api.session.get()
+    const session = await linkApi.signInAgain('a_meiling', {})
+    expect(session).toMatchObject({ id: '', state: 'verified', accountId: 'a_meiling' })
+    expect(mock.db.accounts.find((a) => a.id === 'a_meiling')?.status).toBe('syncing')
+    // Only without a typed password, and only for an account that needs it.
+    mock.reset('admin', 'apple-session-valid')
+    await api.session.get()
+    const typed = await linkApi.signInAgain('a_meiling', {
+      password: mockPassword,
+      keepPassword: true,
+    })
+    expect(typed).toMatchObject({ state: 'code_sent' })
+    expect(typed.id).not.toBe('')
+  })
+
+  it('takes the defaults for what a new account leaves out, and may start nothing', async () => {
+    mock.reset('user')
+    await api.session.get()
+    const session = await verified()
+    const detail = await linkApi.create({
+      session: session.id,
+      name: 'Hua family',
+      ownerId: 'u_hua',
+      viewerIds: [],
+      backupFolder: '/photos/hua-family',
+      firstRun: 'none',
+    })
+    expect(detail).toMatchObject({
+      status: 'new',
+      sync: null,
+      policy: { mode: 'vault', mirrorAfterDays: 7, trashDays: 30 },
+      backupFolder: { template: '{yyyy}/{mm}/{dd}/{filename}' },
+    })
+    expect(detail.nextRunAt).not.toBeNull()
+  })
+
+  it('refuses unknown values and people who cannot own or view', async () => {
+    mock.reset('admin', 'hua-disabled')
+    await api.session.get()
+    const context = await linkApi.context()
+    expect(context.people.map((p) => p.id)).not.toContain('u_hua')
+    const session = await verified('qiang.work@example.com')
+    const fields = async (extra: Partial<NewAccountRequest>) =>
+      ((await failure(linkApi.create(request(session.id, extra)))) as { fields?: unknown }).fields
+    await expect(fields({ ownerId: 'u_hua' })).resolves.toMatchObject({
+      ownerId: { code: 'owner.required' },
+    })
+    await expect(
+      fields({ ownerId: 'u_qiang', backupFolder: '/photos-2/q', viewerIds: ['u_hua'] }),
+    ).resolves.toMatchObject({ viewerIds: { code: 'value.invalid' } })
+    await expect(
+      fields({
+        ownerId: 'u_qiang',
+        backupFolder: '/photos-2/q',
+        firstRun: 'later' as 'sync',
+        policy: { mode: 'copy' as 'vault', mirrorAfterDays: 400 },
+      }),
+    ).resolves.toMatchObject({
+      firstRun: { code: 'value.invalid' },
+      'policy.mode': { code: 'value.invalid' },
+      'policy.mirrorAfterDays': { code: 'policy.days_invalid' },
+    })
   })
 })

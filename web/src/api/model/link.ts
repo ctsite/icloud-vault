@@ -52,7 +52,7 @@ export interface LinkContext {
   defaults: LinkDefaults
 }
 
-/** How big the iCloud library is, as far as iCloud tells (server addition). */
+/** How big the iCloud library is, as far as iCloud tells (the server sends null for now). */
 export interface LibraryEstimate {
   itemCount: number | null
   approxBytes: number | null
@@ -83,10 +83,14 @@ export interface AppleSession {
   resendAt: string | null
   /** When the server drops the session: 10 minutes after the last code, 30 minutes after verification. */
   expiresAt: string
-  /** After verification, when known (server addition: CloudKit's counts). */
+  /** How big the library is (server addition: CloudKit's counts). The server sends null for now. */
   library: LibraryEstimate | null
-  /** The Apple ID's first name, after verification (server addition: `dsInfo`). */
+  /** The Apple ID's first name after verification, when Apple says it (`dsInfo`). */
   firstName: string | null
+  /** Wrong codes left before the sign-in ends (5 to start with). */
+  attemptsLeft: number
+  /** New codes that may still be asked for (5 to start with). */
+  resendsLeft: number
 }
 
 /** `POST /apple/sessions` */
@@ -97,14 +101,22 @@ export interface StartLinkRequest {
   keepPassword: boolean
 }
 
-/** `POST /accounts/{id}/sign-in`. Without a password the stored one is used. */
+/**
+ * `POST /accounts/{id}/sign-in`. Without a password the stored one is used.
+ * The answer may be `verified` at once: with an empty `id` when the stored
+ * web session still worked (nothing more to do, no session to drop), or with
+ * an `id` already gone when Apple took the trust token.
+ */
 export interface SignInAgainRequest {
   password?: string
   keepPassword?: boolean
 }
 
-/** How the new account starts: a first full sync now, or a dry run that downloads nothing. */
-export type FirstRun = 'sync' | 'dry_run'
+/**
+ * How the new account starts: a first full sync now, a dry run that
+ * downloads nothing, or nothing until the schedule's first run (`none`).
+ */
+export type FirstRun = 'sync' | 'dry_run' | 'none'
 
 /** `POST /accounts` */
 export interface NewAccountRequest {
@@ -115,12 +127,14 @@ export interface NewAccountRequest {
   viewerIds: string[]
   /** Absolute, strictly inside an allowed root; created when missing. */
   backupFolder: string
-  template: string
-  policy: { mode: SyncMode; mirrorAfterDays: number }
-  schedule: Schedule
-  versions: Versions
-  filters: Filters
-  firstRun: FirstRun
+  /** Left out: the defaults of `GET /link` (and no filters). */
+  template?: string
+  policy?: { mode: SyncMode; mirrorAfterDays: number }
+  schedule?: Schedule
+  versions?: Versions
+  filters?: Filters
+  /** Left out: `sync`. */
+  firstRun?: FirstRun
 }
 
 /** Messages the server sends while linking and signing in to Apple (codes in docs/api/link.md). */
@@ -170,6 +184,16 @@ export const linkMessages = {
     'This Apple ID is already linked to Vault for iCloud. Ask an administrator about it.',
   ),
   appleUnavailable: msg("Apple's sign-in service didn't answer. Try again in a few minutes."),
+  repairNeeded: msg(
+    'This Apple ID needs attention at icloud.com first, for example new terms to accept. Sign in there, then try again.',
+  ),
+  inProgress: msg(
+    'Someone is already signing in to this Apple ID here. Finish or cancel that first.',
+  ),
+  tooMany: msg('Too many sign-ins to Apple are under way. Try again in {minutes} minutes.'),
+  wrongStep: msg('This step does not fit where the sign-in is now. Reload and continue.'),
+  resendLimit: msg('No more codes can be sent for this sign-in. Cancel it and start again later.'),
+  valueInvalid: msg('This value is not valid.'),
   sessionExpired: msg("Apple's sign-in for this account timed out. Sign in again to continue."),
   sessionNotVerified: msg('Enter the code from the trusted device first.'),
   appleIdRequired: msg('Enter the Apple ID.'),
@@ -185,7 +209,8 @@ export const linkMessages = {
   ),
 } as const
 
-/** The audit log's entry for a new account (the catalog's `account.create`). */
+/** The audit log's entries: a new account (`account.create`), a sign-in again (`account.sign_in`). */
 export const linkAuditMessages = {
   created: msg('{actor} added an iCloud account.'),
+  signedIn: msg('{actor} signed in to Apple for an iCloud account.'),
 } as const

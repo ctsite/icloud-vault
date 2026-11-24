@@ -83,6 +83,9 @@ export const responses: {
   networkView: Fits<Server.NetworkView, Web.NetworkView>
   certificateInfo: Fits<Server.CertificateInfo, Web.CertificateInfo>
   sessionList: Fits<Server.SessionList, Web.SessionList>
+  appleSession: Fits<Server.AppleSessionView, Web.AppleSession>
+  // `reason` is described as a free object (it is a Message with a code).
+  linkContext: Fits<Omit<Server.LinkContext, 'reason'>, Omit<Web.LinkContext, 'reason'>>
 } = {
   session: true,
   currentUser: true,
@@ -113,6 +116,8 @@ export const responses: {
   networkView: true,
   certificateInfo: true,
   sessionList: true,
+  appleSession: true,
+  linkContext: true,
 }
 
 // What the website sends, as the server reads it.
@@ -132,6 +137,9 @@ export const requests: {
   networkSettings: Fits<Web.NetworkSettings, Server.NetworkSettings>
   certificateCheck: Fits<Web.CertificateCheck, Server.CertificateCheck>
   notificationPreferences: Fits<Web.NotificationPreferencesUpdate, Server.PreferencesUpdate>
+  startLink: Fits<Web.StartLinkRequest, Server.StartLink>
+  signInAgain: Fits<Web.SignInAgainRequest, Server.SignInAgain>
+  newAccount: Fits<Web.NewAccountRequest, Server.NewAccountRequest>
 } = {
   signIn: true,
   totp: true,
@@ -148,4 +156,7 @@ export const requests: {
   networkSettings: true,
   certificateCheck: true,
   notificationPreferences: true,
+  startLink: true,
+  signInAgain: true,
+  newAccount: true,
 }

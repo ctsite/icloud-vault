@@ -157,7 +157,7 @@ function cancelRun(account: MockAccount, now: number) {
 /** A new run that downloads `total` files at a steady pace. */
 function newRun(
   db: MockDb,
-  user: MockUser,
+  user: MockUser | null,
   now: number,
   cause: MockRun['cause'],
   total: number,
@@ -168,7 +168,7 @@ function newRun(
     kind: 'incremental',
     cause,
     startedAt: now,
-    startedById: user.id,
+    startedById: user?.id ?? null,
     listingMs: 4_000,
     total,
     doneAtStart: 0,
@@ -181,6 +181,21 @@ function newRun(
     pausedMs: 0,
     fileStem: 'IMG_',
   }
+}
+
+/** Starts a run now: someone's manual sync, a retry, or the one after signing in to Apple again. */
+export function startRun(
+  db: MockDb,
+  account: MockAccount,
+  user: MockUser | null,
+  now: number,
+  cause: MockRun['cause'],
+  total: number,
+) {
+  account.detail.run = newRun(db, user, now, cause, total)
+  account.status = 'syncing'
+  account.statusSince = now
+  account.detail.statusDetail = null
 }
 
 const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/

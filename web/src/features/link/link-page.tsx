@@ -149,14 +149,14 @@ function LinkFlow({
   const created = useRef(false)
   useEffect(
     () => () => {
-      if (sessionId.current && !created.current) cancelAppleSession(sessionId.current)
+      if (sessionId.current && !created.current) void cancelAppleSession(sessionId.current)
     },
     [],
   )
 
   const leave = useLeave(fromSetup ? '/setup/icloud' : forSomeoneElse ? '/admin/accounts' : '/me')
   const cancel = () => {
-    if (draft.session) cancelAppleSession(draft.session.id)
+    if (draft.session) void cancelAppleSession(draft.session.id)
     sessionId.current = null
     update({ session: null })
     if (fromSetup) void navigate('/setup/icloud', { replace: true })
