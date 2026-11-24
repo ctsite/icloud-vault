@@ -338,8 +338,9 @@ function ChannelRow({
   const toggle = useToggleChannel()
   const test = useTestChannel()
   const labelId = `channel-admin-${channel.id}`
-  // A test that just failed says why itself, under the buttons.
-  const delivery = test.data && !test.data.ok ? null : channel.lastDelivery
+  // The last delivery stays as the server records it; a test that just
+  // failed also says why at once, under the buttons.
+  const delivery = channel.lastDelivery
   return (
     <li className="flex flex-col gap-3 p-5 [&+&]:border-t [&+&]:border-border">
       <div className="flex items-start gap-4">

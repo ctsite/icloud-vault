@@ -296,7 +296,7 @@ Message | null }`: sends a test message now (also through a channel that is
 off) and records it as the last delivery. A failure is `ok: false` with
 `channel.test_failed` ("The test message could not be sent. Check the
 settings and try again."), not an error status; the website shows it under
-the channel at once. The technical reason goes to the log and to `GET
+the channel at once, beside the last delivery's line. The technical reason goes to the log and to `GET
 /settings/notification-channels/{id}/deliveries` (the latest deliveries with
 their errors, which the website does not show yet; the last delivery's
 `channel.send_failed` says "See the details.").

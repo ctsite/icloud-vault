@@ -452,6 +452,10 @@ test.describe('the other sections', () => {
     await expect(row.getByRole('alert')).toHaveText(
       zhT('The test message could not be sent. Check the settings and try again.'),
     )
+    // The last delivery, as the server records it, says so too.
+    await expect(
+      row.getByText(zhT('The test message could not be sent. See the details.')),
+    ).toBeVisible()
     await scan(page)
   })
 
