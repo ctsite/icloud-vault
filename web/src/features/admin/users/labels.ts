@@ -7,15 +7,21 @@ import { userMessages } from '@/api/model/users'
 import { errorMessages } from '@/i18n/server-messages'
 import { formatDay, formatWhen } from '@/lib/format'
 
-/** Why an action is not available, in the reader's language (the server's words where it has them). */
-export function reasonText(t: TFunction, reason: BlockReason): string {
+/**
+ * Why an action is not available, in the reader's language (the server's
+ * words where it has them). `owned`: the iCloud accounts the user owns.
+ */
+export function reasonText(t: TFunction, reason: BlockReason, owned = 0): string {
   switch (reason) {
     case 'super_admin_protected':
       return serverText(t, userMessages.superAdminProtected)
     case 'self':
       return serverText(t, userMessages.cannotChangeSelf)
     case 'owns_accounts':
-      return serverText(t, userMessages.ownsAccounts)
+      // The server's sentence, one account or more, as it answers a delete.
+      return serverText(t, owned === 1 ? userMessages.ownsAccount : userMessages.ownsAccounts, {
+        count: owned,
+      })
     case 'last_admin':
       return serverText(t, userMessages.lastAdmin)
     case 'totp_off':

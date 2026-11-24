@@ -390,7 +390,8 @@ test.describe('users and access', () => {
     await expect(owner).toHaveAttribute('aria-disabled', 'true')
     await expect(owner).toContainText(
       zhT(
-        'This user owns iCloud accounts. Disable the user instead, or remove their iCloud accounts first.',
+        'This user owns {count} iCloud account. Give it another owner or remove it first, or disable the user instead.',
+        { count: 1 },
       ),
     )
     await page.keyboard.press('Escape')

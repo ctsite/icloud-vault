@@ -2,8 +2,7 @@
 
 Users, their roles, their access to iCloud accounts, and the super
 administrator. The server implements every endpoint here
-(`crates/icv-server`, `src/routes/users.rs`); this document follows it and
-marks the one **addition**. Types: `src/api/model/users.ts` (checked against
+(`crates/icv-server`, `src/routes/users.rs`); this document follows it. Types: `src/api/model/users.ts` (checked against
 the server's in `src/api/generated/compat.ts`); calls: `src/api/users.ts`;
 mock: `src/mocks/areas/users.ts`; pages: `/admin/users` and
 `/admin/users/{id}`. Conventions, errors and the event stream are in
@@ -106,11 +105,14 @@ Disabling ends the user's sessions.
 ### Deleting a user
 
 The super administrator → `403 user.super_admin_protected`; the caller →
-`409 user.cannot_change_self`; **addition**: a user who owns iCloud accounts
-→ `409 user.owns_accounts` (the server would leave the accounts without an
-owner, while `AccountSummary.owner` is never null); then `409
+`409 user.cannot_change_self`; a user who owns iCloud accounts → `409
+user.owns_accounts` with `args.count`, the server choosing the sentence for
+one account or more (the accounts would be left without an owner: give
+them another one first, [accounts.md](accounts.md)); then `409
 user.last_admin`. Deleting removes the user's sessions and access to
-accounts; the vault keeps every photo.
+accounts; the vault keeps every photo. The website does not offer deleting
+an owner and says why with the same sentence, counted from
+`ownedAccounts`.
 
 ### Resetting a password
 
@@ -170,18 +172,16 @@ after the password was found right.
 
 ## Errors
 
-| Code                         | Status | Message                                                                                          |
-| ---------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
-| `user.super_admin_protected` | 403    | Only the super administrator can do this to their own user.                                      |
-| `user.cannot_change_self`    | 409    | You cannot do this to your own user. Ask another administrator.                                  |
-| `user.last_admin`            | 409    | At least one administrator must remain.                                                          |
-| `user.owns_accounts`         | 409    | This user owns iCloud accounts. Disable the user instead, or remove their iCloud accounts first. |
-| `role.invalid`               | field  | Choose administrator or user. The super administrator role moves only by a transfer.             |
-| `user.same`                  | field  | You already hold this role.                                                                      |
-| `language.invalid`           | field  | Use a language tag such as en or zh-TW.                                                          |
-| `auth.account_disabled`      | 403    | This user is disabled. Ask an administrator to enable it. (`POST /session`)                      |
-
-`user.owns_accounts` is the addition.
+| Code                         | Status | Message                                                                                                                                                                                                                                           |
+| ---------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user.super_admin_protected` | 403    | Only the super administrator can do this to their own user.                                                                                                                                                                                       |
+| `user.cannot_change_self`    | 409    | You cannot do this to your own user. Ask another administrator.                                                                                                                                                                                   |
+| `user.last_admin`            | 409    | At least one administrator must remain.                                                                                                                                                                                                           |
+| `user.owns_accounts`         | 409    | This user owns {count} iCloud account. Give it another owner or remove it first, or disable the user instead. / This user owns {count} iCloud accounts. Give them another owner or remove them first, or disable the user instead. (`args.count`) |
+| `role.invalid`               | field  | Choose administrator or user. The super administrator role moves only by a transfer.                                                                                                                                                              |
+| `user.same`                  | field  | You already hold this role.                                                                                                                                                                                                                       |
+| `language.invalid`           | field  | Use a language tag such as en or zh-TW.                                                                                                                                                                                                           |
+| `auth.account_disabled`      | 403    | This user is disabled. Ask an administrator to enable it. (`POST /session`)                                                                                                                                                                       |
 
 ## Events
 

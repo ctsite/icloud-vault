@@ -90,7 +90,7 @@ function ActionsMenu({
                 })
               : allowed.allowed
                 ? null
-                : reasonText(t, allowed.reason)
+                : reasonText(t, allowed.reason, target.ownedAccounts)
           return (
             <div key={action} className="contents">
               {danger && index > 0 ? <DropdownMenuSeparator /> : null}

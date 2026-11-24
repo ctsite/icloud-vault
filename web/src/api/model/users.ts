@@ -134,8 +134,11 @@ export const userMessages = {
   sameUser: msg('You already hold this role.'),
   accountDisabled: msg('This user is disabled. Ask an administrator to enable it.'),
   languageInvalid: msg('Use a language tag such as en or zh-TW.'),
-  /** Addition (`user.owns_accounts`): deleting an owner would leave accounts without one. */
+  /** `user.owns_accounts` (args `count`): deleting an owner would leave accounts without one. */
+  ownsAccount: msg(
+    'This user owns {count} iCloud account. Give it another owner or remove it first, or disable the user instead.',
+  ),
   ownsAccounts: msg(
-    'This user owns iCloud accounts. Disable the user instead, or remove their iCloud accounts first.',
+    'This user owns {count} iCloud accounts. Give them another owner or remove them first, or disable the user instead.',
   ),
 } as const

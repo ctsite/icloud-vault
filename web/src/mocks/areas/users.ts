@@ -450,9 +450,13 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const { db, admin, user } = found
         if (user.role === 'super_admin') return protectedProblem()
         if (admin.id === user.id) return selfProblem()
-        // Addition: an owner's accounts would be left without one.
-        if (db.accounts.some((a) => a.ownerId === user.id)) {
-          return kit.problem(409, 'user.owns_accounts', { message: userMessages.ownsAccounts })
+        // An owner's accounts would be left without one.
+        const owned = db.accounts.filter((a) => a.ownerId === user.id).length
+        if (owned > 0) {
+          return kit.problem(409, 'user.owns_accounts', {
+            message: owned === 1 ? userMessages.ownsAccount : userMessages.ownsAccounts,
+            args: { count: owned },
+          })
         }
         if (isAdminRole(user.role) && !user.disabled && enabledAdmins(db) <= 1) {
           return lastAdminProblem()

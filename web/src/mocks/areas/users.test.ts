@@ -173,6 +173,16 @@ describe('the users mock, as the server', () => {
     expect(await failure(usersApi.remove('u_hua'))).toMatchObject({
       status: 409,
       code: 'user.owns_accounts',
+      serverMessage:
+        'This user owns {count} iCloud account. Give it another owner or remove it first, or disable the user instead.',
+      args: { count: 1 },
+    })
+    const dad = mock.db.accounts.find((a) => a.id === 'a_dad')
+    if (dad) dad.ownerId = 'u_hua'
+    expect(await failure(usersApi.remove('u_hua'))).toMatchObject({
+      serverMessage:
+        'This user owns {count} iCloud accounts. Give them another owner or remove them first, or disable the user instead.',
+      args: { count: 2 },
     })
     await usersApi.remove('u_wei')
     expect(mock.db.users.some((u) => u.id === 'u_wei')).toBe(false)

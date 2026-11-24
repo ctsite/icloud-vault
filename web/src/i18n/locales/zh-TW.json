@@ -1452,7 +1452,6 @@
   "This site asks everyone to use two-step verification. Set it up with an authenticator app before you continue.": "這個網站要求每個人都使用兩步驟驗證。繼續之前，先用驗證器 App 設定。",
   "This step does not fit where the sign-in is now. Reload and continue.": "這一步和目前的登入進度對不上，請重新整理後繼續。",
   "This user is disabled. Ask an administrator to enable it.": "這個使用者已停用，請管理者啟用。",
-  "This user owns iCloud accounts. Disable the user instead, or remove their iCloud accounts first.": "這位使用者擁有 iCloud 帳號。請改為停用，或先移除這些 iCloud 帳號。",
   "This user owns {count} iCloud account. Give it another owner or remove it first, or disable the user instead.": "這位使用者擁有{count}個 iCloud 帳號。先把它交給別的擁有者或移除，或改為停用這位使用者。",
   "This user owns {count} iCloud accounts. Give them another owner or remove them first, or disable the user instead.": "這位使用者擁有{count}個 iCloud 帳號。先把它們交給別的擁有者或移除，或改為停用這位使用者。",
   "This value is not valid.": "這個值無效。",
