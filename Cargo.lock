@@ -1277,6 +1277,7 @@ dependencies = [
  "icv-icloud",
  "icv-media",
  "icv-testkit",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha1",

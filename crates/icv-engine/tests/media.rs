@@ -394,3 +394,77 @@ fn a_long_media_job_keeps_its_lease() {
     );
     assert!(running(&h).is_empty());
 }
+
+/// A preview made here earlier (it would win over Apple's) goes once a
+/// rendition of Apple's, or the original itself, serves for good: an item
+/// edited in iCloud must not keep showing its old version.
+#[test]
+fn a_derivative_made_here_goes_when_apple_serves_for_good() {
+    let h = Harness::new();
+    // A small JPEG: browsers show the original as it is.
+    let mut a = NewItem::photo(1);
+    a.filename = "IMG_0001.JPG".into();
+    a.uti = "public.jpeg";
+    a.content = Some(icv_testkit::library::PHOTOS[0].to_vec());
+    a.original_size = (640, 480);
+    h.fake.add(1, a);
+    let rt = runtime();
+    let engine = engine_with_media(&h, no_tools(), &rt);
+    let r = rt
+        .block_on(engine.sync_account(h.account, SyncRequest::new(SyncMode::Auto)))
+        .unwrap();
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    let asset = assets(&h)[0];
+    let cat = h.catalog();
+    // As if a preview had been made here before.
+    let old = "derivatives/1/001/1/preview-0123456789abcdef.webp";
+    let path = h.cache.join(old);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"old preview").unwrap();
+    cat.writer()
+        .unwrap()
+        .put_derivative(
+            asset,
+            &icv_catalog::DerivativeInput {
+                purpose: Purpose::Preview,
+                source: DerivativeSource::Local,
+                file: None,
+                path: Some(old),
+                format: Some("webp"),
+                width: Some(640),
+                height: Some(480),
+                size: Some(11),
+                content_hash: Some("0123456789abcdef"),
+                state: icv_catalog::DerivativeState::Ready,
+                error: None,
+            },
+            0,
+        )
+        .unwrap();
+    // A file of the item changed: its media work is planned again.
+    {
+        let path = h.catalog_path.clone();
+        let conn = rusqlite::Connection::open(path).unwrap();
+        conn.execute("UPDATE assets SET media_planned_at = NULL", [])
+            .unwrap();
+    }
+    let p = rt.block_on(engine.plan_media(h.account)).unwrap();
+    assert_eq!(p.assets_planned, 1);
+    assert!(
+        cat.writer()
+            .unwrap()
+            .derivative_path(asset, Purpose::Preview, DerivativeSource::Local)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!path.exists(), "its file is deleted");
+    // The original serves as the preview.
+    assert!(
+        cat.writer()
+            .unwrap()
+            .derivative_path(asset, Purpose::Preview, DerivativeSource::Apple)
+            .unwrap()
+            .is_none(),
+        "Apple's (or the original) is recorded by file"
+    );
+}

@@ -1057,6 +1057,26 @@ impl Writer<'_> {
             .flatten())
     }
 
+    /// Forgets a derivative of an asset (one made here that a rendition of
+    /// Apple's now replaces). Returns its path under the cache root, if it
+    /// had one, for the caller to delete.
+    pub fn remove_derivative(
+        &mut self,
+        asset: AssetId,
+        purpose: Purpose,
+        source: DerivativeSource,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "DELETE FROM derivatives WHERE asset_id = ?1 AND purpose = ?2 AND source = ?3
+                 RETURNING path",
+            )?
+            .query_row(params![asset, purpose, source], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
     /// Leaves a claimed file undownloaded because the account's filter
     /// excludes its item; a later change of the filter queues it again
     /// ([`Writer::set_kind_wanted`]).

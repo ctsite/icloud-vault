@@ -217,6 +217,9 @@ impl Engine {
                 let ideal = policy::plan(&resources(&inputs, &processor, true), &opts);
                 let out_dir = layout.asset_dir(account.get(), asset.get());
                 let mut entries: Vec<(policy::Purpose, Choice)> = Vec::new();
+                // Purposes Apple's renditions now serve for good: a
+                // derivative made here earlier (which would win) goes.
+                let mut settled: Vec<Purpose> = Vec::new();
                 for (p, choice) in ideal.entries {
                     let current = now_plan.get(p).cloned();
                     if matches!(choice, Choice::Generate { .. })
@@ -224,7 +227,23 @@ impl Engine {
                     {
                         entries.push((p, c));
                     }
+                    if let Choice::Apple { rendition } | Choice::Direct { rendition } = &choice
+                        && file_of(&inputs, *rendition).is_some()
+                    {
+                        settled.push(purpose_of(p));
+                    }
                     entries.push((p, choice));
+                }
+                for purpose in settled {
+                    let old = inner
+                        .db(move |c| {
+                            c.writer()?
+                                .remove_derivative(asset, purpose, DerivativeSource::Local)
+                        })
+                        .await?;
+                    if let Some(p) = old.and_then(|o| layout.resolve(&o)) {
+                        let _ = fsx::remove_if_exists(&p);
+                    }
                 }
                 for (p, choice) in entries {
                     let purpose = purpose_of(p);
