@@ -560,12 +560,13 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
                 }
             }
         }
-        let stored = state
-            .db(|c| c.reader()?.setting::<NetworkSettings>(net::SETTING))
-            .await;
-        if let Ok(stored) = stored
-            && let Some(Err(e)) = state.network().reconcile(stored).await
-        {
+        let load = || async {
+            state
+                .db(|c| c.reader()?.setting::<NetworkSettings>(net::SETTING))
+                .await
+                .ok()
+        };
+        if let Some(Err(e)) = state.network().reconcile(load).await {
             notify_admins(
                 &state,
                 "network.change_failed",

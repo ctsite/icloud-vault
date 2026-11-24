@@ -714,12 +714,17 @@ impl NetworkManager {
 
     /// Applies the stored settings if they changed since last seen (for
     /// changes made outside the website, such as `network reset`). Returns
-    /// the outcome when something was tried.
-    pub async fn reconcile(
-        &self,
-        stored: Option<NetworkSettings>,
-    ) -> Option<Result<Arc<NetSnapshot>, ApplyError>> {
+    /// the outcome when something was tried. `load` reads the stored
+    /// settings (`None` when they cannot be read); it runs while no other
+    /// change can, so a change the website stores meanwhile is never
+    /// undone by a read from before it.
+    pub async fn reconcile<F, Fut>(&self, load: F) -> Option<Result<Arc<NetSnapshot>, ApplyError>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Option<Option<NetworkSettings>>>,
+    {
         let mut running = self.running.lock().await;
+        let stored = load().await?;
         if running.last_stored.as_ref() == Some(&stored) {
             return None;
         }
