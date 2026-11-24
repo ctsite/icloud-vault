@@ -146,6 +146,9 @@ pub struct AccountSummary {
     pub id: String,
     pub name: String,
     pub apple_id: String,
+    /// Null only for an account added with the command line until the
+    /// server gives it to the super administrator (at its next start or
+    /// at first-run setup).
     pub owner: Option<UserSummary>,
     pub viewers: Vec<UserSummary>,
     /// `owner`, `viewer`, `all` (the super administrator) or `none` (an
@@ -182,7 +185,7 @@ pub struct SignInView {
 pub struct BackupFolderView {
     pub path: String,
     pub used_bytes: i64,
-    /// Free on its disk (0 when the disk cannot be read).
+    /// Free on its disk; 0 (never null) when the disk cannot be read.
     pub free_bytes: u64,
     pub template: String,
 }
@@ -1469,9 +1472,8 @@ pub async fn get_run(
 pub struct SyncFailureView {
     pub id: String,
     pub run_id: Option<String>,
-    /// The file's name; null for administrators who manage the account
-    /// without seeing its photos.
-    /// Empty for an administrator who may not see the account's photos.
+    /// The file's name; empty (never null) for an administrator who
+    /// manages the account without seeing its photos.
     pub file_name: String,
     /// `download`, `verify`, `write`, `media`…
     pub stage: String,
@@ -1631,9 +1633,10 @@ pub async fn retry_failures(
     Ok(Json(RetryResult { queued, sync }))
 }
 
-/// Users who could be added as viewers.
+/// Users who could be added as viewers. (Named apart from the users
+/// list, `UserList`, so the description keeps both.)
 #[derive(Debug, Serialize, ToSchema)]
-pub struct UserList {
+pub struct ViewerCandidateList {
     pub items: Vec<UserSummary>,
 }
 
@@ -1642,13 +1645,13 @@ pub struct UserList {
 /// Administrators and the owner.
 #[utoipa::path(get, path = "/api/v1/accounts/{id}/viewer-candidates", tag = "accounts",
     params(("id" = String, Path)),
-    responses((status = 200, body = UserList), (status = 403, body = Problem), (status = 404, body = Problem)),
+    responses((status = 200, body = ViewerCandidateList), (status = 403, body = Problem), (status = 404, body = Problem)),
     security(("session" = [])))]
 pub async fn viewer_candidates(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
     ApiPath(id): ApiPath<String>,
-) -> ApiResult<Json<UserList>> {
+) -> ApiResult<Json<ViewerCandidateList>> {
     let l = load_managed(&state, &s, &id).await?;
     let mut items: Vec<&User> = l
         .users
@@ -1657,7 +1660,7 @@ pub async fn viewer_candidates(
         .filter(|u| !l.grants.iter().any(|g| g.user == u.id))
         .collect();
     items.sort_by(|a, b| a.display_name.cmp(&b.display_name));
-    Ok(Json(UserList {
+    Ok(Json(ViewerCandidateList {
         items: items.into_iter().map(UserSummary::from).collect(),
     }))
 }
