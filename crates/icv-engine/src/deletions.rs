@@ -24,7 +24,7 @@ use crate::config::AccountSettings;
 use crate::error::{EngineError, Result};
 use crate::fsx;
 use crate::hooks::{HookPoint, reach};
-use crate::progress::EngineEvent;
+use crate::progress::{EngineEvent, LibraryChange};
 
 /// What the deletion step of a run (or an operation) did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -49,6 +49,12 @@ pub enum PurgeSelection {
 }
 
 const BATCH: usize = 200;
+
+/// Why photos were purged, as the audit log records it: chosen photos
+/// cleared now, the whole trash emptied, or the trash period over.
+pub const PURGE_NOW: &str = "now";
+pub const PURGE_EMPTY: &str = "empty";
+pub const PURGE_EXPIRED: &str = "expired";
 
 pub(crate) async fn after_sync(
     engine: &Engine,
@@ -147,6 +153,12 @@ async fn mirror_now(engine: &Engine, account: AccountId, before: i64) -> Result<
             break;
         }
     }
+    if moved > 0 {
+        engine.emit(EngineEvent::LibraryChanged {
+            account,
+            reason: LibraryChange::Removed,
+        });
+    }
     Ok(moved)
 }
 
@@ -165,12 +177,18 @@ async fn purge_expired(engine: &Engine, acct: &Account) -> Result<(u64, u64)> {
         if ids.is_empty() {
             break;
         }
-        let (n, f) = purge_ids(engine, acct, &Actor::system(), ids, "trash period over").await?;
+        let (n, f) = purge_ids(engine, acct, &Actor::system(), ids, PURGE_EXPIRED).await?;
         purged += n;
         files += f;
         if n == 0 {
             break;
         }
+    }
+    if purged > 0 {
+        engine.emit(EngineEvent::LibraryChanged {
+            account,
+            reason: LibraryChange::Purged,
+        });
     }
     Ok((purged, files))
 }
@@ -186,6 +204,8 @@ async fn purge_ids(
 ) -> Result<(u64, u64)> {
     let inner = &engine.inner;
     let account = acct.id;
+    // A restore waits while files of the trash are being removed.
+    let _trash = engine.trash_lock(account).lock_owned().await;
     let mut files = 0u64;
     for &asset in &ids {
         let batch = ids.clone();
@@ -251,29 +271,45 @@ impl Engine {
     ) -> Result<usize> {
         let a = actor.clone();
         let now = icv_catalog::time::now_ms();
-        self.inner
+        let n = self
+            .inner
             .db(move |c| {
                 c.writer()?
                     .trash_assets(&a, account, &assets, TrashReason::Removed, now)
             })
-            .await
+            .await?;
+        if n > 0 {
+            self.emit(EngineEvent::LibraryChanged {
+                account,
+                reason: LibraryChange::Removed,
+            });
+        }
+        Ok(n)
     }
 
-    /// Brings photos back from the trash. An account that is busy (a
-    /// purge may be erasing these very files) answers
-    /// [`EngineError::Busy`].
+    /// Brings photos back from the trash. It waits while a purge of the
+    /// account removes files (it may be erasing these very ones); a sync
+    /// does not stop it.
     pub async fn restore(
         &self,
         actor: &Actor,
         account: AccountId,
         assets: Vec<AssetId>,
     ) -> Result<usize> {
-        let _active = self.activate(account, Default::default())?;
+        let _trash = self.trash_lock(account).lock_owned().await;
         let a = actor.clone();
         let now = icv_catalog::time::now_ms();
-        self.inner
+        let n = self
+            .inner
             .db(move |c| c.writer()?.restore_assets(&a, account, &assets, now))
-            .await
+            .await?;
+        if n > 0 {
+            self.emit(EngineEvent::LibraryChanged {
+                account,
+                reason: LibraryChange::Restored,
+            });
+        }
+        Ok(n)
     }
 
     /// Purges what stayed in the account's trash longer than its trash
@@ -305,7 +341,7 @@ impl Engine {
         match selection {
             PurgeSelection::Assets(ids) => {
                 for chunk in ids.chunks(BATCH) {
-                    let (n, f) = purge_ids(self, &acct, actor, chunk.to_vec(), "manual").await?;
+                    let (n, f) = purge_ids(self, &acct, actor, chunk.to_vec(), PURGE_NOW).await?;
                     report.purged += n;
                     report.files_removed += f;
                 }
@@ -318,13 +354,19 @@ impl Engine {
                 if ids.is_empty() {
                     break;
                 }
-                let (n, f) = purge_ids(self, &acct, actor, ids, "trash emptied").await?;
+                let (n, f) = purge_ids(self, &acct, actor, ids, PURGE_EMPTY).await?;
                 report.purged += n;
                 report.files_removed += f;
                 if n == 0 {
                     break;
                 }
             },
+        }
+        if report.purged > 0 {
+            self.emit(EngineEvent::LibraryChanged {
+                account,
+                reason: LibraryChange::Purged,
+            });
         }
         Ok(report)
     }

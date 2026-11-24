@@ -3,11 +3,15 @@
 
 pub mod accounts;
 pub mod activity;
+pub mod albums;
 pub mod channels;
+pub mod downloads;
+pub mod library;
 pub mod link;
 pub mod me;
 pub mod meta;
 pub mod network;
+pub mod photos;
 pub mod session;
 pub mod settings;
 pub mod setup;
@@ -53,6 +57,7 @@ use crate::state::AppState;
         (name = "link", description = "Linking an Apple ID and signing in to Apple again"),
         (name = "meta", description = "Health, this description, the caller"),
         (name = "updates", description = "The version, new releases and upgrading"),
+        (name = "library", description = "The album site: lists, albums, search, items, files, downloads, the vault's trash"),
     )
 )]
 pub struct ApiDoc;
@@ -187,6 +192,31 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(updates::remind_later))
         .routes(routes!(updates::start_upgrade, updates::get_upgrade))
         .routes(routes!(updates::get_upgrade_log))
+        .routes(routes!(library::list_assets))
+        .routes(routes!(library::list_buckets))
+        .routes(routes!(library::library_counts))
+        .routes(routes!(library::list_facets))
+        .routes(routes!(library::remove_items))
+        .routes(routes!(library::restore_items))
+        .routes(routes!(library::purge_items))
+        .routes(routes!(library::empty_trash))
+        .routes(routes!(photos::get_asset))
+        .routes(routes!(photos::get_thumb))
+        .routes(routes!(photos::get_preview))
+        .routes(routes!(photos::get_video))
+        .routes(routes!(photos::get_live_video))
+        .routes(routes!(photos::get_poster))
+        .routes(routes!(photos::get_web))
+        .routes(routes!(photos::get_file))
+        .routes(routes!(photos::get_original))
+        .routes(routes!(photos::get_archive))
+        .routes(routes!(downloads::estimate_download))
+        .routes(routes!(downloads::create_download))
+        .routes(routes!(downloads::get_download))
+        .routes(routes!(albums::list_albums))
+        .routes(routes!(albums::get_album))
+        .routes(routes!(albums::search_suggestions))
+        .routes(routes!(albums::search_options))
 }
 
 /// The OpenAPI description of the API.

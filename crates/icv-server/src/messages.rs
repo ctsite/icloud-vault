@@ -66,6 +66,8 @@ messages! {
     PASSWORD_INCORRECT = "That password is not right.";
     REAUTH_REQUIRED = "Enter your password again to continue.";
     ELEVATION_REQUIRED = "Enter your password again to see hidden photos.";
+    LIBRARY_REMOVE_FORBIDDEN = "Only the account's owner or the super administrator can remove its photos from the vault.";
+    LIBRARY_TRASH_FORBIDDEN = "Only the account's owner or the super administrator can restore or clear its photos in the trash.";
     PASSWORD_CHANGE_REQUIRED = "Choose a new password before you continue.";
     TOTP_ENROLLMENT_REQUIRED = "Set up two-step verification before you continue.";
     TOKEN_NOT_ACCEPTED = "API tokens cannot be used for this request. Sign in on the website instead.";
@@ -317,6 +319,14 @@ messages! {
     AUDIT_ROOTS_ADD = "{actor} allowed backups under {path}.";
     AUDIT_ROOTS_REMOVE = "{actor} removed {path} from the backup roots.";
     AUDIT_OWNER_CHANGE = "{actor} made {target} the owner of an iCloud account.";
+    AUDIT_ASSETS_TRASH = "{actor} removed {count} items of {account} from the vault.";
+    AUDIT_ASSETS_TRASH_ONE = "{actor} removed {count} item of {account} from the vault.";
+    AUDIT_ASSETS_RESTORE = "{actor} restored {count} items of {account} from the trash.";
+    AUDIT_ASSETS_RESTORE_ONE = "{actor} restored {count} item of {account} from the trash.";
+    AUDIT_ASSETS_CLEAR = "{actor} cleared {count} items of {account} from the trash.";
+    AUDIT_ASSETS_CLEAR_ONE = "{actor} cleared {count} item of {account} from the trash.";
+    AUDIT_ASSETS_EXPIRED = "{count} items of {account} were deleted from the NAS after {days} days in the trash.";
+    AUDIT_ASSETS_EXPIRED_ONE = "{count} item of {account} was deleted from the NAS after {days} days in the trash.";
     AUDIT_OTHER = "{actor}: {action}.";
 
     // Update checks and upgrades.

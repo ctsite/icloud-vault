@@ -279,6 +279,14 @@
     "message": "Only ntfy channels can be added for now."
   },
   {
+    "args": [],
+    "message": "Only the account's owner or the super administrator can remove its photos from the vault."
+  },
+  {
+    "args": [],
+    "message": "Only the account's owner or the super administrator can restore or clear its photos in the trash."
+  },
+  {
     "args": [
       "owner"
     ],
@@ -1071,6 +1079,22 @@
   },
   {
     "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} cleared {count} item of {account} from the trash."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} cleared {count} items of {account} from the trash."
+  },
+  {
+    "args": [
       "actor"
     ],
     "message": "{actor} confirmed their password."
@@ -1184,9 +1208,41 @@
   {
     "args": [
       "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} removed {count} item of {account} from the vault."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} removed {count} items of {account} from the vault."
+  },
+  {
+    "args": [
+      "actor",
       "path"
     ],
     "message": "{actor} removed {path} from the backup roots."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} restored {count} item of {account} from the trash."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} restored {count} items of {account} from the trash."
   },
   {
     "args": [
@@ -1316,6 +1372,22 @@
       "path"
     ],
     "message": "{count} iCloud accounts back up under {path}. Move their backup folders first."
+  },
+  {
+    "args": [
+      "count",
+      "account",
+      "days"
+    ],
+    "message": "{count} item of {account} was deleted from the NAS after {days} days in the trash."
+  },
+  {
+    "args": [
+      "count",
+      "account",
+      "days"
+    ],
+    "message": "{count} items of {account} were deleted from the NAS after {days} days in the trash."
   },
   {
     "args": [

@@ -118,6 +118,8 @@ pub fn key_of(code: &str) -> Key {
         "request.unsupported_media_type" => m::UNSUPPORTED_MEDIA_TYPE,
         "request.too_large" => m::TOO_LARGE,
         "not_found" => m::NOT_FOUND,
+        "library.remove_forbidden" => m::LIBRARY_REMOVE_FORBIDDEN,
+        "library.trash_forbidden" => m::LIBRARY_TRASH_FORBIDDEN,
         "conflict" => m::CONFLICT,
         "rate_limited" => m::RATE_LIMITED,
         "server.unavailable" => m::UNAVAILABLE,
@@ -351,7 +353,8 @@ impl From<icv_catalog::Error> for ApiError {
         use icv_catalog::Error as E;
         match e {
             E::Unauthenticated => Self::unauthenticated(),
-            E::HiddenLocked => Self::new(StatusCode::FORBIDDEN, "auth.elevation_required"),
+            // The hidden photos: the website asks for the password again.
+            E::HiddenLocked => Self::new(StatusCode::FORBIDDEN, "auth.reauth_required"),
             E::Forbidden(why) => Self::forbidden().detail(why),
             E::NotFound(what) => Self::not_found().detail(format!("{what} not found")),
             E::Conflict(why) => Self::conflict("conflict", why),

@@ -201,6 +201,17 @@ pub struct ServerOptions {
     pub channel_timeout: Duration,
     /// Update checks and upgrades.
     pub updates: crate::updates::UpdateOptions,
+    /// ZIP archives written at a time, in all and per user or token.
+    pub archives: usize,
+    pub archives_per_caller: usize,
+    /// Media jobs run between looks for new work.
+    pub media_batch: usize,
+    /// The website hears of finished media jobs at most this often per
+    /// account.
+    pub media_event_interval: Duration,
+    /// How long the media loop sleeps when nothing is queued (a sync or a
+    /// request wakes it sooner).
+    pub media_idle_interval: Duration,
 }
 
 impl ServerOptions {
@@ -237,6 +248,11 @@ impl ServerOptions {
             notify_interval: Duration::from_secs(1),
             channel_timeout: Duration::from_secs(10),
             updates: crate::updates::UpdateOptions::default(),
+            archives: 4,
+            archives_per_caller: 2,
+            media_batch: 16,
+            media_event_interval: Duration::from_secs(10),
+            media_idle_interval: Duration::from_secs(60),
         }
     }
 
@@ -322,6 +338,16 @@ pub(crate) struct Shared {
     /// Stops the background work (scheduler, runs, dispatcher).
     pub stop: icv_engine::Cancel,
     pub updates: crate::updates::Updates,
+    /// ZIP archives being written.
+    pub archives: crate::archive::ArchiveSlots,
+    /// Tickets for archives of several items.
+    pub tickets: crate::routes::downloads::Tickets,
+    /// Items whose rendition was asked for and was not there.
+    pub media_nudged: Mutex<HashSet<icv_catalog::AssetId>>,
+    /// Wakes the media loop.
+    pub media_wake: tokio::sync::Notify,
+    /// Accounts with media jobs finished since the website last heard.
+    pub media_changed: Mutex<HashSet<icv_catalog::AccountId>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -392,6 +418,11 @@ impl AppState {
             }
         }
         let _ = self.inner.events.send((id, event));
+    }
+
+    /// ZIP archives being written now.
+    pub fn archives_running(&self) -> usize {
+        self.inner.archives.running()
     }
 
     /// Linking flows under way.

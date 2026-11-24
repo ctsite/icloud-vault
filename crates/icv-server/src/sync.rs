@@ -421,14 +421,23 @@ pub(crate) async fn forward_engine_events(state: AppState) {
                 account, run, ok, ..
             }) => {
                 state.on_finished(account, run);
+                // What the run brought (or what it ended) shows in the lists.
+                state.library_changed(account, "synced");
                 crate::notify::after_run(&state, account, run, ok).await;
+            }
+            Ok(EngineEvent::LibraryChanged { account, reason }) => {
+                state.library_changed(account, reason.as_str());
             }
             Ok(EngineEvent::NeedsReauth { account }) => {
                 state.account_updated(account);
                 crate::link::after_session_ended(&state, account).await;
             }
             Ok(EngineEvent::DeletionsHeld { account, .. }) => state.account_updated(account),
-            Ok(EngineEvent::MediaJobDone { .. }) => {}
+            Ok(EngineEvent::MediaJobDone { account, ok, .. }) => {
+                if ok {
+                    crate::media::job_done(&state, account);
+                }
+            }
             Err(broadcast::error::RecvError::Lagged(n)) => {
                 tracing::debug!(missed = n, "the engine's events came too fast");
             }

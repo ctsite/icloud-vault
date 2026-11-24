@@ -367,6 +367,93 @@ fn table() -> Vec<Route> {
         ),
         route(Method::GET, "/api/v1/upgrade", Admin, None),
         route(Method::GET, "/api/v1/upgrade/log", Admin, None),
+        // The album site. Ids that do not exist keep the allowed calls
+        // harmless (404).
+        route(Method::GET, "/api/v1/library/assets", UserOrToken, None),
+        route(Method::GET, "/api/v1/library/buckets", UserOrToken, None),
+        route(Method::GET, "/api/v1/library/counts", UserOrToken, None),
+        route(Method::GET, "/api/v1/library/facets", UserOrToken, None),
+        route(
+            Method::POST,
+            "/api/v1/library/remove",
+            User,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/library/restore",
+            User,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/library/purge",
+            User,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/library/empty-trash",
+            User,
+            Some(json!({"accounts": ["999999"]})),
+        ),
+        route(Method::GET, "/api/v1/assets/{id}", UserOrToken, None),
+        route(
+            Method::GET,
+            "/api/v1/assets/{id}/thumb/{v}",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::GET,
+            "/api/v1/assets/{id}/preview",
+            UserOrToken,
+            None,
+        ),
+        route(Method::GET, "/api/v1/assets/{id}/video", UserOrToken, None),
+        route(
+            Method::GET,
+            "/api/v1/assets/{id}/live-video",
+            UserOrToken,
+            None,
+        ),
+        route(Method::GET, "/api/v1/assets/{id}/poster", UserOrToken, None),
+        route(Method::GET, "/api/v1/assets/{id}/web", UserOrToken, None),
+        route(
+            Method::GET,
+            "/api/v1/assets/{id}/files/{fileId}",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::GET,
+            "/api/v1/assets/{id}/original",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::GET,
+            "/api/v1/assets/{id}/archive",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/library/downloads/estimate",
+            UserOrToken,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/library/downloads",
+            UserOrToken,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(Method::GET, "/api/v1/downloads/{token}", UserOrToken, None),
+        route(Method::GET, "/api/v1/albums", UserOrToken, None),
+        route(Method::GET, "/api/v1/albums/{id}", UserOrToken, None),
+        route(Method::GET, "/api/v1/search/suggestions", UserOrToken, None),
+        route(Method::GET, "/api/v1/search/options", UserOrToken, None),
     ]
 }
 
@@ -412,6 +499,9 @@ async fn call(c: &Client, r: &Route, id: i64, bearer: Option<&str>) -> (u16, Str
         .replace("{id}", &id.to_string())
         .replace("{userId}", &id.to_string())
         .replace("{runId}", &id.to_string())
+        .replace("{fileId}", &id.to_string())
+        .replace("{v}", "no-such-version")
+        .replace("{token}", "no-such-ticket")
         .replace("{flow}", "no-such-flow");
     if r.method != Method::GET && c.csrf().is_none() {
         c.refresh().await;
@@ -523,7 +613,7 @@ async fn every_route_against_every_kind_of_caller() {
                 name: "tagger",
                 token_hash: &hash,
                 hint: Some(&hint),
-                scopes: &[TokenScope::CatalogRead],
+                scopes: &[TokenScope::CatalogRead, TokenScope::FilesRead],
                 accounts: &[AccountId::new(acc)],
                 namespace: None,
                 expires_at: None,

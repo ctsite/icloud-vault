@@ -149,10 +149,21 @@ fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
     };
     let owner =
         r.action == "access.grant" && r.detail.get("role").and_then(Value::as_str) == Some("owner");
+    let count = r.detail.get("count").and_then(Value::as_i64).unwrap_or(0);
+    let one = count == 1;
+    let pick = |many: Key, single: Key| if one { single } else { many };
     let key = if owner {
         m::AUDIT_OWNER_CHANGE
     } else {
-        audit_key(&r.action)
+        match r.action.as_str() {
+            "assets.trash" => pick(m::AUDIT_ASSETS_TRASH, m::AUDIT_ASSETS_TRASH_ONE),
+            "assets.restore" => pick(m::AUDIT_ASSETS_RESTORE, m::AUDIT_ASSETS_RESTORE_ONE),
+            "assets.purge" if r.detail.get("reason").and_then(Value::as_str) == Some("expired") => {
+                pick(m::AUDIT_ASSETS_EXPIRED, m::AUDIT_ASSETS_EXPIRED_ONE)
+            }
+            "assets.purge" => pick(m::AUDIT_ASSETS_CLEAR, m::AUDIT_ASSETS_CLEAR_ONE),
+            other => audit_key(other),
+        }
     };
     let mut msg = Message::new(key);
     for p in key.placeholders() {
@@ -165,6 +176,9 @@ fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
             "path" => r.detail.get("path").cloned().unwrap_or(Value::from("?")),
             "version" => r.detail.get("version").cloned().unwrap_or(Value::from("?")),
             "from" => r.detail.get("from").cloned().unwrap_or(Value::from("?")),
+            "count" => Value::from(count),
+            "account" => target.clone().into(),
+            "days" => r.detail.get("days").cloned().unwrap_or(Value::from(30)),
             _ => Value::from("?"),
         };
         msg = msg.arg(p, v);

@@ -49,8 +49,14 @@ pub struct VaultSummary {
     pub freed_bytes: i64,
     /// Of the accounts the user owns: photos no longer in iCloud.
     pub only_in_vault_count: i64,
-    /// Of the accounts the user owns: items in the vault's trash.
+    /// Of the accounts the user owns: items in the vault's trash (hidden
+    /// ones only while the hidden photos are open).
     pub trash_count: i64,
+    /// How many days removed photos wait in the vault's trash before they
+    /// are deleted from the NAS: the shortest period of the accounts the
+    /// user owns (else of those they see; 30 without any). Each item in
+    /// the trash carries its own `purgeAt`.
+    pub trash_days: i64,
     /// Every account whose photos the user sees, as far as they see
     /// them (hidden photos count only after the password was entered
     /// again).
@@ -76,13 +82,32 @@ pub async fn vault_summary(
                 let Some(a) = r.account(v.account)? else {
                     continue;
                 };
-                let trash = r.account_figures(v.account)?.trash;
+                // As far as the user sees the trash (hidden items only
+                // while the hidden photos are open).
+                let one = [v.account];
+                let trash = r
+                    .counts(
+                        &viewer,
+                        &icv_catalog::Narrowing {
+                            accounts: Some(&one),
+                            ..icv_catalog::Narrowing::default()
+                        },
+                    )?
+                    .trash;
                 let role = r
                     .account_grants(v.account)?
                     .into_iter()
                     .find(|g| g.user == me)
                     .map(|g| g.role);
-                out.push((a.id, a.display_name, role, v.bytes, v.items, trash));
+                out.push((
+                    a.id,
+                    a.display_name,
+                    role,
+                    v.bytes,
+                    v.items,
+                    trash,
+                    a.policy.trash_days,
+                ));
             }
             Ok(out)
         })
@@ -91,9 +116,18 @@ pub async fn vault_summary(
         freed_bytes: 0,
         only_in_vault_count: 0,
         trash_count: 0,
+        trash_days: icv_catalog::VaultPolicy::default().trash_days,
         accounts: Vec::new(),
     };
-    for (id, name, role, bytes, items, trash) in rows {
+    let owned_days = rows
+        .iter()
+        .filter(|r| r.2 == Some(icv_catalog::AccessRole::Owner))
+        .map(|r| r.6)
+        .min();
+    if let Some(d) = owned_days.or_else(|| rows.iter().map(|r| r.6).min()) {
+        sum.trash_days = d;
+    }
+    for (id, name, role, bytes, items, trash, _) in rows {
         let access = match role {
             Some(icv_catalog::AccessRole::Owner) => "owner",
             Some(icv_catalog::AccessRole::Viewer) => "viewer",

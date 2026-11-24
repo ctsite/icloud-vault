@@ -57,12 +57,12 @@ pub use config::{
     AccountOptions, AccountSettings, EngineConfig, Filters, MassDeletionGuard, Versions,
     stand_in_realm,
 };
-pub use deletions::{DeletionReport, PurgeSelection};
+pub use deletions::{DeletionReport, PURGE_EMPTY, PURGE_EXPIRED, PURGE_NOW, PurgeSelection};
 pub use download::DownloadReport;
 pub use error::{EngineError, Result};
 pub use layout::{DEFAULT_TEMPLATE, Template};
 pub use media::MediaReport;
-pub use progress::{Cancel, Counters, EngineEvent, Phase};
+pub use progress::{Cancel, Counters, EngineEvent, LibraryChange, Phase};
 pub use rearrange::RearrangeReport;
 pub use schedule::{Cron, Schedule, Window};
 pub use scheduler::Scheduler;
@@ -84,6 +84,9 @@ pub(crate) struct Inner {
     pub events: broadcast::Sender<EngineEvent>,
     pub global_downloads: Arc<Semaphore>,
     pub active: Mutex<HashMap<AccountId, Running>>,
+    /// Per account: held while a purge removes files of the trash, and by
+    /// a restore.
+    pub trash_locks: Mutex<HashMap<AccountId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// Work running on an account: how to stop it, and its pause switch.
@@ -139,6 +142,7 @@ impl Engine {
                 events,
                 global_downloads: Arc::new(Semaphore::new(global)),
                 active: Mutex::new(HashMap::new()),
+                trash_locks: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -149,6 +153,11 @@ impl Engine {
 
     pub fn config(&self) -> &EngineConfig {
         &self.inner.config
+    }
+
+    /// Whether the engine makes media (thumbnails, previews, video).
+    pub fn has_media(&self) -> bool {
+        self.inner.media.is_some()
     }
 
     /// Live events (progress, finished runs). Slow receivers miss some.
@@ -200,6 +209,16 @@ impl Engine {
             .lock()
             .map(|a| a.get(&account).is_some_and(|r| *r.pause.borrow()))
             .unwrap_or(false)
+    }
+
+    /// The account's trash lock (see [`Engine::restore`]).
+    pub(crate) fn trash_lock(&self, account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .inner
+            .trash_locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.entry(account).or_default().clone()
     }
 
     /// Whether work on the account runs in this process.

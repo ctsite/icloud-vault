@@ -121,4 +121,32 @@ pub enum EngineEvent {
         kind: String,
         ok: bool,
     },
+    /// Items of the account went to the vault's trash, came back from it,
+    /// or were purged.
+    LibraryChanged {
+        account: AccountId,
+        reason: LibraryChange,
+    },
+}
+
+/// How the items of an account changed outside a sync.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryChange {
+    /// Moved to the vault's trash.
+    Removed,
+    /// Back from the vault's trash.
+    Restored,
+    /// Deleted from the NAS.
+    Purged,
+}
+
+impl LibraryChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Removed => "removed",
+            Self::Restored => "restored",
+            Self::Purged => "purged",
+        }
+    }
 }

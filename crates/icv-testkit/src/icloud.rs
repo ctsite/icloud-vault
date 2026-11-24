@@ -112,6 +112,19 @@ pub struct Item {
     pub video: bool,
     pub asset_tag: u64,
     pub master_tag: u64,
+    /// The title (`captionEnc`).
+    pub title: Option<String>,
+    pub keywords: Vec<String>,
+    /// Latitude and longitude.
+    pub location: Option<(f64, f64)>,
+    pub screenshot: bool,
+    /// The original's size in pixels.
+    pub original_size: (i64, i64),
+    /// Apple's thumbnail's size in pixels.
+    pub thumb_size: (i64, i64),
+    /// Apple's playable rendition of a video or a Live Photo
+    /// (`resVidMed`).
+    pub video_rendition: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -294,6 +307,15 @@ impl State {
         key
     }
 
+    /// Stores given bytes as a file.
+    fn put_file(&mut self, uti: &str, bytes: Vec<u8>) -> String {
+        self.next_file += 1;
+        let key = format!("f{}", self.next_file);
+        self.files.insert(key.clone(), Arc::new(bytes));
+        self.file_uti.insert(key.clone(), uti.to_owned());
+        key
+    }
+
     fn checksum_of(&self, key: &str) -> String {
         file_checksum(&self.files[key])
     }
@@ -309,16 +331,41 @@ impl State {
             "isFavorite": t("INT64", json!(i64::from(it.favorite))),
             "isHidden": t("INT64", json!(i64::from(it.hidden))),
             "trashReason": t("INT64", json!(0)),
-            "assetSubtypeV2": t("INT64", json!(if it.uti == "public.png" { 3 } else { 0 })),
+            "assetSubtypeV2": t("INT64", json!(if it.uti == "public.png" || it.screenshot { 3 } else { 0 })),
             "orientation": t("INT64", json!(1)),
-            "duration": if it.video { t("DOUBLE", json!(4.5)) } else { t("INT64", json!(0)) },
+            "duration": if it.video { t("DOUBLE", json!(2.0)) } else { t("INT64", json!(0)) },
             "adjustmentRenderType": t("INT64", json!(0)),
             "people": t("UNKNOWN_LIST", json!([])),
             "facesVersion": t("INT64", json!(0)),
         });
         if let Some(e) = &it.edited {
             f["adjustmentType"] = t("STRING", json!("com.apple.photo"));
-            self.resource(&mut f, "resJPEGFull", e, 4000, 3000, base);
+            self.resource(
+                &mut f,
+                "resJPEGFull",
+                e,
+                it.original_size.0,
+                it.original_size.1,
+                base,
+            );
+        }
+        if let Some(title) = &it.title {
+            f["captionEnc"] = b64(title);
+        }
+        if !it.keywords.is_empty() {
+            // An XML property list (as readable as Apple's binary one).
+            let items: String = it
+                .keywords
+                .iter()
+                .map(|k| format!("<string>{}</string>", xml_escape(k)))
+                .collect();
+            f["keywordsEnc"] = b64(&format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><array>{items}</array></plist>"
+            ));
+        }
+        if let Some((lat, lon)) = it.location {
+            f["locationLatitude"] = t("DOUBLE", json!(lat));
+            f["locationLongitude"] = t("DOUBLE", json!(lon));
         }
         let mut rec = json!({
             "recordName": it.asset,
@@ -379,12 +426,17 @@ impl State {
             "dataClassType": t("INT64", json!(1)),
             "importedByBundleIdentifierEnc": b64("com.apple.Photos"),
         });
-        self.resource(&mut f, "resOriginal", &it.original, 4032, 3024, base);
+        let (w, h) = it.original_size;
+        self.resource(&mut f, "resOriginal", &it.original, w, h, base);
         if let Some(th) = &it.thumb {
-            self.resource(&mut f, "resJPEGThumb", th, 480, 360, base);
+            let (tw, th_) = it.thumb_size;
+            self.resource(&mut f, "resJPEGThumb", th, tw, th_, base);
         }
         if let Some(l) = &it.live {
-            self.resource(&mut f, "resOriginalVidCompl", l, 1920, 1440, base);
+            self.resource(&mut f, "resOriginalVidCompl", l, w, h, base);
+        }
+        if let Some(v) = &it.video_rendition {
+            self.resource(&mut f, "resVidMed", v, 320, 240, base);
         }
         match it.state {
             ItemState::Trashed => {
@@ -437,6 +489,13 @@ impl State {
     }
 }
 
+/// Text safe inside an XML element.
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 /// What to put in a new item.
 #[derive(Debug, Clone)]
 pub struct NewItem {
@@ -447,6 +506,22 @@ pub struct NewItem {
     pub thumb: bool,
     pub live: bool,
     pub video: bool,
+    /// The original's bytes (generated from `uti` and `size` when unset).
+    pub content: Option<Vec<u8>>,
+    /// Apple's thumbnail's bytes, and its size in pixels.
+    pub thumb_content: Option<(Vec<u8>, (i64, i64))>,
+    /// The Live Photo video's bytes.
+    pub live_content: Option<Vec<u8>>,
+    /// The original's size in pixels.
+    pub original_size: (i64, i64),
+    pub title: Option<String>,
+    pub keywords: Vec<String>,
+    pub location: Option<(f64, f64)>,
+    pub favorite: bool,
+    pub hidden: bool,
+    pub screenshot: bool,
+    /// Bytes of Apple's playable rendition (`resVidMed`, H.264).
+    pub video_rendition: Option<Vec<u8>>,
 }
 
 impl NewItem {
@@ -460,6 +535,17 @@ impl NewItem {
             thumb: true,
             live: false,
             video: false,
+            content: None,
+            thumb_content: None,
+            live_content: None,
+            original_size: (4032, 3024),
+            title: None,
+            keywords: Vec::new(),
+            location: None,
+            favorite: false,
+            hidden: false,
+            screenshot: false,
+            video_rendition: None,
         }
     }
 }
@@ -558,11 +644,24 @@ impl Fake {
 
     pub fn add(&self, n: u64, new: NewItem) -> String {
         let mut s = self.state.lock().unwrap();
-        let original = s.add_file(new.uti, new.size);
-        let thumb = new.thumb.then(|| s.add_file("public.jpeg", 600));
-        let live = new
-            .live
-            .then(|| s.add_file("com.apple.quicktime-movie", 1500));
+        let original = match new.content {
+            Some(bytes) => s.put_file(new.uti, bytes),
+            None => s.add_file(new.uti, new.size),
+        };
+        let thumb_size = new.thumb_content.as_ref().map_or((480, 360), |(_, wh)| *wh);
+        let thumb = match new.thumb_content {
+            Some((bytes, _)) => Some(s.put_file("public.jpeg", bytes)),
+            None => new.thumb.then(|| s.add_file("public.jpeg", 600)),
+        };
+        let video_rendition = new
+            .video_rendition
+            .map(|bytes| s.put_file("com.apple.quicktime-movie", bytes));
+        let live = match new.live_content {
+            Some(bytes) => Some(s.put_file("com.apple.quicktime-movie", bytes)),
+            None => new
+                .live
+                .then(|| s.add_file("com.apple.quicktime-movie", 1500)),
+        };
         let master = s.checksum_of(&original);
         let asset = uuid(n + 1);
         let item = Item {
@@ -572,8 +671,8 @@ impl Fake {
             uti: new.uti.to_owned(),
             taken_ms: new.taken_ms,
             tz: 3600,
-            favorite: false,
-            hidden: false,
+            favorite: new.favorite,
+            hidden: new.hidden,
             state: ItemState::Live,
             original,
             thumb,
@@ -582,6 +681,13 @@ impl Fake {
             video: new.video,
             asset_tag: 1,
             master_tag: 1,
+            title: new.title,
+            keywords: new.keywords,
+            location: new.location,
+            screenshot: new.screenshot,
+            original_size: new.original_size,
+            thumb_size,
+            video_rendition,
         };
         s.items.insert(asset.clone(), item);
         s.touch(&master, RecKind::Master(asset.clone()));
@@ -622,6 +728,13 @@ impl Fake {
             video,
             asset_tag: 1,
             master_tag: 1,
+            title: None,
+            keywords: Vec::new(),
+            location: None,
+            screenshot: false,
+            original_size: (4032, 3024),
+            thumb_size: (480, 360),
+            video_rendition: None,
         };
         s.items.insert(asset.clone(), item);
         s.touch(&master, RecKind::Master(asset.clone()));

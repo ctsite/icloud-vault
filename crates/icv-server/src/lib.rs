@@ -27,15 +27,18 @@
 //! ([`AppState::db`]).
 
 pub mod apple_limits;
+pub(crate) mod archive;
 pub mod auth;
 pub mod backup;
 pub mod channels;
 pub mod error;
 pub mod extract;
+pub mod files;
 pub mod headers;
 pub mod i18n;
 pub mod limit;
 pub mod link;
+pub(crate) mod media;
 pub mod messages;
 pub mod net;
 pub mod notify;
@@ -49,6 +52,7 @@ pub mod totp;
 pub mod updates;
 pub mod util;
 pub mod web;
+pub mod zip;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -282,6 +286,11 @@ pub async fn start(
             access_generation: std::sync::atomic::AtomicU64::new(0),
             stop: icv_engine::Cancel::new(),
             updates: updates::Updates::new(&options.data_dir),
+            archives: archive::ArchiveSlots::new(options.archives, options.archives_per_caller),
+            tickets: routes::downloads::Tickets::default(),
+            media_nudged: Mutex::new(Default::default()),
+            media_wake: tokio::sync::Notify::new(),
+            media_changed: Mutex::new(Default::default()),
             options,
         }),
     };
@@ -302,6 +311,8 @@ pub async fn start(
     let sweeper = tokio::spawn(link::sweep_loop(state.clone()));
     // Update checks, and finishing an upgrade that the restart interrupted.
     let upgrades = tokio::spawn(updates::background_loop(state.clone()));
+    // Thumbnails, previews and playable video, made in the background.
+    let media = tokio::spawn(media::run(state.clone()));
     let sched = {
         let (s, stop) = (scheduler, state.inner.stop.clone());
         tokio::spawn(async move {
@@ -313,7 +324,7 @@ pub async fn start(
     Ok(RunningServer {
         state,
         shutdown: shutdown_tx,
-        tasks: vec![watcher, forwarder, dispatcher, sweeper, upgrades],
+        tasks: vec![watcher, forwarder, dispatcher, sweeper, upgrades, media],
         scheduler: Some(sched),
     })
 }
@@ -348,7 +359,7 @@ fn app(state: &AppState) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), timeout))
         .layer(DefaultBodyLimit::max(opts.max_body))
         .layer(middleware::from_fn_with_state(state.clone(), net::client::client_meta))
-        .layer(CompressionLayer::new())
+        .layer(CompressionLayer::new().compress_when(compressible))
         .layer(middleware::from_fn(headers::security_headers))
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &http::Request<axum::body::Body>| {
@@ -369,6 +380,43 @@ fn app(state: &AppState) -> Router {
             http::HeaderName::from_static("x-csrf-token"),
         ]))
         .with_state(state.clone())
+}
+
+/// Only text is compressed: JSON, the website's scripts, styles and
+/// documents. Photos, videos and archives are compressed already (and a
+/// byte range of a compressed answer would mean nothing).
+fn compressible(
+    status: StatusCode,
+    _: http::Version,
+    headers: &http::HeaderMap,
+    _: &http::Extensions,
+) -> bool {
+    if status == StatusCode::PARTIAL_CONTENT || headers.contains_key(header::CONTENT_RANGE) {
+        return false;
+    }
+    let Some(t) = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let t = t.split(';').next().unwrap_or("").trim();
+    let text = t.starts_with("text/") && t != "text/event-stream";
+    let small = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .is_some_and(|n| n < 32);
+    !small
+        && (text
+            || matches!(
+                t,
+                "application/json"
+                    | "application/problem+json"
+                    | "application/javascript"
+                    | "application/manifest+json"
+                    | "image/svg+xml"
+            ))
 }
 
 async fn method_not_allowed() -> ApiError {

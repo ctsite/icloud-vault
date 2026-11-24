@@ -107,6 +107,49 @@ impl TestServer {
         Self::run(dir, catalog, keys, o).await
     }
 
+    /// [`TestServer::with_fake`] whose engine plans media work with
+    /// `media` (records Apple's renditions, queues what is made here).
+    pub async fn with_fake_media(
+        fake: &icv_testkit::Fake,
+        media: icv_media::MediaProcessor,
+        f: impl FnOnce(&mut ServerOptions),
+    ) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path().join("icloud-vault.db")).unwrap();
+        catalog
+            .writer()
+            .unwrap()
+            .set_setting(
+                &Actor::system(),
+                "network",
+                &NetworkSettings {
+                    http_port: 0,
+                    https_port: 0,
+                    ..NetworkSettings::default()
+                },
+                0,
+            )
+            .unwrap();
+        let keys = Arc::new(KeyRing::generate());
+        let mut o = options(dir.path());
+        o.use_stand_in(&fake.base()).unwrap();
+        let photos = dir.path().join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        o.photo_roots = vec![photos];
+        o.media_event_interval = Duration::from_millis(200);
+        o.media_idle_interval = Duration::from_millis(300);
+        f(&mut o);
+        let mut parts = sync_parts(dir.path(), &catalog, &keys, &o);
+        parts.engine = icv_engine::Engine::new(
+            catalog.clone(),
+            parts.engine.config().clone(),
+            parts.sessions.clone(),
+            Some(media),
+        );
+        o.sync = Some(parts);
+        Self::run(dir, catalog, keys, o).await
+    }
+
     /// Starts again on the same catalog and data folder (as after a
     /// restart), with `f` applied to the options.
     pub async fn restart(
@@ -401,6 +444,23 @@ impl Client {
         assert_eq!(r.status, 200, "{}", r.text);
         r
     }
+}
+
+/// A media processor that finds no tools: Apple's renditions are used,
+/// what would be made here waits for the tools (the same on every
+/// machine).
+pub fn media_without_tools() -> icv_media::MediaProcessor {
+    let none = icv_media::ToolPaths {
+        vips: "/nonexistent/vips".into(),
+        ffmpeg: "/nonexistent/ffmpeg".into(),
+        ffprobe: "/nonexistent/ffprobe".into(),
+        nice: None,
+    };
+    let config = icv_media::MediaConfig {
+        tools: none.clone(),
+        ..icv_media::MediaConfig::default()
+    };
+    icv_media::MediaProcessor::new(config, icv_media::Capabilities::detect(&none))
 }
 
 /// A port nothing listens on right now.

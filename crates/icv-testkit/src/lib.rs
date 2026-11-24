@@ -12,6 +12,7 @@ pub mod capture;
 pub mod docker;
 pub mod github;
 pub mod icloud;
+pub mod library;
 pub mod qpkg;
 
 pub use apple::{AppleAccount, AppleStats, AuthFault, AuthStep};
