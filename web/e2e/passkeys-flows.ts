@@ -22,19 +22,16 @@ export interface VirtualAuthenticator {
   credentials: () => Promise<{ credentialId: string; rpId?: string }[]>
   /** Forgets its passkeys. */
   clear: () => Promise<void>
-  /** Takes it away, as when a security key is pulled out. */
-  remove: () => Promise<void>
 }
 
 /**
  * Adds a virtual authenticator to the page: a platform authenticator with
  * resident keys and user verification. `synced` sets the backup flags (a
- * passkey in a password manager that syncs); `presence: false` makes it
- * wait for a touch that never comes, so a request stays open.
+ * passkey in a password manager that syncs).
  */
 export async function addAuthenticator(
   page: Page,
-  { synced = false, presence = true }: { synced?: boolean; presence?: boolean } = {},
+  { synced = false }: { synced?: boolean } = {},
 ): Promise<VirtualAuthenticator> {
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('WebAuthn.enable')
@@ -45,7 +42,7 @@ export async function addAuthenticator(
       hasResidentKey: true,
       hasUserVerification: true,
       isUserVerified: true,
-      automaticPresenceSimulation: presence,
+      automaticPresenceSimulation: true,
       ...(synced ? { defaultBackupEligibility: true, defaultBackupState: true } : {}),
     },
   })
@@ -57,9 +54,6 @@ export async function addAuthenticator(
       (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials,
     clear: async () => {
       await cdp.send('WebAuthn.clearCredentials', { authenticatorId })
-    },
-    remove: async () => {
-      await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId })
     },
   }
 }

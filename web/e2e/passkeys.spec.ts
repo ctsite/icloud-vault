@@ -46,6 +46,10 @@ function lastUsed(tr: Translate): string {
 async function scanBoth(page: Page) {
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
+    // The website follows the system's scheme as it changes.
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+      .toBe(colorScheme === 'dark')
     await scan(page)
   }
   await page.emulateMedia({ colorScheme: null })
@@ -340,57 +344,56 @@ test.describe('passkeys at localhost, in English', () => {
   flows(enT)
 })
 
-test.describe('administrators and passkeys', () => {
-  test.use({ baseURL: localhostURL })
-
+/** Administrators: a user's passkeys, the network settings, other host names. */
+function administration(tr: Translate) {
   test("removes a user's passkeys, but not the super administrator's", async ({ page }) => {
     await open(page, '/admin/users/u_ming', 'admin', 'passkeys')
     await page
-      .getByRole('button', { name: zhT('More actions for {name}', { name: 'Ming Wang' }) })
+      .getByRole('button', { name: tr('More actions for {name}', { name: 'Ming Wang' }) })
       .click()
-    const protectedItem = page.getByRole('menuitem', { name: startsWith(zhT('Remove passkeys')) })
+    const protectedItem = page.getByRole('menuitem', { name: startsWith(tr('Remove passkeys')) })
     await expect(protectedItem).toHaveAttribute('aria-disabled', 'true')
     await expect(protectedItem).toContainText(
-      zhT('Only the super administrator can do this to their own user.'),
+      tr('Only the super administrator can do this to their own user.'),
     )
-    await scan(page)
+    await scanBoth(page)
     await page.keyboard.press('Escape')
 
     // Her own: on Me.
     await page.goto('/admin/users/u_meiling')
     await page
-      .getByRole('button', { name: zhT('More actions for {name}', { name: 'Meiling Chen' }) })
+      .getByRole('button', { name: tr('More actions for {name}', { name: 'Meiling Chen' }) })
       .click()
     await expect(
-      page.getByRole('menuitem', { name: startsWith(zhT('Remove passkeys')) }),
-    ).toContainText(zhT('Manage your own passkeys on Me.'))
+      page.getByRole('menuitem', { name: startsWith(tr('Remove passkeys')) }),
+    ).toContainText(tr('Manage your own passkeys on Me.'))
     await page.keyboard.press('Escape')
 
     // The super administrator removes Meiling's.
     await open(page, '/admin/users/u_meiling', 'super-admin', 'passkeys')
     await page
-      .getByRole('button', { name: zhT('More actions for {name}', { name: 'Meiling Chen' }) })
+      .getByRole('button', { name: tr('More actions for {name}', { name: 'Meiling Chen' }) })
       .click()
-    const item = page.getByRole('menuitem', { name: startsWith(zhT('Remove passkeys')) })
-    await expect(item).toContainText(zhT('{count} passkeys', { count: 2 }))
+    const item = page.getByRole('menuitem', { name: startsWith(tr('Remove passkeys')) })
+    await expect(item).toContainText(tr('{count} passkeys', { count: 2 }))
     await item.click()
     const confirm = page.getByRole('alertdialog')
     await expect(confirm).toContainText(
-      zhT('Remove the passkeys of {name}?', { name: 'Meiling Chen' }),
+      tr('Remove the passkeys of {name}?', { name: 'Meiling Chen' }),
     )
-    await scan(page)
-    await confirm.getByRole('button', { name: zhT('Remove passkeys') }).click()
+    await scanBoth(page)
+    await confirm.getByRole('button', { name: tr('Remove passkeys') }).click()
     await expect(
       page.getByRole('status').filter({
-        hasText: zhT('Removed {count} passkeys of {name}', { count: 2, name: 'Meiling Chen' }),
+        hasText: tr('Removed {count} passkeys of {name}', { count: 2, name: 'Meiling Chen' }),
       }),
     ).toBeVisible()
     await page
-      .getByRole('button', { name: zhT('More actions for {name}', { name: 'Meiling Chen' }) })
+      .getByRole('button', { name: tr('More actions for {name}', { name: 'Meiling Chen' }) })
       .click()
     await expect(
-      page.getByRole('menuitem', { name: startsWith(zhT('Remove passkeys')) }),
-    ).toContainText(zhT('Has no passkeys.'))
+      page.getByRole('menuitem', { name: startsWith(tr('Remove passkeys')) }),
+    ).toContainText(tr('Has no passkeys.'))
   })
 
   test('warns on the network settings that passkeys are bound to the host name', async ({
@@ -399,7 +402,7 @@ test.describe('administrators and passkeys', () => {
     await open(page, '/admin/system/network', 'admin', 'passkeys', 'passkeys-moved')
     const note = page.getByRole('note').filter({ hasText: 'photos.example.com' })
     await expect(note).toHaveText(
-      zhT(
+      tr(
         'Passkeys are tied to the host name: {count} passkeys work only at {hosts}. Changing the host name, for example with a certificate for another domain, makes them unusable; their owners then sign in with their password and add new ones.',
         { count: 3, hosts: 'photos.example.com' },
       ),
@@ -407,91 +410,90 @@ test.describe('administrators and passkeys', () => {
     await scanBoth(page)
     // Without passkeys there is nothing to warn about.
     await open(page, '/admin/system/network', 'admin')
-    await expect(page.getByRole('heading', { name: zhT('Network and HTTPS') })).toBeVisible()
-    await expect(page.getByRole('note').filter({ hasText: zhT('Passkeys') })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: tr('Network and HTTPS') })).toBeVisible()
+    await expect(page.getByRole('note').filter({ hasText: tr('Passkeys') })).toHaveCount(0)
   })
 
   test('lists passkeys made at another host name as working only there', async ({ page }) => {
     await open(page, '/me', 'admin', 'passkeys', 'passkeys-moved')
-    const dialog = await openPasskeys(page, zhT)
+    const dialog = await openPasskeys(page, tr)
     await expect(dialog.getByRole('listitem')).toHaveCount(2)
     await expect(dialog.getByRole('listitem').first()).toContainText(
-      zhT('Made for {host}: it works only there.', { host: 'photos.example.com' }),
+      tr('Made for {host}: it works only there.', { host: 'photos.example.com' }),
     )
     await expect(dialog.getByRole('listitem').filter({ hasText: 'Security key' })).toContainText(
-      zhT('One device only'),
+      tr('One device only'),
     )
     await scanBoth(page)
     // None of them works here, so the hidden photos ask for the password alone.
     await closePasskeys(page)
     await page.goto('/hidden')
-    await expect(page.getByLabel(zhT('Vault for iCloud password'))).toBeVisible()
-    await expect(usePasskeyInstead(page, zhT)).toHaveCount(0)
+    await expect(page.getByLabel(tr('Vault for iCloud password'))).toBeVisible()
+    await expect(usePasskeyInstead(page, tr)).toHaveCount(0)
   })
-})
+}
 
-test.describe('first-run setup', () => {
-  test.use({ baseURL: localhostURL })
-
+/** First-run setup's third step. */
+function setup(tr: Translate) {
   test('offers a passkey beside two-step verification', async ({ page }) => {
     await addAuthenticator(page)
     await open(page, '/setup', 'first-run')
-    await page.getByLabel(zhT('Setup code')).fill(mock.setupCode)
-    await page.getByRole('button', { name: zhT('Continue') }).click()
-    await page.getByLabel(zhT('User name'), { exact: true }).fill('ming')
-    await page.getByLabel(zhT('Display name')).fill('Ming Wang')
-    await page.getByLabel(zhT('Password'), { exact: true }).fill('short')
-    await page.getByLabel(zhT('Enter the password again')).fill('short')
-    await page.getByRole('button', { name: zhT('Create and continue') }).click()
+    await page.getByLabel(tr('Setup code')).fill(mock.setupCode)
+    await page.getByRole('button', { name: tr('Continue') }).click()
+    await page.getByLabel(tr('User name'), { exact: true }).fill('ming')
+    await page.getByLabel(tr('Display name')).fill('Ming Wang')
+    await page.getByLabel(tr('Password'), { exact: true }).fill('short')
+    await page.getByLabel(tr('Enter the password again')).fill('short')
+    await page.getByRole('button', { name: tr('Create and continue') }).click()
     await expect(page).toHaveURL(/\/setup\/totp$/)
-    const card = page.getByRole('region', { name: zhT('Add a passkey too') })
+    const card = page.getByRole('region', { name: tr('Add a passkey too') })
     await scanBoth(page)
-    await card.getByRole('button', { name: zhT('Add a passkey') }).click()
+    await card.getByRole('button', { name: tr('Add a passkey') }).click()
     await expect(card.getByRole('status')).toHaveText(
-      zhT('Passkey added: {name}. You can rename it on Me.', { name: await suggestedName(page) }),
+      tr('Passkey added: {name}. You can rename it on Me.', { name: await suggestedName(page) }),
     )
     await scanBoth(page)
-    await page.getByRole('button', { name: zhT('Continue without two-step verification') }).click()
+    await page.getByRole('button', { name: tr('Continue without two-step verification') }).click()
     await expect(page).toHaveURL(/\/setup\/icloud$/)
   })
-})
+}
 
 /**
  * At an IP address (the tests' own http://127.0.0.1) the browser refuses
  * passkeys: they stay on screen, disabled, with the reason.
  */
-test.describe('at an IP address', () => {
+function atAnIpAddress(tr: Translate) {
   test('the sign-in page explains why there are no passkeys here', async ({ page }) => {
     await open(page, '/login')
-    await expect(passkeyButton(page, zhT)).toBeDisabled()
-    await expect(passkeyButton(page, zhT)).toHaveAccessibleDescription(
-      zhT("Passkeys need HTTPS and a host name, so they can't be used at this address."),
+    await expect(passkeyButton(page, tr)).toBeDisabled()
+    await expect(passkeyButton(page, tr)).toHaveAccessibleDescription(
+      tr("Passkeys need HTTPS and a host name, so they can't be used at this address."),
     )
-    await expect(page.getByLabel(zhT('User name'))).toHaveAttribute('autocomplete', 'username')
+    await expect(page.getByLabel(tr('User name'))).toHaveAttribute('autocomplete', 'username')
     await scanBoth(page)
     await expectNoHorizontalScroll(page)
   })
 
   test('Me says why, and sends administrators to the network settings', async ({ page }) => {
     await open(page, '/me', 'admin', 'passkeys')
-    await expect(passkeysRow(page, zhT)).toContainText(zhT('{count} passkeys', { count: 2 }))
-    const dialog = await openPasskeys(page, zhT)
-    await expect(dialog.getByRole('button', { name: zhT('Add a passkey') })).toBeDisabled()
+    await expect(passkeysRow(page, tr)).toContainText(tr('{count} passkeys', { count: 2 }))
+    const dialog = await openPasskeys(page, tr)
+    await expect(dialog.getByRole('button', { name: tr('Add a passkey') })).toBeDisabled()
     // Listing, renaming and removing need no passkey ceremony, so they still work.
     await expect(dialog.getByRole('listitem')).toHaveCount(2)
     await scanBoth(page)
     await dialog
-      .getByRole('link', { name: zhT('Set them up in System settings › Network and HTTPS.') })
+      .getByRole('link', { name: tr('Set them up in System settings › Network and HTTPS.') })
       .click()
     await expect(page).toHaveURL(/\/admin\/system\/network$/)
   })
 
   test('a user without passkeys learns they are not available here', async ({ page }) => {
     await open(page, '/me', 'user')
-    await expect(passkeysRow(page, zhT)).toContainText(zhT('Not available at this address'))
-    const dialog = await openPasskeys(page, zhT)
+    await expect(passkeysRow(page, tr)).toContainText(tr('Not available at this address'))
+    const dialog = await openPasskeys(page, tr)
     await expect(dialog).toContainText(
-      zhT('Passkeys need HTTPS and a host name. Ask an administrator to set them up.'),
+      tr('Passkeys need HTTPS and a host name. Ask an administrator to set them up.'),
     )
   })
 
@@ -499,31 +501,60 @@ test.describe('at an IP address', () => {
     page,
   }) => {
     await open(page, '/hidden', 'super-admin', 'passkeys')
-    await expect(usePasskeyInstead(page, zhT)).toBeDisabled()
+    await expect(usePasskeyInstead(page, tr)).toBeDisabled()
     await expect(
-      page.getByRole('link', { name: zhT('Set them up in System settings › Network and HTTPS.') }),
+      page.getByRole('link', { name: tr('Set them up in System settings › Network and HTTPS.') }),
     ).toBeVisible()
     await scanBoth(page)
     // A user without passkeys sees the password alone, as before.
     await open(page, '/hidden', 'user')
-    await expect(page.getByLabel(zhT('Vault for iCloud password'))).toBeVisible()
-    await expect(usePasskeyInstead(page, zhT)).toHaveCount(0)
+    await expect(page.getByLabel(tr('Vault for iCloud password'))).toBeVisible()
+    await expect(usePasskeyInstead(page, tr)).toHaveCount(0)
   })
 
   test('first-run setup says passkeys can come later', async ({ page }) => {
     await open(page, '/setup', 'first-run')
-    await page.getByLabel(zhT('Setup code')).fill(mock.setupCode)
-    await page.getByRole('button', { name: zhT('Continue') }).click()
-    await page.getByLabel(zhT('User name'), { exact: true }).fill('ming')
-    await page.getByLabel(zhT('Display name')).fill('Ming Wang')
-    await page.getByLabel(zhT('Password'), { exact: true }).fill(mock.password)
-    await page.getByLabel(zhT('Enter the password again')).fill(mock.password)
-    await page.getByRole('button', { name: zhT('Create and continue') }).click()
-    const card = page.getByRole('region', { name: zhT('Add a passkey too') })
-    await expect(card.getByRole('button', { name: zhT('Add a passkey') })).toBeDisabled()
+    await page.getByLabel(tr('Setup code')).fill(mock.setupCode)
+    await page.getByRole('button', { name: tr('Continue') }).click()
+    await page.getByLabel(tr('User name'), { exact: true }).fill('ming')
+    await page.getByLabel(tr('Display name')).fill('Ming Wang')
+    await page.getByLabel(tr('Password'), { exact: true }).fill(mock.password)
+    await page.getByLabel(tr('Enter the password again')).fill(mock.password)
+    await page.getByRole('button', { name: tr('Create and continue') }).click()
+    const card = page.getByRole('region', { name: tr('Add a passkey too') })
+    await expect(card.getByRole('button', { name: tr('Add a passkey') })).toBeDisabled()
     await expect(card).toContainText(
-      zhT('Passkeys need HTTPS and a host name. Once the site has them, add a passkey on Me.'),
+      tr('Passkeys need HTTPS and a host name. Once the site has them, add a passkey on Me.'),
     )
     await scanBoth(page)
   })
+}
+
+test.describe('administrators and passkeys', () => {
+  test.use({ baseURL: localhostURL })
+  administration(zhT)
+})
+
+test.describe('administrators and passkeys, in English', () => {
+  test.use({ baseURL: localhostURL, locale: 'en-US' })
+  administration(enT)
+})
+
+test.describe('first-run setup', () => {
+  test.use({ baseURL: localhostURL })
+  setup(zhT)
+})
+
+test.describe('first-run setup, in English', () => {
+  test.use({ baseURL: localhostURL, locale: 'en-US' })
+  setup(enT)
+})
+
+test.describe('at an IP address', () => {
+  atAnIpAddress(zhT)
+})
+
+test.describe('at an IP address, in English', () => {
+  test.use({ locale: 'en-US' })
+  atAnIpAddress(enT)
 })

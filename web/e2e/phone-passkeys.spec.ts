@@ -18,6 +18,9 @@ async function check(page: Page) {
   await expectNoHorizontalScroll(page)
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+      .toBe(colorScheme === 'dark')
     await scan(page)
   }
   await page.emulateMedia({ colorScheme: null })

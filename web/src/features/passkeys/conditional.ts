@@ -49,6 +49,8 @@ export function useConditionalPasskey(
     const controller = new AbortController()
     const stopped = () => controller.signal.aborted
     let timer: number | undefined
+    // Whether the person picked a passkey: only then is a failure theirs to hear about.
+    let picked = false
     const done = (async () => {
       try {
         if (!(await conditionalMediationAvailable()) || stopped()) return
@@ -63,16 +65,18 @@ export function useConditionalPasskey(
           signal: controller.signal,
         })
         window.clearTimeout(timer)
+        picked = true
         const session = await finishPasskeySignIn(options, credential)
         client.setQueryData(queryKeys.session, session)
       } catch (error) {
         window.clearTimeout(timer)
         if (stopped() || passkeyFailure(error) === 'aborted') return
-        // The server refused the passkey the person picked: say why. What the browser
-        // reports here (nothing picked) needs no words. Either way it is not started
-        // again on its own, or a refused passkey would be offered and refused again
-        // and again; the button still works, and so does reloading the page.
-        if (isApiError(error)) report.current(error)
+        // The server refused the passkey the person picked: say why. Before anyone
+        // picked one (the browser gave up, or the server has no passkeys and refused
+        // the options) there is nothing to say. Either way it is not started again on
+        // its own, or a refused passkey would be offered and refused again and again;
+        // the button still works, and so does reloading the page.
+        if (picked && isApiError(error)) report.current(error)
       } finally {
         if (running.current?.controller === controller) running.current = null
       }
