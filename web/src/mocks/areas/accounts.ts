@@ -100,6 +100,8 @@ export function detailBody(
     ...list,
     statusDetail: account.status === 'disabled' ? null : d.statusDetail,
     createdAt: new Date(d.createdAt).toISOString(),
+    enabled: account.status !== 'disabled',
+    concurrency: d.concurrency ?? null,
     policy: d.policy,
     schedule: d.schedule,
     versions: d.versions,

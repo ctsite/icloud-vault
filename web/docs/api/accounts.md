@@ -44,6 +44,8 @@ AccountDetail = AccountSummary & {
   createdAt: string,
   enabled: boolean,                    // (the website reads `status: 'disabled'`)
   concurrency: number | null,          // requests to iCloud at a time; null: the service's default
+  // signIn.signedInAt, vault.trashCount and a failure's `detail` (below)
+  // are sent too; the website's types leave them out, as it does not show them.
   policy: VaultPolicy,
   schedule: Schedule,
   versions: Versions,

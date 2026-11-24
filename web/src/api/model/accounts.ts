@@ -204,6 +204,10 @@ export interface AccountDetail {
   lastSuccessAt: string | null
   nextRunAt: string | null
   createdAt: string
+  /** Off: the status is `disabled` (which the website reads). */
+  enabled: boolean
+  /** Requests to iCloud at a time; null: the service's default. */
+  concurrency: number | null
   policy: VaultPolicy
   schedule: Schedule
   versions: Versions

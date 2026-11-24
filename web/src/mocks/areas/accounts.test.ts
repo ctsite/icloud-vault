@@ -108,7 +108,11 @@ describe('who may open and change an account', () => {
       backupFolder: { template: '{yyyy}/{mm}/{filename}' },
       policy: { trashDays: 60 },
       signIn: { passwordStored: false },
+      concurrency: 2,
+      enabled: true,
     })
+    const back = await call<AccountDetail>('PATCH', '/accounts/a_ming', { concurrency: null })
+    expect(back.body.concurrency).toBeNull()
   })
 
   it('hides accounts a user has nothing to do with', async () => {
@@ -207,7 +211,11 @@ describe('changing settings', () => {
       backupFolder: { template: '{yyyy}/{mm}/{filename}' },
       policy: { trashDays: 60 },
       signIn: { passwordStored: false },
+      concurrency: 2,
+      enabled: true,
     })
+    const back = await call<AccountDetail>('PATCH', '/accounts/a_ming', { concurrency: null })
+    expect(back.body.concurrency).toBeNull()
   })
 
   it('renames, and keeps versions and filters', async () => {

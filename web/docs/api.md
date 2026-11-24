@@ -446,15 +446,15 @@ progress of runs comes as it is now instead), or sends `lagged` when it no
 longer has them (also after it restarted). The website also reloads what it
 shows after reconnecting, which costs little and covers every case.
 
-| Event             | `data`                                          | Who gets it                                                                      | The website                                                                             |
-| ----------------- | ----------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `ready`           | `{ user_id }` (the server's, in snake case)     | the user, first                                                                  | —                                                                                       |
-| `notification`    | a `Notification`                                | its user                                                                         | reloads notifications and attention                                                     |
-| `lagged`          | the number of events dropped                    | the user                                                                         | reloads everything shown                                                                |
-| `sync.progress`   | `{ accountId, progress: SyncProgress \| null }` | those who can see or manage the account, about once a second while a run goes on | shows it in place                                                                       |
-| `sync.finished`   | `{ accountId, runId }`                          | the same                                                                         | reloads the account                                                                     |
-| `account.updated` | `{ accountId }`                                 | the same                                                                         | reloads the account                                                                     |
-| `updates.changed` | `{}`                                            | administrators                                                                   | reloads the update status, the upgrade and attention ([api/updates.md](api/updates.md)) |
+| Event             | `data`                                                           | Who gets it                                                                      | The website                                                                             |
+| ----------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `ready`           | `{ user_id }` (the server's, in snake case; the mock sends `{}`) | the user, first                                                                  | —                                                                                       |
+| `notification`    | a `Notification`                                                 | its user                                                                         | reloads notifications and attention                                                     |
+| `lagged`          | the number of events dropped                                     | the user                                                                         | reloads everything shown                                                                |
+| `sync.progress`   | `{ accountId, progress: SyncProgress \| null }`                  | those who can see or manage the account, about once a second while a run goes on | shows it in place                                                                       |
+| `sync.finished`   | `{ accountId, runId }`                                           | the same                                                                         | reloads the account                                                                     |
+| `account.updated` | `{ accountId }`                                                  | the same                                                                         | reloads the account                                                                     |
+| `updates.changed` | `{}`                                                             | administrators                                                                   | reloads the update status, the upgrade and attention ([api/updates.md](api/updates.md)) |
 
 Each area adds its events to its own document below.
 

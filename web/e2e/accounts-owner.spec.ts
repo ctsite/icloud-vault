@@ -62,6 +62,18 @@ for (const [language, tr, locale] of languages) {
       await expect(viewers.getByRole('listitem').filter({ hasText: 'Hua Wang' })).toContainText(
         tr('Viewer'),
       )
+      // The audit log words it as the server does.
+      await page.goto('/admin/audit')
+      await expect(
+        page
+          .getByText(
+            tr('{actor} made {target} the owner of an iCloud account.', {
+              actor: 'Meiling Chen',
+              target: 'Qiang Wang',
+            }),
+          )
+          .first(),
+      ).toBeVisible()
     })
   })
 }

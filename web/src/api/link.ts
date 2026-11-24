@@ -104,11 +104,6 @@ export function useSignInAgain(accountId: string) {
   })
 }
 
-/** A session the website can still ask about or drop: not one that ended as it answered. */
-export function sessionLives(session: AppleSession): boolean {
-  return session.id !== '' && !(session.purpose === 'sign_in_again' && session.state === 'verified')
-}
-
 export function useResendCode() {
   return useMutation({ mutationFn: (id: string) => linkApi.resend(id) })
 }

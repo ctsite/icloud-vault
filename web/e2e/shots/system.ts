@@ -174,6 +174,19 @@ export const systemShots: ShotList = {
       },
     ],
     [
+      'system-channel-kinds',
+      '/admin/system/notifications',
+      'admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Add a channel') }).click()
+        await page
+          .getByRole('dialog')
+          .getByRole('combobox', { name: tr('Kind') })
+          .click()
+        await expect(page.getByRole('listbox')).toBeVisible()
+      },
+    ],
+    [
       'system-channel-test-failed',
       '/admin/system/notifications?tweak=channel-test-fails',
       'admin',
@@ -194,6 +207,7 @@ export const systemShots: ShotList = {
     'system-storage-in-use',
     'system-channel',
     'system-channel-new',
+    'system-channel-kinds',
   ],
   english: [
     'system-network',
@@ -204,6 +218,7 @@ export const systemShots: ShotList = {
     'system-notifications',
     'system-channel',
     'system-channel-new',
+    'system-channel-kinds',
     'system-network-no-chooser',
     'system-general',
   ],
