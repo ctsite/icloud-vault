@@ -119,7 +119,7 @@ export function foundationShots(tr: Translate): ShotTuple[] {
       'user',
       async (page) => {
         if ((page.viewportSize()?.width ?? 0) < 768) {
-          await page.getByRole('link', { name: tr('Me') }).click()
+          await page.getByRole('link', { name: tr('Me'), exact: true }).click()
           return
         }
         await page.getByRole('button', { name: /Hua Wang/ }).click()

@@ -175,7 +175,7 @@ export const englishScreens: [string, string, Scenario, (page: Page) => Promise<
     async (page) => {
       // Phones have no sidebar; the same choices are on Me.
       if ((page.viewportSize()?.width ?? 0) < 768) {
-        await page.getByRole('link', { name: enT('Me') }).click()
+        await page.getByRole('link', { name: enT('Me'), exact: true }).click()
         await expect(page.getByRole('heading', { name: enT('Me'), level: 1 })).toBeVisible()
         return
       }
