@@ -39,6 +39,14 @@ Every mock user's password is `correct horse battery staple`. The setup code is
 `K7QP-4XWM-9TDA`, the authenticator code is always `246810`, and `meiling`'s
 recovery codes are listed in `src/mocks/db.ts`. Names and addresses are made up.
 
+Passkeys work against the mock as against a server: it checks what the
+browser's authenticator sends (`src/mocks/webauthn/`). Browsers offer
+passkeys only at a host name over HTTPS or at `localhost`, so open the site
+at `http://localhost:5173`, not by an IP address (there the website shows
+them disabled and says why). The end-to-end tests use Chrome's virtual
+authenticator at `http://localhost:<port>` (`e2e/passkeys-flows.ts`), and
+`tweak=passkeys` gives Ming and Meiling passkeys to look at.
+
 Linking an iCloud account talks to a mock Apple: any Apple ID signs in with the
 password `correct horse battery staple`, and the code on its trusted devices is
 always `112358`. Some Apple IDs answer like troublesome ones (`locked@`,

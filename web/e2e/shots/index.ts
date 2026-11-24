@@ -6,6 +6,7 @@ import { freeSpaceShots } from './free-space'
 import { integrationsShots } from './integrations'
 import { linkShots } from './link'
 import { overviewShots } from './overview'
+import { passkeysShots } from './passkeys'
 import { personalShots } from './personal'
 import { systemShots } from './system'
 import { timelineShots } from './timeline'
@@ -60,4 +61,5 @@ export const shotLists: ShotList[] = [
   trashShots,
   timelineShots,
   albumsShots,
+  passkeysShots,
 ]

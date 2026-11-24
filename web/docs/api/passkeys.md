@@ -26,13 +26,12 @@ relying party, `src/mocks/webauthn/`).
   elsewhere, the browser refuses before any request is made. The website
   then shows the feature disabled with the reason (it never hides it), and
   sends administrators to System settings › Network and HTTPS.
-- **What is asked for**: a discoverable credential (`residentKey:
-'required'`, `requireResidentKey: true`), user verification (`userVerification:
-'required'`: a fingerprint, face or device PIN), attestation `none`, and
-  the algorithms ES256 (−7), EdDSA (−8) and RS256 (−257), in that order. No
-  vendor certificate chain is needed or checked: the attestation statement
-  is ignored whatever its format, and the public key is read from the
-  attested credential data.
+- **What is asked for**: a discoverable credential (resident key
+  `required`), user verification `required` (a fingerprint, face or device
+  PIN), attestation `none`, and the algorithms ES256 (−7), EdDSA (−8) and
+  RS256 (−257), in that order. No vendor certificate chain is needed or
+  checked: the attestation statement is ignored whatever its format, and
+  the public key is read from the attested credential data.
 - **What is checked**, in every ceremony: the challenge (issued here, used
   once, at most 5 minutes old, bound to the session as below); `type`
   (`webauthn.create` or `webauthn.get`), `challenge` and `origin` in

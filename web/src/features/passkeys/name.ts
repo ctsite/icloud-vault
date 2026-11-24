@@ -1,4 +1,4 @@
-import { describeUserAgent } from '@/features/me/user-agent'
+import { describeUserAgent } from '../me/user-agent'
 
 /** The device a system runs on, as people call it. Product names stay in English. */
 function deviceName(system: string | null, device: string): string | null {

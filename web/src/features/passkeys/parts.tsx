@@ -2,7 +2,7 @@
  * The note every passkey screen shows where this address can't use passkeys
  * (`hooks.ts` says whether it can; `errors.ts` words what went wrong).
  */
-import { Trans, useTranslation } from 'react-i18next'
+import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { InfoCircleIcon } from '@/components/icons/icons'
@@ -34,12 +34,12 @@ export function PasskeyUnavailableNote({
     text = t("This browser doesn't support passkeys.")
   } else if (audience === 'admin') {
     text = (
-      <Trans
-        i18nKey="Passkeys need HTTPS and a host name. Set them up in <link>System settings › Network and HTTPS</link>."
-        components={{
-          link: <Link to="/admin/system/network" className="text-primary underline" />,
-        }}
-      />
+      <>
+        {t('Passkeys need HTTPS and a host name.')}{' '}
+        <Link to="/admin/system/network" className="text-primary underline">
+          {t('Set them up in System settings › Network and HTTPS.')}
+        </Link>
+      </>
     )
   } else if (audience === 'setup') {
     text = t('Passkeys need HTTPS and a host name. Once the site has them, add a passkey on Me.')

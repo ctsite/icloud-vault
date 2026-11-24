@@ -40,7 +40,7 @@ async function toCount(page: Page, tr: Translate, typed: string | null) {
   return count
 }
 
-async function toPassword(page: Page, tr: Translate) {
+export async function toPassword(page: Page, tr: Translate) {
   await toCount(page, tr, null)
   await page.getByRole('button', { name: tr('Continue'), exact: true }).click()
   await expect(page.getByLabel(tr('Vault for iCloud password'), { exact: true })).toBeVisible()
