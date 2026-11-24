@@ -114,6 +114,9 @@ export interface TransferRequest {
   password: string
 }
 
+/** The transfer with the password or, as an addition, a passkey in its place (docs/api/passkeys.md). */
+export type TransferWith = TransferRequest | { userId: string; passkey: AuthenticationResponseJSON }
+
 /**
  * The two instance settings this page shows, read from `GET /settings` (the
  * server's `InstanceSettings`; System settings changes them).

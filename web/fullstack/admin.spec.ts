@@ -9,7 +9,7 @@ function startsWith(text: string): RegExp {
 async function signIn(page: Page, username: string, password: string) {
   await page.getByLabel(zhT('User name')).fill(username)
   await page.getByLabel(zhT('Password'), { exact: true }).fill(password)
-  await page.getByRole('button', { name: zhT('Sign in') }).click()
+  await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
 }
 
 async function signOut(page: Page) {

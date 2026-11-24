@@ -11,6 +11,8 @@ import { Field } from '@/components/ui/field'
 import { PasswordInput } from '@/components/ui/password-input'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { toast } from '@/components/ui/toast'
+import { UsePasskeyInstead } from '@/features/passkeys/confirm'
+import type { Confirmation } from '@/api/types'
 
 type View = 'manage' | 'enroll' | 'codes' | 'new-codes' | 'turn-off'
 
@@ -43,27 +45,26 @@ export function TotpDialog({
 
   function confirmWithPassword(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
+    confirm({ password })
+  }
+
+  /** Turns it off or makes new codes, with the password or a passkey. */
+  function confirm(proof: Confirmation) {
     if (current === 'turn-off') {
-      disable.mutate(
-        { password },
-        {
-          onSuccess: () => {
-            toast({ title: t('Two-step verification is off') })
-            close()
-          },
+      disable.mutate(proof, {
+        onSuccess: () => {
+          toast({ title: t('Two-step verification is off') })
+          close()
         },
-      )
+      })
     } else {
-      renew.mutate(
-        { password },
-        {
-          onSuccess: (result) => {
-            setCodes(result.recoveryCodes)
-            setPassword('')
-            setView('codes')
-          },
+      renew.mutate(proof, {
+        onSuccess: (result) => {
+          setCodes(result.recoveryCodes)
+          setPassword('')
+          setView('codes')
         },
-      )
+      })
     }
   }
 
@@ -137,6 +138,7 @@ export function TotpDialog({
             onChange={(event) => setPassword(event.target.value)}
           />
         </Field>
+        <UsePasskeyInstead disabled={pending} onProof={confirm} />
       </form>
     )
     footer = (

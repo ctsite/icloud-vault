@@ -7,13 +7,18 @@ import { SetupLayout } from './setup-layout'
 import { useCurrentUser } from '@/api/queries'
 import { Button } from '@/components/ui/button'
 import { RecoveryCodesView, TotpEnroll } from '@/features/me/totp-enroll'
+import { SetupPasskeyCard } from '@/features/passkeys/setup-card'
 
-/** Setup step 3: two-step verification for the super administrator (recommended, skippable). */
+/**
+ * Setup step 3: two-step verification for the super administrator, and a
+ * passkey beside it (both recommended, both skippable).
+ */
 export function Component() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const user = useCurrentUser()
   const [codes, setCodes] = useState<string[] | null>(null)
+  const [passkey, setPasskey] = useState(false)
   const next = () => void navigate('/setup/icloud')
 
   return (
@@ -44,9 +49,12 @@ export function Component() {
           />
         )}
       </div>
+      {codes ? null : <SetupPasskeyCard onAdded={() => setPasskey(true)} />}
       {codes || user.totp.enabled ? null : (
         <Button variant="ghost" className="-mt-3 self-start text-primary" onClick={next}>
-          {t('Skip for now, set it up later under Me')}
+          {passkey
+            ? t('Continue without two-step verification')
+            : t('Skip for now, set it up later under Me')}
         </Button>
       )}
     </SetupLayout>

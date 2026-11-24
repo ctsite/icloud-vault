@@ -133,7 +133,7 @@ test('the overview is for administrators only, in the page and in the API', asyn
   await page.goto('/login')
   await page.getByLabel(zhT('User name')).fill(user.username)
   await page.getByLabel(zhT('Password'), { exact: true }).fill(user.password)
-  await page.getByRole('button', { name: zhT('Sign in') }).click()
+  await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
   await expect(page).not.toHaveURL(/\/login/)
   await page.goto('/admin')
   await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(zhT('Overview'))

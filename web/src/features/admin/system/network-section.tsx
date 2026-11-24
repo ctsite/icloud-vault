@@ -39,6 +39,7 @@ import { Input } from '@/components/ui/input'
 import { ErrorState, Skeleton } from '@/components/ui/states'
 import { Pill } from '@/components/ui/status'
 import { Switch } from '@/components/ui/switch'
+import { PasskeyHostNote } from '@/features/passkeys/host-note'
 import { joinNames } from '@/i18n/labels'
 import { formatDate, formatDay } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -774,6 +775,7 @@ export function NetworkSection() {
             </Alert>
           ))}
           <InEffect view={network.data} />
+          <PasskeyHostNote />
           <NetworkForm view={network.data} />
         </>
       )}

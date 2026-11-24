@@ -12,6 +12,7 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { QrCode } from '@/components/ui/qr-code'
 import { Skeleton } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
+import { UsePasskeyInstead } from '@/features/passkeys/confirm'
 import { copyText, downloadText } from '@/lib/clipboard'
 
 function groupKey(secret: string): string {
@@ -43,11 +44,15 @@ export function TotpEnroll({
     startMutate(undefined)
   }, [startMutate])
 
-  // The server wants the password again when the sign-in is not recent.
+  // The server wants the password (or a passkey) again when the sign-in is not recent.
+  const passkeyRefused = isApiError(start.error) && start.error.code.startsWith('passkey.')
   const needsPassword =
-    hasCode(start.error, 'auth.reauth_required') ||
+    hasCode(start.error, 'auth.reauth_required', 'auth.locked') ||
+    passkeyRefused ||
     (isApiError(start.error) && !!start.error.field('password'))
   const passwordError = fieldMessage(dt, start.error, 'password')
+  const proofError =
+    passkeyRefused || hasCode(start.error, 'auth.locked') ? errorMessage(dt, start.error) : null
   const codeError = fieldMessage(dt, enable.error, 'code')
   const otherError =
     enable.error && !codeError
@@ -67,6 +72,11 @@ export function TotpEnroll({
         }}
       >
         <p className="text-sm">{t('Enter your password again to continue.')}</p>
+        {proofError ? (
+          <Alert tone="err" role="alert">
+            <p className="text-sm">{proofError}</p>
+          </Alert>
+        ) : null}
         <Field label={t('Password')} error={passwordError}>
           <PasswordInput
             autoComplete="current-password"
@@ -82,6 +92,12 @@ export function TotpEnroll({
         >
           {t('Continue')}
         </Button>
+        <UsePasskeyInstead
+          className={submitClassName ? '[&>button]:h-12 [&>button]:rounded-[10px]' : undefined}
+          block={!!submitClassName}
+          disabled={start.isPending}
+          onProof={(proof) => start.mutate(proof)}
+        />
       </form>
     )
   }

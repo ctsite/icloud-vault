@@ -174,6 +174,13 @@ export interface StartFreeSpaceRun {
   password: string
 }
 
+/**
+ * Starting a run with the password or, as an addition, a passkey in its
+ * place (docs/api/passkeys.md); never a verification code.
+ */
+export type StartFreeSpaceRunWith = Omit<StartFreeSpaceRun, 'password'> &
+  ({ password: string } | { passkey: AuthenticationResponseJSON })
+
 /** Whether a run is still counting down or moving photos. */
 export function isActiveRun(run: Pick<FreeSpaceRun, 'state'>): boolean {
   return run.state === 'countdown' || run.state === 'running' || run.state === 'stopping'

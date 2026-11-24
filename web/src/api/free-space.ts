@@ -23,7 +23,7 @@ import type {
   FreeSpaceRun,
   FreeSpaceRunList,
   FreeSpaceSelection,
-  StartFreeSpaceRun,
+  StartFreeSpaceRunWith,
 } from './types'
 
 import { isActiveRun } from './model/free-space'
@@ -77,7 +77,7 @@ export const freeSpaceApi = {
   },
   dryRun: (accountId: string, selection: FreeSpaceSelection) =>
     apiRequest<FreeSpacePlan>('POST', `${account(accountId)}/dry-run`, { selection }),
-  start: (accountId: string, body: StartFreeSpaceRun) =>
+  start: (accountId: string, body: StartFreeSpaceRunWith) =>
     apiRequest<FreeSpaceRun>('POST', `${account(accountId)}/runs`, body),
   runs: (options?: RequestOptions) =>
     apiRequest<FreeSpaceRunList>('GET', '/free-space/runs', undefined, options),
@@ -184,7 +184,7 @@ export function useDryRun(accountId: string) {
 export function useStartRun(accountId: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (body: StartFreeSpaceRun) => freeSpaceApi.start(accountId, body),
+    mutationFn: (body: StartFreeSpaceRunWith) => freeSpaceApi.start(accountId, body),
     onSuccess: (value) => applyRun(client, value),
   })
 }

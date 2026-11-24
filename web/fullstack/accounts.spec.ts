@@ -72,7 +72,7 @@ async function signIn(page: Page, username: string, password: string) {
   await page.goto('/login')
   await page.getByLabel(zhT('User name')).fill(username)
   await page.getByLabel(zhT('Password'), { exact: true }).fill(password)
-  await page.getByRole('button', { name: zhT('Sign in') }).click()
+  await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
   await expect(page).not.toHaveURL(/\/login/)
 }
 

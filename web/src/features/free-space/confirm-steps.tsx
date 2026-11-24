@@ -4,7 +4,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { errorMessage, fieldMessage, hasCode } from '@/api/errors'
 import { useStartRun } from '@/api/free-space'
 import { useCurrentUser } from '@/api/queries'
-import type { FreeSpaceLimits, FreeSpaceRun } from '@/api/types'
+import type { Confirmation as IdentityProof, FreeSpaceLimits, FreeSpaceRun } from '@/api/types'
 import {
   CheckIcon,
   LaptopIcon,
@@ -20,6 +20,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
+import { UsePasskeyInstead } from '@/features/passkeys/confirm'
 import { formatBytes, formatDay, formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -333,9 +334,15 @@ export function PasswordStep({
 
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!password || start.isPending) return
+    if (!password) return
+    send({ password })
+  }
+
+  /** Starts the countdown, confirmed with the password or a passkey. */
+  const send = (proof: IdentityProof) => {
+    if (start.isPending) return
     start.mutate(
-      { selection: confirmation.selection, count: confirmation.count, password },
+      { selection: confirmation.selection, count: confirmation.count, ...proof },
       {
         onSuccess: (run) => onStarted(run),
         onError: (error) => {
@@ -359,6 +366,15 @@ export function PasswordStep({
         onChange={(event) => setPassword(event.target.value)}
       />
     </Field>
+  )
+  const passkey = (
+    <UsePasskeyInstead
+      className={desktop ? 'self-start' : undefined}
+      size={desktop ? 'default' : 'lg'}
+      block={!desktop}
+      disabled={start.isPending}
+      onProof={send}
+    />
   )
   const verifyButton = (
     <Button
@@ -428,6 +444,7 @@ export function PasswordStep({
             </div>
           </Card>
           {passwordField}
+          {passkey}
           {alert}
         </form>
       </FlowFrame>
@@ -473,6 +490,7 @@ export function PasswordStep({
             </p>
           </div>
           {passwordField}
+          {passkey}
           {alert}
           <div className="mt-1 flex flex-wrap gap-2.5">
             <Button variant="ghost" size="lg" onClick={onBack}>

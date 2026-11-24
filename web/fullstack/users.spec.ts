@@ -10,7 +10,7 @@ const hua = {
 async function signIn(page: import('@playwright/test').Page, username: string, password: string) {
   await page.getByLabel(zhT('User name')).fill(username)
   await page.getByLabel(zhT('Password'), { exact: true }).fill(password)
-  await page.getByRole('button', { name: zhT('Sign in') }).click()
+  await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
 }
 
 test('a user an administrator created with a temporary password chooses a new one first', async ({

@@ -5,7 +5,7 @@ import { allowance, type Caller } from './rules'
 import { reasonText } from './labels'
 
 import { errorMessage, fieldMessage, isApiError } from '@/api/errors'
-import type { Role, UserListItem } from '@/api/types'
+import type { Confirmation, Role, UserListItem } from '@/api/types'
 import { useCreateUser, useResetPassword, useTransferSuperAdmin, useUpdateUser } from '@/api/users'
 import { Alert } from '@/components/ui/alert'
 import { Avatar } from '@/components/ui/avatar'
@@ -18,6 +18,7 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { Select } from '@/components/ui/select'
 import { toast } from '@/components/ui/toast'
+import { UsePasskeyInstead } from '@/features/passkeys/confirm'
 import { languages, nativeName } from '@/i18n'
 import { roleLabel } from '@/i18n/labels'
 import { cn } from '@/lib/utils'
@@ -524,9 +525,14 @@ export function TransferDialog({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
+    send({ password })
+  }
+
+  /** Hands the role on, confirmed with the password or a passkey. */
+  function send(proof: Confirmation) {
     if (!next) return
     transfer.mutate(
-      { userId: next.id, password },
+      { userId: next.id, ...proof },
       {
         onSuccess: () => {
           toast({ title: t('{name} is now the super administrator', { name: next.displayName }) })
@@ -625,6 +631,11 @@ export function TransferDialog({
             onChange={(event) => setPassword(event.target.value)}
           />
         </Field>
+        <UsePasskeyInstead
+          className="self-start max-md:self-stretch"
+          disabled={!next || transfer.isPending}
+          onProof={send}
+        />
       </form>
     </ResponsiveDialog>
   )

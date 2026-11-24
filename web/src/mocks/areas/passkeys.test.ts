@@ -226,9 +226,9 @@ describe('the mock relying party', () => {
     await addPasskey()
     const options = await passkeysApi.confirmOptions()
     const huas = await device.assert(options.challenge)
-    expect(
-      (await failure(usersApi.transfer({ userId: 'u_meiling', passkey: huas } as never))).code,
-    ).toBe('passkey.not_registered')
+    expect((await failure(usersApi.transfer({ userId: 'u_meiling', passkey: huas }))).code).toBe(
+      'passkey.not_registered',
+    )
   })
 
   it("lets administrators remove a user's passkeys, but not the super administrator's", async () => {

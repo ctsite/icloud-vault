@@ -7,7 +7,7 @@ type Scenario = 'signed-out' | 'first-run' | 'user' | 'admin' | 'super-admin'
 async function signInEnglish(page: Page, username: string, password = mock.password) {
   await page.getByLabel(enT('User name')).fill(username)
   await page.getByLabel(enT('Password'), { exact: true }).fill(password)
-  await page.getByRole('button', { name: enT('Sign in') }).click()
+  await page.getByRole('button', { name: enT('Sign in'), exact: true }).click()
 }
 
 async function toSetupAdmin(page: Page) {

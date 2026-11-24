@@ -32,6 +32,10 @@ export function reasonText(t: TFunction, reason: BlockReason, owned = 0): string
       return t('Change your own password on Me.')
     case 'own_totp':
       return t('Manage your own two-step verification on Me.')
+    case 'own_passkeys':
+      return t('Manage your own passkeys on Me.')
+    case 'no_passkeys':
+      return t('Has no passkeys.')
     case 'no_sessions':
       return t('Not signed in on any browser.')
   }
@@ -46,6 +50,8 @@ export function actionLabel(t: TFunction, action: UserAction): string {
       return t('Reset password')
     case 'remove-totp':
       return t('Remove two-step verification')
+    case 'remove-passkeys':
+      return t('Remove passkeys')
     case 'sign-out':
       return t('Sign out of every browser')
     case 'disable':

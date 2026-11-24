@@ -7,6 +7,7 @@ import { EditUserDialog, ResetPasswordDialog } from './user-dialogs'
 
 import { useManagedAccounts } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
+import { useRemoveUserPasskeys, useUserPasskeys } from '@/api/passkeys'
 import type { AccountSummary, GrantView, UserListItem } from '@/api/types'
 import {
   useAccessChange,
@@ -36,7 +37,8 @@ import { roleLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-type Dialog = 'edit' | 'reset-password' | 'remove-totp' | 'sign-out' | 'disable' | 'delete'
+type Dialog =
+  'edit' | 'reset-password' | 'remove-totp' | 'remove-passkeys' | 'sign-out' | 'disable' | 'delete'
 
 /** The user's actions: each says why when it is not available. */
 function ActionsMenu({
@@ -44,6 +46,7 @@ function ActionsMenu({
   caller,
   users,
   sessions,
+  passkeys,
   onChoose,
   triggerRef,
 }: {
@@ -51,15 +54,18 @@ function ActionsMenu({
   caller: Caller
   users: readonly UserListItem[]
   sessions: number | undefined
+  /** How many passkeys the user has, once known (addition). */
+  passkeys: number | undefined
   onChoose: (dialog: Dialog | 'enable') => void
   triggerRef: RefObject<HTMLButtonElement | null>
 }) {
   const { t } = useTranslation()
-  const target = { ...user, sessions }
+  const target = { ...user, sessions, passkeys }
   const items: { action: UserAction; dialog: Dialog | 'enable'; danger?: boolean }[] = [
     { action: 'rename', dialog: 'edit' },
     { action: 'reset-password', dialog: 'reset-password' },
     { action: 'remove-totp', dialog: 'remove-totp' },
+    { action: 'remove-passkeys', dialog: 'remove-passkeys' },
     { action: 'sign-out', dialog: 'sign-out' },
     user.disabled
       ? { action: 'enable', dialog: 'enable' }
@@ -88,9 +94,11 @@ function ActionsMenu({
                   count: sessions,
                   defaultValue_one: 'Signed in on {count} browser',
                 })
-              : allowed.allowed
-                ? null
-                : reasonText(t, allowed.reason, target.ownedAccounts)
+              : action === 'remove-passkeys' && allowed.allowed && passkeys !== undefined
+                ? t('{count} passkeys', { count: passkeys, defaultValue_one: '{count} passkey' })
+                : allowed.allowed
+                  ? null
+                  : reasonText(t, allowed.reason, target.ownedAccounts)
           return (
             <div key={action} className="contents">
               {danger && index > 0 ? <DropdownMenuSeparator /> : null}
@@ -372,6 +380,8 @@ export function UserPanel({
   const update = useUpdateUser(user.id)
   const remove = useDeleteUser()
   const removeTotp = useRemoveTotp(user.id)
+  const passkeys = useUserPasskeys(user.id)
+  const removePasskeys = useRemoveUserPasskeys(user.id)
   const signOut = useSignOutEverywhere(user.id)
   const headingId = useId()
   const Heading = headingLevel
@@ -402,6 +412,7 @@ export function UserPanel({
   const confirmError = (update.error ??
     remove.error ??
     removeTotp.error ??
+    removePasskeys.error ??
     signOut.error) as unknown
   return (
     <section
@@ -424,6 +435,7 @@ export function UserPanel({
           caller={caller}
           users={users}
           sessions={detail.data?.sessions}
+          passkeys={passkeys.data?.items.length}
           onChoose={choose}
           triggerRef={menuRef}
         />
@@ -503,6 +515,30 @@ export function UserPanel({
             onSuccess: () =>
               toast({
                 title: t('Two-step verification is off for {name}', { name: user.displayName }),
+              }),
+          })
+        }
+      />
+      <ConfirmDialog
+        open={dialog === 'remove-passkeys'}
+        onOpenChange={(open) => setDialog(open ? 'remove-passkeys' : null)}
+        title={t('Remove the passkeys of {name}?', { name: user.displayName })}
+        description={t(
+          'For when {name} lost a device: they sign in with their password, and can add passkeys again on Me.',
+          { name: user.displayName },
+        )}
+        confirmLabel={t('Remove passkeys')}
+        pending={removePasskeys.isPending}
+        onConfirm={() =>
+          removePasskeys.mutate(undefined, {
+            onSettled: () => setDialog(null),
+            onSuccess: ({ count }) =>
+              toast({
+                title: t('Removed {count} passkeys of {name}', {
+                  name: user.displayName,
+                  count,
+                  defaultValue_one: 'Removed {count} passkey of {name}',
+                }),
               }),
           })
         }

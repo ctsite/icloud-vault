@@ -18,6 +18,7 @@ import { EmptyState } from '@/components/ui/states'
 import { useGridSelection } from '@/features/library/grid/selection'
 import { PhotoGrid } from '@/features/library/photo-grid'
 import { listSource, sourceKey } from '@/features/library/list-source'
+import { UsePasskeyInstead } from '@/features/passkeys/confirm'
 import { formatTime } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 
@@ -139,6 +140,13 @@ function Gate() {
           >
             {t('Show hidden photos')}
           </Button>
+          <UsePasskeyInstead
+            size="lg"
+            block
+            className="mt-3"
+            disabled={elevate.isPending}
+            onProof={(proof) => elevate.mutate(proof)}
+          />
         </div>
       </form>
     </div>

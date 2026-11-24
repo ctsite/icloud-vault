@@ -8,6 +8,7 @@ import { LanguageDialog } from './language-dialog'
 import { NotificationChoices } from './notification-choices'
 import { TotpDialog } from './totp-dialog'
 
+import { usePasskeys } from '@/api/passkeys'
 import { useSessions } from '@/api/personal'
 import {
   useAccounts,
@@ -40,6 +41,8 @@ import { SegmentedControl } from '@/components/ui/segmented'
 import { EmptyState, Skeleton } from '@/components/ui/states'
 import { Dot, Pill, StatusPill } from '@/components/ui/status'
 import { Switch } from '@/components/ui/switch'
+import { usePasskeyAvailability } from '@/features/passkeys/hooks'
+import { PasskeysDialog } from '@/features/passkeys/passkeys-dialog'
 import { languageFor, nativeName } from '@/i18n'
 import { accountStatusLine, joinNames, roleLabel } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
@@ -342,10 +345,35 @@ function SignedInBrowsersRow() {
   )
 }
 
+/** Passkeys: how many, or what they are; still listed where this address can't use them. */
+function PasskeysRow({ onOpen }: { onOpen: () => void }) {
+  const { t } = useTranslation()
+  const count = usePasskeys().data?.items.length
+  const available = usePasskeyAvailability() === 'available'
+  let detail: string | null = null
+  if (count !== undefined && count > 0) {
+    detail = t('{count} passkeys', { count, defaultValue_one: '{count} passkey' })
+  } else if (count === 0) {
+    detail = available
+      ? t('Sign in with your fingerprint, face or screen lock')
+      : t('Not available at this address')
+  }
+  return (
+    <RowButton onClick={onOpen}>
+      <span className="flex flex-1 flex-col">
+        <span>{t('Passkeys')}</span>
+        {detail ? (
+          <span className="text-cap text-muted-foreground tabular-nums">{detail}</span>
+        ) : null}
+      </span>
+    </RowButton>
+  )
+}
+
 function Security() {
   const { t } = useTranslation()
   const user = useCurrentUser()
-  const [dialog, setDialog] = useState<'password' | 'totp' | null>(null)
+  const [dialog, setDialog] = useState<'password' | 'totp' | 'passkeys' | null>(null)
   return (
     <Section id="me-security" title={t('Sign-in and security')}>
       {listCard(
@@ -373,6 +401,7 @@ function Security() {
               </span>
             </span>
           </RowButton>
+          <PasskeysRow onOpen={() => setDialog('passkeys')} />
           <SignedInBrowsersRow />
         </>,
       )}
@@ -383,6 +412,10 @@ function Security() {
       <TotpDialog
         open={dialog === 'totp'}
         onOpenChange={(open) => setDialog(open ? 'totp' : null)}
+      />
+      <PasskeysDialog
+        open={dialog === 'passkeys'}
+        onOpenChange={(open) => setDialog(open ? 'passkeys' : null)}
       />
     </Section>
   )

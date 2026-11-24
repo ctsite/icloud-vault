@@ -16,7 +16,7 @@ import type {
   PasswordResetResult,
   Session,
   SiteRules,
-  TransferRequest,
+  TransferWith,
   UserDetail,
   UserList,
   UserUpdate,
@@ -44,7 +44,7 @@ export const usersApi = {
     apiRequest<PasswordResetResult>('POST', `${path(id)}/password`, body),
   removeTotp: (id: string) => apiRequest<undefined>('DELETE', `${path(id)}/totp`),
   signOut: (id: string) => apiRequest<Count>('DELETE', `${path(id)}/sessions`),
-  transfer: (body: TransferRequest) => apiRequest<Session>('POST', '/super-admin/transfer', body),
+  transfer: (body: TransferWith) => apiRequest<Session>('POST', '/super-admin/transfer', body),
   settings: (options?: RequestOptions) =>
     apiRequest<SiteRules>('GET', '/settings', undefined, options),
 }
@@ -169,7 +169,7 @@ export function useAccessChange() {
 export function useTransferSuperAdmin() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (body: TransferRequest) => usersApi.transfer(body),
+    mutationFn: (body: TransferWith) => usersApi.transfer(body),
     onSuccess: (session) => {
       setCsrfToken(session.csrfToken)
       client.setQueryData(queryKeys.session, session)

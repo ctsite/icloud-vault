@@ -13,7 +13,7 @@ import {
 async function signIn(page: import('@playwright/test').Page, username: string, password: string) {
   await page.getByLabel(zhT('User name')).fill(username)
   await page.getByLabel(zhT('Password'), { exact: true }).fill(password)
-  await page.getByRole('button', { name: zhT('Sign in') }).click()
+  await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
 }
 
 test('first-run setup with the code from the log creates the super administrator', async ({
@@ -76,7 +76,7 @@ test('signing in: a wrong password says how many tries are left, then sign-in lo
   )
   for (let attempt = 3; attempt >= 1; attempt -= 1) {
     await page.getByLabel(zhT('Password'), { exact: true }).fill('not the password at all')
-    await page.getByRole('button', { name: zhT('Sign in') }).click()
+    await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
     await expect(page.getByRole('alert')).toHaveText(
       attempt === 1
         ? zhT(
@@ -90,7 +90,7 @@ test('signing in: a wrong password says how many tries are left, then sign-in lo
     )
   }
   await page.getByLabel(zhT('Password'), { exact: true }).fill('not the password at all')
-  await page.getByRole('button', { name: zhT('Sign in') }).click()
+  await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(
     zhT(
       'Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator.',
@@ -101,7 +101,7 @@ test('signing in: a wrong password says how many tries are left, then sign-in lo
   )
   // Even the right password waits for the lock.
   await page.getByLabel(zhT('Password'), { exact: true }).fill(admin.password)
-  await page.getByRole('button', { name: zhT('Sign in') }).click()
+  await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(
     zhT(
       'Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator.',
@@ -179,7 +179,7 @@ test('changing the password, then signing in with the new one', async ({ page, s
   await signIn(page, admin.username, admin.password)
   await expect(page.getByRole('alert')).toBeVisible()
   await page.getByLabel(zhT('Password'), { exact: true }).fill('another sentence entirely')
-  await page.getByRole('button', { name: zhT('Sign in') }).click()
+  await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
 })
 

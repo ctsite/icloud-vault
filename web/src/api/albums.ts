@@ -15,6 +15,7 @@ import type {
   ListFacets,
   SearchOptions,
   SearchSuggestions,
+  Confirmation,
   Session,
 } from './types'
 
@@ -78,9 +79,13 @@ export const albumsApi = {
       undefined,
       options,
     ),
-  /** Confirms the password again: opens the hidden photos for 15 minutes. */
-  elevate: async (password: string) => {
-    const session = await apiRequest<Session>('POST', '/session/elevate', { password })
+  /**
+   * Confirms the password again, or a passkey (docs/api/passkeys.md): opens
+   * the hidden photos for 15 minutes.
+   */
+  elevate: async (proof: string | Confirmation) => {
+    const body = typeof proof === 'string' ? { password: proof } : proof
+    const session = await apiRequest<Session>('POST', '/session/elevate', body)
     // The server renews the session, and with it the CSRF token.
     setCsrfToken(session.csrfToken)
     return session
@@ -133,7 +138,7 @@ export function useSearchOptions(accounts?: readonly string[]) {
 export function useElevate() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (password: string) => albumsApi.elevate(password),
+    mutationFn: (proof: string | Confirmation) => albumsApi.elevate(proof),
     onSuccess: (session) => {
       client.setQueryData(queryKeys.session, session)
     },

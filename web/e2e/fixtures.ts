@@ -134,7 +134,7 @@ export async function signIn(
 ) {
   await page.getByLabel(tr('User name')).fill(username)
   await page.getByLabel(tr('Password'), { exact: true }).fill(password)
-  await page.getByRole('button', { name: tr('Sign in') }).click()
+  await page.getByRole('button', { name: tr('Sign in'), exact: true }).click()
 }
 
 /** Fails if the page scrolls sideways. */

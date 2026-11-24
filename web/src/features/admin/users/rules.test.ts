@@ -24,6 +24,7 @@ describe('what an administrator may do to a user', () => {
       'delete',
       'reset-password',
       'remove-totp',
+      'remove-passkeys',
       'sign-out',
     ] as const) {
       expect(allowance(action, meiling, target, everyone)).toEqual({
@@ -96,5 +97,25 @@ describe('the order of the list', () => {
         { role: 'super_admin' as const, username: 'ming' },
       ]).map((u) => u.username),
     ).toEqual(['ming', 'meiling', 'hua', 'qiang'])
+  })
+
+  it("removes a user's passkeys as it removes two-step verification", () => {
+    const hua = user({ id: 'u_hua', role: 'user', passkeys: 2 })
+    expect(allowance('remove-passkeys', meiling, hua, everyone)).toEqual({ allowed: true })
+    expect(allowance('remove-passkeys', meiling, { ...hua, passkeys: 0 }, everyone)).toEqual({
+      allowed: false,
+      reason: 'no_passkeys',
+    })
+    // Unknown yet: offered, and the server answers.
+    expect(
+      allowance('remove-passkeys', meiling, { ...hua, passkeys: undefined }, everyone),
+    ).toEqual({ allowed: true })
+    expect(
+      allowance('remove-passkeys', meiling, user({ ...meiling, passkeys: 1 }), everyone),
+    ).toEqual({ allowed: false, reason: 'own_passkeys' })
+    expect(allowance('remove-passkeys', ming, user({ ...ming, passkeys: 1 }), everyone)).toEqual({
+      allowed: false,
+      reason: 'own_passkeys',
+    })
   })
 })

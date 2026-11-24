@@ -11,6 +11,7 @@ export type UserAction =
   | 'role'
   | 'reset-password'
   | 'remove-totp'
+  | 'remove-passkeys'
   | 'sign-out'
   | 'disable'
   | 'enable'
@@ -23,8 +24,8 @@ export type UserAction =
  * - `self`: an administrator demoting, disabling or deleting themself.
  * - `owns_accounts`: deleting a user who owns iCloud accounts (addition).
  * - `last_admin`: no administrator who can sign in would remain.
- * - `own_password`, `own_totp`: the caller's own, which Me handles.
- * - `totp_off`, `no_sessions`, `already`: nothing to do.
+ * - `own_password`, `own_totp`, `own_passkeys`: the caller's own, which Me handles.
+ * - `totp_off`, `no_passkeys`, `no_sessions`, `already`: nothing to do.
  */
 export type BlockReason =
   | 'super_admin_protected'
@@ -35,6 +36,8 @@ export type BlockReason =
   | 'own_password'
   | 'own_totp'
   | 'totp_off'
+  | 'own_passkeys'
+  | 'no_passkeys'
   | 'no_sessions'
 
 export type Allowance = { allowed: true } | { allowed: false; reason: BlockReason }
@@ -53,6 +56,8 @@ export type Target = Pick<
 > & {
   /** Browsers signed in, when known. */
   sessions?: number
+  /** Passkeys, when known (addition). */
+  passkeys?: number
 }
 
 function isAdmin(role: Role): boolean {
@@ -104,6 +109,12 @@ export function allowance(
       if (guarded) return no('super_admin_protected')
       if (self) return no('own_totp')
       if (!target.totpEnabled) return no('totp_off')
+      return ok
+    // As two-step verification: only the holder (or the host) removes the super administrator's.
+    case 'remove-passkeys':
+      if (guarded) return no('super_admin_protected')
+      if (self) return no('own_passkeys')
+      if (target.passkeys === 0) return no('no_passkeys')
       return ok
     case 'sign-out':
       if (guarded) return no('super_admin_protected')
