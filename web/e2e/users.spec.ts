@@ -493,12 +493,16 @@ test.describe('users and access', () => {
     await expect(done).toBeVisible()
     await done.getByRole('button', { name: zhT('Done') }).focus()
     await page.keyboard.press('Enter')
+    // Until the closing dialog is gone it keeps focus inside it.
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(panel(page, 'Kai Lin')).toBeVisible()
     const add = panel(page, 'Kai Lin')
       .getByRole('listitem')
       .filter({ hasText: dad })
       .getByRole('button', { name: zhT('Add as viewer') })
+    // The panel is still filling in after the new user arrived: press when the button holds focus.
     await add.focus()
+    await expect(add).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByRole('alertdialog')).toBeFocused()
     await page.keyboard.press('Tab')

@@ -144,10 +144,16 @@ test('Back returns to the list, and the grid learns the last item shown', async 
   await expect(page).toHaveURL(at(items[1]?.id ?? ''))
   await page.keyboard.press('ArrowRight')
   await expect(page).toHaveURL(at(items[2]?.id ?? ''))
-  const remembered = await page.evaluate(() =>
-    window.sessionStorage.getItem('icloud-vault.last-viewed'),
-  )
-  expect(JSON.parse(remembered ?? '{}')).toEqual({ list: '', id: items[2]?.id })
+  // Written once the item shows (an effect after the address changes).
+  await expect
+    .poll(
+      async () =>
+        JSON.parse(
+          (await page.evaluate(() => window.sessionStorage.getItem('icloud-vault.last-viewed'))) ??
+            '{}',
+        ) as unknown,
+    )
+    .toEqual({ list: '', id: items[2]?.id })
   await page.goBack()
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByTestId('viewer')).toHaveCount(0)
