@@ -111,7 +111,7 @@ async fn syncs_are_started_paused_resumed_and_cancelled_with_live_progress() {
     assert_eq!(r.body["state"], "running", "{}", r.text);
     // Bob's access is taken away: his stream hears no more of it.
     ann.delete(&format!("{path}/viewers/{bob_id}")).await;
-    bob_events.drain(Duration::from_millis(300)).await;
+    bob_events.settle().await;
     let bob_before = bob_events.seen.len();
     // Cancelled: the run ends as such.
     let r = ann.post_empty(&format!("{path}/sync/cancel")).await;
@@ -125,14 +125,14 @@ async fn syncs_are_started_paused_resumed_and_cancelled_with_live_progress() {
     let h = ann.get(&format!("{path}/runs")).await;
     assert_eq!(h.body["items"][0]["status"], "cancelled", "{}", h.text);
     assert_eq!(h.body["items"][0]["startedBy"]["username"], "ann");
-    bob_events.drain(Duration::from_millis(300)).await;
+    bob_events.settle().await;
     assert!(
         !bob_events.seen[bob_before..].contains(&marker),
         "a former viewer still hears of the account: {}",
         &bob_events.seen[bob_before..]
     );
     // Someone unrelated heard nothing of it.
-    cat_events.drain(Duration::from_millis(200)).await;
+    cat_events.settle().await;
     assert!(!cat_events.seen.contains(&marker), "{}", cat_events.seen);
     assert!(!cat_events.seen.contains("sync.progress"));
     // A dry run lists, writes nothing; its plan names files only for those

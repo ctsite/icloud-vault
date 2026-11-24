@@ -713,9 +713,19 @@ impl Events {
         true
     }
 
-    /// Reads whatever arrives within `within`.
-    pub async fn drain(&mut self, within: Duration) {
-        let _ = self.until("\u{0}never", within).await;
+    /// Reads until the stream sends a heartbeat it had not sent yet: it
+    /// sends one only when it has nothing else to send, so everything
+    /// published before has been delivered by then.
+    pub async fn settle(&mut self) {
+        use futures_util::StreamExt;
+        let before = self.seen.matches(": ping").count();
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        while self.seen.matches(": ping").count() <= before {
+            match tokio::time::timeout_at(deadline, self.body.next()).await {
+                Ok(Some(Ok(chunk))) => self.seen.push_str(&String::from_utf8_lossy(&chunk)),
+                _ => panic!("the stream never went quiet: {}", self.seen),
+            }
+        }
     }
 
     /// The ids of the events seen.
