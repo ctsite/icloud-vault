@@ -42,7 +42,8 @@ import { formatDate, formatDay, formatWhen } from '@/lib/format'
 import { useIsDesktop, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
-const composeCommands = 'docker compose pull\ndocker compose up -d'
+/** What a `docker compose` setup runs, when the server does not say. */
+const composeCommands = ['docker compose pull', 'docker compose up -d']
 
 function installLabel(t: TFunction, mode: InstallMode): string {
   switch (mode) {
@@ -61,24 +62,34 @@ function channelLabel(t: TFunction, release: Release): string {
     : t('Stable', { context: 'release' })
 }
 
-/** The time it takes, then who runs it. */
-function TimeAndRunner({ mode }: { mode: InstallMode }) {
+/** The time it takes, then who runs it, and the package the release needs. */
+function TimeAndRunner({ mode, requires }: { mode: InstallMode; requires: string | null }) {
   const { t } = useTranslation()
   return (
-    <p className="text-sm text-muted-foreground">
-      <TwoSentences
-        first={t("About 2 minutes, of which the website can't be reached for about 1 minute.")}
-        second={
-          mode === 'docker_socket'
-            ? t(
-                "A short-lived helper container runs the upgrade and switches back by itself if the new version doesn't start properly.",
-              )
-            : t(
-                "The management package on QTS runs the upgrade and switches back by itself if the new version doesn't start properly.",
-              )
-        }
-      />
-    </p>
+    <>
+      <p className="text-sm text-muted-foreground">
+        <TwoSentences
+          first={t("About 2 minutes, of which the website can't be reached for about 1 minute.")}
+          second={
+            mode === 'docker_socket'
+              ? t(
+                  "A short-lived helper container runs the upgrade and switches back by itself if the new version doesn't start properly.",
+                )
+              : t(
+                  "The management package on QTS runs the upgrade and switches back by itself if the new version doesn't start properly.",
+                )
+          }
+        />
+      </p>
+      {mode === 'qpkg' && requires ? (
+        <p className="text-sm text-muted-foreground">
+          {t(
+            'This version needs the QNAP package {version} or later; if it is older, upgrade it in QTS first.',
+            { version: requires },
+          )}
+        </p>
+      ) : null}
+    </>
   )
 }
 
@@ -193,8 +204,27 @@ function ManualUpgrade({ status }: { status: UpdateStatus }) {
   const { t } = useTranslation()
   const offer = status.available
   if (!offer) return null
+  const problem = status.install.problem
+  const commands = (
+    status.install.commands.length > 0 ? status.install.commands : composeCommands
+  ).join('\n')
+  const guide = (
+    // eslint-disable-next-line jsx-a11y-x/anchor-has-content -- filled by Trans
+    <a
+      href={`${status.sourceUrl}/blob/main/docs/upgrading.md#the-docker-socket`}
+      target="_blank"
+      rel="noreferrer"
+      className="text-primary underline underline-offset-[3px]"
+    />
+  )
   return (
     <div className="flex flex-col gap-2.5">
+      {problem ? (
+        // The website could have upgraded, but something on the host is in the way.
+        <Alert tone="warn" role="status">
+          <p>{serverText(t, problem.message, problem.args)}</p>
+        </Alert>
+      ) : null}
       <p className="text-sm">
         <Trans
           i18nKey="<strong>This installation upgrades on the host.</strong> <muted>A container can't replace itself; in the folder with <mono>docker-compose.yml</mono>, run:</muted>"
@@ -210,12 +240,12 @@ function ManualUpgrade({ status }: { status: UpdateStatus }) {
           aria-label={t('Upgrade commands')}
           className="m-0 min-w-0 flex-1 overflow-x-auto px-4 py-3.5 mono text-[14px] leading-6 whitespace-pre-wrap"
         >
-          {composeCommands}
+          {commands}
         </pre>
         <Button
           className="h-auto rounded-none border-0 border-l border-border bg-card px-[18px]"
           onClick={() => {
-            void copyText(composeCommands).then((ok) => {
+            void copyText(commands).then((ok) => {
               if (ok) toast({ title: t('Commands copied') })
             })
           }}
@@ -225,21 +255,19 @@ function ManualUpgrade({ status }: { status: UpdateStatus }) {
         </Button>
       </div>
       <p className="text-sm text-muted-foreground">
-        <Trans
-          i18nKey="The new version backs up the database when it starts. When it's done, reload this page to see {version}. To upgrade from the website instead, give the container the Docker socket: <guide>how, and the risks</guide>"
-          values={{ version: offer.version }}
-          components={{
-            guide: (
-              // eslint-disable-next-line jsx-a11y-x/anchor-has-content -- filled by Trans
-              <a
-                href={`${status.sourceUrl}/blob/main/docs/upgrading.md#the-docker-socket`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-primary underline underline-offset-[3px]"
-              />
-            ),
-          }}
-        />
+        {problem ? (
+          <Trans
+            i18nKey="The new version backs up the database when it starts. When it's done, reload this page to see {version}. To upgrade from the website, fix what is said above: <guide>how, and the risks</guide>"
+            values={{ version: offer.version }}
+            components={{ guide: guide }}
+          />
+        ) : (
+          <Trans
+            i18nKey="The new version backs up the database when it starts. When it's done, reload this page to see {version}. To upgrade from the website instead, give the container the Docker socket: <guide>how, and the risks</guide>"
+            values={{ version: offer.version }}
+            components={{ guide: guide }}
+          />
+        )}
       </p>
       <LaterButtons status={status} large={false} />
     </div>
@@ -262,7 +290,11 @@ function VersionCard({ status, onUpgrade }: { status: UpdateStatus; onUpgrade: (
         {wide ? (
           <VersionCompare
             current={status.current.version}
-            currentNote={t('Built on {date}', { date: formatDate(status.current.builtAt) })}
+            currentNote={
+              status.current.builtAt
+                ? t('Built on {date}', { date: formatDate(status.current.builtAt) })
+                : t('A development build')
+            }
             next={offer.version}
             channel={channelLabel(t, offer)}
             nextNote={t('Released on {date}. {summary}', {
@@ -297,7 +329,10 @@ function VersionCard({ status, onUpgrade }: { status: UpdateStatus; onUpgrade: (
                 </Button>
                 <LaterButtons status={status} large className="contents" />
               </div>
-              <TimeAndRunner mode={status.install.mode} />
+              <TimeAndRunner
+                mode={status.install.mode}
+                requires={status.availableRequiresPackage}
+              />
             </>
           ) : (
             <ManualUpgrade status={status} />
@@ -320,16 +355,23 @@ function UpToDate({ status }: { status: UpdateStatus }) {
       <div className="min-w-0 flex-[1_1_260px]">
         <h2 className="text-lg">{t('Up to date')}</h2>
         <p className="text-sm text-muted-foreground tabular-nums">
-          {status.lastCheckedAt
-            ? t('Vault for iCloud {version}, released on {date}. Last checked {when}.', {
-                version: status.current.version,
-                date: formatDay(released),
-                when: formatWhen(status.lastCheckedAt),
-              })
-            : t('Vault for iCloud {version}, released on {date}.', {
-                version: status.current.version,
-                date: formatDay(released),
-              })}
+          {released
+            ? status.lastCheckedAt
+              ? t('Vault for iCloud {version}, released on {date}. Last checked {when}.', {
+                  version: status.current.version,
+                  date: formatDay(released),
+                  when: formatWhen(status.lastCheckedAt),
+                })
+              : t('Vault for iCloud {version}, released on {date}.', {
+                  version: status.current.version,
+                  date: formatDay(released),
+                })
+            : status.lastCheckedAt
+              ? t('Vault for iCloud {version}. Last checked {when}.', {
+                  version: status.current.version,
+                  when: formatWhen(status.lastCheckedAt),
+                })
+              : t('Vault for iCloud {version}.', { version: status.current.version })}
         </p>
       </div>
       {desktop ? (
@@ -566,7 +608,9 @@ function ThisInstance({ status }: { status: UpdateStatus }) {
             { label: t('Version'), value: status.current.version, className: 'tabular-nums' },
             {
               label: t('Build'),
-              value: formatDate(status.current.builtAt),
+              value: status.current.builtAt
+                ? formatDate(status.current.builtAt)
+                : t('A development build'),
               className: 'tabular-nums',
             },
             { label: t('Installed with'), value: installLabel(t, status.install.mode) },

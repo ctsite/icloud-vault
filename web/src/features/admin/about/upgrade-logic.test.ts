@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { bytesOfTotal, formatDuration, shownStep, upgradeStatus } from './upgrade-logic'
+import {
+  bytesOfTotal,
+  formatDuration,
+  localLogLine,
+  shownStep,
+  upgradeStatus,
+} from './upgrade-logic'
 
 import i18n from '@/i18n'
 
@@ -37,5 +43,15 @@ describe('the upgrade page', () => {
     expect(bytesOfTotal(127_720_000, 206_000_000, 'en')).toBe('128 / 206 MB')
     expect(bytesOfTotal(0, 206_000_000, 'en')).toBe('0 / 206 MB')
     expect(bytesOfTotal(1_500_000_000, 2_100_000_000, 'en')).toBe('1.5 / 2.1 GB')
+  })
+})
+
+describe('log lines', () => {
+  it("shows the server's UTC time as the local time of day, and leaves other lines", () => {
+    const line = '2026-11-24T08:12:03.123Z Backing up the database'
+    const local = new Date('2026-11-24T08:12:03.123Z')
+    const hh = String(local.getHours()).padStart(2, '0')
+    expect(localLogLine(line, 'en')).toMatch(new RegExp(`^${hh}:12:03 Backing up the database$`))
+    expect(localLogLine('no time here', 'en')).toBe('no time here')
   })
 })

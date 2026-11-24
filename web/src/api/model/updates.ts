@@ -1,8 +1,7 @@
 /**
- * About, update checks and upgrading (docs/api/updates.md). None of this is
- * on the server yet: every endpoint here is an addition. The update-check
- * settings themselves are the server's (`updateCheck` in the instance
- * settings, model/system.ts).
+ * About, update checks and upgrading (docs/api/updates.md), as the server
+ * implements them. The update-check settings are in the instance settings
+ * (`updateCheck`, model/system.ts).
  */
 import type { Message, UserSummary } from '../types'
 
@@ -61,22 +60,27 @@ export interface Upgrade {
   startedAt: string
   startedBy: UserSummary | null
   finishedAt: string | null
+  /** `seconds`: how long the download took (a decimal), once done. */
   download: { doneBytes: number; totalBytes: number; seconds: number | null }
   /** The database copy made before stopping (after the backup step). */
   backup: { fileName: string; sizeBytes: number } | null
   /** Accounts whose sync was paused for the upgrade (continued afterwards). */
   pausedAccounts: { id: string; name: string }[]
-  /** When the new version (or, after a rollback, the old one) began to answer. */
+  /**
+   * When the new version (or, after a rollback, the old one) began to answer.
+   * Null for an upgrade that ended before the service was stopped
+   * (`upgrade.not_started`): nothing was restarted.
+   */
   restartedAt: string | null
   /** The target release's "Added" notes, for the result. */
   newFeatures: string[]
   /** Set when the upgrade was rolled back. */
   failure: {
-    /** What happened, in one sentence (`upgrade.health_timeout`, …). */
+    /** What happened, in one sentence (`upgrade.health_timeout`, `upgrade.not_started`, …). */
     summary: Message
     /** Why, in plain words, with the next step (`upgrade.out_of_memory`, …). */
     reason: Message
-    /** The last lines of the log (English). */
+    /** The last lines of the log (English, each starting with an RFC 3339 time in UTC). */
     log: string[]
   } | null
 }
@@ -85,12 +89,24 @@ export interface Upgrade {
 export interface UpdateStatus {
   current: {
     version: string
-    builtAt: string
+    /** Null when unknown (a development build). */
+    builtAt: string | null
     commit: string
     /** This version's release, when the last check found it. */
     release: Release | null
   }
-  install: { mode: InstallMode; canUpgrade: boolean }
+  install: {
+    mode: InstallMode
+    canUpgrade: boolean
+    /**
+     * Why the website cannot upgrade although it looked possible (the
+     * Docker socket is mounted but unusable…): `install.socket_unusable`,
+     * `install.container_unknown`, `install.data_not_mounted` (with `manual`).
+     */
+    problem: Message | null
+    /** `manual`: the commands that upgrade it on the host, one per line. */
+    commands: string[]
+  }
   /** The source code (the GitHub repository). */
   sourceUrl: string
   lastCheckedAt: string | null
@@ -98,6 +114,8 @@ export interface UpdateStatus {
   checkError: Message | null
   /** The newest release newer than this one, in the chosen channels; null when up to date. */
   available: Release | null
+  /** The oldest QNAP package that can install `available`, when its notes say. */
+  availableRequiresPackage: string | null
   /** An administrator chose to skip this version: no reminders for it. */
   skippedVersion: string | null
   /** No reminders until then ("Remind me later"). */
@@ -142,6 +160,35 @@ export const updateMessages = {
   ),
   unknownFailure: msg(
     'The new version stopped for a reason it did not report. The log has the details.',
+  ),
+  noImage: msg(
+    'Version {version} names no image that can be installed from here. Upgrade on the host instead.',
+  ),
+  packageTooOld: msg(
+    'Version {version} needs version {required} or later of the QNAP package. Upgrade the package in QTS first.',
+  ),
+  notStarted: msg('The upgrade stopped before the service was restarted, so nothing changed.'),
+  newVersionStopped: msg(
+    "The new version stopped soon after it started, so the previous version was put back. The website is back, and photos and settings haven't changed.",
+  ),
+  interrupted: msg(
+    "The upgrade was interrupted, so the previous version was put back. The website is back, and photos and settings haven't changed.",
+  ),
+  exited: msg('The new version stopped with exit code {exitCode}. The log has the details.'),
+  backupFailed: msg(
+    "The database couldn't be copied before the upgrade (about {freeBytes} is free in the data folder). Free up space there and try again.",
+  ),
+  runnerFailed: msg(
+    'The helper that replaces the container stopped before it finished. The log has the details.',
+  ),
+  socketUnusable: msg(
+    "The Docker socket is mounted, but the service can't use it. Check that the container may read and write it.",
+  ),
+  containerUnknown: msg(
+    "The service can't find its own container through the Docker socket, so it can't upgrade itself.",
+  ),
+  dataNotMounted: msg(
+    'The data folder {path} is not a mounted folder or volume, so a new container would start without it. Mount it, then upgrade.',
   ),
   noticeSucceededTitle: msg('Upgraded to {version}'),
   noticeSucceededBody: msg("Syncing has continued. See what's new in About and updates."),

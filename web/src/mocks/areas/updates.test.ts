@@ -49,7 +49,8 @@ describe('update checks in the mock', () => {
     expect(status.current.version).toBe('1.3.2')
     expect(status.available).toMatchObject({ version: '1.4.0', prerelease: false })
     expect(status.remind).toBe(true)
-    expect(status.install).toEqual({ mode: 'qpkg', canUpgrade: true })
+    expect(status.install).toEqual({ mode: 'qpkg', canUpgrade: true, problem: null, commands: [] })
+    expect(status.availableRequiresPackage).toBe('1.2.0')
     expect((await api.attention.get()).update).toEqual({ version: '1.4.0' })
   })
 
@@ -118,7 +119,7 @@ describe('upgrading in the mock', () => {
     vi.advanceTimersByTime(upgradeTimeline.backup + 1000)
     expect((await updatesApi.upgrade()).upgrade).toMatchObject({
       step: 'backup',
-      download: { seconds: 38 },
+      download: { seconds: 37.6 },
     })
     vi.advanceTimersByTime(upgradeTimeline.start - upgradeTimeline.backup)
     const away = await failure(updatesApi.upgrade())
@@ -146,11 +147,55 @@ describe('upgrading in the mock', () => {
       state: 'rolled_back',
       from: '1.3.2',
       failure: {
-        summary: { code: 'upgrade.health_timeout', args: { seconds: 60 } },
+        summary: { code: 'upgrade.new_version_stopped' },
         reason: { code: 'upgrade.out_of_memory' },
       },
     })
+    expect(upgrade?.restartedAt).not.toBeNull()
     expect((await updatesApi.status()).current.version).toBe('1.3.2')
-    expect((await updatesApi.log()).lines.at(-1)).toContain('rolled back')
+    const lines = (await updatesApi.log()).lines
+    expect(lines.at(-1)).toContain('rolled back')
+    // Each line starts with an RFC 3339 time in UTC, as the server writes them.
+    expect(lines[0]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z /)
+  })
+
+  it('ends an upgrade that stops at the backup as rolled back, never restarted', async () => {
+    await as('admin', 'upgrade-not-started')
+    const { upgrade } = await updatesApi.upgrade()
+    expect(upgrade).toMatchObject({
+      state: 'rolled_back',
+      step: 'backup',
+      restartedAt: null,
+      failure: {
+        summary: {
+          code: 'upgrade.not_started',
+          message: 'The upgrade stopped before the service was restarted, so nothing changed.',
+        },
+        reason: { code: 'upgrade.backup_failed', args: { freeBytes: 41_000_000 } },
+      },
+    })
+  })
+
+  it('says why it cannot upgrade, as the server does', async () => {
+    await as('admin', 'install-socket-unusable')
+    const status = await updatesApi.status()
+    expect(status.install).toMatchObject({
+      mode: 'manual',
+      canUpgrade: false,
+      problem: { code: 'install.socket_unusable' },
+      commands: ['docker compose pull', 'docker compose up -d'],
+    })
+    await as('admin', 'package-too-old')
+    expect(await failure(updatesApi.start('1.4.0'))).toMatchObject({
+      code: 'upgrade.package_too_old',
+      args: { version: '1.4.0', required: '1.2.0' },
+    })
+    await as('admin', 'upgrade-no-image')
+    expect(await failure(updatesApi.start('1.4.0'))).toMatchObject({
+      code: 'upgrade.no_image',
+      args: { version: '1.4.0' },
+    })
+    await as('admin', 'development-build')
+    expect((await updatesApi.status()).current.builtAt).toBeNull()
   })
 })

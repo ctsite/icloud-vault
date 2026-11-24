@@ -7,6 +7,7 @@ import { UpgradeConfirm } from './upgrade-confirm'
 import {
   bytesOfTotal,
   formatDuration,
+  localLogLine,
   secondsBetween,
   shownStep,
   stepIndex,
@@ -266,7 +267,7 @@ function LogDialog({
           lang="en"
           className="m-0 max-h-[50dvh] overflow-auto rounded-lg bg-muted px-3.5 py-3 mono text-[12.5px] leading-5 whitespace-pre-wrap"
         >
-          {lines.join('\n')}
+          {lines.map((line) => localLogLine(line)).join('\n')}
         </pre>
       )}
     </ResponsiveDialog>
@@ -350,7 +351,12 @@ function RolledBack({ upgrade }: { upgrade: Upgrade }) {
         </span>
         <div role="alert" className="flex flex-col gap-2">
           <h1 className="text-display">
-            {t("The upgrade didn't finish; switched back to {version}", { version: upgrade.from })}
+            {upgrade.restartedAt === null
+              ? // It stopped before the service did: nothing was switched.
+                t("The upgrade didn't finish; {version} kept running", { version: upgrade.from })
+              : t("The upgrade didn't finish; switched back to {version}", {
+                  version: upgrade.from,
+                })}
           </h1>
           {failure ? (
             <p className="text-body">
@@ -374,7 +380,7 @@ function RolledBack({ upgrade }: { upgrade: Upgrade }) {
                 lang="en"
                 className="m-0 mt-2 overflow-x-auto rounded-lg bg-muted px-3.5 py-3 mono text-[12.5px] leading-5 whitespace-pre-wrap"
               >
-                {failure.log.join('\n')}
+                {failure.log.map((line) => localLogLine(line)).join('\n')}
               </pre>
             </details>
           </section>

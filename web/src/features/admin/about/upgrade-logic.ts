@@ -83,3 +83,21 @@ export function runnerLine(t: TFunction, runner: 'qpkg' | 'docker_socket' | 'man
     ? t('Run by a short-lived helper container')
     : t('Run by the management package on QTS')
 }
+
+/**
+ * A log line as people read it: the server starts each with an RFC 3339 time
+ * in UTC, shown here as the reader's local time of day. Other lines stay.
+ */
+export function localLogLine(line: string, language = currentLanguage()): string {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z) (.*)$/s.exec(line)
+  if (!match?.[1]) return line
+  const at = new Date(match[1])
+  if (Number.isNaN(at.getTime())) return line
+  const time = new Intl.DateTimeFormat(language, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).format(at)
+  return `${time} ${match[2] ?? ''}`
+}

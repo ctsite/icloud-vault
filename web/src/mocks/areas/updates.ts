@@ -4,7 +4,8 @@
  * An upgrade is described by when it started, so it follows the clock (and
  * Playwright's fake clock): 38 s downloading, 3 s backing up, 3 s stopping,
  * then the server is away while the new version starts (60 s; 72 s when the
- * upgrade fails and the old version is put back), then 8 s of checks. While
+ * new version stops and the old one is put back), then 8 s of checks. An
+ * upgrade that fails before the stop (the backup) never restarts. While
  * it is away every request fails at network level (`db.serverDownUntil`),
  * set by a timer when the restart begins and, should no timer have run, by
  * the first request of this area that notices it.
@@ -58,6 +59,8 @@ interface MockUpgrade {
   startedById: string | null
   /** The new version will not start (out of memory) and is rolled back. */
   fails: boolean
+  /** The database backup fails: the upgrade ends before the service stops. */
+  stopsAtBackup?: boolean
   pausedAccountIds: string[]
   /** The outcome has been applied to the state (the version, the audit log). */
   settled: boolean
@@ -71,7 +74,8 @@ function clockOf(u: MockUpgrade, now: number): number {
 }
 
 interface UpdatesState {
-  current: { version: string; builtAt: number; commit: string }
+  /** `builtAt` null: a development build. */
+  current: { version: string; builtAt: number | null; commit: string }
   /** What GitHub lists, newest first. */
   releases: Release[]
   install: InstallMode
@@ -84,6 +88,16 @@ interface UpdatesState {
   remindAfter: number | null
   upgrade: MockUpgrade | null
   nextUpgradeFails: boolean
+  /** The next upgrade stops at the database backup. */
+  nextUpgradeStopsAtBackup?: boolean
+  /** Why the website cannot upgrade although it looked possible (with `manual`). */
+  installProblem?: Message | null
+  /** The oldest QNAP package each release can be installed with, from its notes. */
+  requiresPackage?: Record<string, string>
+  /** The QNAP package installed (for `upgrade.package_too_old`). */
+  packageVersion?: string
+  /** Releases that name no image to install (`upgrade.no_image`). */
+  noImage?: string[]
 }
 
 function releases(now: number): Release[] {
@@ -165,6 +179,8 @@ function seed(now: number): UpdatesState {
     remindAfter: null,
     upgrade: null,
     nextUpgradeFails: false,
+    // As 1.4.0's notes say: the QNAP package must be 1.2.0 or later.
+    requiresPackage: { '1.4.0': '1.2.0' },
   }
 }
 
@@ -224,6 +240,7 @@ export function phaseAt(u: MockUpgrade, now: number): Phase {
   const at = (ms: number) => u.startedAt + ms
   if (e < t.backup) return { step: 'download', stepStartedAt: at(0) }
   if (e < t.stop) return { step: 'backup', stepStartedAt: at(t.backup) }
+  if (u.stopsAtBackup) return { finishedAt: at(t.stop), ok: false }
   if (e < t.start) return { step: 'stop', stepStartedAt: at(t.stop) }
   if (u.fails) {
     if (e < t.rolledBack) return { step: 'start', stepStartedAt: at(t.start) }
@@ -237,6 +254,8 @@ export function phaseAt(u: MockUpgrade, now: number): Phase {
 /** When the server is away during an upgrade: [from, until). */
 export function awayWindow(u: MockUpgrade): [number, number] {
   const t = upgradeTimeline
+  // An upgrade that stops at the backup never takes the server away.
+  if (u.stopsAtBackup) return [0, 0]
   return [u.startedAt + t.start, u.startedAt + (u.fails ? t.rolledBack : t.upAgain)]
 }
 
@@ -325,11 +344,9 @@ function auditEntry(
   }
 }
 
+/** As the server starts each log line: an RFC 3339 time in UTC. */
 function clock(ms: number): string {
-  const d = new Date(ms)
-  return [d.getHours(), d.getMinutes(), d.getSeconds()]
-    .map((n) => String(n).padStart(2, '0'))
-    .join(':')
+  return new Date(ms).toISOString()
 }
 
 /** The upgrade's log (English, as the service writes it), up to `now`. */
@@ -342,15 +359,24 @@ export function upgradeLog(u: MockUpgrade, when: number): string[] {
     [at(1_000), `Downloading icloud-vault ${u.to} (206 MB)`],
     [at(t.backup - 1_000), 'Download complete; the image digest matches the release'],
     [at(t.backup), `Backing up the database to icloud-vault-${u.from}.db`],
+  ]
+  if (u.stopsAtBackup) {
+    lines.push(
+      [at(t.stop - 1_000), 'Cannot copy the database: no space left on device'],
+      [at(t.stop), `The upgrade stopped: ${backupFailedEnglish}`],
+    )
+    return lines.filter(([when]) => when <= now).map(([when, text]) => `${clock(when)} ${text}`)
+  }
+  lines.push(
     [at(t.stop), 'Pausing syncs at a safe point'],
     [at(t.start - 1_000), `Stopping icloud-vault ${u.from}`],
     [at(t.start), `Starting icloud-vault ${u.to}`],
-  ]
+  )
   if (u.fails) {
     lines.push(
       [at(t.start + 2_000), 'Updating the database structure: 0042_place_groups'],
       [at(t.start + 58_000), 'The process was ended by the system (out of memory)'],
-      [at(t.start + 60_000), 'No answer to the health check within 60 seconds'],
+      [at(t.start + 60_000), `icloud-vault ${u.to} stopped (out of memory)`],
       [at(t.start + 61_000), `Rolling back to icloud-vault ${u.from}`],
       [at(t.rolledBack - 1_000), `icloud-vault ${u.from} passed the health check`],
       [at(t.rolledBack), 'Upgrade rolled back; syncs continue'],
@@ -366,6 +392,10 @@ export function upgradeLog(u: MockUpgrade, when: number): string[] {
   return lines.filter(([when]) => when <= now).map(([when, text]) => `${clock(when)} ${text}`)
 }
 
+/** The backup's failure, as its log line has it (in English, filled in). */
+const backupFailedEnglish =
+  "The database couldn't be copied before the upgrade (about 41 MB is free in the data folder). Free up space there and try again."
+
 function upgradeBody(db: MockDb, state: UpdatesState, u: MockUpgrade, now: number): Upgrade {
   const t = upgradeTimeline
   const phase = phaseAt(u, now)
@@ -374,32 +404,46 @@ function upgradeBody(db: MockDb, state: UpdatesState, u: MockUpgrade, now: numbe
   const release = state.releases.find((r) => r.version === u.to)
   const running = 'step' in phase
   const failed = !running && !phase.ok
-  const summary: Message = {
-    code: 'upgrade.health_timeout',
-    message: updateMessages.healthTimeout,
-    args: { seconds: 60 },
-  }
-  const reason: Message = {
-    code: 'upgrade.out_of_memory',
-    message: updateMessages.outOfMemory,
-    args: { freeBytes: 180_000_000 },
-  }
-  const restartedAt = u.fails
-    ? !running
-      ? u.startedAt + t.rolledBack
-      : null
-    : e >= t.upAgain
-      ? u.startedAt + t.upAgain
-      : null
+  // As the server: a new version that stops says so, with the reason the container gives;
+  // an upgrade that stops before the restart changed nothing.
+  const summary: Message = u.stopsAtBackup
+    ? { code: 'upgrade.not_started', message: updateMessages.notStarted, args: {} }
+    : {
+        code: 'upgrade.new_version_stopped',
+        message: updateMessages.newVersionStopped,
+        args: {},
+      }
+  const reason: Message = u.stopsAtBackup
+    ? {
+        code: 'upgrade.backup_failed',
+        message: updateMessages.backupFailed,
+        args: { freeBytes: 41_000_000 },
+      }
+    : {
+        code: 'upgrade.out_of_memory',
+        message: updateMessages.outOfMemory,
+        args: { freeBytes: 180_000_000 },
+      }
+  const restartedAt = u.stopsAtBackup
+    ? null
+    : u.fails
+      ? !running
+        ? u.startedAt + t.rolledBack
+        : null
+      : e >= t.upAgain
+        ? u.startedAt + t.upAgain
+        : null
   return {
     id: u.id,
     from: u.from,
     to: u.to,
     runner: u.runner,
     state: running ? 'running' : phase.ok ? 'succeeded' : 'rolled_back',
-    step: running ? phase.step : u.fails ? 'start' : 'verify',
+    step: running ? phase.step : u.stopsAtBackup ? 'backup' : u.fails ? 'start' : 'verify',
     stepStartedAt: new Date(
-      running ? phase.stepStartedAt : u.startedAt + (u.fails ? t.start : t.upAgain),
+      running
+        ? phase.stepStartedAt
+        : u.startedAt + (u.stopsAtBackup ? t.backup : u.fails ? t.start : t.upAgain),
     ).toISOString(),
     startedAt: new Date(u.startedAt).toISOString(),
     startedBy: user
@@ -414,10 +458,13 @@ function upgradeBody(db: MockDb, state: UpdatesState, u: MockUpgrade, now: numbe
     download: {
       doneBytes: Math.round(Math.min(imageBytes, (imageBytes * e) / t.backup)),
       totalBytes: imageBytes,
-      seconds: e >= t.backup ? t.backup / second : null,
+      // A decimal, as the server measures it.
+      seconds: e >= t.backup ? (t.backup - 400) / second : null,
     },
     backup:
-      e >= t.stop ? { fileName: `icloud-vault-${u.from}.db`, sizeBytes: databaseBytes } : null,
+      e >= t.stop && !u.stopsAtBackup
+        ? { fileName: `icloud-vault-${u.from}.db`, sizeBytes: databaseBytes }
+        : null,
     pausedAccounts: u.pausedAccountIds
       .map((id) => db.accounts.find((a) => a.id === id))
       .filter((a) => a !== undefined)
@@ -434,11 +481,17 @@ function statusBody(db: MockDb, state: UpdatesState, now: number): UpdateStatus 
   return {
     current: {
       version: state.current.version,
-      builtAt: new Date(state.current.builtAt).toISOString(),
+      builtAt:
+        state.current.builtAt === null ? null : new Date(state.current.builtAt).toISOString(),
       commit: state.current.commit,
       release: own,
     },
-    install: { mode: state.install, canUpgrade: state.install !== 'manual' },
+    install: {
+      mode: state.install,
+      canUpgrade: state.install !== 'manual',
+      problem: state.install === 'manual' ? (state.installProblem ?? null) : null,
+      commands: state.install === 'manual' ? ['docker compose pull', 'docker compose up -d'] : [],
+    },
     sourceUrl,
     lastCheckedAt:
       state.lastCheckedAt === null ? null : new Date(state.lastCheckedAt).toISOString(),
@@ -446,6 +499,7 @@ function statusBody(db: MockDb, state: UpdatesState, now: number): UpdateStatus 
       ? { code: 'update.check_failed', message: updateMessages.checkFailed, args: {} }
       : null,
     available: offer,
+    availableRequiresPackage: offer ? (state.requiresPackage?.[offer.version] ?? null) : null,
     skippedVersion: state.skippedVersion,
     remindAfter:
       state.remindAfter !== null && state.remindAfter > now
@@ -486,8 +540,14 @@ export function handlers(kit: MockKit): HttpHandler[] {
     const u = updatesState(store.get()).upgrade
     if (!u || u.settled || u.heldAt !== undefined) return
     const [away] = awayWindow(u)
-    const end = u.startedAt + (u.fails ? upgradeTimeline.rolledBack : upgradeTimeline.done)
-    for (const when of [away, end]) {
+    const end =
+      u.startedAt +
+      (u.stopsAtBackup
+        ? upgradeTimeline.stop
+        : u.fails
+          ? upgradeTimeline.rolledBack
+          : upgradeTimeline.done)
+    for (const when of u.stopsAtBackup ? [end] : [away, end]) {
       const wait = when - Date.now()
       if (wait < 0) continue
       const timer = setTimeout(() => {
@@ -632,6 +692,24 @@ export function handlers(kit: MockKit): HttpHandler[] {
             args: { version: body.version ?? '' },
           })
         }
+        if (state.noImage?.includes(offer.version)) {
+          return kit.problem(409, 'upgrade.no_image', {
+            message: updateMessages.noImage,
+            args: { version: offer.version },
+          })
+        }
+        const required = state.requiresPackage?.[offer.version]
+        if (
+          state.install === 'qpkg' &&
+          required &&
+          state.packageVersion &&
+          compareVersions(state.packageVersion, required) < 0
+        ) {
+          return kit.problem(409, 'upgrade.package_too_old', {
+            message: updateMessages.packageTooOld,
+            args: { version: offer.version, required },
+          })
+        }
         db.nextId += 1
         state.upgrade = {
           id: `up_${db.nextId}`,
@@ -641,12 +719,14 @@ export function handlers(kit: MockKit): HttpHandler[] {
           startedAt: now,
           startedById: user.id,
           fails: state.nextUpgradeFails,
+          stopsAtBackup: state.nextUpgradeStopsAtBackup ?? false,
           pausedAccountIds: db.accounts
             .filter((a) => a.detail.run?.pausedAt === null)
             .map((a) => a.id),
           settled: false,
         }
         state.nextUpgradeFails = false
+        state.nextUpgradeStopsAtBackup = false
         kit.audit(db, {
           actor: user,
           action: 'upgrade.start',
@@ -687,7 +767,13 @@ export function handlers(kit: MockKit): HttpHandler[] {
   ]
 }
 
-function startUpgrade(db: MockDb, agoMs: number, fails = false, held = false) {
+function startUpgrade(
+  db: MockDb,
+  agoMs: number,
+  fails = false,
+  held = false,
+  stopsAtBackup = false,
+) {
   const state = updatesState(db)
   const offer = available(db, state)
   const to = offer?.version ?? '1.4.0'
@@ -699,7 +785,8 @@ function startUpgrade(db: MockDb, agoMs: number, fails = false, held = false) {
     startedAt: Date.now() - agoMs,
     startedById: 'u_ming',
     fails,
-    pausedAccountIds: ['a_hua'],
+    stopsAtBackup,
+    pausedAccountIds: stopsAtBackup ? [] : ['a_hua'],
     settled: false,
     ...(held ? { heldAt: Date.now() } : {}),
   }
@@ -771,5 +858,33 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
   /** The next upgrade will fail to start and be rolled back. */
   'upgrade-will-fail': (db) => {
     updatesState(db).nextUpgradeFails = true
+  },
+  /** The upgrade to 1.4.0 stopped at the database backup a minute ago: nothing changed. */
+  'upgrade-not-started': (db) => {
+    startUpgrade(db, upgradeTimeline.stop + 60_000, false, false, true)
+  },
+  /** Docker Compose with a Docker socket the service can't use: it says why it can't upgrade. */
+  'install-socket-unusable': (db) => {
+    const state = updatesState(db)
+    state.install = 'manual'
+    state.installProblem = {
+      code: 'install.socket_unusable',
+      message: updateMessages.socketUnusable,
+      args: {},
+    }
+  },
+  /** A development build: no build date. */
+  'development-build': (db) => {
+    updatesState(db).current.builtAt = null
+  },
+  /** 1.4.0 needs the QNAP package 1.2.0, and 1.1.0 is installed. */
+  'package-too-old': (db) => {
+    const state = updatesState(db)
+    state.requiresPackage = { '1.4.0': '1.2.0' }
+    state.packageVersion = '1.1.0'
+  },
+  /** 1.4.0 names no image that can be installed from here. */
+  'upgrade-no-image': (db) => {
+    updatesState(db).noImage = ['1.4.0']
   },
 }

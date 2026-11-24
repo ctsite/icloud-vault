@@ -13,6 +13,8 @@ export const updatesShots: ShotList = {
     ['about-skipped', '/admin/about?tweak=update-skipped', 'super-admin'],
     ['about-check-failed', '/admin/about?tweak=update-check-fails', 'super-admin'],
     ['about-rolled-back', '/admin/about?tweak=upgrade-rolled-back', 'super-admin'],
+    ['about-socket-unusable', '/admin/about?tweak=install-socket-unusable', 'super-admin'],
+    ['about-dev-build', '/admin/about?tweak=up-to-date&tweak=development-build', 'super-admin'],
     [
       'upgrade-confirm',
       '/admin/about',
@@ -26,6 +28,7 @@ export const updatesShots: ShotList = {
     ],
     ['upgrade-downloading', '/upgrade?tweak=upgrade-downloading', 'super-admin'],
     ['upgrade-result', '/upgrade?tweak=upgrade-succeeded', 'super-admin'],
+    ['upgrade-not-started', '/upgrade?tweak=upgrade-not-started', 'super-admin'],
     [
       'upgrade-failed',
       '/upgrade?tweak=upgrade-rolled-back',
@@ -48,6 +51,7 @@ export const updatesShots: ShotList = {
   english: [
     'about',
     'about-manual',
+    'about-socket-unusable',
     'about-latest',
     'upgrade-confirm',
     'upgrade-downloading',

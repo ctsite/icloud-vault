@@ -75,6 +75,9 @@ export const responses: {
   // `reason` is described as a free object (it is a Message with a code).
   linkContext: Fits<Omit<Server.LinkContext, 'reason'>, Omit<Web.LinkContext, 'reason'>>
   layoutPreview: Fits<Server.LayoutPreview, Web.LayoutPreview>
+  updateStatus: Fits<Server.UpdateStatus, Web.UpdateStatus>
+  upgrade: Fits<Server.UpgradeAnswer, Web.UpgradeView>
+  upgradeLog: Fits<Server.UpgradeLog, Web.UpgradeLog>
 } = {
   session: true,
   currentUser: true,
@@ -110,6 +113,9 @@ export const responses: {
   appleSession: true,
   linkContext: true,
   layoutPreview: true,
+  updateStatus: true,
+  upgrade: true,
+  upgradeLog: true,
 }
 
 // What the website sends, as the server reads it.

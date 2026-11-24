@@ -182,6 +182,75 @@ test.describe('about and updates', () => {
     await expect(page.getByRole('switch', { name: zhT('Also check previews') })).toBeChecked()
   })
 
+  test('an upgrade that stopped before the restart says nothing changed', async ({ page }) => {
+    await open(page, '/upgrade', 'admin', 'upgrade-not-started')
+    await expect(
+      page.getByRole('heading', {
+        name: zhT("The upgrade didn't finish; {version} kept running", { version: '1.3.2' }),
+      }),
+    ).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText(
+      zhT('The upgrade stopped before the service was restarted, so nothing changed.'),
+    )
+    await expect(
+      page.getByText(
+        zhT(
+          "The database couldn't be copied before the upgrade (about {freeBytes} is free in the data folder). Free up space there and try again.",
+          { freeBytes: '41 MB' },
+        ),
+      ),
+    ).toBeVisible()
+    await scan(page)
+  })
+
+  test('a Docker socket the service cannot use is named above the commands', async ({ page }) => {
+    await openAbout(page, zhT, 'admin', 'install-socket-unusable')
+    await expect(
+      page.getByText(
+        zhT(
+          "The Docker socket is mounted, but the service can't use it. Check that the container may read and write it.",
+        ),
+      ),
+    ).toBeVisible()
+    await expect(page.getByLabel(zhT('Upgrade commands'))).toHaveText(
+      'docker compose pull\ndocker compose up -d',
+    )
+    await scan(page)
+  })
+
+  test('the package a release needs is said, and an older one is refused', async ({ page }) => {
+    await openAbout(page, zhT, 'super-admin', 'package-too-old')
+    await expect(
+      page.getByText(
+        zhT(
+          'This version needs the QNAP package {version} or later; if it is older, upgrade it in QTS first.',
+          { version: '1.2.0' },
+        ),
+      ),
+    ).toBeVisible()
+    await page
+      .getByRole('button', { name: zhT('Upgrade to {version}', { version: '1.4.0' }) })
+      .click()
+    const dialog = page.getByRole('dialog')
+    await dialog
+      .getByRole('button', { name: zhT('Upgrade to {version}', { version: '1.4.0' }) })
+      .click()
+    await expect(dialog.getByRole('alert')).toHaveText(
+      zhT(
+        'Version {version} needs version {required} or later of the QNAP package. Upgrade the package in QTS first.',
+        { version: '1.4.0', required: '1.2.0' },
+      ),
+    )
+    await scan(page)
+  })
+
+  test('a development build has no build date', async ({ page }) => {
+    await openAbout(page, zhT, 'admin', 'development-build')
+    await expect(page.getByRole('region', { name: zhT('This Vault for iCloud') })).toContainText(
+      zhT('A development build'),
+    )
+  })
+
   test('a failed check is said quietly', async ({ page }) => {
     await openAbout(page, zhT, 'admin', 'update-check-fails')
     await expect(
@@ -309,8 +378,7 @@ test.describe('upgrading', () => {
     ).toBeVisible()
     await expect(page.getByRole('alert')).toContainText(
       zhT(
-        "The new version didn't answer within {seconds} seconds of starting, so the previous version was put back. The website is back, and photos and settings haven't changed.",
-        { seconds: 60 },
+        "The new version stopped soon after it started, so the previous version was put back. The website is back, and photos and settings haven't changed.",
       ),
     )
     await page.getByText(zhT('Details')).click()
