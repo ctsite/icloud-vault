@@ -486,7 +486,7 @@ export type HeldView = {
   notified: UserSummary[]
 }
 
-export type InstallMode = "qpkg" | "docker_socket" | "manual"
+export type InstallMode = 'qpkg' | 'docker_socket' | 'manual'
 
 /** How the instance was installed. */
 export type InstallView = {
@@ -755,16 +755,19 @@ export type NotificationAccount = {
 }
 
 /** Where a notification's action leads. */
-export type NotificationLink = {
-  accountId: string
-  kind: "account"
-} | {
-  /** `network`, `security`, `storage` or `notifications`. */
-  section: string
-  kind: "system"
-} | {
-  kind: "about"
-}
+export type NotificationLink =
+  | {
+      accountId: string
+      kind: 'account'
+    }
+  | {
+      /** `network`, `security`, `storage` or `notifications`. */
+      section: string
+      kind: 'system'
+    }
+  | {
+      kind: 'about'
+    }
 
 /** The notification centre. */
 export type NotificationList = {
@@ -807,7 +810,7 @@ export type NotificationView = {
 }
 
 /** How an upgrade stands. */
-export type Outcome = "running" | "succeeded" | "rolled_back"
+export type Outcome = 'running' | 'succeeded' | 'rolled_back'
 
 /** The new owner of an account. */
 export type OwnerChange = {
@@ -969,7 +972,7 @@ export type RetryResult = {
 }
 
 /** A user's role on the website. */
-export type RoleView = "super_admin" | "admin" | "user"
+export type RoleView = 'super_admin' | 'admin' | 'user'
 
 /** An account backing up under a root. */
 export type RootAccount = {
@@ -988,7 +991,7 @@ export type RunCounts = {
 }
 
 /** Who replaces the container. */
-export type Runner = "qpkg" | "docker_socket"
+export type Runner = 'qpkg' | 'docker_socket'
 
 /** The scheduler's view of one account. */
 export type ScheduledAccount = {
@@ -1040,7 +1043,7 @@ export type SessionList = {
 }
 
 /** Where a browser stands. */
-export type SessionState = "setup_required" | "anonymous" | "totp_required" | "authenticated"
+export type SessionState = 'setup_required' | 'anonymous' | 'totp_required' | 'authenticated'
 
 /** The browser's session. `csrfToken` goes into the `X-CSRF-Token` header
  * of every request that changes something; it changes whenever the
@@ -1072,7 +1075,7 @@ export type SetupStatus = {
 }
 
 /** Which step of setup the browser is on. */
-export type SetupStep = "code" | "admin" | "done"
+export type SetupStep = 'code' | 'admin' | 'done'
 
 /** Signing in to Apple again. */
 export type SignInAgain = {
@@ -1111,7 +1114,7 @@ export type StartLink = {
 }
 
 /** The steps the website shows. */
-export type Step = "download" | "backup" | "stop" | "start" | "verify"
+export type Step = 'download' | 'backup' | 'stop' | 'start' | 'verify'
 
 /** An account's backup folder on a root's disk. */
 export type StorageAccount = {
@@ -1264,7 +1267,7 @@ export type TestResult = {
 }
 
 /** Light, dark, or as the system. */
-export type Theme = "system" | "light" | "dark"
+export type Theme = 'system' | 'light' | 'dark'
 
 /** An API token, as it sees itself. */
 export type TokenView = {
@@ -1490,104 +1493,104 @@ export type WindowView = {
 
 /** Every method and path the server answers. */
 export const serverOperations = [
-  "GET /api/v1/accounts",
-  "POST /api/v1/accounts",
-  "GET /api/v1/accounts/{id}",
-  "DELETE /api/v1/accounts/{id}",
-  "PATCH /api/v1/accounts/{id}",
-  "GET /api/v1/accounts/{id}/failures",
-  "POST /api/v1/accounts/{id}/failures/retry",
-  "POST /api/v1/accounts/{id}/held/confirm",
-  "GET /api/v1/accounts/{id}/held/items",
-  "POST /api/v1/accounts/{id}/held/keep",
-  "PUT /api/v1/accounts/{id}/owner",
-  "GET /api/v1/accounts/{id}/removal",
-  "GET /api/v1/accounts/{id}/runs",
-  "GET /api/v1/accounts/{id}/runs/{runId}",
-  "POST /api/v1/accounts/{id}/sign-in",
-  "POST /api/v1/accounts/{id}/sync",
-  "POST /api/v1/accounts/{id}/sync/cancel",
-  "POST /api/v1/accounts/{id}/sync/pause",
-  "POST /api/v1/accounts/{id}/sync/resume",
-  "GET /api/v1/accounts/{id}/viewer-candidates",
-  "PUT /api/v1/accounts/{id}/viewers/{userId}",
-  "DELETE /api/v1/accounts/{id}/viewers/{userId}",
-  "POST /api/v1/accounts/layout-preview",
-  "GET /api/v1/activity",
-  "POST /api/v1/apple/sessions",
-  "GET /api/v1/apple/sessions/{id}",
-  "DELETE /api/v1/apple/sessions/{id}",
-  "POST /api/v1/apple/sessions/{id}/code",
-  "POST /api/v1/apple/sessions/{id}/verify",
-  "GET /api/v1/attention",
-  "GET /api/v1/audit",
-  "GET /api/v1/backup-folders",
-  "GET /api/v1/events",
-  "GET /api/v1/health",
-  "GET /api/v1/instance",
-  "GET /api/v1/link",
-  "GET /api/v1/me",
-  "PATCH /api/v1/me",
-  "GET /api/v1/me/notification-channels",
-  "PATCH /api/v1/me/notification-channels/{id}",
-  "POST /api/v1/me/notification-channels/{id}/test",
-  "POST /api/v1/me/password",
-  "PATCH /api/v1/me/preferences",
-  "GET /api/v1/me/sessions",
-  "DELETE /api/v1/me/sessions",
-  "DELETE /api/v1/me/sessions/{id}",
-  "POST /api/v1/me/totp/disable",
-  "POST /api/v1/me/totp/enable",
-  "POST /api/v1/me/totp/recovery-codes",
-  "POST /api/v1/me/totp/setup",
-  "GET /api/v1/notifications",
-  "POST /api/v1/notifications/{id}/read",
-  "POST /api/v1/notifications/read-all",
-  "GET /api/v1/openapi.json",
-  "POST /api/v1/password/strength",
-  "GET /api/v1/session",
-  "POST /api/v1/session",
-  "DELETE /api/v1/session",
-  "POST /api/v1/session/elevate",
-  "POST /api/v1/session/totp",
-  "GET /api/v1/settings",
-  "PATCH /api/v1/settings",
-  "GET /api/v1/settings/network",
-  "PUT /api/v1/settings/network",
-  "POST /api/v1/settings/network/validate",
-  "GET /api/v1/settings/notification-channels",
-  "POST /api/v1/settings/notification-channels",
-  "DELETE /api/v1/settings/notification-channels/{id}",
-  "PATCH /api/v1/settings/notification-channels/{id}",
-  "GET /api/v1/settings/notification-channels/{id}/deliveries",
-  "POST /api/v1/settings/notification-channels/{id}/test",
-  "GET /api/v1/settings/roots",
-  "POST /api/v1/settings/roots",
-  "DELETE /api/v1/settings/roots",
-  "GET /api/v1/settings/security",
-  "GET /api/v1/setup",
-  "POST /api/v1/setup/admin",
-  "POST /api/v1/setup/code",
-  "GET /api/v1/storage",
-  "GET /api/v1/super-admin",
-  "POST /api/v1/super-admin/transfer",
-  "GET /api/v1/sync/schedule",
-  "GET /api/v1/updates",
-  "POST /api/v1/updates/check",
-  "POST /api/v1/updates/remind-later",
-  "POST /api/v1/updates/skip",
-  "DELETE /api/v1/updates/skip",
-  "GET /api/v1/upgrade",
-  "POST /api/v1/upgrade",
-  "GET /api/v1/upgrade/log",
-  "GET /api/v1/users",
-  "POST /api/v1/users",
-  "GET /api/v1/users/{id}",
-  "DELETE /api/v1/users/{id}",
-  "PATCH /api/v1/users/{id}",
-  "POST /api/v1/users/{id}/password",
-  "DELETE /api/v1/users/{id}/sessions",
-  "DELETE /api/v1/users/{id}/totp",
-  "GET /api/v1/vault/summary",
-  "GET /api/v1/whoami"
+  'GET /api/v1/accounts',
+  'POST /api/v1/accounts',
+  'GET /api/v1/accounts/{id}',
+  'DELETE /api/v1/accounts/{id}',
+  'PATCH /api/v1/accounts/{id}',
+  'GET /api/v1/accounts/{id}/failures',
+  'POST /api/v1/accounts/{id}/failures/retry',
+  'POST /api/v1/accounts/{id}/held/confirm',
+  'GET /api/v1/accounts/{id}/held/items',
+  'POST /api/v1/accounts/{id}/held/keep',
+  'PUT /api/v1/accounts/{id}/owner',
+  'GET /api/v1/accounts/{id}/removal',
+  'GET /api/v1/accounts/{id}/runs',
+  'GET /api/v1/accounts/{id}/runs/{runId}',
+  'POST /api/v1/accounts/{id}/sign-in',
+  'POST /api/v1/accounts/{id}/sync',
+  'POST /api/v1/accounts/{id}/sync/cancel',
+  'POST /api/v1/accounts/{id}/sync/pause',
+  'POST /api/v1/accounts/{id}/sync/resume',
+  'GET /api/v1/accounts/{id}/viewer-candidates',
+  'PUT /api/v1/accounts/{id}/viewers/{userId}',
+  'DELETE /api/v1/accounts/{id}/viewers/{userId}',
+  'POST /api/v1/accounts/layout-preview',
+  'GET /api/v1/activity',
+  'POST /api/v1/apple/sessions',
+  'GET /api/v1/apple/sessions/{id}',
+  'DELETE /api/v1/apple/sessions/{id}',
+  'POST /api/v1/apple/sessions/{id}/code',
+  'POST /api/v1/apple/sessions/{id}/verify',
+  'GET /api/v1/attention',
+  'GET /api/v1/audit',
+  'GET /api/v1/backup-folders',
+  'GET /api/v1/events',
+  'GET /api/v1/health',
+  'GET /api/v1/instance',
+  'GET /api/v1/link',
+  'GET /api/v1/me',
+  'PATCH /api/v1/me',
+  'GET /api/v1/me/notification-channels',
+  'PATCH /api/v1/me/notification-channels/{id}',
+  'POST /api/v1/me/notification-channels/{id}/test',
+  'POST /api/v1/me/password',
+  'PATCH /api/v1/me/preferences',
+  'GET /api/v1/me/sessions',
+  'DELETE /api/v1/me/sessions',
+  'DELETE /api/v1/me/sessions/{id}',
+  'POST /api/v1/me/totp/disable',
+  'POST /api/v1/me/totp/enable',
+  'POST /api/v1/me/totp/recovery-codes',
+  'POST /api/v1/me/totp/setup',
+  'GET /api/v1/notifications',
+  'POST /api/v1/notifications/{id}/read',
+  'POST /api/v1/notifications/read-all',
+  'GET /api/v1/openapi.json',
+  'POST /api/v1/password/strength',
+  'GET /api/v1/session',
+  'POST /api/v1/session',
+  'DELETE /api/v1/session',
+  'POST /api/v1/session/elevate',
+  'POST /api/v1/session/totp',
+  'GET /api/v1/settings',
+  'PATCH /api/v1/settings',
+  'GET /api/v1/settings/network',
+  'PUT /api/v1/settings/network',
+  'POST /api/v1/settings/network/validate',
+  'GET /api/v1/settings/notification-channels',
+  'POST /api/v1/settings/notification-channels',
+  'DELETE /api/v1/settings/notification-channels/{id}',
+  'PATCH /api/v1/settings/notification-channels/{id}',
+  'GET /api/v1/settings/notification-channels/{id}/deliveries',
+  'POST /api/v1/settings/notification-channels/{id}/test',
+  'GET /api/v1/settings/roots',
+  'POST /api/v1/settings/roots',
+  'DELETE /api/v1/settings/roots',
+  'GET /api/v1/settings/security',
+  'GET /api/v1/setup',
+  'POST /api/v1/setup/admin',
+  'POST /api/v1/setup/code',
+  'GET /api/v1/storage',
+  'GET /api/v1/super-admin',
+  'POST /api/v1/super-admin/transfer',
+  'GET /api/v1/sync/schedule',
+  'GET /api/v1/updates',
+  'POST /api/v1/updates/check',
+  'POST /api/v1/updates/remind-later',
+  'POST /api/v1/updates/skip',
+  'DELETE /api/v1/updates/skip',
+  'GET /api/v1/upgrade',
+  'POST /api/v1/upgrade',
+  'GET /api/v1/upgrade/log',
+  'GET /api/v1/users',
+  'POST /api/v1/users',
+  'GET /api/v1/users/{id}',
+  'DELETE /api/v1/users/{id}',
+  'PATCH /api/v1/users/{id}',
+  'POST /api/v1/users/{id}/password',
+  'DELETE /api/v1/users/{id}/sessions',
+  'DELETE /api/v1/users/{id}/totp',
+  'GET /api/v1/vault/summary',
+  'GET /api/v1/whoami',
 ] as const
