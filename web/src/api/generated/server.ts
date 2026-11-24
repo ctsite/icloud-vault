@@ -101,6 +101,71 @@ export type ActivityList = {
   items: ActivityItem[]
 }
 
+/** An album's cover, or a shared library's. */
+export type AlbumCover = {
+  /** The item. */
+  id: string
+  thumb?: null | ThumbView
+  /** The thumbnail's dominant colour (a neutral grey for now). */
+  color: string
+}
+
+export type AlbumList = {
+  /** By account, then iCloud's order. */
+  albums: AlbumSummaryView[]
+  sharedLibraries: SharedLibraryView[]
+}
+
+/** An album the item is in. */
+export type AlbumRefView = {
+  id: string
+  name?: string | null
+  /** The folders it is in, outermost first. */
+  folders: string[]
+  cover?: null | ThumbView
+}
+
+export type AlbumSuggestion = {
+  id: string
+  accountId: string
+  name?: string | null
+  count: number
+  cover?: null | AlbumCover
+}
+
+/** An album or folder. */
+export type AlbumSummaryView = {
+  id: string
+  accountId: string
+  /** As in iCloud. */
+  name?: string | null
+  /** `album` or `folder`. */
+  kind: string
+  /** The folder it is in; null at the top. */
+  parentId?: string | null
+  /** iCloud's order among its siblings. */
+  position: number
+  /** Items the caller sees (the library area); 0 for a folder. */
+  count: number
+  /** iCloud's key photo (or the first item); empty for an empty album
+   * and for folders. */
+  covers: AlbumCover[]
+  /** The capture days of its first and last items by date. */
+  firstDay?: string | null
+  lastDay?: string | null
+}
+
+/** What an integration wrote about the item. */
+export type AnnotationView = {
+  id: string
+  namespace: string
+  body: Record<string, unknown>
+  createdAt: string
+  updatedAt: string
+  /** The name of the token that wrote it (the namespace when unknown). */
+  source: string
+}
+
 /** An Apple sign-in in progress, as the website sees it. */
 export type AppleSessionView = {
   id: string
@@ -134,6 +199,137 @@ export type AppleSessionView = {
   resendsLeft: number
 }
 
+export type ArchiveLink = {
+  url: string
+  name: string
+}
+
+/** `PublicKeyCredential.toJSON()` after `get()` (WebAuthn Level 3
+ * `AuthenticationResponseJSON`). */
+export type AssertionResponse = {
+  /** The credential id, base64url. */
+  id: string
+  rawId?: string | null
+  type: string
+  response: AssertionResponseData
+  authenticatorAttachment?: string | null
+  clientExtensionResults?: Record<string, unknown> | null
+}
+
+export type AssertionResponseData = {
+  /** base64url. */
+  clientDataJSON: string
+  /** base64url. */
+  authenticatorData: string
+  /** base64url. */
+  signature: string
+  /** base64url; present for discoverable credentials. */
+  userHandle?: string | null
+}
+
+/** Everything about one item. */
+export type AssetDetailView = {
+  summary: AssetSummaryView
+  addedAt?: string | null
+  /** Seconds east of UTC where it was taken. */
+  tzOffset?: number | null
+  tzName?: string | null
+  title?: string | null
+  description?: string | null
+  keywords: string[]
+  location?: null | LocationView
+  /** Address text. */
+  place?: string | null
+  /** The renditions show the edited version. */
+  edited: boolean
+  /** `present`, `recently_deleted` or `gone`. */
+  icloudState: string
+  leftIcloudAt?: string | null
+  trashedAt?: string | null
+  master?: null | MasterView
+  files: AssetFileView[]
+  derivatives: DerivativeView[]
+  exif?: null | ExifView
+  albums: AlbumRefView[]
+  annotations: AnnotationView[]
+  renditions: RenditionsView
+  downloads: DownloadOption[]
+  archive: ArchiveLink
+}
+
+/** A file of the item. */
+export type AssetFileView = {
+  id: string
+  /** `original`, `original_alt`, `live_video`, `full`, `large`,
+   * `medium`, `thumb`, `video_full`, `video_medium`, `video_small`,
+   * `live_video_edited`, `sidecar`. */
+  kind: string
+  ofMaster: boolean
+  /** `backup` or `cache`. */
+  destination: string
+  uti?: string | null
+  width?: number | null
+  height?: number | null
+  size?: number | null
+  /** `pending`, `downloading`, `downloaded`, `verified`, `failed`,
+   * `skipped`, `removed`. */
+  state: string
+  /** Matched iCloud's checksum; null until checked. */
+  checksumOk?: boolean | null
+  downloadedAt?: string | null
+  verifiedAt?: string | null
+  removedFromIcloud: boolean
+  /** The file's name as saved. */
+  name?: string | null
+  /** Backup files: where it lies in the account's backup folder. */
+  path?: string | null
+  /** GET it to download; null while it is not on the NAS. */
+  url?: string | null
+}
+
+/** A page of a list. */
+export type AssetPage = {
+  items: AssetSummaryView[]
+  /** `after` for the next (older) page; null at the end. */
+  next?: string | null
+  /** `before` for the previous (newer) page; null at the start. */
+  prev?: string | null
+  /** `around` pages: the list index of the first item (0 is the newest). */
+  offset?: number | null
+}
+
+/** An item as a grid shows it. */
+export type AssetSummaryView = {
+  id: string
+  accountId: string
+  /** Local capture time, `YYYY-MM-DDTHH:mm:ss`, no zone. */
+  localTime: string
+  /** `YYYY-MM-DD`. */
+  day: string
+  /** `photo` or `video`. */
+  kind: string
+  flags: string[]
+  favorite: boolean
+  /** `library`, `hidden` or `trash`. */
+  area: string
+  /** Still in iCloud's library; false: kept only in the vault. */
+  inIcloud: boolean
+  /** As shown (orientation applied). */
+  width: number
+  height: number
+  durationMs?: number | null
+  thumb?: null | ThumbView
+  /** The thumbnail's dominant colour (a neutral grey for now). */
+  color: string
+  /** In the trash: when it went there. */
+  trashedAt?: string | null
+  trashedBy?: null | UserSummary
+  /** In the trash: when it is deleted from the NAS. */
+  purgeAt?: string | null
+  /** When it left iCloud, when it did. */
+  leftIcloudAt?: string | null
+}
+
 /** What needs the signed-in user's attention, for the badges. */
 export type Attention = {
   /** Accounts the user may act on (administrators: all; users: those
@@ -154,6 +350,18 @@ export type AttentionAccount = {
   name: string
   /** `needs_reauth` or `error`. */
   status: string
+}
+
+export type AttestationResponse = {
+  /** base64url. */
+  clientDataJSON: string
+  /** base64url. */
+  attestationObject: string
+  /** `internal`, `hybrid`, `usb`, `nfc`, `ble`… */
+  transports?: string[] | null
+  authenticatorData?: string | null
+  publicKey?: string | null
+  publicKeyAlgorithm?: number | null
 }
 
 /** One audit entry. */
@@ -184,6 +392,14 @@ export type AuditPage = {
   nextBefore?: string | null
 }
 
+export type AuthenticatorSelection = {
+  /** `required`. */
+  residentKey: string
+  requireResidentKey: boolean
+  /** `required`. */
+  userVerification: string
+}
+
 /** A newer release to remind administrators of. */
 export type AvailableUpdate = {
   version: string
@@ -192,7 +408,7 @@ export type AvailableUpdate = {
 export type BackupFolderView = {
   path: string
   usedBytes: number
-  /** Free on its disk (0 when the disk cannot be read). */
+  /** Free on its disk; 0 (never null) when the disk cannot be read. */
   freeBytes: number
   template: string
 }
@@ -213,6 +429,32 @@ export type BackupRootList = {
 export type BackupView = {
   fileName: string
   sizeBytes: number
+}
+
+export type BucketList = {
+  /** `day`, `month` or `none`. */
+  granularity: string
+  /** Newest first. */
+  buckets: BucketView[]
+  total: number
+}
+
+/** A group of a list. */
+export type BucketView = {
+  /** `YYYY-MM-DD`, `YYYY-MM`, or empty for `none`. */
+  key: string
+  count: number
+  /** `after=<start>` lists the group from its first item; `before=<start>`
+   * lists the items just before it. */
+  start: string
+  /** Day groups of the capture order: where most of the day's items were
+   * taken. */
+  place?: string | null
+}
+
+export type CameraCount = {
+  model: string
+  count: number
 }
 
 /** A certificate and key to check. */
@@ -319,6 +561,14 @@ export type CodeEntry = {
   code: string
 }
 
+/** Proof that the person at the keyboard is the signed-in user: the
+ * password, or a passkey's answer to a challenge from `POST
+ * /session/elevate/options`. Exactly one of the two. */
+export type Confirmation = {
+  password?: string | null
+  passkey?: null | AssertionResponse
+}
+
 /** A count of things changed. */
 export type Count = {
   count: number
@@ -337,6 +587,20 @@ export type CreateFirstAdminRequest = {
   username: string
   displayName: string
   password: string
+}
+
+/** A passkey named in options. */
+export type CredentialDescriptor = {
+  /** `public-key`. */
+  type: string
+  /** The credential id, base64url. */
+  id: string
+  transports: string[]
+}
+
+export type CredentialParameter = {
+  type: string
+  alg: number
 }
 
 /** The signed-in user. */
@@ -378,6 +642,61 @@ export type DeliveryView = {
   createdAt: string
 }
 
+export type DerivativeView = {
+  id: string
+  /** `thumb`, `preview`, `video`, `poster`. */
+  purpose: string
+  /** `apple` or `local`. */
+  source: string
+  format?: string | null
+  width?: number | null
+  height?: number | null
+  size?: number | null
+  contentHash?: string | null
+  ready: boolean
+}
+
+/** The bytes of each kind of archive. */
+export type DownloadEstimate = {
+  count: number
+  /** The web versions (JPEG, or what the NAS made, and MP4). */
+  web: number
+  /** The originals (with RAW + JPEG pairs' other half). */
+  original: number
+  /** What including the Live Photo videos adds. */
+  liveVideos: number
+}
+
+/** One entry of the download menu. */
+export type DownloadOption = {
+  /** `web`, `original`, `alternate`, `edited`, `live_video`,
+   * `edited_live_video`. */
+  variant: string
+  /** The file's name as it will be saved. */
+  name: string
+  /** Its media type. */
+  type: string
+  size?: number | null
+  url: string
+}
+
+/** An archive to make. */
+export type DownloadRequest = {
+  /** 1 to 5,000 item ids. */
+  ids: string[]
+  /** `original` (default) or `web`. */
+  variant?: string | null
+  /** With the Live Photo videos (default true). */
+  liveVideos?: boolean | null
+}
+
+/** Where to fetch the archive. */
+export type DownloadTicket = {
+  url: string
+  filename: string
+  expiresAt: string
+}
+
 export type DownloadView = {
   doneBytes: number
   totalBytes: number
@@ -393,6 +712,37 @@ export type EffectiveNetwork = {
   trustedProxies: string[]
 }
 
+/** Which trash to empty. */
+export type EmptyTrash = {
+  /** Only these accounts' trash; without it, every account the user may
+   * clear (owned; every account for the super administrator). */
+  accounts?: string[] | null
+}
+
+/** Items to download. */
+export type EstimateRequest = {
+  /** 1 to 5,000 item ids. */
+  ids: string[]
+}
+
+/** What the file itself says (EXIF, QuickTime). */
+export type ExifView = {
+  cameraMake?: string | null
+  cameraModel?: string | null
+  lens?: string | null
+  focalLength?: number | null
+  focalLength35mm?: number | null
+  fNumber?: number | null
+  /** Seconds. */
+  exposureTime?: number | null
+  iso?: number | null
+  width?: number | null
+  height?: number | null
+  durationMs?: number | null
+  videoCodec?: string | null
+  frameRate?: number | null
+}
+
 export type FailureView = {
   summary: CodedMessage
   reason: CodedMessage
@@ -402,11 +752,36 @@ export type FailureView = {
 
 /** One input that was not accepted. */
 export type FieldError = {
-  /** A stable code, for example `password.too_short`. */
+  /** A stable code, for example `password.too_long`. */
   code: string
   /** An English message key. */
   message: string
   args: Record<string, unknown>
+}
+
+/** One entry of a folder. */
+export type FileEntry = {
+  name: string
+  path: string
+  /** `folder` or `file`. */
+  kind: string
+  /** Files only. */
+  sizeBytes?: number | null
+  /** Files only. */
+  modifiedAt?: string | null
+}
+
+/** A folder's entries, for choosing a certificate or key file. */
+export type FileListing = {
+  /** The folder listed; null for the list of allowed folders. */
+  path?: string | null
+  /** Null at an allowed folder (and for the list). */
+  parent?: string | null
+  /** The allowed folders: the data folder and the certificate folders
+   * mounted into the container (`ICV_CERT_DIRS`). */
+  roots: string[]
+  /** Folders first, then files, by name. */
+  entries: FileEntry[]
 }
 
 /** What to download (everything is recorded); empty means everything. */
@@ -486,6 +861,12 @@ export type HeldView = {
   notified: UserSummary[]
 }
 
+/** Items to change. */
+export type IdList = {
+  /** 1 to 10,000 item ids. */
+  ids: string[]
+}
+
 export type InstallMode = 'qpkg' | 'docker_socket' | 'manual'
 
 /** How the instance was installed. */
@@ -531,6 +912,23 @@ export type InstanceSettingsUpdate = {
   updateCheck?: null | UpdateCheckSettings
 }
 
+export type KeywordSuggestion = {
+  text: string
+  count: number
+}
+
+export type LabelSource = {
+  namespace: string
+  /** The name of the token that wrote it. */
+  name: string
+}
+
+export type LabelSuggestionView = {
+  name: string
+  source: LabelSource
+  count: number
+}
+
 /** What the last message through a channel did. */
 export type LastDelivery = {
   at: string
@@ -549,6 +947,26 @@ export type LayoutPreviewRequest = {
   template: string
   /** Shown in front of the examples when given. */
   backupFolder?: string | null
+  /** The account's name as typed (linking, or changing it): fills
+   * `{account}` (addition). */
+  accountName?: string | null
+  /** An existing account whose name fills `{account}` when no
+   * `accountName` is given (addition; one the caller may manage). */
+  accountId?: string | null
+}
+
+/** How many items each area and smart album holds. */
+export type LibraryCounts = {
+  library: number
+  /** Null unless the hidden photos are open. */
+  hidden?: number | null
+  /** The vault's trash. */
+  trash: number
+  /** Library and (when open) hidden items kept only in the vault. */
+  vaultOnly: number
+  /** Each smart album's size, by its name (`favorites`, `videos`,
+   * `live_photos`, …). */
+  smart: Record<string, unknown>
 }
 
 /** How big the iCloud library is, as far as iCloud tells (not known yet:
@@ -603,6 +1021,33 @@ export type ListenerView = {
   address: string
 }
 
+export type ListFacets = {
+  /** The list without its `media` parameter. */
+  total: number
+  media: MediaCounts
+}
+
+export type LocationView = {
+  latitude: number
+  longitude: number
+  altitude?: number | null
+}
+
+export type MasterView = {
+  filename?: string | null
+  itemType?: string | null
+  width?: number | null
+  height?: number | null
+}
+
+/** How many of each media type a list holds. */
+export type MediaCounts = {
+  photo: number
+  video: number
+  live: number
+  screenshot: number
+}
+
 /** A message: its key and the values for its placeholders. */
 export type Message = {
   /** English text with `{placeholders}`; also the translation key. */
@@ -641,6 +1086,11 @@ export type MyChannelChange = {
 
 export type MyChannelList = {
   items: MyChannel[]
+}
+
+export type NamedCount = {
+  name: string
+  count: number
 }
 
 /** A problem with the network that people should know about. */
@@ -719,6 +1169,13 @@ export type NewChannel = {
   name: string
   enabled?: boolean
   settings: ChannelSettingsInput
+}
+
+/** A new passkey. */
+export type NewPasskeyRequest = {
+  /** 1 to 64 characters, such as "Mac (Chrome)". */
+  name: string
+  credential: RegistrationResponse
 }
 
 /** A new account's sync mode. */
@@ -817,9 +1274,87 @@ export type OwnerChange = {
   userId: string
 }
 
-/** A password confirmation. */
-export type PasswordConfirmation = {
-  password: string
+/** Options for `navigator.credentials.create()` (WebAuthn Level 3
+ * `PublicKeyCredentialCreationOptionsJSON`). */
+export type PasskeyCreationOptions = {
+  rp: RpEntity
+  user: UserEntity
+  /** 32 random bytes, base64url. */
+  challenge: string
+  /** ES256 (-7), EdDSA (-8) and RS256 (-257), in that order. */
+  pubKeyCredParams: CredentialParameter[]
+  /** Milliseconds. */
+  timeout: number
+  /** The user's passkeys for this host, so a device that has one says so. */
+  excludeCredentials: CredentialDescriptor[]
+  authenticatorSelection: AuthenticatorSelection
+  /** Always `none`. */
+  attestation: string
+  extensions: Record<string, unknown>
+}
+
+export type PasskeyHost = {
+  rpId: string
+  count: number
+}
+
+/** Passkeys, newest first. */
+export type PasskeyList = {
+  items: PasskeyView[]
+}
+
+/** A passkey's new name. */
+export type PasskeyRename = {
+  name: string
+}
+
+/** Options for `navigator.credentials.get()` (WebAuthn Level 3
+ * `PublicKeyCredentialRequestOptionsJSON`). */
+export type PasskeyRequestOptions = {
+  /** 32 random bytes, base64url. */
+  challenge: string
+  rpId: string
+  /** Milliseconds. */
+  timeout: number
+  /** Always `required`. */
+  userVerification: string
+  /** The user's passkeys for this host (confirmation only; signing in
+   * leaves it out, so the browser offers every passkey it has here). */
+  allowCredentials?: CredentialDescriptor[] | null
+}
+
+/** Signing in with a passkey. */
+export type PasskeySignIn = {
+  credential: AssertionResponse
+}
+
+/** The passkeys on this site. */
+export type PasskeySummary = {
+  /** Every user's passkeys. */
+  count: number
+  /** Users with at least one. */
+  users: number
+  /** By the host name they were made for, most first. */
+  hosts: PasskeyHost[]
+}
+
+/** A passkey as the website shows it. */
+export type PasskeyView = {
+  /** The credential id, base64url. */
+  id: string
+  /** The user's name for it, 1 to 64 characters. */
+  name: string
+  createdAt: string
+  /** The last sign-in or confirmation with it. */
+  lastUsedAt?: string | null
+  /** BE: it can be synced or backed up. */
+  backupEligible: boolean
+  /** BS: it is synced or backed up now (as last seen). */
+  backedUp: boolean
+  /** `internal`, `hybrid`, `usb`, `nfc`, `ble`… */
+  transports: string[]
+  /** The host name it was made for; it works only there. */
+  rpId: string
 }
 
 /** A password set by an administrator. */
@@ -861,6 +1396,10 @@ export type PolicyView = {
   trashDays: number
   /** When mirror mode was turned on; null in vault mode. */
   mirrorSince?: string | null
+}
+
+export type PosterView = {
+  url: string
 }
 
 /** Personal settings. */
@@ -908,9 +1447,26 @@ export type ProfileUpdate = {
   displayName: string
 }
 
+/** How many were deleted from the NAS. */
+export type PurgeResult = {
+  purged: number
+}
+
 /** Recovery codes, shown once. Each signs in once instead of a code. */
 export type RecoveryCodes = {
   recoveryCodes: string[]
+}
+
+/** `PublicKeyCredential.toJSON()` after `create()` (WebAuthn Level 3
+ * `RegistrationResponseJSON`). */
+export type RegistrationResponse = {
+  /** The credential id, base64url. */
+  id: string
+  rawId?: string | null
+  type: string
+  response: AttestationResponse
+  authenticatorAttachment?: string | null
+  clientExtensionResults?: Record<string, unknown> | null
 }
 
 /** A release, as the website shows it. */
@@ -959,6 +1515,27 @@ export type RemoveAccount = {
   confirmName?: string | null
 }
 
+/** What went to the trash. */
+export type RemoveResult = {
+  removed: number
+  /** Of those, how many were kept only in the vault. */
+  vaultOnly: number
+}
+
+/** What a browser can show. Each URL carries the content's version (`v`),
+ * so it changes when the content does and is cached for good. */
+export type RenditionsView = {
+  preview?: null | StillView
+  video?: null | VideoView
+  liveVideo?: null | VideoView
+  poster?: null | PosterView
+}
+
+/** How many came back from the trash. */
+export type RestoreResult = {
+  restored: number
+}
+
 /** Which failures to try again (all when left out). */
 export type RetryRequest = {
   ids?: string[] | null
@@ -979,6 +1556,13 @@ export type RootAccount = {
   id: string
   name: string
   backupFolder: string
+}
+
+export type RpEntity = {
+  /** The host name. */
+  id: string
+  /** The instance's name. */
+  name: string
 }
 
 export type RunCounts = {
@@ -1018,6 +1602,23 @@ export type ScheduleView = {
   windows: WindowView[]
 }
 
+/** The values the search filters offer. */
+export type SearchOptions = {
+  /** Every camera model, by name. */
+  cameras: CameraCount[]
+  /** Annotation sources with items. */
+  sources: SourceCount[]
+}
+
+/** Up to five of each, those with the most items first. */
+export type SearchSuggestions = {
+  albums: AlbumSuggestion[]
+  keywords: KeywordSuggestion[]
+  places: NamedCount[]
+  cameras: CameraCount[]
+  labels: LabelSuggestionView[]
+}
+
 /** Who would be affected by requiring two-step verification. */
 export type SecuritySummary = {
   userCount: number
@@ -1035,6 +1636,10 @@ export type SessionInfo = {
   expiresAt: string
   ip?: string | null
   userAgent?: string | null
+  /** How it signed in: `password`, `password_totp`,
+   * `password_recovery_code`, `passkey` or `setup` (addition; null for
+   * sessions from before this was kept). */
+  signInMethod?: string | null
 }
 
 /** The own sessions (signed-in browsers), the current one included. */
@@ -1077,6 +1682,20 @@ export type SetupStatus = {
 /** Which step of setup the browser is on. */
 export type SetupStep = 'code' | 'admin' | 'done'
 
+/** An iCloud Shared Library. */
+export type SharedLibraryView = {
+  id: string
+  /** The accounts the caller sees it through (one each until a shared
+   * library seen by several accounts is stored once). */
+  accountIds: string[]
+  /** iCloud gives the catalog no name: always null. */
+  name?: string | null
+  count: number
+  lastAddedAt?: string | null
+  /** Its newest items, up to five. */
+  covers: AlbumCover[]
+}
+
 /** Signing in to Apple again. */
 export type SignInAgain = {
   /** The Apple ID password; without it the stored one is used. */
@@ -1102,6 +1721,13 @@ export type SignInView = {
   signedInAt?: string | null
 }
 
+export type SourceCount = {
+  namespace: string
+  /** The name of the token that writes it (the namespace when unknown). */
+  name: string
+  count: number
+}
+
 /** Starting a sign-in for a new Apple ID. */
 export type StartLink = {
   appleId: string
@@ -1115,6 +1741,12 @@ export type StartLink = {
 
 /** The steps the website shows. */
 export type Step = 'download' | 'backup' | 'stop' | 'start' | 'verify'
+
+export type StillView = {
+  /** Add `&w=<one of widths>`. */
+  url: string
+  widths: number[]
+}
 
 /** An account's backup folder on a root's disk. */
 export type StorageAccount = {
@@ -1148,9 +1780,9 @@ export type StorageSummary = {
 export type Strength = {
   /** zxcvbn's score, 0 (guessable) to 4 (very hard to guess). */
   score: number
-  /** Whether the password meets the rule (its length). */
+  /** Whether the password may be used: not empty, at most 1024 bytes. */
   acceptable: boolean
-  /** The shortest length accepted. */
+  /** The shortest length accepted (1: any password that is not empty). */
   minLength: number
 }
 
@@ -1183,9 +1815,8 @@ export type SyncFailureList = {
 export type SyncFailureView = {
   id: string
   runId?: string | null
-  /** The file's name; null for administrators who manage the account
-   * without seeing its photos.
-   * Empty for an administrator who may not see the account's photos. */
+  /** The file's name; empty (never null) for an administrator who
+   * manages the account without seeing its photos. */
   fileName: string
   /** `download`, `verify`, `write`, `media`… */
   stage: string
@@ -1269,6 +1900,14 @@ export type TestResult = {
 /** Light, dark, or as the system. */
 export type Theme = 'system' | 'light' | 'dark'
 
+/** A thumbnail: `url` with `?w=` set to one of `widths`. */
+export type ThumbView = {
+  /** Carries the content's version in its path, so it is cached for
+   * good; it never has a query string of its own. */
+  url: string
+  widths: number[]
+}
+
 /** An API token, as it sees itself. */
 export type TokenView = {
   id: string
@@ -1310,8 +1949,9 @@ export type TotpStatus = {
 export type TransferRequest = {
   /** The new super administrator (an enabled user). */
   userId: string
-  /** The caller's password. */
-  password: string
+  /** The caller's password, or */
+  password?: string | null
+  passkey?: null | AssertionResponse
 }
 
 /** How the service looks for new versions (the check itself comes later). */
@@ -1381,9 +2021,16 @@ export type UserDetail = UserView & {
   sessions: number
 }
 
-/** Users who could be added as viewers. */
+export type UserEntity = {
+  /** The user handle: 32 random bytes, base64url. */
+  id: string
+  name: string
+  displayName: string
+}
+
+/** The users. */
 export type UserList = {
-  items: UserSummary[]
+  items: UserListItem[]
 }
 
 /** A user in the administrators' list. */
@@ -1442,8 +2089,14 @@ export type VaultSummary = {
   freedBytes: number
   /** Of the accounts the user owns: photos no longer in iCloud. */
   onlyInVaultCount: number
-  /** Of the accounts the user owns: items in the vault's trash. */
+  /** Of the accounts the user owns: items in the vault's trash (hidden
+   * ones only while the hidden photos are open). */
   trashCount: number
+  /** How many days removed photos wait in the vault's trash before they
+   * are deleted from the NAS: the shortest period of the accounts the
+   * user owns (else of those they see; 30 without any). Each item in
+   * the trash carries its own `purgeAt`. */
+  trashDays: number
   /** Every account whose photos the user sees, as far as they see
    * them (hidden photos count only after the password was entered
    * again). */
@@ -1473,6 +2126,18 @@ export type VersionsView = {
   rawPairs: boolean
   renditions: boolean
   recentlyDeleted: boolean
+}
+
+export type VideoView = {
+  url: string
+  /** The media type (`video/mp4`). */
+  type: string
+}
+
+/** Users who could be added as viewers. (Named apart from the users
+ * list, `UserList`, so the description keeps both.) */
+export type ViewerCandidateList = {
+  items: UserSummary[]
 }
 
 /** Who the caller is. */
@@ -1517,23 +2182,51 @@ export const serverOperations = [
   'DELETE /api/v1/accounts/{id}/viewers/{userId}',
   'POST /api/v1/accounts/layout-preview',
   'GET /api/v1/activity',
+  'GET /api/v1/albums',
+  'GET /api/v1/albums/{id}',
   'POST /api/v1/apple/sessions',
   'GET /api/v1/apple/sessions/{id}',
   'DELETE /api/v1/apple/sessions/{id}',
   'POST /api/v1/apple/sessions/{id}/code',
   'POST /api/v1/apple/sessions/{id}/verify',
+  'GET /api/v1/assets/{id}',
+  'GET /api/v1/assets/{id}/archive',
+  'GET /api/v1/assets/{id}/files/{fileId}',
+  'GET /api/v1/assets/{id}/live-video',
+  'GET /api/v1/assets/{id}/original',
+  'GET /api/v1/assets/{id}/poster',
+  'GET /api/v1/assets/{id}/preview',
+  'GET /api/v1/assets/{id}/thumb/{v}',
+  'GET /api/v1/assets/{id}/video',
+  'GET /api/v1/assets/{id}/web',
   'GET /api/v1/attention',
   'GET /api/v1/audit',
   'GET /api/v1/backup-folders',
+  'GET /api/v1/downloads/{token}',
   'GET /api/v1/events',
   'GET /api/v1/health',
   'GET /api/v1/instance',
+  'GET /api/v1/library/assets',
+  'GET /api/v1/library/buckets',
+  'GET /api/v1/library/counts',
+  'POST /api/v1/library/downloads',
+  'POST /api/v1/library/downloads/estimate',
+  'POST /api/v1/library/empty-trash',
+  'GET /api/v1/library/facets',
+  'POST /api/v1/library/purge',
+  'POST /api/v1/library/remove',
+  'POST /api/v1/library/restore',
   'GET /api/v1/link',
   'GET /api/v1/me',
   'PATCH /api/v1/me',
   'GET /api/v1/me/notification-channels',
   'PATCH /api/v1/me/notification-channels/{id}',
   'POST /api/v1/me/notification-channels/{id}/test',
+  'GET /api/v1/me/passkeys',
+  'POST /api/v1/me/passkeys',
+  'DELETE /api/v1/me/passkeys/{id}',
+  'PATCH /api/v1/me/passkeys/{id}',
+  'POST /api/v1/me/passkeys/options',
   'POST /api/v1/me/password',
   'PATCH /api/v1/me/preferences',
   'GET /api/v1/me/sessions',
@@ -1548,15 +2241,21 @@ export const serverOperations = [
   'POST /api/v1/notifications/read-all',
   'GET /api/v1/openapi.json',
   'POST /api/v1/password/strength',
+  'GET /api/v1/search/options',
+  'GET /api/v1/search/suggestions',
   'GET /api/v1/session',
   'POST /api/v1/session',
   'DELETE /api/v1/session',
   'POST /api/v1/session/elevate',
+  'POST /api/v1/session/elevate/options',
+  'POST /api/v1/session/passkey',
+  'POST /api/v1/session/passkey/options',
   'POST /api/v1/session/totp',
   'GET /api/v1/settings',
   'PATCH /api/v1/settings',
   'GET /api/v1/settings/network',
   'PUT /api/v1/settings/network',
+  'GET /api/v1/settings/network/files',
   'POST /api/v1/settings/network/validate',
   'GET /api/v1/settings/notification-channels',
   'POST /api/v1/settings/notification-channels',
@@ -1564,6 +2263,7 @@ export const serverOperations = [
   'PATCH /api/v1/settings/notification-channels/{id}',
   'GET /api/v1/settings/notification-channels/{id}/deliveries',
   'POST /api/v1/settings/notification-channels/{id}/test',
+  'GET /api/v1/settings/passkeys',
   'GET /api/v1/settings/roots',
   'POST /api/v1/settings/roots',
   'DELETE /api/v1/settings/roots',
@@ -1588,6 +2288,8 @@ export const serverOperations = [
   'GET /api/v1/users/{id}',
   'DELETE /api/v1/users/{id}',
   'PATCH /api/v1/users/{id}',
+  'GET /api/v1/users/{id}/passkeys',
+  'DELETE /api/v1/users/{id}/passkeys',
   'POST /api/v1/users/{id}/password',
   'DELETE /api/v1/users/{id}/sessions',
   'DELETE /api/v1/users/{id}/totp',

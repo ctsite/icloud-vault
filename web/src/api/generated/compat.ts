@@ -127,7 +127,8 @@ export const requests: {
   createAdmin: Fits<Web.CreateFirstAdminRequest, Server.CreateFirstAdminRequest>
   changePassword: Fits<Web.ChangePasswordRequest, Server.ChangePasswordRequest>
   totpEnable: Fits<Web.TotpEnableRequest, Server.TotpEnableRequest>
-  password: Fits<Web.PasswordConfirmation, Server.PasswordConfirmation>
+  password: Fits<Web.PasswordConfirmation, Server.Confirmation>
+  confirmation: Fits<Web.Confirmation, Server.Confirmation>
   newUser: Fits<Web.NewUserRequest, Server.NewUserRequest>
   userUpdate: Fits<Web.UserUpdate, Server.UserUpdate>
   passwordReset: Fits<Web.PasswordReset, Server.PasswordReset>
@@ -152,6 +153,7 @@ export const requests: {
   changePassword: true,
   totpEnable: true,
   password: true,
+  confirmation: true,
   newUser: true,
   userUpdate: true,
   passwordReset: true,
