@@ -307,13 +307,13 @@ mod tests {
     #[test]
     fn the_data_folders_source() {
         let v = serde_json::json!({"Mounts": [
-            {"Type": "bind", "Source": "/share/x/data", "Destination": "/data"},
+            {"Type": "bind", "Source": "/host/vault", "Destination": "/data"},
             {"Type": "volume", "Name": "abc", "Source": "/var/lib/docker/volumes/abc/_data", "Destination": "/cache"},
             {"Type": "tmpfs", "Destination": "/tmp"}
         ]});
         assert_eq!(
             mount_source(&v, Path::new("/data")).unwrap().bind(),
-            "/share/x/data:/data"
+            "/host/vault:/data"
         );
         assert_eq!(
             mount_source(&v, Path::new("/cache")).unwrap().bind(),

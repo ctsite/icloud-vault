@@ -3,9 +3,9 @@
 //! Anonymous (GitHub allows 60 such requests an hour per address), with a
 //! generic `User-Agent` and nothing else about this instance: no version,
 //! no name, no cookies. The answer's `ETag` is sent back next time; an
-//! unchanged list answers 304, which GitHub does not count against the
-//! limit. When GitHub says the limit is reached, no request is made before
-//! the time it names.
+//! unchanged list answers 304, which GitHub's documentation says does not
+//! count against the limit. When GitHub says the limit is reached, no
+//! request is made before the time it names.
 
 use std::time::Duration;
 

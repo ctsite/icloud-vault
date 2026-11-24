@@ -769,14 +769,14 @@ mod tests {
                 "User": ""
             },
             "HostConfig": {
-                "Binds": ["/share/photos:/photos", "/share/vault:/data"],
+                "Binds": ["/host/photos:/photos", "/host/vault:/data"],
                 "RestartPolicy": {"Name": "unless-stopped"},
                 "NetworkMode": "photos_default",
                 "NanoCpus": 2000000000u64,
                 "Memory": 4294967296u64
             },
             "Mounts": [
-                {"Type": "bind", "Source": "/share/vault", "Destination": "/data", "RW": true},
+                {"Type": "bind", "Source": "/host/vault", "Destination": "/data", "RW": true},
                 {"Type": "volume", "Name": "f00d", "Destination": "/cache", "RW": true}
             ],
             "NetworkSettings": {"Networks": {"photos_default": {
@@ -818,7 +818,7 @@ mod tests {
         );
         assert_eq!(
             b["HostConfig"]["Binds"],
-            json!(["/share/photos:/photos", "/share/vault:/data", "f00d:/cache"])
+            json!(["/host/photos:/photos", "/host/vault:/data", "f00d:/cache"])
         );
         assert_eq!(b["HostConfig"]["RestartPolicy"]["Name"], "unless-stopped");
         assert_eq!(b["HostConfig"]["Memory"], 4294967296u64);

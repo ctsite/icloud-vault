@@ -15,22 +15,29 @@ image (written by `apk list --installed` when the image was built).
 ## Copyleft components
 
 Notably, the image contains these programs and libraries under the GNU
-licences, whose texts are in `/usr/share/doc/icloud-vault/licenses/`:
+licences, whose texts are in `/usr/share/doc/icloud-vault/licenses/`
+(package names and licences as Alpine's package database states them):
 
-| Component | Alpine package | Licence |
+| Component | Alpine packages | Licence |
 | --- | --- | --- |
-| FFmpeg (`ffmpeg`, `ffprobe`, libav*) | `ffmpeg`, `ffmpeg-libs` | GPL-3.0-or-later as built by Alpine (`--enable-gpl --enable-version3`; `ffmpeg -L` prints the licence) |
+| FFmpeg (`ffmpeg`, `ffprobe` and its libraries) | `ffmpeg`, `ffmpeg-libavcodec`, `ffmpeg-libavformat`, `ffmpeg-libavfilter`, `ffmpeg-libavutil`, `ffmpeg-libavdevice`, `ffmpeg-libswscale`, `ffmpeg-libswresample` | GPL-2.0-or-later AND LGPL-2.1-or-later in the package database; Alpine builds it with `--enable-gpl --enable-version3`, so the build is GPL-3.0-or-later (`ffmpeg -L` prints it) |
 | x264 | `x264-libs` | GPL-2.0-or-later |
 | x265 | `x265-libs` | GPL-2.0-or-later |
+| Xvid, vid.stab, libdvdread, libdvdnav, libdvdcss | `xvidcore`, `vidstab`, `libdvdread`, `libdvdnav`, `libdvdcss` (pulled in by FFmpeg) | GPL-2.0-or-later |
+| libimagequant | `libimagequant` (pulled in by libvips) | GPL-3.0-or-later |
+| FFTW | `fftw-double-libs` | GPL-2.0-or-later |
 | libvips | `vips`, `vips-tools`, `vips-heif`, `vips-magick` | LGPL-2.1-or-later |
-| libheif | `libheif` and its plugins | LGPL-3.0-or-later |
+| libheif and its plugins | `libheif`, `libheif-*` | LGPL-3.0-or-later |
 | libde265 | `libde265` | LGPL-3.0-or-later |
-| LibRaw | `libraw` | LGPL-2.1-only or CDDL-1.0 |
-| BusyBox | `busybox` | GPL-2.0-only |
+| LibRaw | `libraw` | CDDL-1.0 OR LGPL-2.1-only |
+| BusyBox | `busybox`, `busybox-binsh`, `ssl_client` | GPL-2.0-only |
 | setpriv (util-linux) | `setpriv` | GPL-2.0-or-later |
+| apk-tools, alpine-baselayout | `apk-tools`, `libapk`, `alpine-baselayout` | GPL-2.0-only |
 
-Others, such as ImageMagick (ImageMagick License), musl (MIT) and tini
-(MIT), use permissive licences.
+More packages carry GPL or LGPL terms in part or as one of a choice (for
+example glslang, FLAC, LZ4, shared-mime-info, musl-utils and scanelf); others
+are permissive, such as ImageMagick (ImageMagick License), musl (MIT) and
+tini (MIT). `packages.txt` lists every package with its licence.
 
 ## Corresponding source
 
