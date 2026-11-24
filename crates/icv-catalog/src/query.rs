@@ -117,6 +117,11 @@ pub struct SearchQuery<'a> {
 pub struct ThumbRef {
     pub derivative: DerivativeId,
     pub content_hash: Option<String>,
+    /// Changes whenever the thumbnail's content does: the content hash of
+    /// one made here, else the start of the SHA-256 of Apple's rendition.
+    pub version: String,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
 }
 
 /// An asset as a grid shows it.
@@ -181,7 +186,16 @@ pub struct AlbumSummary {
     pub position: Option<i64>,
     /// Photos and videos in it that the viewer sees (library area).
     pub count: i64,
+    /// iCloud's key photo when it is in the library area, else the first
+    /// item.
     pub cover: Option<AssetId>,
+    /// The cover's thumbnail, when it has one.
+    pub cover_thumb: Option<ThumbRef>,
+    /// The local capture times of its first and last items by date.
+    pub first_ms: Option<i64>,
+    pub last_ms: Option<i64>,
+    /// Deleted in iCloud (kept while it holds photos only the vault has).
+    pub gone_from_icloud: bool,
 }
 
 /// The original file's record.
@@ -305,6 +319,10 @@ pub struct DerivativeLocation {
     pub source: DerivativeSource,
     pub format: Option<String>,
     pub content_hash: Option<String>,
+    /// Changes whenever the content does (see [`ThumbRef::version`]).
+    pub version: String,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
     /// For a local derivative.
     pub cache_path: Option<String>,
     /// For an Apple rendition.
@@ -543,20 +561,39 @@ fn page_ids(
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// The columns of an [`AssetSummary`]. A derivative made here wins over
+/// Apple's rendition for the same purpose: one is made here only when
+/// Apple's does not fit (it stands in meanwhile).
 pub(crate) const SUMMARY_COLUMNS: &str = "a.id, a.account_id, a.library_id, a.sort_key, a.taken_at,
      a.media_kind, a.flags, a.favorite, a.hidden, a.area, a.width, a.height, a.duration_ms,
      (SELECT d.id FROM derivatives d WHERE d.asset_id = a.id AND d.purpose = 'thumb'
-        AND d.state = 'ready' ORDER BY d.source = 'apple' DESC LIMIT 1),
-     (SELECT d.content_hash FROM derivatives d WHERE d.asset_id = a.id AND d.purpose = 'thumb'
-        AND d.state = 'ready' ORDER BY d.source = 'apple' DESC LIMIT 1),
-     a.icloud_state";
+        AND d.state = 'ready' ORDER BY d.source = 'local' DESC LIMIT 1),
+     NULL,
+     a.icloud_state, a.orientation";
 
 /// How many columns [`SUMMARY_COLUMNS`] has.
-pub(crate) const SUMMARY_LEN: usize = 16;
+pub(crate) const SUMMARY_LEN: usize = 17;
 
+/// Width and height as shown: EXIF orientations 5 to 8 turn the picture
+/// by a quarter.
+pub(crate) fn shown_size(
+    width: Option<i64>,
+    height: Option<i64>,
+    orientation: Option<i64>,
+) -> (Option<i64>, Option<i64>) {
+    if matches!(orientation, Some(5..=8)) {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
+/// Reads a row of [`SUMMARY_COLUMNS`]. The thumbnail carries only its id;
+/// [`fill_thumbs`] completes it.
 pub(crate) fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AssetSummary> {
     let local_ms: i64 = r.get(3)?;
     let thumb: Option<DerivativeId> = r.get(13)?;
+    let (width, height) = shown_size(r.get(10)?, r.get(11)?, r.get(16)?);
     Ok(AssetSummary {
         id: r.get(0)?,
         account: r.get(1)?,
@@ -570,21 +607,84 @@ pub(crate) fn summary_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AssetS
         hidden: r.get(8)?,
         area: Area::from_code(r.get(9)?),
         icloud_state: IcloudState::from_code(r.get(15)?),
-        width: r.get(10)?,
-        height: r.get(11)?,
+        width,
+        height,
         duration_ms: r.get(12)?,
-        thumb: match thumb {
-            Some(derivative) => Some(ThumbRef {
-                derivative,
-                content_hash: r.get(14)?,
-            }),
-            None => None,
-        },
+        thumb: thumb.map(|derivative| ThumbRef {
+            derivative,
+            content_hash: None,
+            version: String::new(),
+            width: None,
+            height: None,
+        }),
     })
 }
 
+/// The version string of a derivative: its content hash, else the start
+/// of the SHA-256 of the Apple file it points to, else its id and size.
+pub(crate) fn derivative_version(
+    id: DerivativeId,
+    content_hash: Option<&str>,
+    file_sha256: Option<&[u8]>,
+    size: Option<i64>,
+) -> String {
+    match (content_hash, file_sha256) {
+        (Some(h), _) if !h.is_empty() => h.chars().take(16).collect(),
+        (_, Some(sha)) if !sha.is_empty() => {
+            sha.iter().take(8).map(|b| format!("{b:02x}")).collect()
+        }
+        _ => format!("d{}s{}", id.get(), size.unwrap_or(0)),
+    }
+}
+
+/// Completes the thumbnails of summaries read with [`summary_from_row`]:
+/// their content hash, version and size.
+pub(crate) fn fill_thumbs(conn: &Connection, items: &mut [AssetSummary]) -> Result<()> {
+    let ids: Vec<i64> = items
+        .iter()
+        .filter_map(|s| s.thumb.as_ref().map(|t| t.derivative.get()))
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut found: HashMap<i64, ThumbRef> = HashMap::with_capacity(ids.len());
+    for chunk in ids.chunks(500) {
+        let sql = format!(
+            "SELECT d.id, d.content_hash, f.sha256, coalesce(d.width, f.width),
+                    coalesce(d.height, f.height), coalesce(d.size, f.local_size)
+             FROM derivatives d LEFT JOIN asset_files f ON f.id = d.file_id
+             WHERE d.id IN ({})",
+            placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter()), |r| {
+            let id: DerivativeId = r.get(0)?;
+            let hash: Option<String> = r.get(1)?;
+            let sha: Option<Vec<u8>> = r.get(2)?;
+            let size: Option<i64> = r.get(5)?;
+            Ok(ThumbRef {
+                derivative: id,
+                version: derivative_version(id, hash.as_deref(), sha.as_deref(), size),
+                content_hash: hash,
+                width: r.get(3)?,
+                height: r.get(4)?,
+            })
+        })?;
+        for row in rows {
+            let t = row?;
+            found.insert(t.derivative.get(), t);
+        }
+    }
+    for s in items.iter_mut() {
+        if let Some(t) = &s.thumb {
+            s.thumb = found.get(&t.derivative.get()).cloned();
+        }
+    }
+    Ok(())
+}
+
 /// Summaries of the given ids, in the given order.
-fn summaries(conn: &Connection, ids: &[i64]) -> Result<Vec<AssetSummary>> {
+pub(crate) fn summaries(conn: &Connection, ids: &[i64]) -> Result<Vec<AssetSummary>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -596,7 +696,9 @@ fn summaries(conn: &Connection, ids: &[i64]) -> Result<Vec<AssetSummary>> {
     let mut rows: Vec<AssetSummary> = stmt
         .query_map(params_from_iter(ids.iter()), summary_from_row)?
         .collect::<rusqlite::Result<_>>()?;
-    rows.sort_by_key(|s| ids.iter().position(|i| *i == s.id.get()));
+    let order: HashMap<i64, usize> = ids.iter().enumerate().map(|(n, i)| (*i, n)).collect();
+    rows.sort_by_key(|s| order.get(&s.id.get()).copied().unwrap_or(usize::MAX));
+    fill_thumbs(conn, &mut rows)?;
     Ok(rows)
 }
 
@@ -910,171 +1012,7 @@ impl Reader<'_> {
             let Some(_) = visible_asset(c, scope, asset)? else {
                 return Ok(None);
             };
-            let summary = c
-                .prepare_cached(&format!("SELECT {SUMMARY_COLUMNS} FROM assets a WHERE a.id = ?1"))?
-                .query_row([asset], summary_from_row)?;
-            let mut detail = c
-                .prepare_cached(
-                    "SELECT record_name, added_at, tz_offset, tz_name, title, description, keywords,
-                            latitude, longitude, altitude, place, orientation, burst_id, subtype,
-                            subtype_v2, hdr_type, edited, adjustment, contributors, icloud_state,
-                            left_icloud_at, trashed_at, first_seen_at, updated_at
-                     FROM assets WHERE id = ?1",
-                )?
-                .query_row([asset], |r| {
-                    let keywords: Option<String> = r.get(6)?;
-                    let lat: Option<f64> = r.get(7)?;
-                    let lon: Option<f64> = r.get(8)?;
-                    let adjustment: Option<String> = r.get(17)?;
-                    let contributors: Option<String> = r.get(18)?;
-                    Ok(AssetDetail {
-                        summary: summary.clone(),
-                        record_name: r.get(0)?,
-                        added_at: r.get(1)?,
-                        tz_offset: r.get(2)?,
-                        tz_name: r.get(3)?,
-                        title: r.get(4)?,
-                        description: r.get(5)?,
-                        keywords: parse_strings(keywords.as_deref()),
-                        location: match (lat, lon) {
-                            (Some(latitude), Some(longitude)) => Some(Location {
-                                latitude,
-                                longitude,
-                                altitude: r.get(9)?,
-                            }),
-                            _ => None,
-                        },
-                        place: r.get(10)?,
-                        orientation: r.get(11)?,
-                        burst_id: r.get(12)?,
-                        subtype: r.get(13)?,
-                        subtype_v2: r.get(14)?,
-                        hdr_type: r.get(15)?,
-                        edited: r.get(16)?,
-                        adjustment: parse_json(adjustment.as_deref()),
-                        contributors: parse_strings(contributors.as_deref()),
-                        icloud_state: IcloudState::from_code(r.get(19)?),
-                        left_icloud_at: r.get(20)?,
-                        trashed_at: r.get(21)?,
-                        first_seen_at: r.get(22)?,
-                        updated_at: r.get(23)?,
-                        master: None,
-                        files: Vec::new(),
-                        derivatives: Vec::new(),
-                        exif: None,
-                        albums: Vec::new(),
-                        annotations: Vec::new(),
-                    })
-                })?;
-            let master = master_of(c, asset)?;
-            if let Some(m) = master {
-                detail.master = Some(
-                    c.prepare_cached(
-                        "SELECT filename, item_type, width, height, original_orientation, icloud_state
-                         FROM masters WHERE id = ?1",
-                    )?
-                    .query_row([m], |r| {
-                        Ok(MasterInfo {
-                            filename: r.get(0)?,
-                            item_type: r.get(1)?,
-                            width: r.get(2)?,
-                            height: r.get(3)?,
-                            original_orientation: r.get(4)?,
-                            state: IcloudState::from_code(r.get(5)?),
-                        })
-                    })?,
-                );
-            }
-            detail.files = c
-                .prepare_cached(
-                    "SELECT id, kind, master_id IS NOT NULL, destination, uti, width, height,
-                            coalesce(local_size, remote_size), state, checksum_ok, downloaded_at,
-                            verified_at, remote_removed_at
-                     FROM asset_files WHERE asset_id = ?1 OR master_id = ?2
-                     ORDER BY master_id IS NULL, kind",
-                )?
-                .query_map(params![asset, master], file_summary_from_row)?
-                .collect::<rusqlite::Result<_>>()?;
-            detail.derivatives = c
-                .prepare_cached(
-                    "SELECT id, purpose, source, format, width, height, size, content_hash, state
-                     FROM derivatives WHERE asset_id = ?1 ORDER BY purpose, source",
-                )?
-                .query_map([asset], |r| {
-                    let purpose: String = r.get(1)?;
-                    let source: String = r.get(2)?;
-                    let state: String = r.get(8)?;
-                    Ok(DerivativeSummary {
-                        id: r.get(0)?,
-                        purpose: parse_word(&purpose, Purpose::parse)?,
-                        source: parse_word(&source, DerivativeSource::parse)?,
-                        format: r.get(3)?,
-                        width: r.get(4)?,
-                        height: r.get(5)?,
-                        size: r.get(6)?,
-                        content_hash: r.get(7)?,
-                        ready: state == "ready",
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            detail.exif = c
-                .prepare_cached(
-                    "SELECT file_id, camera_make, camera_model, lens, focal_length,
-                            focal_length_35mm, f_number, exposure_time, iso, taken_at, tz_offset,
-                            latitude, longitude, altitude, width, height, duration_ms,
-                            video_codec, frame_rate, extra
-                     FROM asset_exif WHERE asset_id = ?1",
-                )?
-                .query_row([asset], |r| {
-                    let extra: Option<String> = r.get(19)?;
-                    Ok(Exif {
-                        file: r.get(0)?,
-                        camera_make: r.get(1)?,
-                        camera_model: r.get(2)?,
-                        lens: r.get(3)?,
-                        focal_length: r.get(4)?,
-                        focal_length_35mm: r.get(5)?,
-                        f_number: r.get(6)?,
-                        exposure_time: r.get(7)?,
-                        iso: r.get(8)?,
-                        taken_at: r.get(9)?,
-                        tz_offset: r.get(10)?,
-                        latitude: r.get(11)?,
-                        longitude: r.get(12)?,
-                        altitude: r.get(13)?,
-                        width: r.get(14)?,
-                        height: r.get(15)?,
-                        duration_ms: r.get(16)?,
-                        video_codec: r.get(17)?,
-                        frame_rate: r.get(18)?,
-                        extra: extra.map(|e| parse_json(Some(&e))),
-                    })
-                })
-                .optional()?;
-            detail.albums = c
-                .prepare_cached(
-                    "SELECT al.id, al.name FROM assets a
-                     JOIN album_members m ON m.library_id = a.library_id
-                                         AND m.asset_record = a.record_name
-                     JOIN albums al ON al.library_id = m.library_id
-                                   AND al.record_name = m.album_record
-                     WHERE a.id = ?1 AND a.area = 0 AND al.internal = 0
-                     ORDER BY al.name",
-                )?
-                .query_map([asset], |r| {
-                    Ok(AlbumRef {
-                        id: r.get(0)?,
-                        name: r.get(1)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            detail.annotations = c
-                .prepare_cached(&format!(
-                    "SELECT {ANNOTATION_COLUMNS} FROM annotations WHERE asset_id = ?1 ORDER BY namespace"
-                ))?
-                .query_map([asset], annotation_from_row)?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(Some(detail))
+            Ok(Some(detail_of(c, asset)?))
         })
     }
 
@@ -1155,8 +1093,10 @@ impl Reader<'_> {
         })
     }
 
-    /// The best ready derivative of an asset for a purpose (Apple's
-    /// rendition first). Tokens need `files:read`.
+    /// The best ready derivative of an asset for a purpose: one made here
+    /// first (it is made only where Apple's rendition does not fit, which
+    /// then stands in until it is ready), else Apple's. Tokens need
+    /// `files:read`.
     pub fn derivative(
         &self,
         viewer: &Viewer,
@@ -1175,11 +1115,15 @@ impl Reader<'_> {
                 Option<String>,
                 Option<String>,
                 Option<FileId>,
+                Option<i64>,
+                Option<i64>,
+                Option<i64>,
             )> = c
                 .prepare_cached(
-                    "SELECT id, source, format, content_hash, path, file_id FROM derivatives
+                    "SELECT id, source, format, content_hash, path, file_id, width, height, size
+                     FROM derivatives
                      WHERE asset_id = ?1 AND purpose = ?2 AND state = 'ready'
-                     ORDER BY source = 'apple' DESC LIMIT 1",
+                     ORDER BY source = 'local' DESC LIMIT 1",
                 )?
                 .query_row(params![asset, purpose], |r| {
                     Ok((
@@ -1189,10 +1133,14 @@ impl Reader<'_> {
                         r.get(3)?,
                         r.get(4)?,
                         r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
                     ))
                 })
                 .optional()?;
-            let Some((id, source, format, content_hash, path, file)) = row else {
+            let Some((id, source, format, content_hash, path, file, width, height, size)) = row
+            else {
                 return Ok(None);
             };
             let file = match file {
@@ -1207,12 +1155,21 @@ impl Reader<'_> {
             if file.is_none() && path.is_none() {
                 return Ok(None);
             }
+            let version = derivative_version(
+                id,
+                content_hash.as_deref(),
+                file.as_ref().and_then(|f| f.sha256.as_deref()),
+                size,
+            );
             Ok(Some(DerivativeLocation {
                 derivative: id,
                 purpose,
                 source: DerivativeSource::parse(&source)?,
                 format,
                 content_hash,
+                version,
+                width,
+                height,
                 cache_path: path,
                 file,
             }))
@@ -1261,19 +1218,19 @@ impl Reader<'_> {
     ) -> Result<Option<Page<AssetSummary>>> {
         self.scoped(viewer, |c, scope| {
             scope.require_catalog()?;
-            let row: Option<(LibraryId, AccountId, String, bool, i64)> = c
+            // An album deleted in iCloud still lists the photos the vault
+            // kept of it (it goes once they are purged), so its iCloud
+            // state does not matter here.
+            let row: Option<(LibraryId, AccountId, String, bool)> = c
                 .prepare_cached(
-                    "SELECT library_id, account_id, record_name, internal, icloud_state
-                     FROM albums WHERE id = ?1",
+                    "SELECT library_id, account_id, record_name, internal FROM albums WHERE id = ?1",
                 )?
-                .query_row([album], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-                })
+                .query_row([album], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
                 .optional()?;
-            let Some((library, account, record, internal, state)) = row else {
+            let Some((library, account, record, internal)) = row else {
                 return Ok(None);
             };
-            if internal || state != 0 || !scope.has_account(account) {
+            if internal || !scope.has_account(account) {
                 return Ok(None);
             }
             let limit = crate::audit::limit(limit);
@@ -1340,6 +1297,178 @@ impl Reader<'_> {
     }
 }
 
+/// Everything about one asset the caller already found visible.
+pub(crate) fn detail_of(c: &Connection, asset: AssetId) -> Result<AssetDetail> {
+    let mut summary = c
+        .prepare_cached(&format!(
+            "SELECT {SUMMARY_COLUMNS} FROM assets a WHERE a.id = ?1"
+        ))?
+        .query_row([asset], summary_from_row)?;
+    fill_thumbs(c, std::slice::from_mut(&mut summary))?;
+    let mut detail = c
+        .prepare_cached(
+            "SELECT record_name, added_at, tz_offset, tz_name, title, description, keywords,
+                    latitude, longitude, altitude, place, orientation, burst_id, subtype,
+                    subtype_v2, hdr_type, edited, adjustment, contributors, icloud_state,
+                    left_icloud_at, trashed_at, first_seen_at, updated_at
+             FROM assets WHERE id = ?1",
+        )?
+        .query_row([asset], |r| {
+            let keywords: Option<String> = r.get(6)?;
+            let lat: Option<f64> = r.get(7)?;
+            let lon: Option<f64> = r.get(8)?;
+            let adjustment: Option<String> = r.get(17)?;
+            let contributors: Option<String> = r.get(18)?;
+            Ok(AssetDetail {
+                summary: summary.clone(),
+                record_name: r.get(0)?,
+                added_at: r.get(1)?,
+                tz_offset: r.get(2)?,
+                tz_name: r.get(3)?,
+                title: r.get(4)?,
+                description: r.get(5)?,
+                keywords: parse_strings(keywords.as_deref()),
+                location: match (lat, lon) {
+                    (Some(latitude), Some(longitude)) => Some(Location {
+                        latitude,
+                        longitude,
+                        altitude: r.get(9)?,
+                    }),
+                    _ => None,
+                },
+                place: r.get(10)?,
+                orientation: r.get(11)?,
+                burst_id: r.get(12)?,
+                subtype: r.get(13)?,
+                subtype_v2: r.get(14)?,
+                hdr_type: r.get(15)?,
+                edited: r.get(16)?,
+                adjustment: parse_json(adjustment.as_deref()),
+                contributors: parse_strings(contributors.as_deref()),
+                icloud_state: IcloudState::from_code(r.get(19)?),
+                left_icloud_at: r.get(20)?,
+                trashed_at: r.get(21)?,
+                first_seen_at: r.get(22)?,
+                updated_at: r.get(23)?,
+                master: None,
+                files: Vec::new(),
+                derivatives: Vec::new(),
+                exif: None,
+                albums: Vec::new(),
+                annotations: Vec::new(),
+            })
+        })?;
+    let master = master_of(c, asset)?;
+    if let Some(m) = master {
+        detail.master = Some(
+            c.prepare_cached(
+                "SELECT filename, item_type, width, height, original_orientation, icloud_state
+                 FROM masters WHERE id = ?1",
+            )?
+            .query_row([m], |r| {
+                Ok(MasterInfo {
+                    filename: r.get(0)?,
+                    item_type: r.get(1)?,
+                    width: r.get(2)?,
+                    height: r.get(3)?,
+                    original_orientation: r.get(4)?,
+                    state: IcloudState::from_code(r.get(5)?),
+                })
+            })?,
+        );
+    }
+    detail.files = c
+        .prepare_cached(
+            "SELECT id, kind, master_id IS NOT NULL, destination, uti, width, height,
+                    coalesce(local_size, remote_size), state, checksum_ok, downloaded_at,
+                    verified_at, remote_removed_at
+             FROM asset_files WHERE asset_id = ?1 OR master_id = ?2
+             ORDER BY master_id IS NULL, kind",
+        )?
+        .query_map(params![asset, master], file_summary_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    detail.derivatives = c
+        .prepare_cached(
+            "SELECT id, purpose, source, format, width, height, size, content_hash, state
+             FROM derivatives WHERE asset_id = ?1 ORDER BY purpose, source",
+        )?
+        .query_map([asset], |r| {
+            let purpose: String = r.get(1)?;
+            let source: String = r.get(2)?;
+            let state: String = r.get(8)?;
+            Ok(DerivativeSummary {
+                id: r.get(0)?,
+                purpose: parse_word(&purpose, Purpose::parse)?,
+                source: parse_word(&source, DerivativeSource::parse)?,
+                format: r.get(3)?,
+                width: r.get(4)?,
+                height: r.get(5)?,
+                size: r.get(6)?,
+                content_hash: r.get(7)?,
+                ready: state == "ready",
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    detail.exif = c
+        .prepare_cached(
+            "SELECT file_id, camera_make, camera_model, lens, focal_length,
+                    focal_length_35mm, f_number, exposure_time, iso, taken_at, tz_offset,
+                    latitude, longitude, altitude, width, height, duration_ms,
+                    video_codec, frame_rate, extra
+             FROM asset_exif WHERE asset_id = ?1",
+        )?
+        .query_row([asset], |r| {
+            let extra: Option<String> = r.get(19)?;
+            Ok(Exif {
+                file: r.get(0)?,
+                camera_make: r.get(1)?,
+                camera_model: r.get(2)?,
+                lens: r.get(3)?,
+                focal_length: r.get(4)?,
+                focal_length_35mm: r.get(5)?,
+                f_number: r.get(6)?,
+                exposure_time: r.get(7)?,
+                iso: r.get(8)?,
+                taken_at: r.get(9)?,
+                tz_offset: r.get(10)?,
+                latitude: r.get(11)?,
+                longitude: r.get(12)?,
+                altitude: r.get(13)?,
+                width: r.get(14)?,
+                height: r.get(15)?,
+                duration_ms: r.get(16)?,
+                video_codec: r.get(17)?,
+                frame_rate: r.get(18)?,
+                extra: extra.map(|e| parse_json(Some(&e))),
+            })
+        })
+        .optional()?;
+    detail.albums = c
+        .prepare_cached(
+            "SELECT al.id, al.name FROM assets a
+             JOIN album_members m ON m.library_id = a.library_id
+                                 AND m.asset_record = a.record_name
+             JOIN albums al ON al.library_id = m.library_id
+                           AND al.record_name = m.album_record
+             WHERE a.id = ?1 AND a.area = 0 AND al.internal = 0
+             ORDER BY al.name",
+        )?
+        .query_map([asset], |r| {
+            Ok(AlbumRef {
+                id: r.get(0)?,
+                name: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    detail.annotations = c
+        .prepare_cached(&format!(
+            "SELECT {ANNOTATION_COLUMNS} FROM annotations WHERE asset_id = ?1 ORDER BY namespace"
+        ))?
+        .query_map([asset], annotation_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(detail)
+}
+
 fn albums_in(
     conn: &Connection,
     libraries: &[LibraryId],
@@ -1355,7 +1484,7 @@ fn albums_in(
     };
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT al.id, al.account_id, al.library_id, al.name, al.kind, p.id, al.position,
-                al.record_name
+                al.record_name, al.icloud_state
          FROM albums al
          LEFT JOIN albums p ON p.library_id = al.library_id AND p.record_name = al.parent_record
                            AND p.internal = 0
@@ -1376,6 +1505,10 @@ fn albums_in(
                     position: r.get(6)?,
                     count: 0,
                     cover: None,
+                    cover_thumb: None,
+                    first_ms: None,
+                    last_ms: None,
+                    gone_from_icloud: r.get::<_, i64>(8)? != 0,
                 },
                 r.get(7)?,
             ))
@@ -1393,6 +1526,18 @@ fn albums_in(
          GROUP BY m.library_id, m.album_record"
     ))?;
     let rows: HashMap<(LibraryId, String), (i64, AssetId)> = stats
+        .query_map(params_from_iter(libraries.iter()), |r| {
+            Ok(((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?)))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut span = conn.prepare_cached(&format!(
+        "SELECT m.library_id, m.album_record, min(a.sort_key), max(a.sort_key)
+         FROM album_members m
+         JOIN assets a ON a.library_id = m.library_id AND a.record_name = m.asset_record
+         WHERE m.library_id IN ({ph}) AND a.area = 0
+         GROUP BY m.library_id, m.album_record"
+    ))?;
+    let spans: HashMap<(LibraryId, String), (i64, i64)> = span
         .query_map(params_from_iter(libraries.iter()), |r| {
             Ok(((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?)))
         })?
@@ -1416,8 +1561,46 @@ fn albums_in(
         if let Some(key) = key_rows.get(&k) {
             album.cover = Some(*key);
         }
+        if let Some((first, last)) = spans.get(&k) {
+            album.first_ms = Some(*first);
+            album.last_ms = Some(*last);
+        }
     }
-    Ok(albums.into_iter().map(|(a, _)| a).collect())
+    let covers: Vec<AssetId> = albums.iter().filter_map(|(a, _)| a.cover).collect();
+    let thumbs = thumbs_of(conn, &covers)?;
+    Ok(albums
+        .into_iter()
+        .map(|(mut a, _)| {
+            a.cover_thumb = a.cover.and_then(|c| thumbs.get(&c).cloned());
+            a
+        })
+        .collect())
+}
+
+/// One album of a library (none for an internal folder).
+pub(crate) fn album_in(
+    conn: &Connection,
+    library: LibraryId,
+    album: AlbumId,
+) -> Result<Option<AlbumSummary>> {
+    Ok(albums_in(conn, &[library], Some(album))?.into_iter().next())
+}
+
+/// The thumbnails of some assets, where they have one.
+pub(crate) fn thumbs_of(
+    conn: &Connection,
+    assets: &[AssetId],
+) -> Result<HashMap<AssetId, ThumbRef>> {
+    let mut out = HashMap::new();
+    for chunk in assets.chunks(500) {
+        let ids: Vec<i64> = chunk.iter().map(|a| a.get()).collect();
+        for s in summaries(conn, &ids)? {
+            if let Some(t) = s.thumb {
+                out.insert(s.id, t);
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

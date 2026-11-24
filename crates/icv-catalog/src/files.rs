@@ -1242,6 +1242,26 @@ impl Writer<'_> {
         Ok(queued)
     }
 
+    /// Plans the media work of items again whose renditions were asked for
+    /// and are missing, when nothing was ever tried for them (no job of
+    /// theirs in any state): an item whose work failed or waits for a tool
+    /// is left as it is. Returns how many are due again.
+    pub fn replan_media_if_untried(&mut self, assets: &[AssetId], now: i64) -> Result<usize> {
+        let tx = self.tx()?;
+        let mut n = 0;
+        for a in assets {
+            n += tx
+                .prepare_cached(
+                    "UPDATE assets SET media_planned_at = NULL, updated_at = ?2
+                     WHERE id = ?1 AND media_planned_at IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM jobs WHERE asset_id = ?1)",
+                )?
+                .execute(params![a, now])?;
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
     /// Records (or replaces) a derivative of an asset.
     pub fn put_derivative(
         &mut self,

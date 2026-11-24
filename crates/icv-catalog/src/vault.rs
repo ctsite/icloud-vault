@@ -652,13 +652,23 @@ impl Writer<'_> {
         }
         if !purged.is_empty() {
             let sample: Vec<AssetId> = purged.iter().take(100).copied().collect();
+            // The trash period at the time, for "after {days} days".
+            let days: Option<i64> = tx
+                .prepare_cached("SELECT trash_days FROM accounts WHERE id = ?1")?
+                .query_row([account], |r| r.get(0))
+                .optional()?;
             audit::record(
                 &tx,
                 actor,
                 &AuditEntry::new("assets.purge")
                     .target("account", account.get())
                     .account(account)
-                    .detail(json!({ "count": purged.len(), "reason": reason, "assets": sample })),
+                    .detail(json!({
+                        "count": purged.len(),
+                        "reason": reason,
+                        "days": days,
+                        "assets": sample,
+                    })),
                 now,
             )?;
         }
@@ -851,6 +861,11 @@ impl Reader<'_> {
             let mut items = rows;
             let more = items.len() as i64 > n;
             items.truncate(usize::try_from(n).unwrap_or(100));
+            let mut summaries: Vec<AssetSummary> = items.iter().map(|(s, _)| s.clone()).collect();
+            crate::query::fill_thumbs(c, &mut summaries)?;
+            for ((s, _), filled) in items.iter_mut().zip(summaries) {
+                *s = filled;
+            }
             let next = if more {
                 items.last().map(|(s, t)| crate::query::Cursor {
                     key: *t,

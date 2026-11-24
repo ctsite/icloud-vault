@@ -45,6 +45,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "server",
         sql: include_str!("../migrations/0003_server.sql"),
     },
+    Migration {
+        version: 4,
+        name: "album_site",
+        sql: include_str!("../migrations/0004_album_site.sql"),
+    },
 ];
 
 /// The schema version this build writes.
