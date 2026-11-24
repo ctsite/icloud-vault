@@ -144,7 +144,7 @@ export function SelectionBar({ selection, actions }: SelectionBarProps) {
 }
 
 /**
- * Download, as a menu (the TimelineSelect design): one ZIP of the web
+ * Download, as a menu (as designed): one ZIP of the web
  * versions or of the originals, each with its size, and whether the Live
  * Photo videos go in too. Only a copy: nothing changes in the vault or iCloud.
  */

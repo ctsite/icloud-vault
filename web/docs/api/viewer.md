@@ -216,8 +216,7 @@ mock runs (`saveFrom` in `src/api/downloads.ts`).
 
 ### Archives of several items
 
-The selection bar's Download offers two kinds of archive (as in the
-TimelineSelect design): the web versions (JPEG and MP4, which any device
+The selection bar's Download offers two kinds of archive, as designed: the web versions (JPEG and MP4, which any device
 opens) or the originals (as in iCloud: HEIC, RAW, MOV), each with or
 without the Live Photo videos, and the size of each before choosing.
 

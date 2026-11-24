@@ -22,7 +22,7 @@ async function select(page: Page, tr: Translate) {
 
 function shots(tr: Translate): ShotTuple[] {
   return [
-    // As the Main mockup: the super administrator's merged timeline; on phones, TimelinePhone.
+    // As designed: the super administrator's merged timeline, on desktops and on phones.
     ['timeline', '/', 'super-admin', (page) => settled(page, tr)],
     ['timeline-admin', '/', 'admin', (page) => settled(page, tr)],
     ['timeline-user', '/', 'user', (page) => settled(page, tr)],
@@ -52,9 +52,9 @@ function shots(tr: Translate): ShotTuple[] {
         await settled(page, tr)
       },
     ],
-    // As TimelineSelect: twelve chosen, the first day whole.
+    // As designed: twelve chosen, the first day whole.
     ['timeline-select', '/', 'super-admin', (page) => select(page, tr)],
-    // As RemoveConfirm.
+    // As designed: the removal confirmation.
     [
       'timeline-remove',
       '/',
@@ -63,6 +63,20 @@ function shots(tr: Translate): ShotTuple[] {
         await select(page, tr)
         await page.getByRole('button', { name: tr('Remove from the vault') }).click()
         await expect(page.getByRole('alertdialog')).toBeVisible()
+      },
+    ],
+    // As designed: the download menu, the two kinds with their sizes.
+    [
+      'timeline-download',
+      '/',
+      'super-admin',
+      async (page) => {
+        await select(page, tr)
+        await page.getByRole('button', { name: tr('Download') }).click()
+        const menu = page.getByRole('menu', { name: tr('Download') })
+        await expect(
+          menu.getByRole('menuitem', { name: new RegExp(tr('Originals')) }),
+        ).toContainText(/\d/)
       },
     ],
     // A viewer of the account: removing is unavailable, with the reason.
@@ -93,6 +107,7 @@ const names = [
   'timeline-scrubbed',
   'timeline-select',
   'timeline-remove',
+  'timeline-download',
   'timeline-remove-viewer',
   'timeline-no-accounts',
   'timeline-nothing-synced',
@@ -106,6 +121,7 @@ export const timelineShots: ShotList = {
     'timeline',
     'timeline-select',
     'timeline-remove',
+    'timeline-download',
     'timeline-remove-viewer',
     'timeline-no-accounts',
   ],
