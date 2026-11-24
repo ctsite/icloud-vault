@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import type { APIRequestContext, Page, Response } from '@playwright/test'
 
 import zh from '../src/i18n/locales/zh-TW.json' with { type: 'json' }
+import { valueEnd, valueStart } from '../src/i18n/spacing'
 import { enT, expect, test as base, zhT } from '../e2e/fixtures'
 
 import { startServer, type RunningServer, type ServerOptions } from './server'
@@ -104,6 +105,50 @@ export const test = base.extend<{
   apple: AppleStandIn
   api: ApiProblems
 }>({
+  /**
+   * As in the mock suite (a console error or warning, an uncaught exception
+   * or a policy violation fails the test), except that the browser's line
+   * for an API answer of 400 or more is left to the `api` fixture, which
+   * knows which ones the test expects (a 502 from Apple's stand-in, ...).
+   */
+  // An override keeps the fixture automatic, as the mock suite registers it.
+  problems: async ({ page, serverMayGoAway }, provide) => {
+    const problems: string[] = []
+    page.on('console', (message) => {
+      if (message.type() !== 'error' && message.type() !== 'warning') return
+      if (
+        /^Failed to load resource: the server responded with a status of \d\d\d/.test(
+          message.text(),
+        ) &&
+        message.location().url.includes('/api/v1/')
+      ) {
+        return
+      }
+      if (
+        serverMayGoAway &&
+        /^Failed to load resource: net::ERR_(FAILED|CONNECTION_REFUSED)|EventSource/.test(
+          message.text(),
+        )
+      ) {
+        return
+      }
+      problems.push(`console.${message.type()}: ${message.text()}`)
+    })
+    page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`))
+    await page.addInitScript(() => {
+      document.addEventListener('securitypolicyviolation', (event) => {
+        console.error(`CSP violation: ${event.violatedDirective} ${event.blockedURI}`)
+      })
+    })
+    await provide(problems)
+    if (!page.isClosed() && page.url().startsWith('http')) {
+      const html = await page.content().catch(() => '')
+      if (html.includes(valueStart) || html.includes(valueEnd)) {
+        problems.push('a value mark reached the page')
+      }
+    }
+    expect(problems, 'console errors, warnings or policy violations').toEqual([])
+  },
   /** How to start the test's server; `test.use` it, also as a function of the stand-ins. */
   serverOptions: [{}, { option: true }],
   server: async ({ serverOptions }, provide) => {
