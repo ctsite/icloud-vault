@@ -608,7 +608,8 @@ export function SelfGrantDialog({ account, open, onOpenChange }: DialogProps) {
 export function ChangeOwnerDialog({ account, open, onOpenChange }: DialogProps) {
   const { t } = useTranslation()
   const user = useCurrentUser()
-  const users = useUsers()
+  // Asked only while the dialog is open: the page is also shown to owners and viewers.
+  const users = useUsers(open)
   const change = useOwnerChange(account.id)
   const [chosen, setChosen] = useState<string | null>(null)
   const name = useId()

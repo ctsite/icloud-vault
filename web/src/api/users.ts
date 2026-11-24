@@ -49,10 +49,12 @@ export const usersApi = {
     apiRequest<SiteRules>('GET', '/settings', undefined, options),
 }
 
-export function useUsers() {
+/** Every user (administrators); `enabled` false asks nothing yet. */
+export function useUsers(enabled = true) {
   return useQuery({
     queryKey: userKeys.list,
     queryFn: ({ signal }) => usersApi.list({ signal }),
+    enabled,
   })
 }
 

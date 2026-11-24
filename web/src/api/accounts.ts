@@ -34,7 +34,8 @@ export const accountKeys = {
   runs: (id: string) => ['accounts', 'runs', id] as const,
   failures: (id: string) => ['accounts', 'failures', id] as const,
   candidates: (id: string) => ['accounts', 'candidates', id] as const,
-  removal: (id: string) => ['accounts', 'removal', id] as const,
+  /** Outside `accounts`, so reloading accounts does not ask for it again once it is gone. */
+  removal: (id: string) => ['account-removal', id] as const,
 }
 
 function path(id: string, rest = ''): string {
@@ -196,6 +197,7 @@ export function useRemoveAccount(id: string) {
   return useMutation({
     mutationFn: (body: RemoveAccountRequest) => accountsApi.remove(id, body),
     onSuccess: () => {
+      client.removeQueries({ queryKey: accountKeys.removal(id) })
       client.removeQueries({ queryKey: accountKeys.detail(id) })
       invalidateAccounts(client)
     },

@@ -138,6 +138,54 @@ export const systemShots: ShotList = {
       },
     ],
     ['system-general', '/admin/system/general', 'admin'],
+    [
+      'system-network-version',
+      `${net}?tweak=refused-certificates`,
+      'super-admin',
+      async (page) => {
+        await page
+          .getByRole('textbox', { name: tr('Certificate file') })
+          .fill('/data/tls/v1-cert.pem')
+        await page
+          .getByRole('textbox', { name: tr('Private key file') })
+          .fill('/data/tls/v1-key.pem')
+        await page.getByRole('button', { name: tr('Verify') }).click()
+        await expect(page.getByText(/X\.509/).first()).toBeVisible()
+      },
+    ],
+    [
+      'system-network-no-chooser',
+      `${net}?tweak=no-file-chooser`,
+      'super-admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Choose file for the certificate') }).click()
+        await expect(
+          page.getByRole('button', { name: tr('Choose file for the certificate') }),
+        ).toHaveCount(0)
+      },
+    ],
+    [
+      'system-channel-new',
+      '/admin/system/notifications',
+      'admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Add a channel') }).click()
+        await expect(page.getByRole('dialog')).toBeVisible()
+      },
+    ],
+    [
+      'system-channel-test-failed',
+      '/admin/system/notifications?tweak=channel-test-fails',
+      'admin',
+      async (page) => {
+        await page
+          .getByRole('button', { name: tr('Send a test') })
+          .first()
+          .click()
+        await expect(page.getByRole('alert').first()).toBeVisible()
+      },
+    ],
+    ['system-storage-unreadable', '/admin/system/storage?tweak=root-disk-unreadable', 'admin'],
   ],
   overlays: [
     'system-file-chooser',
@@ -145,6 +193,7 @@ export const systemShots: ShotList = {
     'system-security-confirm',
     'system-storage-in-use',
     'system-channel',
+    'system-channel-new',
   ],
   english: [
     'system-network',
@@ -154,6 +203,8 @@ export const systemShots: ShotList = {
     'system-storage',
     'system-notifications',
     'system-channel',
+    'system-channel-new',
+    'system-network-no-chooser',
     'system-general',
   ],
   main: ['system-network', 'system-security', 'system-storage', 'system-notifications'],

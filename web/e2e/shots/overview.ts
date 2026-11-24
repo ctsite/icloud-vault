@@ -21,6 +21,14 @@ function shots(tr: Translate): ShotTuple[] {
         await expect(page.getByRole('heading', { name: tr('Recent activity') })).toBeVisible()
       },
     ],
+    [
+      'overview-unnoticed',
+      '/admin?tweak=reauth-unnoticed&tweak=root-disk-unreadable',
+      'super-admin',
+      async (page) => {
+        await expect(page.getByRole('heading', { name: tr('Storage') })).toBeVisible()
+      },
+    ],
   ]
 }
 

@@ -327,7 +327,7 @@ function Loaded({ account }: { account: AccountDetail }) {
       <FiltersDialog key={`filters-${opening}`} {...dialogProps('filters')} />
       <AddViewerDialog key={`viewer-${opening}`} {...dialogProps('viewer')} />
       <SelfGrantDialog {...dialogProps('self')} />
-      <ChangeOwnerDialog key={`owner-${opening}`} {...dialogProps('owner')} />
+      {admin ? <ChangeOwnerDialog key={`owner-${opening}`} {...dialogProps('owner')} /> : null}
       <TurnOffDialog {...dialogProps('off')} />
       <RemoveAccountDialog
         {...dialogProps('remove')}
