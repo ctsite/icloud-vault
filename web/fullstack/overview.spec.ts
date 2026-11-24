@@ -105,7 +105,8 @@ test.describe('an account that stops after setup', () => {
     const id = await accountId(page, hua.name)
     await page.goto('/admin')
     const attention = page.getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
-    await expect(attention).toContainText(zhT('Nothing needs attention. Backups run on schedule.'))
+    // Nothing needs attention yet: no such section.
+    await expect(attention).toHaveCount(0)
     // A sync finds no Apple session: the owner and administrators are told.
     expect((await callApi(page, 'POST', `/accounts/${id}/sync`)).status).toBe(202)
     await expect(

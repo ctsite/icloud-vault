@@ -28,6 +28,8 @@ function shots(tr: Translate): ShotTuple[] {
     // `albums` (Meiling) and `search` are in the foundation's list.
     ['albums-all', '/albums', 'super-admin'],
     ['albums-empty', '/albums?tweak=no-albums', 'user'],
+    ['albums-no-accounts', '/albums?tweak=no-accounts', 'user'],
+    ['albums-nothing-synced', '/albums?tweak=library-empty&tweak=no-albums', 'user'],
     ['album', '/albums', 'super-admin', openAlbum('Trips', 'Japan 2024')],
     ['album-folder', '/albums', 'super-admin', openAlbum('Trips')],
     [
@@ -127,6 +129,8 @@ export const albumsShots: ShotList = {
   overlays: ['search-suggestions', 'search-filters', 'album-select', 'search-results'],
   english: [
     'albums-all',
+    'albums-empty',
+    'albums-no-accounts',
     'album',
     'album-folder',
     'search-suggestions',

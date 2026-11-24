@@ -39,6 +39,7 @@ export const shotLists: ShotList[] = [
       'setup-totp',
       'photos',
       'me',
+      'me-no-accounts',
       'admin-overview',
       'notifications',
       'change-password',

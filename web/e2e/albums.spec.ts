@@ -73,16 +73,18 @@ test.describe('albums', () => {
     page,
   }) => {
     await open(page, '/albums', 'user', 'no-albums')
-    await expect(page.getByRole('heading', { name: zhT('No albums yet') })).toBeVisible()
     await expect(
       page.getByText(
-        zhT('Albums are made in iCloud. Make one there and it shows up here after the next sync.'),
+        zhT(
+          "No albums yet. Albums are made in the Photos app on your Apple devices and show up here after the next sync; Vault for iCloud doesn't make them.",
+        ),
       ),
     ).toBeVisible()
-    // Nothing to make an album with: the section offers no action.
-    const mine = page.getByRole('region', { name: zhT('My albums') })
-    await expect(mine.getByRole('button')).toHaveCount(0)
-    await expect(mine.getByRole('link')).toHaveCount(0)
+    // No empty section for them, and nothing to make one with.
+    await expect(page.getByRole('region', { name: zhT('My albums') })).toHaveCount(0)
+    await expect(
+      page.getByRole('main').getByRole('button', { name: new RegExp(zhT('Albums')) }),
+    ).toHaveCount(0)
     await scan(page)
   })
 

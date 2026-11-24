@@ -188,10 +188,13 @@ export function SyncHistory({
   account,
   limit,
   onShowAll,
+  hideWhenEmpty = false,
 }: {
   account: AccountDetail
   limit?: number
   onShowAll?: () => void
+  /** Leave the section out while no sync has run (a summary beside other sections). */
+  hideWhenEmpty?: boolean
 }) {
   const { t } = useTranslation()
   const id = useId()
@@ -207,6 +210,7 @@ export function SyncHistory({
     byRun.set(failure.runId, [...(byRun.get(failure.runId) ?? []), failure])
   }
   const elsewhere = open.filter((f) => !f.runId || !byRun.has(f.runId))
+  if (hideWhenEmpty && runs.isSuccess && all.length === 0 && open.length === 0) return null
 
   return (
     <section aria-labelledby={id} className="flex min-w-0 flex-col gap-3">

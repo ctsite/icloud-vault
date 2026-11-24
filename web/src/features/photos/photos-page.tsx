@@ -9,8 +9,6 @@ import {
   GridLargeIcon,
   GridMediumIcon,
   GridSmallIcon,
-  IdCardIcon,
-  SyncIcon,
 } from '@/components/icons/icons'
 import {
   AccountFilterButton,
@@ -22,7 +20,7 @@ import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { SegmentedControl } from '@/components/ui/segmented'
-import { EmptyState, Skeleton } from '@/components/ui/states'
+import { Skeleton } from '@/components/ui/states'
 import { savedSize, saveSize } from '@/features/library/grid/memory'
 import { useGridSelection } from '@/features/library/grid/selection'
 import { PhotoGrid, type GridSize } from '@/features/library/photo-grid'
@@ -30,6 +28,7 @@ import { LibraryActions, SelectionBar } from '@/features/library/selection-bar'
 import { formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 
+import { LibraryEmpty } from './library-empty'
 import { chosenAccount, filterAccounts, timelineSource } from './timeline-filter'
 
 /**
@@ -166,31 +165,12 @@ export function Component() {
     </div>
   )
 
-  const empty =
-    accountList.isSuccess && accounts.length === 0 ? (
-      <EmptyState
-        as="h2"
-        icon={<IdCardIcon />}
-        title={t('No iCloud account linked yet')}
-        className="py-12 max-md:mx-3"
-        action={
-          <Button asChild size="sm" variant="primary">
-            <Link to="/link">{t('Link an iCloud account')}</Link>
-          </Button>
-        }
-      >
-        {t('Once linked, photos start syncing to this host.')}
-      </EmptyState>
-    ) : (
-      <EmptyState
-        as="h2"
-        icon={<SyncIcon />}
-        title={t('Nothing synced yet')}
-        className="py-12 max-md:mx-3"
-      >
-        {t('Photos appear here as soon as the first sync brings them in.')}
-      </EmptyState>
-    )
+  const empty = (
+    <LibraryEmpty
+      noAccounts={accountList.isSuccess && accounts.length === 0}
+      className="max-md:mx-3"
+    />
+  )
 
   return (
     <>

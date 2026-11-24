@@ -57,16 +57,17 @@ export function Component() {
   const accounts = useManagedAccounts()
   const items = accounts.data?.items ?? []
   const count = (test: (a: AccountSummary) => boolean) => items.filter(test).length
-  const summary = accounts.data
-    ? t('{count} iCloud accounts: {ok} OK, {syncing} syncing, {attention} need attention', {
-        count: items.length,
-        ok: count((a) => a.status === 'ok'),
-        syncing: count((a) => a.status === 'syncing' || a.status === 'new'),
-        attention: count((a) => a.status === 'needs_reauth' || a.status === 'error'),
-        defaultValue_one:
-          '{count} iCloud account: {ok} OK, {syncing} syncing, {attention} need attention',
-      })
-    : adminDescription(t, 'overview')
+  const summary =
+    accounts.data && items.length > 0
+      ? t('{count} iCloud accounts: {ok} OK, {syncing} syncing, {attention} need attention', {
+          count: items.length,
+          ok: count((a) => a.status === 'ok'),
+          syncing: count((a) => a.status === 'syncing' || a.status === 'new'),
+          attention: count((a) => a.status === 'needs_reauth' || a.status === 'error'),
+          defaultValue_one:
+            '{count} iCloud account: {ok} OK, {syncing} syncing, {attention} need attention',
+        })
+      : adminDescription(t, 'overview')
   return (
     <PageBody>
       <PageHeader
@@ -82,7 +83,8 @@ export function Component() {
           <BackupSection accounts={accounts} />
         </div>
         <div className="flex min-w-0 flex-col gap-7">
-          <VaultCard />
+          {/* Before any account there is nothing in the vault to show. */}
+          {items.length > 0 ? <VaultCard /> : null}
           <UpdateCard />
           <StorageCard accounts={items} />
           <ActivitySection />
@@ -211,6 +213,8 @@ function AttentionSection() {
       .filter((account) => !covered.has(account.id))
       .map(attentionNotice),
   ]
+  // Nothing needs attention: no section (the summary under the title says how the accounts are).
+  if (!notes.isPending && !notes.isError && items.length === 0) return null
   return (
     <section aria-labelledby="ov-attention" className="flex flex-col gap-3.5">
       <SectionTitle id="ov-attention">{t('Needs attention', { context: 'heading' })}</SectionTitle>
@@ -220,10 +224,6 @@ function AttentionSection() {
         <ErrorState as="h3" title={t("Couldn't load this")} details={errorMessage(t, notes.error)}>
           {t('Try again in a moment.')}
         </ErrorState>
-      ) : items.length === 0 ? (
-        <Card className="px-5 py-4 text-sm text-muted-foreground">
-          {t('Nothing needs attention. Backups run on schedule.')}
-        </Card>
       ) : (
         <Card className="overflow-hidden p-0">
           <ul className="m-0 list-none p-0">
@@ -694,6 +694,7 @@ const activityDot: Record<ActivityTone, 'ok' | 'sync' | 'off' | 'err'> = {
 function ActivitySection() {
   const { t } = useTranslation()
   const activity = useActivity(4)
+  if (activity.isSuccess && activity.data.items.length === 0) return null
   return (
     <section aria-labelledby="ov-activity" className="flex flex-col gap-2">
       <SectionTitle
@@ -710,8 +711,6 @@ function ActivitySection() {
         <Skeleton className="h-32 rounded-lg" />
       ) : activity.isError ? (
         <p className="text-sm text-muted-foreground">{errorMessage(t, activity.error)}</p>
-      ) : activity.data.items.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t('Nothing has happened yet.')}</p>
       ) : (
         <ul className="m-0 flex list-none flex-col p-0">
           {activity.data.items.map((item) => (

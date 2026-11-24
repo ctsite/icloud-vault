@@ -239,7 +239,12 @@ function Overview({
       <div className="flex flex-wrap items-start gap-6">
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
           <CurrentSyncCard account={account} />
-          <SyncHistory account={account} limit={desktop ? 5 : 3} onShowAll={onShowHistory} />
+          <SyncHistory
+            account={account}
+            limit={desktop ? 5 : 3}
+            onShowAll={onShowHistory}
+            hideWhenEmpty
+          />
         </div>
         <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
           <ScheduleCard

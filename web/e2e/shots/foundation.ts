@@ -70,6 +70,8 @@ export function foundationShots(tr: Translate): ShotTuple[] {
     ['albums', '/albums', 'admin'],
     ['search', '/search', 'admin'],
     ['me', '/me', 'admin'],
+    ['me-user', '/me', 'user'],
+    ['me-no-accounts', '/me?tweak=no-accounts', 'user'],
     ['me-super-admin', '/me', 'super-admin'],
     ['admin-overview', '/admin', 'admin'],
     ['admin-about', '/admin/about', 'admin'],

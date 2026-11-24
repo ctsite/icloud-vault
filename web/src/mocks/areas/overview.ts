@@ -78,6 +78,8 @@ function activity(db: MockDb): ActivityItem[] {
     const role = (entry.detail as { role?: unknown } | null)?.role
     if (role !== undefined && role !== 'viewer') continue
     const account = db.accounts.find((a) => a.id === entry.accountId)
+    // Grants on an account that is gone are not news any more.
+    if (!account) continue
     items.push({
       id: entry.id,
       at: new Date(entry.at).toISOString(),
@@ -86,7 +88,7 @@ function activity(db: MockDb): ActivityItem[] {
       args: {
         actor: username(entry.args.actor ?? entry.actorName),
         target: username(entry.args.target),
-        account: account?.name ?? '',
+        account: account.name,
       },
       accountId: entry.accountId,
     })
@@ -129,6 +131,15 @@ export function handlers(kit: MockKit): HttpHandler[] {
 
 /** Named changes to a fresh state, for screenshots and tests (`?mock=admin&tweak=<name>`). */
 export const tweaks: Record<string, (db: MockDb) => void> = {
+  /** Every account backs up as it should: nothing needs attention. */
+  'all-well': (db) => {
+    for (const account of db.accounts) {
+      account.status = 'ok'
+      account.detail.statusDetail = null
+      account.detail.run = null
+    }
+    db.notifications = db.notifications.filter((n) => !n.needsAction)
+  },
   /**
    * Meiling's iCloud needs sign-in, but no notification asks for it (it
    * stopped before any administrator existed): only `GET /attention` says so.

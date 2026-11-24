@@ -28,7 +28,6 @@ import {
   FreeSpaceIcon,
   GaugeIcon,
   HistoryIcon,
-  IdCardIcon,
   PlusIcon,
   TrashIcon,
 } from '@/components/icons/icons'
@@ -38,7 +37,7 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Row, RowButton, RowLink } from '@/components/ui/row-link'
 import { SegmentedControl } from '@/components/ui/segmented'
-import { EmptyState, Skeleton } from '@/components/ui/states'
+import { Skeleton } from '@/components/ui/states'
 import { Dot, Pill, StatusPill } from '@/components/ui/status'
 import { Switch } from '@/components/ui/switch'
 import { usePasskeyAvailability } from '@/features/passkeys/hooks'
@@ -223,9 +222,10 @@ function MyAccounts() {
       {accounts.isPending ? (
         <Skeleton className="h-40 rounded-xl" />
       ) : mine.length === 0 ? (
-        <EmptyState icon={<IdCardIcon />} title={t('No iCloud account linked yet')}>
-          {t('Once linked, photos start syncing to this host.')}
-        </EmptyState>
+        // Nothing to list: one line, then the way to link one.
+        <p className="px-1 text-sm text-muted-foreground">
+          {t('No iCloud account linked yet. Once linked, photos start syncing to this host.')}
+        </p>
       ) : (
         mine.map((account) => <MyAccountCard key={account.id} account={account} />)
       )}
@@ -242,6 +242,10 @@ function MyAccounts() {
 function Vault() {
   const { t } = useTranslation()
   const vault = useVaultSummary().data
+  const user = useCurrentUser()
+  const owns = useAccounts().data?.items.some((a) => a.owner?.id === user.id) ?? false
+  // Without accounts of one's own and nothing kept, there is no vault to show.
+  if (!owns && !(vault && (vault.trashCount > 0 || vault.onlyInVaultCount > 0))) return null
   return (
     <Section id="me-vault" title={t('Vault')}>
       {listCard(
@@ -301,24 +305,20 @@ function SharedWithMe() {
   const { t } = useTranslation()
   const user = useCurrentUser()
   const shared = useAccounts().data?.items.filter((a) => a.owner?.id !== user.id) ?? []
+  // Nothing shared: no section.
+  if (shared.length === 0) return null
   return (
     <Section id="me-shared" title={t('Shared with me')}>
-      {shared.length === 0 ? (
-        <p className="px-1 text-sm text-muted-foreground">
-          {t('Nobody has shared an account with you.')}
-        </p>
-      ) : (
-        listCard(
-          shared.map((account) => (
-            <Row key={account.id}>
-              <PersonAvatar size="sm" person={account.owner} />
-              <span className="flex-1">{account.name}</span>
-              <span className="text-cap text-muted-foreground">
-                {account.access === 'viewer' ? t('Viewer') : t('Super administrator')}
-              </span>
-            </Row>
-          )),
-        )
+      {listCard(
+        shared.map((account) => (
+          <Row key={account.id}>
+            <PersonAvatar size="sm" person={account.owner} />
+            <span className="flex-1">{account.name}</span>
+            <span className="text-cap text-muted-foreground">
+              {account.access === 'viewer' ? t('Viewer') : t('Super administrator')}
+            </span>
+          </Row>
+        )),
       )}
     </Section>
   )
@@ -474,14 +474,13 @@ function NotificationChannels() {
   return (
     <Section id="me-notifications" title={t('Notifications')}>
       <NotificationChoices />
-      <h3 className="mt-2 px-1 text-sm font-semibold text-muted-foreground">{t('Channels')}</h3>
+      {/* Outside channels only when an administrator has set some up. */}
+      {channels.isPending || items.length > 0 ? (
+        <h3 className="mt-2 px-1 text-sm font-semibold text-muted-foreground">{t('Channels')}</h3>
+      ) : null}
       {channels.isPending ? (
         <Skeleton className="h-28 rounded-xl" />
-      ) : items.length === 0 ? (
-        <p className="px-1 text-sm text-muted-foreground">
-          {t("An administrator hasn't set up any outside channels yet.")}
-        </p>
-      ) : (
+      ) : items.length === 0 ? null : (
         listCard(
           items.map((channel) => {
             const labelId = `channel-${channel.id}`

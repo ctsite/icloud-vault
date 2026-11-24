@@ -7,13 +7,14 @@ import { useAlbums, useLibraryCounts } from '@/api/albums'
 import { errorMessage } from '@/api/errors'
 import { libraryApi, libraryKeys } from '@/api/library'
 import { useTrashDays } from '@/api/trash'
+import { useAccounts } from '@/api/queries'
 import type { SharedLibrarySummary } from '@/api/types'
-import { AlbumIcon, HeartIcon, HistoryIcon, LockIcon, TrashIcon } from '@/components/icons/icons'
+import { HeartIcon, HistoryIcon, LockIcon, TrashIcon } from '@/components/icons/icons'
 import { AccountFilterButton, AccountFilterMenu } from '@/components/shell/account-filter'
 import { PageBody, PageHeader, TopBar } from '@/components/shell/page'
 import { AvatarStack } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
+import { ErrorState, Skeleton } from '@/components/ui/states'
 import { listSource } from '@/features/library/list-source'
 import { joinNames } from '@/i18n/labels'
 import { formatDay, formatNumber } from '@/lib/format'
@@ -23,7 +24,10 @@ import { cn } from '@/lib/utils'
 import { AlbumGrid, AlbumsAndFolders, tileGrid } from './album-grid'
 import { AccountMark, CoverImage } from './album-parts'
 import { albumTree, childrenOf, topCounts, type AlbumTree } from './album-tree'
+import { albumsPageState } from './albums-state'
+import { LibraryEmpty } from './library-empty'
 import { mediaTypeAlbums, smartCount, smartIcon, smartName } from './smart-albums'
+import { filterAccounts } from './timeline-filter'
 import { useAccountMap, useChosenAccount } from './use-account-map'
 
 /**
@@ -31,6 +35,12 @@ import { useAccountMap, useChosenAccount } from './use-account-map'
  * library, the media types and the other views (favourites, hidden, what
  * left iCloud, the trash). The structure follows iCloud; nothing is made
  * here.
+ *
+ * Only what exists is shown: without albums of one's own, the page says so
+ * once, in a line under its title, and leads with the media types and the
+ * other views; without a shared library there is no such section; and with
+ * nothing at all yet (no account, or nothing synced) the page is one empty
+ * state instead of a stack of empty sections.
  */
 export function Component() {
   const { t } = useTranslation()
@@ -38,7 +48,19 @@ export function Component() {
   const account = useChosenAccount()
   const accounts = account ? [account] : undefined
   const albums = useAlbums(accounts)
+  const counts = useLibraryCounts(accounts)
+  const accountList = useAccounts()
+  const visible = filterAccounts(accountList.data?.items ?? [])
   const tree = albums.data ? albumTree(albums.data.albums) : null
+  const state = albumsPageState({
+    accounts: accountList.isSuccess ? visible.length : undefined,
+    albums: tree ? childrenOf(tree, null).length : undefined,
+    sharedLibraries: albums.data?.sharedLibraries.length,
+    counts: counts.data,
+  })
+  const noAccounts = state === 'no-accounts'
+  const nothingYet = noAccounts || state === 'nothing-yet'
+  const noAlbums = state === 'no-albums'
   return (
     <>
       {desktop ? (
@@ -51,13 +73,19 @@ export function Component() {
           title={t('Albums')}
           bell={false}
           description={
-            <span className="block max-w-[640px]">
-              {t(
-                'Albums and folders come from iCloud, in the same order and with the same covers. Photos deleted in iCloud stay in the albums they were in. To add or change an album, do it in iCloud; it shows up here after the next sync.',
-              )}
-            </span>
+            nothingYet ? undefined : (
+              <span className="block max-w-[640px]">
+                {noAlbums
+                  ? t(
+                      "No albums yet. Albums are made in the Photos app on your Apple devices and show up here after the next sync; Vault for iCloud doesn't make them.",
+                    )
+                  : t(
+                      'Albums and folders come from iCloud, in the same order and with the same covers. Photos deleted in iCloud stay in the albums they were in. To add or change an album, do it in iCloud; it shows up here after the next sync.',
+                    )}
+              </span>
+            )
           }
-          actions={desktop ? undefined : <AccountFilterButton />}
+          actions={desktop || nothingYet ? undefined : <AccountFilterButton />}
         />
         {albums.isError ? (
           <ErrorState
@@ -67,14 +95,18 @@ export function Component() {
           >
             {errorMessage(t, albums.error)}
           </ErrorState>
+        ) : nothingYet ? (
+          <LibraryEmpty noAccounts={noAccounts} />
         ) : (
-          <MyAlbums tree={tree} />
+          <>
+            {noAlbums ? null : <MyAlbums tree={tree} />}
+            {albums.data?.sharedLibraries.length ? (
+              <SharedLibraries libraries={albums.data.sharedLibraries} />
+            ) : null}
+            <MediaTypes accounts={accounts} account={account} />
+            <Other accounts={accounts} account={account} />
+          </>
         )}
-        {albums.data?.sharedLibraries.length ? (
-          <SharedLibraries libraries={albums.data.sharedLibraries} />
-        ) : null}
-        <MediaTypes accounts={accounts} account={account} />
-        <Other accounts={accounts} account={account} />
       </PageBody>
     </>
   )
@@ -123,15 +155,9 @@ function MyAlbums({ tree }: { tree: AlbumTree | null }) {
     <Section
       id="albums-mine"
       title={t('My albums')}
-      meta={top.length ? <AlbumsAndFolders albums={albums} folders={folders} /> : undefined}
+      meta={<AlbumsAndFolders albums={albums} folders={folders} />}
     >
-      {top.length ? (
-        <AlbumGrid tree={tree} albums={top} />
-      ) : (
-        <EmptyState icon={<AlbumIcon />} title={t('No albums yet')} as="h3">
-          {t('Albums are made in iCloud. Make one there and it shows up here after the next sync.')}
-        </EmptyState>
-      )}
+      <AlbumGrid tree={tree} albums={top} />
     </Section>
   )
 }
