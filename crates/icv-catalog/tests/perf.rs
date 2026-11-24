@@ -90,6 +90,211 @@ fn timed<T>(runs: usize, mut f: impl FnMut() -> T) -> (Duration, Duration, T) {
     (first, samples[samples.len() / 2], last)
 }
 
+/// The album site's reads (lists both ways and around an item, groups
+/// with places, facets, albums, suggestions, one item's view).
+fn album_site(r: &Reader<'_>, v: &Viewer, runs: usize) {
+    let all = ListQuery::default();
+    let (f, m, page) = timed(runs, || r.list_page(v, &all, PageAt::Start, 120).unwrap());
+    println!("site: list first page (120): {} / {}", ms(f), ms(m));
+    let (f, m, days) = timed(runs, || {
+        r.list_buckets(v, &all, ListGranularity::Day).unwrap()
+    });
+    println!(
+        "site: day groups with places ({}): {} / {}",
+        days.buckets.len(),
+        ms(f),
+        ms(m)
+    );
+    let (f, m, months) = timed(runs, || {
+        r.list_buckets(v, &all, ListGranularity::Month).unwrap()
+    });
+    println!(
+        "site: month groups ({}): {} / {}",
+        months.buckets.len(),
+        ms(f),
+        ms(m)
+    );
+    // 90% deep, both ways.
+    let mut seen = 0;
+    let deep = days
+        .buckets
+        .iter()
+        .find(|b| {
+            seen += b.count;
+            seen >= days.total * 9 / 10
+        })
+        .unwrap()
+        .start;
+    let (f, m, p) = timed(runs, || {
+        r.list_page(v, &all, PageAt::After(deep), 120).unwrap()
+    });
+    assert_eq!(p.items.len(), 120);
+    println!("site: page 90% deep, after (120): {} / {}", ms(f), ms(m));
+    let (f, m, p) = timed(runs, || {
+        r.list_page(v, &all, PageAt::Before(deep), 120).unwrap()
+    });
+    assert_eq!(p.items.len(), 120);
+    println!("site: page 90% deep, before (120): {} / {}", ms(f), ms(m));
+    let item = p.items[60].summary.id;
+    let (f, m, p) = timed(runs, || {
+        r.list_page(v, &all, PageAt::Around(item), 120).unwrap()
+    });
+    assert!(p.offset.unwrap() > days.total / 2);
+    println!(
+        "site: page around an item 90% deep, with its offset: {} / {}",
+        ms(f),
+        ms(m)
+    );
+    let near = page.items[3].summary.id;
+    let (f, m, _) = timed(runs, || {
+        r.list_page(v, &all, PageAt::Around(near), 1).unwrap()
+    });
+    println!(
+        "site: around an item near the top (limit 1): {} / {}",
+        ms(f),
+        ms(m)
+    );
+    let search = ListQuery {
+        text: Some("harbour"),
+        media: Some(MediaTypes {
+            video: true,
+            ..MediaTypes::default()
+        }),
+        ..ListQuery::default()
+    };
+    let (f, m, _) = timed(runs, || {
+        r.list_page(v, &search, PageAt::Start, 120).unwrap()
+    });
+    println!(
+        "site: search with a media type, first page: {} / {}",
+        ms(f),
+        ms(m)
+    );
+    let (f, m, _) = timed(runs, || r.list_facets(v, &search).unwrap());
+    println!("site: facets of a search: {} / {}", ms(f), ms(m));
+    let (f, m, _) = timed(runs, || r.list_facets(v, &all).unwrap());
+    println!("site: facets of the timeline: {} / {}", ms(f), ms(m));
+    let place = ListQuery {
+        place: Some("\u{5317}"),
+        ..ListQuery::default()
+    };
+    let (f, m, _) = timed(runs, || r.list_page(v, &place, PageAt::Start, 120).unwrap());
+    println!("site: place filter, first page: {} / {}", ms(f), ms(m));
+    let (f, m, albums) = timed(runs, || r.albums(v, &Narrowing::default()).unwrap());
+    println!(
+        "site: album list with covers and days ({}): {} / {}",
+        albums.len(),
+        ms(f),
+        ms(m)
+    );
+    let album = ListQuery {
+        album: Some(albums[0].id),
+        order: ListOrder::Album,
+        ..ListQuery::default()
+    };
+    let (f, m, _) = timed(runs, || r.list_page(v, &album, PageAt::Start, 120).unwrap());
+    println!(
+        "site: album in its order, first page: {} / {}",
+        ms(f),
+        ms(m)
+    );
+    let (f, m, _) = timed(runs, || {
+        r.suggestions(v, &Narrowing::default(), "hol").unwrap()
+    });
+    println!("site: suggestions for \"hol\": {} / {}", ms(f), ms(m));
+    let (f, m, _) = timed(runs, || {
+        r.suggestions(v, &Narrowing::default(), "trip1").unwrap()
+    });
+    println!("site: suggestions for \"trip1\": {} / {}", ms(f), ms(m));
+    let (f, m, _) = timed(runs, || r.search_options(v, &Narrowing::default()).unwrap());
+    println!("site: search options: {} / {}", ms(f), ms(m));
+    let (f, m, _) = timed(runs, || r.asset_view(v, item).unwrap().unwrap());
+    println!("site: one item's view: {} / {}", ms(f), ms(m));
+    let (f, m, _) = timed(runs, || r.media_item(v, item).unwrap().unwrap());
+    println!(
+        "site: one item's files (each file request): {} / {}",
+        ms(f),
+        ms(m)
+    );
+}
+
+/// The trash and the review of what left iCloud, with many items in them.
+fn trash_and_review(w: &World, v: &Viewer, runs: usize) {
+    let r = w.cat.reader().unwrap();
+    let page = r
+        .list_page(v, &ListQuery::default(), PageAt::Start, 500)
+        .unwrap();
+    drop(r);
+    // 5,000 items of account A go to the trash, at different times.
+    let ids: Vec<AssetId> = {
+        let r = w.cat.reader().unwrap();
+        let q = ListQuery {
+            accounts: Some(std::slice::from_ref(&w.acc_a)),
+            ..ListQuery::default()
+        };
+        let mut out = Vec::new();
+        let mut at = PageAt::Start;
+        while out.len() < 5000 {
+            let p = r.list_page(v, &q, at, 500).unwrap();
+            out.extend(p.items.iter().map(|i| i.summary.id));
+            match p.next {
+                Some(c) => at = PageAt::After(c),
+                None => break,
+            }
+        }
+        out
+    };
+    for (k, chunk) in ids.chunks(250).enumerate() {
+        w.cat
+            .writer()
+            .unwrap()
+            .trash_assets(
+                &Actor::user(w.alice),
+                w.acc_a,
+                chunk,
+                TrashReason::Removed,
+                T0 + i64::try_from(k).unwrap() * HOUR,
+            )
+            .unwrap();
+    }
+    let r = w.cat.reader().unwrap();
+    let trash = ListQuery {
+        area: Area::Trash,
+        order: ListOrder::Removed,
+        ..ListQuery::default()
+    };
+    let (f, m, p) = timed(runs, || r.list_page(v, &trash, PageAt::Start, 120).unwrap());
+    assert_eq!(p.items.len(), 120);
+    println!(
+        "site: trash (5,000) first page by removal: {} / {}",
+        ms(f),
+        ms(m)
+    );
+    let (f, m, b) = timed(runs, || {
+        r.list_buckets(v, &trash, ListGranularity::Day).unwrap()
+    });
+    assert_eq!(b.total, 5000);
+    println!("site: trash day groups by removal: {} / {}", ms(f), ms(m));
+    let review = ListQuery {
+        order: ListOrder::Left,
+        in_icloud: Some(false),
+        ..ListQuery::default()
+    };
+    let (f, m, _) = timed(runs, || {
+        r.list_page(v, &review, PageAt::Start, 120).unwrap()
+    });
+    println!(
+        "site: left iCloud, first page by departure: {} / {}",
+        ms(f),
+        ms(m)
+    );
+    let (f, m, _) = timed(runs, || {
+        r.list_buckets(v, &review, ListGranularity::Day).unwrap()
+    });
+    println!("site: left iCloud, day groups: {} / {}", ms(f), ms(m));
+    let _ = page;
+}
+
 fn r_grants_empty(w: &World) -> bool {
     w.cat
         .reader()
@@ -364,6 +569,7 @@ fn hundred_thousand_assets() {
         let id = page.items[0].id;
         let (f, m, _) = timed(runs, || r.asset(v, id).unwrap().unwrap());
         println!("single asset with everything: {} / {}", ms(f), ms(m));
+        album_site(&r, v, runs);
     }
     drop(r);
 
@@ -439,4 +645,6 @@ fn hundred_thousand_assets() {
         let (f, m, _) = timed(runs, || r.counts(v, &Narrowing::default()).unwrap());
         println!("area counts: {} / {}", ms(f), ms(m));
     }
+    drop(r);
+    trash_and_review(&w, &both, runs);
 }
