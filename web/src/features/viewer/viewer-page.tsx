@@ -21,7 +21,7 @@ import { fit, pickWidth, type Size } from './zoom'
 import { isApiError } from '@/api/errors'
 import { useBuckets, useLibraryEvents } from '@/api/library'
 import { useAccounts, useCurrentUser } from '@/api/queries'
-import { canRemove } from '@/api/trash'
+import { canRemove, useTrashDays } from '@/api/trash'
 import type { AssetDetail, AssetSummary } from '@/api/types'
 import { useAssetDetail, useNeighbours, viewerApi, viewerKeys } from '@/api/viewer'
 import {
@@ -296,6 +296,7 @@ export function Component() {
   const account = accounts.data?.items.find((a) => a.id === current?.accountId)
   const user = useCurrentUser()
   const allowed = canRemove(account?.access, user.role)
+  const trashDays = useTrashDays()
   const removable = current !== null && current.area !== 'trash'
 
   const title = current
@@ -458,7 +459,7 @@ export function Component() {
         onOpenChange={setMoreOpen}
         removable={removable}
         allowed={allowed}
-        trashDays={30}
+        trashDays={trashDays}
         onRemove={() => setRemoveOpen(true)}
         withDownloads={!desktop}
         touch={!desktop}
