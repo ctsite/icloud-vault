@@ -221,14 +221,22 @@ impl Harness {
     }
 }
 
+/// Every file under `dir` (none when it does not exist). Any other error
+/// fails the test with its cause rather than leaving files out unseen.
 pub fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return out;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
+        Err(e) => panic!("reading {}: {e}", dir.display()),
     };
-    for e in entries.flatten() {
+    for e in entries {
+        let e = e.unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()));
         let p = e.path();
-        if p.is_dir() {
+        let kind = e
+            .file_type()
+            .unwrap_or_else(|err| panic!("the type of {}: {err}", p.display()));
+        if kind.is_dir() {
             out.extend(walk(&p));
         } else {
             out.push(p);

@@ -119,6 +119,9 @@ fn albums(h: &Harness) -> Vec<(String, i64)> {
 fn ok(h: &Harness, mode: SyncMode) -> icv_engine::SyncReport {
     let r = h.sync(mode);
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    // Nothing failed on the way either (a file that failed waits for a
+    // later run, past what a test sees).
+    assert_eq!(r.downloads.failed, 0, "{:?}", r.downloads.errors);
     r
 }
 
@@ -489,8 +492,10 @@ fn only_mirror_mode_holds_a_mass_deletion() {
     assert!(!r.deletions.awaiting_confirmation);
     assert_eq!(r.deletions.due_for_mirror, 0);
     assert_eq!(state(&h, &a[61]), Some((IcloudState::Gone, Area::Library)));
-    assert_eq!(h.files_in_backup(), 200);
+    // Every recorded file is there as recorded (and nothing else), first:
+    // a missing one is named.
     h.check_invariants();
+    assert_eq!(h.files_in_backup(), 200);
 }
 
 #[test]

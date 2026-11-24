@@ -151,6 +151,9 @@ struct IdSession {
     trusted_after_escrow: bool,
     /// The code the devices show and when it was made (seconds).
     code: Option<(String, i64)>,
+    /// Which code this is, counting every code made: the newest is the
+    /// one the devices show (several can be made within a second).
+    code_order: u64,
 }
 
 struct Token {
@@ -189,6 +192,8 @@ pub struct Identity {
     /// The code the devices show, always the same (a stand-in run by
     /// hand); a random one each time when unset.
     pub fixed_code: Option<String>,
+    /// Codes made so far.
+    codes_made: u64,
 }
 
 impl Default for Identity {
@@ -210,6 +215,7 @@ impl Default for Identity {
             trust_lifetime: 30 * 86_400,
             web_lifetime: 30 * 86_400,
             fixed_code: None,
+            codes_made: 0,
         }
     }
 }
@@ -329,9 +335,9 @@ impl Identity {
         let key = apple_id.to_lowercase();
         self.sessions
             .values()
-            .filter(|s| s.apple_id == key)
-            .filter_map(|s| s.code.as_ref())
-            .max_by_key(|(_, at)| *at)
+            .filter(|s| s.apple_id == key && s.code.is_some())
+            .max_by_key(|s| s.code_order)
+            .and_then(|s| s.code.as_ref())
             .map(|(c, _)| c.clone())
     }
 
@@ -530,6 +536,7 @@ impl Identity {
                         stage: Stage::Escrow,
                         trusted_after_escrow: true,
                         code: None,
+                        code_order: 0,
                     },
                 );
                 self.tokens.insert(
@@ -559,6 +566,7 @@ impl Identity {
                     stage: Stage::Verified,
                     trusted_after_escrow: false,
                     code: None,
+                    code_order: 0,
                 },
             );
             return Answer::json(200, json!({"authType": "hsa2"}))
@@ -579,6 +587,7 @@ impl Identity {
                 stage: Stage::NeedsCode,
                 trusted_after_escrow: false,
                 code: None,
+                code_order: 0,
             },
         );
         self.tokens.insert(
@@ -607,8 +616,11 @@ impl Identity {
         let devices = self.accounts.get(&key).map_or(0, |a| a.trusted_devices);
         if devices > 0 {
             let code = self.fixed_code.clone().unwrap_or_else(random_code);
+            self.codes_made += 1;
+            let order = self.codes_made;
             if let Some((_, s)) = self.session(q) {
                 s.code = Some((code, now));
+                s.code_order = order;
             }
         }
         self.stat(&key).codes_sent += 1;
