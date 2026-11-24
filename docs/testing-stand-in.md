@@ -99,7 +99,7 @@ newest item 2024-06-01, about one item every seven hours before that:
   `trip2`) and locations on some;
 - albums "Summer trip", "Family" and "Cats".
 
-The pictures are small (640×480 and 480×640, thumbnails 240×180) and each
+The pictures are small (640×480 and 480×640, thumbnails 320×240, large enough to be the final thumbnails) and each
 item's copy is unique, so no two items share an original. Without libvips
 and ffmpeg on the machine that runs the server, what would be made there
 (previews of the HEIC stand-ins) is not; everything else shows.

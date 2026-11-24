@@ -203,6 +203,25 @@ fn suggestions_and_options_come_only_from_the_viewers_accounts() {
     let admin = viewer(&w.cat, w.admin);
     let s = r.suggestions(&admin, &Narrowing::default(), "al").unwrap();
     assert!(s.albums.is_empty() && s.keywords.is_empty() && s.cameras.is_empty());
+    // The camera and annotation filters of the lists.
+    let root = viewer(&w.cat, w.root);
+    let count =
+        |v: &Viewer, q: &ListQuery<'_>| r.list_buckets(v, q, ListGranularity::None).unwrap().total;
+    let camera = ListQuery {
+        camera: Some("alpha CAM"),
+        ..ListQuery::default()
+    };
+    assert_eq!(count(&root, &camera), 6);
+    assert_eq!(count(&bob, &camera), 0);
+    let tagged = ListQuery {
+        annotation_namespace: Some("scene-tags"),
+        ..ListQuery::default()
+    };
+    assert_eq!(count(&root, &tagged), 1);
+    assert_eq!(count(&alice, &tagged), 1);
+    assert_eq!(count(&bob, &tagged), 0);
+    let page = r.list_page(&alice, &tagged, PageAt::Start, 10).unwrap();
+    assert_eq!(page.items[0].summary.id, a[0]);
     // The view of an item names the token that wrote its annotation.
     let v = r.asset_view(&alice, a[0]).unwrap().unwrap();
     assert_eq!(

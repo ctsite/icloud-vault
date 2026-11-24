@@ -24,7 +24,7 @@ pub const THUMBS: [&[u8]; 3] = [
     include_bytes!("../fixtures/t2.jpg"),
     include_bytes!("../fixtures/t3.jpg"),
 ];
-pub const THUMB_SIZES: [(i64, i64); 3] = [(240, 180), (240, 180), (180, 240)];
+pub const THUMB_SIZES: [(i64, i64); 3] = [(320, 240), (320, 240), (240, 320)];
 /// Two seconds of H.264 video in MP4 (320×240).
 pub const CLIP_MP4: &[u8] = include_bytes!("../fixtures/clip.mp4");
 /// A second and a half of H.264 video in QuickTime (a Live Photo's).
