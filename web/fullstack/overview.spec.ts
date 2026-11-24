@@ -1,4 +1,7 @@
+import type { ServerOptions } from './server'
+
 import {
+  accountId,
   callApi,
   createUserViaApi,
   expect,
@@ -63,10 +66,13 @@ test('the overview: the summary, each backup, the vault, storage and activity', 
   await expect(page.getByRole('heading', { level: 1, name: hua.name })).toBeVisible()
 })
 
-test('accounts that need signing in are listed under Needs attention', async ({ page, server }) => {
+test('accounts that stopped before setup are listed under Needs attention too', async ({
+  page,
+  server,
+}) => {
   test.fail(
     true,
-    'the list shows only notifications that ask for action, and these accounts have none (they stopped before any administrator existed), though GET /attention lists them',
+    'the list shows only notifications that ask for action; accounts that stopped before any administrator existed have none, though GET /attention lists them',
   )
   await setUpServer(page, server)
   const attention = await callApi<{ accounts: { name: string; status: string }[] }>(
@@ -82,6 +88,31 @@ test('accounts that need signing in are listed under Needs attention', async ({ 
       region.getByText(zhT('{account} needs sign-in', { account: account.name })),
     ).toBeVisible({ timeout: 5_000 })
   }
+})
+
+test.describe('an account that stops after setup', () => {
+  const prepare: ServerOptions['prepare'] = (server) => {
+    seedAccounts(hua)(server)
+    server.command('account', 'configure', hua.name, '--scheduled', 'false')
+  }
+  test.use({ serverOptions: { prepare } })
+
+  test('is listed under Needs attention, with the way to sign in again', async ({
+    page,
+    server,
+  }) => {
+    await setUpServer(page, server)
+    const id = await accountId(page, hua.name)
+    await page.goto('/admin')
+    const attention = page.getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
+    await expect(attention).toContainText(zhT('Nothing needs attention. Backups run on schedule.'))
+    // A sync finds no Apple session: the owner and administrators are told.
+    expect((await callApi(page, 'POST', `/accounts/${id}/sync`)).status).toBe(202)
+    await expect(
+      attention.getByText(zhT('{account} needs sign-in', { account: hua.name })),
+    ).toBeVisible()
+    await scan(page)
+  })
 })
 
 test('the overview is for administrators only, in the page and in the API', async ({

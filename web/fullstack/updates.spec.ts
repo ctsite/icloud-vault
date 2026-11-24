@@ -44,8 +44,9 @@ function remindLink(page: Page) {
 
 test.describe('updates from a stand-in for GitHub', () => {
   test.use({
+    // Installed by hand whatever this machine has (a Docker socket would be looked at).
     serverOptions: async ({ github }, provide) => {
-      await provide({ env: { ICV_TEST_GITHUB_API: github.url } })
+      await provide({ env: { ICV_TEST_GITHUB_API: github.url, ICV_UPGRADES: 'manual' } })
     },
   })
 

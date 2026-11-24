@@ -255,3 +255,22 @@ test('an X.509 version 1 certificate is refused, on the certificate file', async
     }),
   ).toBeVisible()
 })
+
+test('the file chooser lists the folders a certificate may come from', async ({
+  page,
+  server,
+  api,
+}) => {
+  test.fail(true, 'GET /settings/network/files, which the file chooser asks, is not on the server')
+  api.expect(/^404 GET \/api\/v1\/settings\/network\/files/)
+  await setUpServer(page, server)
+  makeCertificate(join(server.dataDir, 'tls'))
+  await page.goto('/admin/system/network')
+  await page.getByRole('switch', { name: zhT('Turn on HTTPS') }).click()
+  await page.getByRole('button', { name: zhT('Choose file for the certificate') }).click()
+  const dialog = page.getByRole('dialog', { name: zhT('Choose the certificate file') })
+  await expect(dialog.getByText(zhT('Allowed folders'))).toBeVisible()
+  // Today the list is the server's "not found" instead of the folders.
+  await expect(dialog.getByText(zhT("That item wasn't found."))).toHaveCount(0, { timeout: 3_000 })
+  await expect(dialog.getByRole('button', { name: /tls/ }).first()).toBeVisible()
+})

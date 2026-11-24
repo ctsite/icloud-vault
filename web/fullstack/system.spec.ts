@@ -248,7 +248,7 @@ test('the kinds of channel offered are the ones the server can send through', as
 }) => {
   test.fail(
     true,
-    'the website offers email, Telegram, Discord and webhook channels; the server has only ntfy (channel.kind_unsupported)',
+    'the website offers five kinds (email, Telegram, Discord and webhook too); the server has only ntfy (channel.kind_unsupported)',
   )
   await setUpServer(page, server)
   await page.goto('/admin/system/notifications')

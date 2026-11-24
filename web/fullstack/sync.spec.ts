@@ -69,29 +69,39 @@ test.describe('an account never signed in to Apple, not on a schedule', () => {
     expect(runs.body.items.map((r) => [r.cause, r.status])).toEqual([['manual', 'failed']])
     await nothingToControl(page, id)
   })
-})
 
-test.describe('an account that needs signing in', () => {
-  test.use({ serverOptions: { prepare: seedAccounts(hua) } })
-
-  test('the run at start-up says why it failed, with the date and the owner', async ({
-    page,
-    server,
-  }) => {
+  test('the failed run says why, with the date and the owner', async ({ page, server }) => {
     test.fail(
       true,
       'the server fills the run error\'s expiredAt and owner with "?" (GET /accounts/{id}/runs)',
     )
     await setUpServer(page, server)
     const id = await accountId(page, hua.name)
+    expect((await callApi(page, 'POST', `/accounts/${id}/sync`)).status).toBe(202)
+    await expect
+      .poll(
+        async () => (await callApi<{ status: string }>(page, 'GET', `/accounts/${id}`)).body.status,
+      )
+      .toBe('needs_reauth')
     const runs = await callApi<{
-      items: { error: { code: string; args: Record<string, string> } }[]
+      items: { cause: string; error: { code: string; args: Record<string, string> } | null }[]
     }>(page, 'GET', `/accounts/${id}/runs`)
     const error = runs.body.items[0]?.error
     expect(error?.code).toBe('account.session_expired')
+    // The account itself says it with both filled in.
+    const detail = await callApi<{ statusDetail: { args: Record<string, string> } }>(
+      page,
+      'GET',
+      `/accounts/${id}`,
+    )
+    expect(detail.body.statusDetail.args.owner).toBe(admin.displayName)
     expect(error?.args.owner).toBe(admin.displayName)
     expect(error?.args.expiredAt).not.toBe('?')
   })
+})
+
+test.describe('an account that needs signing in', () => {
+  test.use({ serverOptions: { prepare: seedAccounts(hua) } })
 
   test('it does not sync, nor when turned off, and the page says why', async ({ page, server }) => {
     await setUpServer(page, server)
