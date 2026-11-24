@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router'
 import { useAccounts } from '@/api/queries'
 import type { AccountSummary } from '@/api/types'
 import { ChevronDownIcon } from '@/components/icons/icons'
-import { Avatar, AvatarStack } from '@/components/ui/avatar'
+import { PersonAvatar, AvatarStack } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import {
@@ -64,20 +64,11 @@ export function AccountFilterMenu({ className }: { className?: string }) {
               })}
             </span>
             {selected ? (
-              <Avatar
-                size="sm"
-                name={selected.owner.displayName}
-                colorIndex={selected.owner.avatarColor}
-              />
+              <PersonAvatar size="sm" person={selected.owner} />
             ) : (
               <AvatarStack>
                 {accounts.slice(0, 3).map((account) => (
-                  <Avatar
-                    key={account.id}
-                    size="sm"
-                    name={account.owner.displayName}
-                    colorIndex={account.owner.avatarColor}
-                  />
+                  <PersonAvatar key={account.id} size="sm" person={account.owner} />
                 ))}
               </AvatarStack>
             )}
@@ -94,11 +85,7 @@ export function AccountFilterMenu({ className }: { className?: string }) {
           <DropdownMenuRadioItem value="all">{t('All iCloud accounts')}</DropdownMenuRadioItem>
           {accounts.map((account) => (
             <DropdownMenuRadioItem key={account.id} value={account.id}>
-              <Avatar
-                size="sm"
-                name={account.owner.displayName}
-                colorIndex={account.owner.avatarColor}
-              />
+              <PersonAvatar size="sm" person={account.owner} />
               {account.name}
             </DropdownMenuRadioItem>
           ))}
@@ -126,11 +113,7 @@ export function AccountFilterChips() {
           pressed={value === account.id}
           onClick={() => setValue(account.id)}
         >
-          <Avatar
-            size="sm"
-            name={account.owner.displayName}
-            colorIndex={account.owner.avatarColor}
-          />
+          <PersonAvatar size="sm" person={account.owner} />
           {account.name}
         </Chip>
       ))}
@@ -170,11 +153,7 @@ export function AccountFilterButton() {
           </DropdownMenuRadioItem>
           {accounts.map((account) => (
             <DropdownMenuRadioItem key={account.id} value={account.id} className="min-h-11">
-              <Avatar
-                size="sm"
-                name={account.owner.displayName}
-                colorIndex={account.owner.avatarColor}
-              />
+              <PersonAvatar size="sm" person={account.owner} />
               {account.name}
             </DropdownMenuRadioItem>
           ))}

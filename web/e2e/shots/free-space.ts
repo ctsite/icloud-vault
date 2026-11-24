@@ -230,6 +230,8 @@ export const freeSpaceShots: ShotList = {
     ['free-refused-mirror', '/free-space?tweak=free-mirror', 'super-admin'],
     ['free-refused-reauth', '/free-space', 'admin'],
     ['free-refused-none', '/free-space?tweak=free-no-own-accounts', 'super-admin'],
+    // As on the server today: not available yet.
+    ['free-refused-later', '/free-space?tweak=free-space-later', 'super-admin'],
   ],
   overlays: ['free-dry-run', 'free-log', 'free-choose-conditions', 'free-choose-all'],
   english: [
@@ -243,6 +245,7 @@ export const freeSpaceShots: ShotList = {
     'free-done',
     'free-partial',
     'free-refused-mirror',
+    'free-refused-later',
   ],
   main: [
     'free-choose',

@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import type { AccountSummary, AlbumCover } from '@/api/types'
-import { Avatar } from '@/components/ui/avatar'
+import { PersonAvatar } from '@/components/ui/avatar'
 import { cn } from '@/lib/utils'
 
 /**
@@ -56,10 +56,9 @@ export function AccountMark({
 }) {
   if (!account) return null
   return (
-    <Avatar
+    <PersonAvatar
       size="sm"
-      name={account.owner.displayName}
-      colorIndex={account.owner.avatarColor}
+      person={account.owner}
       className={cn('size-[18px] text-[10px]', className)}
     />
   )

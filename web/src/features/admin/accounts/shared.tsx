@@ -2,22 +2,23 @@
  * Pieces both account pages use: the trust countdown, and the dialogs to turn
  * an account off and to remove it.
  */
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useTrust } from './trust'
 
-import { useRemoveAccount, useUpdateAccount } from '@/api/accounts'
-import { errorMessage } from '@/api/errors'
+import { useRemovalPreview, useRemoveAccount, useUpdateAccount } from '@/api/accounts'
+import { errorMessage, fieldMessage } from '@/api/errors'
 import type { AccountStatus } from '@/api/types'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { RadioCard } from '@/components/ui/checkbox'
 import { ConfirmDialog } from '@/components/ui/dialog'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { toast } from '@/components/ui/toast'
-import { formatNumber } from '@/lib/format'
+import { formatBytes, formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /** The countdown as the accounts table shows it: warning colour within a week, a dash when unknown. */
@@ -96,7 +97,8 @@ export function TurnOffDialog({
 }
 
 /**
- * Removing an account: what goes and what stays, and the account's name typed
+ * Removing an account: what goes and what stays, whether the backed-up files
+ * stay on the disk (the default) or go too, and the account's name typed
  * again, since it cannot be undone.
  */
 export function RemoveAccountDialog({
@@ -115,28 +117,28 @@ export function RemoveAccountDialog({
 }) {
   const { t } = useTranslation()
   const remove = useRemoveAccount(account.id)
+  const preview = useRemovalPreview(account.id, open)
   const [typed, setTyped] = useState('')
+  const [files, setFiles] = useState<'keep' | 'erase'>('keep')
+  const choice = useId()
   const matches = typed.trim() === account.name.trim()
   const close = (next: boolean) => {
     if (!next) {
       setTyped('')
+      setFiles('keep')
       remove.reset()
     }
     onOpenChange(next)
   }
+  const path = preview.data?.backupFolder ?? backupPath
+  const fileCount = preview.data?.files
   const points: ReactNode[] = [
     t('Syncing stops, and the account, its sync history and who can see it are removed.'),
     t('Its {items} items leave the album for everyone.', {
       items: formatNumber(account.itemCount),
     }),
-    backupPath
-      ? t('The files in {path} stay on the disk. Delete them there if you no longer want them.', {
-          path: backupPath,
-        })
-      : t(
-          'The files in its backup folder stay on the disk. Delete them there if you no longer want them.',
-        ),
   ]
+  const confirmError = fieldMessage(t, remove.error, 'confirmName')
   return (
     <ResponsiveDialog
       open={open}
@@ -152,10 +154,20 @@ export function RemoveAccountDialog({
             variant="danger"
             disabled={!matches || remove.isPending}
             onClick={() =>
-              remove.mutate(undefined, {
-                onSuccess: () => {
+              remove.mutate(files === 'erase' ? { files, confirmName: typed } : { files }, {
+                onSuccess: (result) => {
                   close(false)
-                  toast({ title: t('{name} was removed.', { name: account.name }) })
+                  toast({
+                    title:
+                      files === 'erase' && result
+                        ? t('{name} was removed, and {n} files were deleted.', {
+                            name: account.name,
+                            count: result.filesErased,
+                            n: formatNumber(result.filesErased),
+                            defaultValue_one: '{name} was removed, and {n} file was deleted.',
+                          })
+                        : t('{name} was removed.', { name: account.name }),
+                  })
                   onRemoved?.()
                 },
               })
@@ -172,7 +184,48 @@ export function RemoveAccountDialog({
           <li key={index}>{point}</li>
         ))}
       </ul>
-      <Field label={t('Type the name, {name}, to confirm', { name: account.name })}>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1.5 text-sm font-semibold">{t('The backed-up files')}</legend>
+        <RadioCard
+          name={choice}
+          checked={files === 'keep'}
+          onChange={() => setFiles('keep')}
+          title={t('Keep them on the disk')}
+          description={
+            path
+              ? t('The files in {path} stay. Delete them there if you no longer want them.', {
+                  path,
+                })
+              : t(
+                  'The files in its backup folder stay. Delete them there if you no longer want them.',
+                )
+          }
+        />
+        <RadioCard
+          name={choice}
+          checked={files === 'erase'}
+          onChange={() => setFiles('erase')}
+          title={t('Delete them too')}
+          description={
+            fileCount !== undefined && preview.data
+              ? t(
+                  'The {n} files this service wrote ({size}) are deleted. Anything else in the folder stays.',
+                  {
+                    count: fileCount,
+                    n: formatNumber(fileCount),
+                    size: formatBytes(preview.data.backupBytes),
+                    defaultValue_one:
+                      'The {n} file this service wrote ({size}) is deleted. Anything else in the folder stays.',
+                  },
+                )
+              : t('The files this service wrote are deleted. Anything else in the folder stays.')
+          }
+        />
+      </fieldset>
+      <Field
+        label={t('Type the name, {name}, to confirm', { name: account.name })}
+        error={confirmError}
+      >
         <Input
           value={typed}
           autoComplete="off"
@@ -180,7 +233,7 @@ export function RemoveAccountDialog({
           onChange={(event) => setTyped(event.target.value)}
         />
       </Field>
-      {remove.isError ? (
+      {remove.isError && !confirmError ? (
         <Alert tone="err" role="alert">
           <span>{errorMessage(t, remove.error)}</span>
         </Alert>

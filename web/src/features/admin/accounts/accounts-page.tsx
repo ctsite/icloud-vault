@@ -29,7 +29,7 @@ import {
 } from '@/components/icons/icons'
 import { PageBody, PageHeader } from '@/components/shell/page'
 import { Alert } from '@/components/ui/alert'
-import { Avatar } from '@/components/ui/avatar'
+import { PersonAvatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -47,6 +47,8 @@ import { toast } from '@/components/ui/toast'
 import { adminDescription, joinNames, navLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
+import { ownerName } from '@/lib/owner'
+import { cn } from '@/lib/utils'
 
 function detailPath(account: AccountSummary): string {
   return `/admin/accounts/${encodeURIComponent(account.id)}`
@@ -60,7 +62,7 @@ function verifyPath(account: AccountSummary): string {
 function AccountName({ account }: { account: AccountSummary }) {
   return (
     <Link to={detailPath(account)} className="flex min-w-0 items-center gap-3 hover:underline">
-      <Avatar name={account.owner.displayName} colorIndex={account.owner.avatarColor} />
+      <PersonAvatar person={account.owner} />
       <span className="flex min-w-0 flex-col">
         <span className="truncate font-semibold">{account.name}</span>
         <span className="truncate text-cap text-muted-foreground">{account.appleId}</span>
@@ -235,6 +237,7 @@ function TableRow({
   account: AccountSummary
   onError: (message: string | null) => void
 }) {
+  const { t } = useTranslation()
   const { main, menu, dialogs } = useRowActions(account, onError, false)
   return (
     <tr>
@@ -244,7 +247,9 @@ function TableRow({
       <Td>
         <StatusCell account={account} />
       </Td>
-      <Td className="whitespace-nowrap">{account.owner.displayName}</Td>
+      <Td className={cn('whitespace-nowrap', !account.owner && 'text-muted-foreground')}>
+        {ownerName(t, account.owner)}
+      </Td>
       <Td className="whitespace-nowrap">
         <Viewers account={account} />
       </Td>
@@ -286,7 +291,9 @@ function Card({
       <StatusCell account={account} />
       <dl className="grid grid-cols-[minmax(96px,max-content)_minmax(0,1fr)] gap-x-4 gap-y-2 text-[14px] leading-[22px]">
         <dt className="text-muted-foreground">{t('Owner')}</dt>
-        <dd className="m-0">{account.owner.displayName}</dd>
+        <dd className={cn('m-0', !account.owner && 'text-muted-foreground')}>
+          {ownerName(t, account.owner)}
+        </dd>
         <dt className="text-muted-foreground">{t('Viewers')}</dt>
         <dd className="m-0">
           <Viewers account={account} />
@@ -514,17 +521,16 @@ export function Component() {
           ) : (
             <AccountCards accounts={shown} onError={setActionError} />
           )}
-          <p className="flex items-start gap-1.5 text-cap text-muted-foreground">
-            <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
-            <span>
-              {superAdmin
-                ? t(
-                    "Owners and administrators are told a week before Apple's trust runs out. The super administrator, {name}, can see the photos of every iCloud account.",
-                    { name: superAdmin.displayName },
-                  )
-                : t("Owners and administrators are told a week before Apple's trust runs out.")}
-            </span>
-          </p>
+          {superAdmin ? (
+            <p className="flex items-start gap-1.5 text-cap text-muted-foreground">
+              <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
+              <span>
+                {t('The super administrator, {name}, can see the photos of every iCloud account.', {
+                  name: superAdmin.displayName,
+                })}
+              </span>
+            </p>
+          ) : null}
         </>
       )}
     </PageBody>

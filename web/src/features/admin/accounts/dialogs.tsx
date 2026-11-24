@@ -1,15 +1,21 @@
 /**
  * The dialogs of an account's page: the schedule, the sync mode, the filters,
- * and giving or removing access to its photos.
+ * giving or removing access to its photos, and another owner.
  */
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { frequencyText } from './text'
 
-import { useUpdateAccount, useViewerCandidates, useViewerChange } from '@/api/accounts'
+import {
+  useOwnerChange,
+  useUpdateAccount,
+  useViewerCandidates,
+  useViewerChange,
+} from '@/api/accounts'
 import { errorMessage, fieldMessage, hasCode } from '@/api/errors'
 import { useCurrentUser } from '@/api/queries'
+import { useUsers } from '@/api/users'
 import type { AccountDetail, Filters, UserSummary } from '@/api/types'
 import { Alert } from '@/components/ui/alert'
 import { Avatar } from '@/components/ui/avatar'
@@ -53,6 +59,10 @@ export function ScheduleDialog({ account, open, onOpenChange }: DialogProps) {
     (tried && sameTime
       ? t('Use a start and an end time such as 02:00 and 06:00, not the same time.')
       : undefined) ?? fieldMessage(t, update.error, 'schedule.windows')
+  // A kept cron expression the server no longer takes shows under "How often".
+  const oftenError =
+    fieldMessage(t, update.error, 'schedule.everyMinutes') ??
+    fieldMessage(t, update.error, 'schedule.cron')
 
   const close = (next: boolean) => {
     if (!next) {
@@ -118,7 +128,7 @@ export function ScheduleDialog({ account, open, onOpenChange }: DialogProps) {
       </div>
       {enabled ? (
         <>
-          <Field label={t('How often')}>
+          <Field label={t('How often')} error={oftenError}>
             <Select value={every} onValueChange={setEvery} options={options} />
           </Field>
           <div className="flex items-center gap-3">
@@ -142,7 +152,7 @@ export function ScheduleDialog({ account, open, onOpenChange }: DialogProps) {
           ) : null}
         </>
       ) : null}
-      {update.isError && !windowError ? (
+      {update.isError && !windowError && !oftenError ? (
         <Alert tone="err" role="alert">
           <span>{errorMessage(t, update.error)}</span>
         </Alert>
@@ -431,7 +441,10 @@ export function FiltersDialog({ account, open, onOpenChange }: DialogProps) {
   )
 }
 
-/** What giving access means: what they will see, and that it is recorded. */
+/**
+ * What giving access means: what they will see, and that it is recorded.
+ * (Nobody is notified: the server sends no notification for it.)
+ */
 function useAccessText(account: AccountDetail, person: UserSummary | null): string {
   const { t } = useTranslation()
   const user = useCurrentUser()
@@ -439,19 +452,13 @@ function useAccessText(account: AccountDetail, person: UserSummary | null): stri
   if (!person) return ''
   if (person.id === user.id) {
     return t(
-      "You'll see this account's {n} photos and videos (hidden photos ask for your password again). This is written to the audit log, and the owner, {owner}, is told.",
-      { n, owner: account.owner.displayName },
-    )
-  }
-  if (account.owner.id === user.id) {
-    return t(
-      "{name} will see this account's {n} photos and videos (hidden photos ask for the password again). This is written to the audit log.",
-      { n, name: person.displayName },
+      "You'll see this account's {n} photos and videos (hidden photos ask for your password again). This is written to the audit log.",
+      { n },
     )
   }
   return t(
-    "{name} will see this account's {n} photos and videos (hidden photos ask for the password again). This is written to the audit log, and the owner, {owner}, is told.",
-    { n, name: person.displayName, owner: account.owner.displayName },
+    "{name} will see this account's {n} photos and videos (hidden photos ask for the password again). This is written to the audit log.",
+    { n, name: person.displayName },
   )
 }
 
@@ -590,6 +597,118 @@ export function SelfGrantDialog({ account, open, onOpenChange }: DialogProps) {
         </Alert>
       ) : null}
     </ConfirmDialog>
+  )
+}
+
+/**
+ * Another owner (administrators): any enabled user. The owner before stays
+ * as a viewer, so nobody loses sight of the photos unasked; the dialog says
+ * so before it is done.
+ */
+export function ChangeOwnerDialog({ account, open, onOpenChange }: DialogProps) {
+  const { t } = useTranslation()
+  const user = useCurrentUser()
+  const users = useUsers()
+  const change = useOwnerChange(account.id)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const name = useId()
+  const people = (users.data?.items ?? []).filter((u) => !u.disabled && u.id !== account.owner?.id)
+  const person = people.find((p) => p.id === chosen) ?? null
+  const previous = account.owner
+  const close = (next: boolean) => {
+    if (!next) {
+      setChosen(null)
+      change.reset()
+    }
+    onOpenChange(next)
+  }
+  const shown = (p: { id: string; displayName: string }) =>
+    p.id === user.id ? t('{name} (you)', { name: p.displayName }) : p.displayName
+  return (
+    <ResponsiveDialog
+      open={open}
+      onOpenChange={close}
+      title={
+        previous
+          ? t('Change the owner of {account}', { account: account.name })
+          : t('Choose an owner for {account}', { account: account.name })
+      }
+      description={t(
+        'The owner manages the account with the administrators, gets its notices, and is the only one who can free up its iCloud storage.',
+      )}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => close(false)}>
+            {t('Cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!person || change.isPending}
+            onClick={() =>
+              person &&
+              change.mutate(person.id, {
+                onSuccess: () => {
+                  close(false)
+                  toast({
+                    title: t('{name} owns {account} now.', {
+                      name: person.displayName,
+                      account: account.name,
+                    }),
+                  })
+                },
+              })
+            }
+          >
+            {t('Make owner')}
+          </Button>
+        </>
+      }
+    >
+      {users.isPending ? (
+        <Skeleton className="h-28 rounded-xl" />
+      ) : users.isError ? (
+        <Alert tone="err" role="alert">
+          <span>{errorMessage(t, users.error)}</span>
+        </Alert>
+      ) : (
+        <fieldset className="flex flex-col gap-2">
+          <legend className={`${labelClass} mb-1.5`}>{t('New owner')}</legend>
+          {people.map((p) => (
+            <label
+              key={p.id}
+              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border px-3 py-2 has-checked:border-primary has-checked:shadow-[0_0_0_1px_var(--primary)] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
+            >
+              <input
+                type="radio"
+                name={name}
+                checked={chosen === p.id}
+                onChange={() => setChosen(p.id)}
+                className="size-[18px] accent-primary focus-visible:outline-none"
+              />
+              <Avatar size="sm" name={p.displayName} colorIndex={p.avatarColor} />
+              <span className="flex-1 text-sm">{shown(p)}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {person ? (
+        <p className="text-sm">
+          {previous
+            ? t(
+                '{name} becomes the owner. {previous} stays as a viewer and still sees the photos; remove them as a viewer afterwards if they should not. This is written to the audit log.',
+                { name: shown(person), previous: previous.displayName },
+              )
+            : t('{name} becomes the owner. This is written to the audit log.', {
+                name: shown(person),
+              })}
+        </p>
+      ) : null}
+      {change.isError ? (
+        <Alert tone="err" role="alert">
+          <span>{fieldMessage(t, change.error, 'userId') ?? errorMessage(t, change.error)}</span>
+        </Alert>
+      ) : null}
+    </ResponsiveDialog>
   )
 }
 

@@ -64,15 +64,27 @@ function Failures({
           </Button>
         ) : null}
       </div>
+      {failures.some((f) => !f.fileName) ? (
+        // An administrator who may not see the photos gets no file names.
+        <p className="border-b border-border px-3.5 py-2.5 text-cap text-muted-foreground">
+          {t("File names are hidden because you can't see this account's photos.")}
+        </p>
+      ) : null}
       <ul>
         {failures.map((failure) => (
           <li
             key={failure.id}
             className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-3.5 py-2.5 last:border-b-0"
           >
-            <span className="mono min-w-0 flex-[1_1_220px] text-sm break-all">
-              {failure.fileName}
-            </span>
+            {failure.fileName ? (
+              <span className="mono min-w-0 flex-[1_1_220px] text-sm break-all">
+                {failure.fileName}
+              </span>
+            ) : (
+              <span className="min-w-0 flex-[1_1_220px] text-sm text-muted-foreground">
+                {t('File name hidden')}
+              </span>
+            )}
             <span className="min-w-0 flex-[2_1_260px] text-sm text-muted-foreground">
               {serverText(t, failure.reason.message, failure.reason.args)}
             </span>
@@ -81,8 +93,12 @@ function Failures({
                 variant="ghost"
                 size="sm"
                 disabled={retry.isPending}
-                aria-label={t('Retry {name}', { name: failure.fileName })}
-                onClick={() => send([failure.id], failure.fileName)}
+                aria-label={
+                  failure.fileName
+                    ? t('Retry {name}', { name: failure.fileName })
+                    : t('Retry this file')
+                }
+                onClick={() => send([failure.id], failure.fileName || undefined)}
               >
                 {t('Retry')}
               </Button>

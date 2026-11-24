@@ -26,7 +26,7 @@ import { fileKindLabel, fileStateLabel } from './labels'
 import { saveDownload } from '@/api/downloads'
 import type { AccountSummary, AlbumRef, AssetDetail, AssetFile } from '@/api/types'
 import { CloseIcon, DownloadIcon, HeartIcon } from '@/components/icons/icons'
-import { Avatar } from '@/components/ui/avatar'
+import { PersonAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Pill } from '@/components/ui/status'
@@ -63,9 +63,7 @@ function backupFiles(detail: AssetDetail): AssetFile[] {
 function AccountValue({ account, fallback }: { account?: AccountSummary; fallback: string }) {
   return (
     <span className="flex items-center gap-2">
-      {account ? (
-        <Avatar size="sm" name={account.owner.displayName} colorIndex={account.owner.avatarColor} />
-      ) : null}
+      {account ? <PersonAvatar size="sm" person={account.owner} /> : null}
       <span className="min-w-0 break-words">{account?.name ?? fallback}</span>
     </span>
   )

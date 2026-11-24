@@ -232,7 +232,8 @@ export interface AccountSummary {
   /** The display name, e.g. "Meiling's iCloud". */
   name: string
   appleId: string
-  owner: UserSummary
+  /** Null when the account has no owner (the server allows it; an administrator gives it one). */
+  owner: UserSummary | null
   viewers: UserSummary[]
   /** `all`: the super administrator, who sees every account without a grant. */
   access: AccountAccess

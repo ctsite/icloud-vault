@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { BackupCard, ScheduleCard, SignInCard, SpaceCard, SyncModeCard, ViewersCard } from './cards'
 import {
   AddViewerDialog,
+  ChangeOwnerDialog,
   FiltersDialog,
   RemoveViewerDialog,
   ScheduleDialog,
@@ -33,7 +34,7 @@ import { NotificationBell } from '@/components/shell/notification-center'
 import { PageBody } from '@/components/shell/page'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Alert } from '@/components/ui/alert'
-import { Avatar } from '@/components/ui/avatar'
+import { PersonAvatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -52,7 +53,7 @@ import { useIsDesktop } from '@/lib/hooks'
 const tabs = ['overview', 'history', 'viewers', 'settings'] as const
 type Tab = (typeof tabs)[number]
 
-type DialogName = 'schedule' | 'mode' | 'filters' | 'viewer' | 'self' | 'off' | 'remove'
+type DialogName = 'schedule' | 'mode' | 'filters' | 'viewer' | 'self' | 'owner' | 'off' | 'remove'
 
 /** Where "back" goes: the administration's list, or Me for owners and viewers. */
 function useBack(): { to: string; label: string } {
@@ -191,20 +192,27 @@ function Header({ account, onDialog }: { account: AccountDetail; onDialog: OpenD
         </div>
       )}
       <div className="flex flex-wrap items-center gap-4">
-        <Avatar size="lg" name={account.owner.displayName} colorIndex={account.owner.avatarColor} />
+        <PersonAvatar size="lg" person={account.owner} />
         <div className="min-w-0 flex-[1_1_280px]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h1 className="text-xl break-words">{account.name}</h1>
             <StatusPill status={account.status} size="lg" />
           </div>
           <p className="text-sm break-words text-muted-foreground tabular-nums">
-            {t('{appleId}, {n} items, owner {owner}', {
-              appleId: account.appleId,
-              n: formatNumber(account.itemCount),
-              count: account.itemCount,
-              owner: account.owner.displayName,
-              defaultValue_one: '{appleId}, {n} item, owner {owner}',
-            })}
+            {account.owner
+              ? t('{appleId}, {n} items, owner {owner}', {
+                  appleId: account.appleId,
+                  n: formatNumber(account.itemCount),
+                  count: account.itemCount,
+                  owner: account.owner.displayName,
+                  defaultValue_one: '{appleId}, {n} item, owner {owner}',
+                })
+              : t('{appleId}, {n} items, no owner', {
+                  appleId: account.appleId,
+                  n: formatNumber(account.itemCount),
+                  count: account.itemCount,
+                  defaultValue_one: '{appleId}, {n} item, no owner',
+                })}
           </p>
         </div>
         <HeaderActions account={account} onDialog={onDialog} />
@@ -251,6 +259,8 @@ function Overview({
 
 function Loaded({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
+  const user = useCurrentUser()
+  const admin = user.role === 'admin' || user.role === 'super_admin'
   const location = useLocation()
   const navigate = useNavigate()
   const back = useBack()
@@ -299,6 +309,7 @@ function Loaded({ account }: { account: AccountDetail }) {
               setRemoving(viewer)
             }}
             onSelfGrant={() => openDialog('self')}
+            onChangeOwner={admin ? () => openDialog('owner') : undefined}
           />
         </TabsContent>
         <TabsContent value="settings" className="pt-5">
@@ -316,6 +327,7 @@ function Loaded({ account }: { account: AccountDetail }) {
       <FiltersDialog key={`filters-${opening}`} {...dialogProps('filters')} />
       <AddViewerDialog key={`viewer-${opening}`} {...dialogProps('viewer')} />
       <SelfGrantDialog {...dialogProps('self')} />
+      <ChangeOwnerDialog key={`owner-${opening}`} {...dialogProps('owner')} />
       <TurnOffDialog {...dialogProps('off')} />
       <RemoveAccountDialog
         {...dialogProps('remove')}

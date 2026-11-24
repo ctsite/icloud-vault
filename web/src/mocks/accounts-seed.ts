@@ -99,6 +99,8 @@ export interface MockAccountDetail {
   statusBeforeDisable: AccountStatus | null
   /** Freeing iCloud space is running: mirror mode cannot be turned on meanwhile. */
   freeing: boolean
+  /** Requests to iCloud at a time (null or left out: the service's default). */
+  concurrency?: number | null
 }
 
 export const defaultVersions: Versions = {

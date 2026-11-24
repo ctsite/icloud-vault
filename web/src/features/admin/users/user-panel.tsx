@@ -18,7 +18,7 @@ import {
 } from '@/api/users'
 import { CloseIcon, MoreIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
-import { Avatar } from '@/components/ui/avatar'
+import { Avatar, PersonAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/dialog'
@@ -207,7 +207,7 @@ function AccessRow({
   }
 
   const owner = account.owner
-  const ownerIsCaller = owner.id === caller.id
+  const ownerIsCaller = owner?.id === caller.id
   const count = account.itemCount
   const n = formatNumber(count)
   let question: string
@@ -217,45 +217,33 @@ function AccessRow({
     explanation = ownerIsCaller
       ? ''
       : t(
-          'You will see the {n} photos and videos of this account (hidden photos need your password again). Administrators see photos only this way, so it is written to the audit log, and the owner, {owner}, is told too.',
+          'You will see the {n} photos and videos of this account (hidden photos need your password again). Administrators see photos only this way, so it is written to the audit log.',
           {
             count,
             n,
-            owner: owner.displayName,
             defaultValue_one:
-              'You will see the {n} photo or video of this account (hidden photos need your password again). Administrators see photos only this way, so it is written to the audit log, and the owner, {owner}, is told too.',
+              'You will see the {n} photo or video of this account (hidden photos need your password again). Administrators see photos only this way, so it is written to the audit log.',
           },
         )
   } else {
     question = t('Let {name} see {account}?', { name: user.displayName, account: account.name })
-    explanation = ownerIsCaller
-      ? t(
-          '{name} will see the {n} photos and videos of this account (hidden photos need the password again). This access is written to the audit log.',
-          {
-            name: user.displayName,
-            count,
-            n,
-            defaultValue_one:
-              '{name} will see the {n} photo or video of this account (hidden photos need the password again). This access is written to the audit log.',
-          },
-        )
-      : t(
-          '{name} will see the {n} photos and videos of this account (hidden photos need the password again). This access is written to the audit log, and the owner, {owner}, is told too.',
-          {
-            name: user.displayName,
-            count,
-            n,
-            owner: owner.displayName,
-            defaultValue_one:
-              '{name} will see the {n} photo or video of this account (hidden photos need the password again). This access is written to the audit log, and the owner, {owner}, is told too.',
-          },
-        )
+    // The owner is not told (the server sends no notification for it).
+    explanation = t(
+      '{name} will see the {n} photos and videos of this account (hidden photos need the password again). This access is written to the audit log.',
+      {
+        name: user.displayName,
+        count,
+        n,
+        defaultValue_one:
+          '{name} will see the {n} photo or video of this account (hidden photos need the password again). This access is written to the audit log.',
+      },
+    )
   }
 
   const rowClass = 'flex items-center gap-3 px-5 py-2.5'
   let line: string
   let trailing
-  if (account.owner.id === user.id) {
+  if (account.owner?.id === user.id) {
     line = ''
     trailing = <Badge variant="brand">{t('Owner')}</Badge>
   } else if (grant) {
@@ -301,7 +289,7 @@ function AccessRow({
   return (
     <li className="flex flex-col border-border [&+&]:border-t">
       <div className={rowClass}>
-        <Avatar name={owner.displayName} colorIndex={owner.avatarColor} size="sm" />
+        <PersonAvatar person={owner} size="sm" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-sm">{account.name}</span>
           {line ? <span className="text-cap text-muted-foreground">{line}</span> : null}
@@ -392,7 +380,7 @@ export function UserPanel({
   const names = new Map(users.map((u) => [u.id, u.displayName]))
   const items = [...(accounts.data?.items ?? [])].sort((a, b) => rank(a) - rank(b))
   function rank(account: AccountSummary) {
-    if (account.owner.id === user.id) return 0
+    if (account.owner?.id === user.id) return 0
     if (grants.some((g) => g.accountId === account.id && g.role === 'viewer')) return 1
     return 2
   }

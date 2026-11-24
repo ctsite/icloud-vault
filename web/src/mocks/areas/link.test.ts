@@ -349,7 +349,7 @@ describe('the link mock', () => {
         firstRun: 'dry_run',
       }),
     )
-    expect(detail.owner.id).toBe('u_qiang')
+    expect(detail.owner?.id).toBe('u_qiang')
     expect(detail.viewers.map((v) => v.id)).toEqual(['u_meiling', 'u_hua'])
     // The household's history comes first; then what this request did.
     expect(detail.policy.trashDays).toBe(30)

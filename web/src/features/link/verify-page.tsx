@@ -230,7 +230,8 @@ function SignInAgain({ account }: { account: AccountDetail }) {
     signIn.error && !fieldMessage(t, signIn.error, 'password')
       ? errorMessage(t, signIn.error)
       : null
-  const ownerIsOther = account.owner.id !== user.id
+  // The owner whose devices show the code, when it is someone else.
+  const otherOwner = account.owner && account.owner.id !== user.id ? account.owner : null
 
   return (
     <FlowFrame
@@ -294,10 +295,10 @@ function SignInAgain({ account }: { account: AccountDetail }) {
         ) : null}
         {account.statusDetail ? null : (
           <p className="text-sm text-muted-foreground">
-            {ownerIsOther
+            {otherOwner
               ? t(
                   "The code goes to the trusted devices of {appleId}: have {owner}'s iPhone, iPad or Mac nearby.",
-                  { appleId: account.appleId, owner: account.owner.displayName },
+                  { appleId: account.appleId, owner: otherOwner.displayName },
                 )
               : t('The code goes to the trusted devices of {appleId}.', {
                   appleId: account.appleId,
@@ -380,12 +381,12 @@ export function Component() {
             </Button>
           }
         >
-          {t(
-            "Ask {owner} or an administrator to do it. The code goes to {owner}'s trusted devices.",
-            {
-              owner: account.owner.displayName,
-            },
-          )}
+          {account.owner
+            ? t(
+                "Ask {owner} or an administrator to do it. The code goes to {owner}'s trusted devices.",
+                { owner: account.owner.displayName },
+              )
+            : t("Ask an administrator to do it. The code goes to the Apple ID's trusted devices.")}
         </EmptyState>
       </main>
     )

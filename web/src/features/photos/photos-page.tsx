@@ -73,7 +73,7 @@ export function Component() {
   }, [chosenId])
 
   const firstSync = accounts.filter((a) => a.status === 'syncing' && !a.lastSuccessAt)
-  const needsReauth = accounts.filter((a) => a.status === 'needs_reauth' && a.owner.id === user.id)
+  const needsReauth = accounts.filter((a) => a.status === 'needs_reauth' && a.owner?.id === user.id)
 
   const selectButton = (
     <Button

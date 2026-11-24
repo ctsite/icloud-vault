@@ -39,9 +39,12 @@ export function matchesQuery(account: AccountSummary, query: string): boolean {
   const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase()
   const wanted = fold(query.trim())
   if (!wanted) return true
-  return [account.name, account.appleId, account.owner.displayName, account.owner.username].some(
-    (text) => fold(text).includes(wanted),
-  )
+  return [
+    account.name,
+    account.appleId,
+    account.owner?.displayName ?? '',
+    account.owner?.username ?? '',
+  ].some((text) => fold(text).includes(wanted))
 }
 
 export function countByFilter(accounts: readonly AccountSummary[]): Record<AccountFilter, number> {

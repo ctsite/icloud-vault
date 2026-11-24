@@ -34,6 +34,34 @@ export function Avatar({ name, colorIndex, size = 'default', className, ...props
   )
 }
 
+/**
+ * A person's avatar, or a neutral "?" when there is nobody (an iCloud account
+ * without an owner).
+ */
+export function PersonAvatar({
+  person,
+  className,
+  ...props
+}: Omit<AvatarProps, 'name' | 'colorIndex'> & {
+  person: { displayName: string; avatarColor: AvatarColor } | null
+}) {
+  return person ? (
+    <Avatar
+      name={person.displayName}
+      colorIndex={person.avatarColor}
+      className={className}
+      {...props}
+    />
+  ) : (
+    <Avatar
+      name="?"
+      colorIndex={0}
+      className={cn('bg-muted text-muted-foreground', className)}
+      {...props}
+    />
+  )
+}
+
 /** Overlapping avatars with a ring in the surface colour. */
 export function AvatarStack({ className, ...props }: ComponentProps<'span'>) {
   return (

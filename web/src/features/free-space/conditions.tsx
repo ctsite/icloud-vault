@@ -2,7 +2,7 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AccountSummary, FreeSpaceCriteria, KindCondition, TakenCondition } from '@/api/types'
-import { Avatar } from '@/components/ui/avatar'
+import { PersonAvatar } from '@/components/ui/avatar'
 import { CheckboxLabel } from '@/components/ui/checkbox'
 import { Chip } from '@/components/ui/chip'
 import { Field, hintClass, labelClass } from '@/components/ui/field'
@@ -46,11 +46,7 @@ export function AccountSelect({
           value: account.id,
           label: (
             <span className="inline-flex items-center gap-2">
-              <Avatar
-                size="sm"
-                name={account.owner.displayName}
-                colorIndex={account.owner.avatarColor}
-              />
+              <PersonAvatar size="sm" person={account.owner} />
               {account.name}
             </span>
           ),

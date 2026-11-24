@@ -32,7 +32,7 @@ import {
   TrashIcon,
 } from '@/components/icons/icons'
 import { PageBody, PageHeader } from '@/components/shell/page'
-import { Avatar } from '@/components/ui/avatar'
+import { Avatar, PersonAvatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Row, RowButton, RowLink } from '@/components/ui/row-link'
@@ -134,7 +134,7 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
   return (
     <div className="flex flex-col gap-3.5 rounded-xl border border-border bg-card p-4">
       <div className="flex items-center gap-3">
-        <Avatar name={account.owner.displayName} colorIndex={account.owner.avatarColor} />
+        <PersonAvatar person={account.owner} />
         <div className="min-w-0 flex-1">
           <p className="font-semibold">
             <Link to={`/me/accounts/${encodeURIComponent(account.id)}`} className="hover:underline">
@@ -214,7 +214,7 @@ function MyAccounts() {
   const { t } = useTranslation()
   const accounts = useAccounts()
   const user = useCurrentUser()
-  const mine = accounts.data?.items.filter((a) => a.owner.id === user.id) ?? []
+  const mine = accounts.data?.items.filter((a) => a.owner?.id === user.id) ?? []
   return (
     <Section id="me-accounts" title={t('My iCloud accounts')}>
       {accounts.isPending ? (
@@ -297,7 +297,7 @@ function Vault() {
 function SharedWithMe() {
   const { t } = useTranslation()
   const user = useCurrentUser()
-  const shared = useAccounts().data?.items.filter((a) => a.owner.id !== user.id) ?? []
+  const shared = useAccounts().data?.items.filter((a) => a.owner?.id !== user.id) ?? []
   return (
     <Section id="me-shared" title={t('Shared with me')}>
       {shared.length === 0 ? (
@@ -308,11 +308,7 @@ function SharedWithMe() {
         listCard(
           shared.map((account) => (
             <Row key={account.id}>
-              <Avatar
-                size="sm"
-                name={account.owner.displayName}
-                colorIndex={account.owner.avatarColor}
-              />
+              <PersonAvatar size="sm" person={account.owner} />
               <span className="flex-1">{account.name}</span>
               <span className="text-cap text-muted-foreground">
                 {account.access === 'viewer' ? t('Viewer') : t('Super administrator')}

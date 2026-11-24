@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import type {
   AccountDetail,
+  AccountList,
   BucketList,
+  RemovalPreview,
   SyncFailureList,
   SyncRunList,
   ViewerCandidates,
@@ -70,6 +72,45 @@ describe('who may open and change an account', () => {
     expect(mock.db.accounts.find((a) => a.id === 'a_ming')?.name).toBe("Ming's iCloud")
   })
 
+  it('checks the fields the server added: template, concurrency, trash period, password', async () => {
+    mock.reset('admin', 'password-not-stored')
+    const answer = await call<{
+      fields: Record<string, { code: string; message: string; args?: object }>
+    }>('PATCH', '/accounts/a_meiling', {
+      template: '{yyyy}',
+      concurrency: 9,
+      policy: { mode: 'vault', mirrorAfterDays: 7, trashDays: 0 },
+      savePassword: true,
+      schedule: { enabled: true, everyMinutes: null, cron: '61 * *', windows: [] },
+    })
+    expect(answer.status).toBe(422)
+    expect(answer.body.fields).toMatchObject({
+      template: { code: 'template.invalid' },
+      concurrency: {
+        code: 'range.invalid',
+        message: 'Use a number from {min} to {max}.',
+        args: { min: 1, max: 4 },
+      },
+      'policy.trashDays': { code: 'range.invalid', args: { min: 1, max: 365 } },
+      savePassword: { code: 'value.invalid' },
+      'schedule.cron': {
+        code: 'schedule.cron_invalid',
+        message: 'Use a cron expression of five fields, such as 30 2 * * *.',
+      },
+    })
+    const saved = await call<AccountDetail>('PATCH', '/accounts/a_ming', {
+      template: '{yyyy}/{mm}/{filename}',
+      concurrency: 2,
+      policy: { mode: 'vault', mirrorAfterDays: 7, trashDays: 60 },
+      savePassword: false,
+    })
+    expect(saved.body).toMatchObject({
+      backupFolder: { template: '{yyyy}/{mm}/{filename}' },
+      policy: { trashDays: 60 },
+      signIn: { passwordStored: false },
+    })
+  })
+
   it('hides accounts a user has nothing to do with', async () => {
     mock.reset('user')
     expect((await call('GET', '/accounts/a_ming')).status).toBe(404)
@@ -128,6 +169,45 @@ describe('changing settings', () => {
       'filters.media': 'filters.media_invalid',
     })
     expect(mock.db.accounts.find((a) => a.id === 'a_ming')?.name).toBe("Ming's iCloud")
+  })
+
+  it('checks the fields the server added: template, concurrency, trash period, password', async () => {
+    mock.reset('admin', 'password-not-stored')
+    const answer = await call<{
+      fields: Record<string, { code: string; message: string; args?: object }>
+    }>('PATCH', '/accounts/a_meiling', {
+      template: '{yyyy}',
+      concurrency: 9,
+      policy: { mode: 'vault', mirrorAfterDays: 7, trashDays: 0 },
+      savePassword: true,
+      schedule: { enabled: true, everyMinutes: null, cron: '61 * *', windows: [] },
+    })
+    expect(answer.status).toBe(422)
+    expect(answer.body.fields).toMatchObject({
+      template: { code: 'template.invalid' },
+      concurrency: {
+        code: 'range.invalid',
+        message: 'Use a number from {min} to {max}.',
+        args: { min: 1, max: 4 },
+      },
+      'policy.trashDays': { code: 'range.invalid', args: { min: 1, max: 365 } },
+      savePassword: { code: 'value.invalid' },
+      'schedule.cron': {
+        code: 'schedule.cron_invalid',
+        message: 'Use a cron expression of five fields, such as 30 2 * * *.',
+      },
+    })
+    const saved = await call<AccountDetail>('PATCH', '/accounts/a_ming', {
+      template: '{yyyy}/{mm}/{filename}',
+      concurrency: 2,
+      policy: { mode: 'vault', mirrorAfterDays: 7, trashDays: 60 },
+      savePassword: false,
+    })
+    expect(saved.body).toMatchObject({
+      backupFolder: { template: '{yyyy}/{mm}/{filename}' },
+      policy: { trashDays: 60 },
+      signIn: { passwordStored: false },
+    })
   })
 
   it('renames, and keeps versions and filters', async () => {
@@ -242,6 +322,11 @@ describe('turning an account off and on, and removing it', () => {
     expect(on.body.status).toBe('ok')
     expect(on.body.nextRunAt).not.toBeNull()
 
+    expect(mock.db.audit.slice(-2).map((a) => [a.action, a.message])).toEqual([
+      ['account.disable', '{actor} turned off an iCloud account.'],
+      ['account.enable', '{actor} turned on an iCloud account.'],
+    ])
+
     await call('PATCH', '/accounts/a_meiling', { enabled: false })
     const back = await call<AccountDetail>('PATCH', '/accounts/a_meiling', { enabled: true })
     expect(back.body.status).toBe('needs_reauth')
@@ -259,6 +344,98 @@ describe('turning an account off and on, and removing it', () => {
     })
     expect((await call('GET', '/accounts/a_dad')).status).toBe(404)
     expect(mock.db.notifications.some((n) => n.accountId === 'a_dad')).toBe(false)
+  })
+
+  it('deletes the files too only with the name typed again, and says what it did', async () => {
+    mock.reset('admin')
+    const preview = await call<RemovalPreview>('GET', '/accounts/a_dad/removal')
+    expect(preview.body).toMatchObject({ name: "Dad's iCloud", backupFolder: '/photos-2/dad' })
+    const refused = await call<{ fields: object }>('DELETE', '/accounts/a_dad', {
+      files: 'erase',
+      confirmName: 'dad',
+    })
+    expect(refused.status).toBe(422)
+    expect(refused.body.fields).toMatchObject({
+      confirmName: {
+        code: 'account.remove_confirmation',
+        message: "Type the account's name to confirm.",
+      },
+    })
+    const done = await call('DELETE', '/accounts/a_dad', {
+      files: 'erase',
+      confirmName: " Dad's iCloud ",
+    })
+    expect(done).toEqual({
+      status: 200,
+      body: { filesErased: preview.body.files, filesKept: 0 },
+    })
+    const kept = await call('DELETE', '/accounts/a_hua', { files: 'keep' })
+    expect(kept.status).toBe(200)
+    expect(kept.body).toMatchObject({ filesErased: 0 })
+  })
+
+  it('lets only administrators remove, before anything else is looked at', async () => {
+    mock.reset('user')
+    expect((await call('DELETE', '/accounts/a_dad')).status).toBe(403)
+    expect((await call('GET', '/accounts/a_hua/removal')).status).toBe(403)
+  })
+})
+
+describe('the owner', () => {
+  it('moves to another user; the owner before becomes a viewer', async () => {
+    mock.reset('admin')
+    const answer = await call<AccountDetail>('PUT', '/accounts/a_hua/owner', { userId: 'u_qiang' })
+    expect(answer.status).toBe(200)
+    expect(answer.body.owner?.id).toBe('u_qiang')
+    expect(answer.body.viewers.map((v) => v.id)).toContain('u_hua')
+    expect(lastAudit()).toMatchObject({
+      action: 'access.grant',
+      message: '{actor} made {target} the owner of an iCloud account.',
+      args: { actor: 'Meiling Chen', target: 'Qiang Wang' },
+      detail: { role: 'owner' },
+    })
+    // The same owner again changes nothing.
+    const count = mock.db.audit.length
+    await call('PUT', '/accounts/a_hua/owner', { userId: 'u_qiang' })
+    expect(mock.db.audit.length).toBe(count)
+  })
+
+  it('refuses users who cannot own, and everyone but administrators', async () => {
+    mock.reset('admin', 'hua-disabled')
+    const disabled = await call<{ fields: object }>('PUT', '/accounts/a_ming/owner', {
+      userId: 'u_hua',
+    })
+    expect(disabled.status).toBe(422)
+    expect(disabled.body.fields).toMatchObject({ userId: { code: 'owner.required' } })
+    mock.reset('user')
+    expect((await call('PUT', '/accounts/a_hua/owner', { userId: 'u_hua' })).status).toBe(403)
+  })
+
+  it('may be nobody: the account still lists, and an administrator gives it one', async () => {
+    mock.reset('super-admin', 'ming-no-owner')
+    const list = await call<AccountList>('GET', '/accounts')
+    expect(list.body.items.find((a) => a.id === 'a_ming')?.owner).toBeNull()
+    const detail = await call<AccountDetail>('GET', '/accounts/a_ming')
+    expect(detail.body.freeSpace.reason).toMatchObject({
+      code: 'free_space.not_owner',
+      args: { owner: '?' },
+    })
+    const given = await call<AccountDetail>('PUT', '/accounts/a_ming/owner', { userId: 'u_ming' })
+    expect(given.body.owner?.id).toBe('u_ming')
+    expect(lastAudit()?.action).toBe('access.self_grant')
+  })
+
+  it('says freeing space is not available yet, as the server does today', async () => {
+    mock.reset('super-admin', 'free-space-later')
+    const detail = await call<AccountDetail>('GET', '/accounts/a_ming')
+    expect(detail.body.freeSpace).toEqual({
+      allowed: false,
+      reason: {
+        code: 'free_space.not_available',
+        message: 'Freeing iCloud space is not available yet.',
+        args: {},
+      },
+    })
   })
 })
 
@@ -278,6 +455,17 @@ describe('failures', () => {
       ids: null,
     })
     expect(all.body.queued).toBe(1)
+  })
+
+  it('hides file names from an administrator who may not see the photos', async () => {
+    mock.reset('admin')
+    const seen = await call<SyncFailureList>('GET', '/accounts/a_ming/failures')
+    expect(seen.body.items[0]?.fileName).not.toBe('')
+    // Meiling stops being a viewer: she still manages the account, without its photos.
+    await call('DELETE', '/accounts/a_ming/viewers/u_meiling')
+    const failures = await call<SyncFailureList>('GET', '/accounts/a_ming/failures')
+    expect(failures.body.items.length).toBeGreaterThan(0)
+    expect(failures.body.items.every((f) => f.fileName === '')).toBe(true)
   })
 
   it('refuses while Apple needs signing in again', async () => {

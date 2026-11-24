@@ -50,25 +50,13 @@ export const responses: {
   // users list is checked through its items.
   userList: Fits<{ items: Server.UserListItem[] }, Web.UserList>
   viewerCandidates: Fits<Server.UserList, Web.ViewerCandidates>
-  // Known differences, where the server is looser than the website's
-  // contract (raised with the backend): an account's owner may be null, a
-  // backup folder's free space may be unknown (null), and a failure may
-  // have no file name. The vault summary's trashDays is an addition the
-  // server does not send yet. Only these are left out, so any other drift
-  // still fails here.
-  accountList: Fits<
-    { items: Omit<Server.AccountSummary, 'owner'>[] },
-    { items: Omit<Web.AccountSummary, 'owner'>[] }
-  >
-  accountDetail: Fits<
-    Omit<Server.AccountDetail, 'owner' | 'backupFolder'>,
-    Omit<Web.AccountDetail, 'owner' | 'backupFolder'>
-  >
+  accountList: Fits<Server.AccountList, Web.AccountList>
+  accountDetail: Fits<Server.AccountDetail, Web.AccountDetail>
   syncRunList: Fits<Server.SyncRunList, Web.SyncRunList>
-  syncFailureList: Fits<
-    { items: Omit<Server.SyncFailureList['items'][number], 'fileName'>[] },
-    { items: Omit<Web.SyncFailure, 'fileName'>[] }
-  >
+  syncFailureList: Fits<Server.SyncFailureList, Web.SyncFailureList>
+  removalPreview: Fits<Server.RemovalPreview, Web.RemovalPreview>
+  removalResult: Fits<Server.RemovalResult, Web.RemovalResult>
+  // The vault summary's trashDays is an addition the server does not send yet.
   vaultSummary: Fits<Server.VaultSummary, Omit<Web.VaultSummary, 'trashDays'>>
   userDetail: Fits<Server.UserDetail, Web.UserDetail>
   userView: Fits<Server.UserView, Web.UserView>
@@ -102,6 +90,8 @@ export const responses: {
   accountDetail: true,
   syncRunList: true,
   syncFailureList: true,
+  removalPreview: true,
+  removalResult: true,
   vaultSummary: true,
   userDetail: true,
   userView: true,
@@ -140,6 +130,10 @@ export const requests: {
   startLink: Fits<Web.StartLinkRequest, Server.StartLink>
   signInAgain: Fits<Web.SignInAgainRequest, Server.SignInAgain>
   newAccount: Fits<Web.NewAccountRequest, Server.NewAccountRequest>
+  accountUpdate: Fits<Web.AccountUpdate, Server.AccountChange>
+  ownerChange: Fits<Web.OwnerChange, Server.OwnerChange>
+  removeAccount: Fits<Web.RemoveAccountRequest, Server.RemoveAccount>
+  retryFailures: Fits<Web.RetryFailuresRequest, Server.RetryRequest>
 } = {
   signIn: true,
   totp: true,
@@ -159,4 +153,8 @@ export const requests: {
   startLink: true,
   signInAgain: true,
   newAccount: true,
+  accountUpdate: true,
+  ownerChange: true,
+  removeAccount: true,
+  retryFailures: true,
 }

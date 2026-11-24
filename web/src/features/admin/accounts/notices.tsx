@@ -19,6 +19,7 @@ import { ConfirmDialog } from '@/components/ui/dialog'
 import { toast } from '@/components/ui/toast'
 import { joinNames } from '@/i18n/labels'
 import { formatDateTime, formatNumber, formatTime } from '@/lib/format'
+import { ownerName } from '@/lib/owner'
 
 /** Mirror mode paused before a large deletion: what happened, and keep (primary) or confirm. */
 export function HeldNotice({ account, held }: { account: AccountDetail; held: HeldDeletions }) {
@@ -29,12 +30,15 @@ export function HeldNotice({ account, held }: { account: AccountDetail; held: He
   const today = daysUntil(held.heldAt) === 0
   const time = formatTime(held.heldAt)
   const date = formatDateTime(held.heldAt)
-  const name = account.owner.displayName
+  const name = ownerName(t, account.owner)
   const names = joinNames(
     i18n.language,
     held.notified.map((u) => u.displayName),
   )
-  const ownerOnly = held.notified.length === 1 && held.notified[0]?.id === account.owner.id
+  const ownerOnly =
+    account.owner !== null &&
+    held.notified.length === 1 &&
+    held.notified[0]?.id === account.owner.id
   const told =
     held.notified.length === 0
       ? today

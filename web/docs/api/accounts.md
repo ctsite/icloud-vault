@@ -6,9 +6,11 @@ conventions, errors and the list (`GET /accounts`) are in
 [../api.md](../api.md). Types: `src/api/model/accounts.ts`; mock:
 `src/mocks/areas/accounts.ts`.
 
-The shapes follow the catalog (`accounts`, `sync_runs`, `sync_failures`) and
-the engine (`AccountOptions`, `Schedule`, `Versions`, `Filters`, `Counters`,
-`Phase`). Fields the engine does not supply yet are marked **server addition**.
+The server implements every endpoint here (`crates/icv-server`,
+`src/routes/accounts.rs`); this document follows it and is checked against
+its types in `src/api/generated/compat.ts`. What the website would still
+like is marked **server addition**; what the website's mock does beyond the
+server is marked **addition**.
 
 ## Who may do what
 
@@ -19,14 +21,15 @@ the engine (`AccountOptions`, `Schedule`, `Versions`, `Filters`, `Counters`,
   sync mode, versions, filters, name, held deletions, viewers): administrators
   and the owner. `canManage` in the detail says which. Viewers get `403
 auth.forbidden`.
-- **Turn it off and on** (`enabled`) and **remove it**: administrators only;
-  the owner gets `403 auth.forbidden`. (The catalog's `update_account` would
-  let the owner change `enabled` too; the website follows the rule that an
-  administrator turns an account off.)
+- **Turn it off and on** (`enabled`), **remove it** and **give it another
+  owner**: administrators only; the owner gets `403 auth.forbidden`. For
+  removing and the owner the server checks the role before anything else, so
+  a user gets `403` even for an account they cannot see.
 - **Free iCloud space**: the owner only, and never in mirror mode (see
   `freeSpace` below and [free-space.md](free-space.md)).
-- **Sign in again** (`/accounts/{id}/verify`, [link.md](link.md)):
-  administrators and the owner; the code goes to the owner's trusted devices.
+- **Sign in again** (`POST /accounts/{id}/sign-in`, [link.md](link.md); the
+  website's page is `/accounts/{id}/verify`): administrators and the owner;
+  the code goes to the Apple ID's trusted devices.
 
 ## The account in full
 
@@ -34,8 +37,13 @@ auth.forbidden`.
 
 ```ts
 AccountDetail = AccountSummary & {
+  // AccountSummary.owner is null for an account without one (its user was
+  // deleted, or never set): the website then says "No owner" and offers
+  // administrators to choose one.
   statusDetail: Message | null,        // why: needs_reauth, error
   createdAt: string,
+  enabled: boolean,                    // (the website reads `status: 'disabled'`)
+  concurrency: number | null,          // requests to iCloud at a time; null: the service's default
   policy: VaultPolicy,
   schedule: Schedule,
   versions: Versions,
@@ -44,10 +52,13 @@ AccountDetail = AccountSummary & {
     state: 'valid' | 'expired',
     trustExpiresAt: string | null,     // when Apple's trust runs out, if known
     passwordStored: boolean,           // the Apple ID password is kept (encrypted)
-    realm: 'global' | 'china'
+    realm: 'global' | 'china',
+    signedInAt: string | null          // the last sign-in to Apple
   },
-  backupFolder: { path, usedBytes, freeBytes, template },   // freeBytes: free on its disk
-  vault: { freedBytes, onlyInVaultCount },                   // this account's share
+  backupFolder: { path, usedBytes, freeBytes: number | null, template },
+  // freeBytes: free on its disk. The server sends 0 when it cannot read the
+  // disk; the website takes null as unknown (server addition: send null).
+  vault: { freedBytes, onlyInVaultCount, trashCount },       // this account's share
   freeSpace: { allowed: boolean, reason: Message | null },
   sync: SyncProgress | null,
   held: HeldDeletions | null,
@@ -81,12 +92,22 @@ Filters = {
 }
 ```
 
-`freeSpace.reason` codes: `free_space.not_owner` (args `owner`),
-`free_space.mirror_mode`, `free_space.account_disabled`,
-`free_space.needs_reauth`.
+`freeSpace.reason` codes: `free_space.not_owner` (args `owner`; "?" when the
+account has no owner), `free_space.mirror_mode`, `free_space.account_disabled`
+("This account is turned off. Turn it on first."), `free_space.needs_reauth`
+("Sign in to Apple again before this account can sync."), and
+`free_space.not_available` ("Freeing iCloud space is not available yet."):
+the server answers that for the owner today, so `allowed` is never true there
+yet. The website shows the reason under the card's disabled button and as
+the free-space page's explanation; the mock answers it with the tweak
+`free-space-later` and otherwise runs the whole flow
+([free-space.md](free-space.md)).
 
-`statusDetail` codes so far: `account.session_expired` (args `expiredAt`,
-`owner`), `sync.disk_full` (args `freeBytes`, `failures`).
+`statusDetail` codes: `account.session_expired` (args `expiredAt`, `owner`;
+"?" without an owner), `sync.disk_full` (args `freeBytes`, `failures`),
+`sync.throttled`, `sync.session_rejected`, `sync.paused_failures` (args
+`failures`), `sync.write_failed`, `sync.config_invalid`, `sync.icloud_error`,
+`sync.cancelled`, `sync.interrupted`, and `sync.failed` for anything else.
 
 ## The sync in progress
 
@@ -155,19 +176,26 @@ failing:
 SyncFailure = {
   id,
   runId: string | null,
-  fileName: string,
-  stage: 'download' | 'verify' | 'write' | string,
+  fileName: string, // empty for an administrator who may not see the photos
+  stage: 'download' | 'verify' | 'write' | 'media' | string,
   reason: Message,
   retryable: boolean,
   createdAt,
+  detail: string | null, // technical English; null for those who may not see the photos
 }
 ```
 
-Failure reasons so far: `sync.download_timeout` (args `attempts`),
-`sync.size_mismatch`.
+Failure reasons: `sync.download_timeout` (args `attempts`),
+`sync.download_failed` (args `attempts`), `sync.size_mismatch`,
+`sync.verify_failed`, `sync.file_write_failed`, `sync.media_failed`,
+`sync.step_failed` (args `stage`). Without file names the website says once
+above the list that names are hidden because the photos are not theirs to
+see, and labels each row "File name hidden".
 
 `POST /accounts/{id}/failures/retry` `{ ids: string[] | null }` → `200 {
-queued: number }` (**addition**; the catalog's `retry_failed_downloads`):
+queued: number, sync: SyncProgress | null }` (the catalog's
+`retry_failed_downloads`; `sync` is the run that started, the website reads
+it from the account):
 queues the given failures again (`null`: every retryable one). They leave
 the failures list; when no run is going on, a run with cause `retry` starts
 at once and downloads them (it shows through `sync.progress` like any run),
@@ -175,30 +203,41 @@ otherwise the next run takes them. Failures that are not retryable, or not
 found, are skipped. Errors: `409 account.needs_reauth`, `409
 account.disabled`, `403` (viewers), `404`.
 
-## Changing an account (addition)
+## Changing an account
 
 `PATCH /accounts/{id}` → `200 AccountDetail`. Fields left out stay as they
 are; each one given replaces the old value whole (except `versions`, which
-merges).
+merges). Unknown fields are refused.
 
 ```ts
 AccountUpdate = {
   name?: string,                 // 1–100 characters, trimmed
   schedule?: Schedule,           // with cron set, everyMinutes is ignored
-  policy?: { mode: 'vault' | 'mirror', mirrorAfterDays: number },  // 0–365
+  policy?: { mode: 'vault' | 'mirror', mirrorAfterDays: number, trashDays?: number },
+  // mirrorAfterDays 0–365; trashDays 1–365, left out: unchanged
   confirmMirror?: boolean,       // must be true when policy turns mirror mode on
   versions?: Partial<Versions>,
   filters?: Filters,
-  enabled?: boolean              // administrators only
+  enabled?: boolean,             // administrators only
+  template?: string,             // the file layout for files from now on
+  concurrency?: number | null,   // 1 to the service's limit (4 by default); null: the default
+  savePassword?: boolean         // false forgets the stored password; true only while one is kept
 }
 ```
 
-The catalog's `update_account` takes the name, schedule, options (versions),
-filters and `enabled`; `set_vault_policy` takes the sync mode. Each is
-audited as the catalog does: `account.update` and `account.vault_policy`,
+The website changes the name, schedule, sync mode, versions, filters and
+`enabled`; it does not offer the template, the concurrency, the trash period
+or forgetting the password yet (the types and the mock take them).
+
+The catalog's `update_account` takes the name, template, schedule, filters,
+options (versions, concurrency) and `savePassword`; `set_vault_policy` the
+sync mode and trash period; `set_account_enabled` turning it off or on. Each
+is audited as the catalog does: `account.update` and `account.vault_policy`,
 both "{actor} changed an iCloud account." (args `actor`), with the changed
-keys in `detail`. The answer is the account as the caller now sees it, and
-`account.updated` goes to everyone who can see or manage it.
+keys in `detail`; `account.disable` "{actor} turned off an iCloud account."
+and `account.enable` "{actor} turned on an iCloud account.". The answer is
+the account as the caller now sees it, and `account.updated` goes to
+everyone who can see or manage it.
 
 Rules:
 
@@ -209,9 +248,10 @@ Rules:
   `mirrorAfterDays`. Photos that had already left iCloud stay in the vault;
   turning it on never removes anything at once. Changing only the delay
   keeps `mirrorSince`.
-- **Not while freeing space.** While the account is freeing up iCloud
-  storage ([free-space.md](free-space.md)), turning mirror mode on answers
-  `409 account.freeing_space`.
+- **Not while freeing space** (**addition**, with freeing space itself).
+  While the account is freeing up iCloud storage
+  ([free-space.md](free-space.md)), turning mirror mode on answers `409
+account.freeing_space`.
 - **Back to vault mode** clears `mirrorSince` and ends a hold: the held
   photos stay in the vault (as with "keep").
 - **Turning off** (`enabled: false`) stops a run in progress (it ends as
@@ -222,52 +262,96 @@ Rules:
 
 Errors: `422 validation.failed` with `fields`:
 
-| Field                    | Code                        | Message                                                                 |
-| ------------------------ | --------------------------- | ----------------------------------------------------------------------- |
-| `name`                   | `name.invalid`              | Enter a name of 1 to 100 characters.                                    |
-| `schedule.everyMinutes`  | `schedule.interval_invalid` | Sync at most every 15 minutes and at least once a week.                 |
-| `schedule.windows`       | `schedule.window_invalid`   | Use a start and an end time such as 02:00 and 06:00, not the same time. |
-| `policy.mirrorAfterDays` | `policy.days_invalid`       | Use 0 to 365 days.                                                      |
-| `filters.from`, `.to`    | `filters.date_invalid`      | Use a date such as 2024-01-31.                                          |
-| `filters.to`             | `filters.range_invalid`     | The first day must come before the last day.                            |
-| `filters.recent`         | `filters.recent_invalid`    | Use a whole number above 0.                                             |
-| `filters.media`          | `filters.media_invalid`     | Choose photos, videos or Live Photos.                                   |
+| Field                    | Code                        | Message                                                                                        |
+| ------------------------ | --------------------------- | ---------------------------------------------------------------------------------------------- |
+| `name`                   | `name.invalid`              | Enter a name of 1 to 100 characters.                                                           |
+| `schedule.everyMinutes`  | `schedule.interval_invalid` | Sync at most every 15 minutes and at least once a week. (Also when it is null without a cron.) |
+| `schedule.cron`          | `schedule.cron_invalid`     | Use a cron expression of five fields, such as 30 2 * * *.                                      |
+| `schedule.windows`       | `schedule.window_invalid`   | Use a start and an end time such as 02:00 and 06:00, not the same time.                        |
+| `policy.mode`            | `value.invalid`             | This value is not valid.                                                                       |
+| `policy.mirrorAfterDays` | `policy.days_invalid`       | Use 0 to 365 days.                                                                             |
+| `policy.trashDays`       | `range.invalid`             | Use a number from {min} to {max}. (`min` 1, `max` 365)                                         |
+| `concurrency`            | `range.invalid`             | Use a number from {min} to {max}. (`min` 1, `max` the limit)                                   |
+| `template`               | `template.invalid`          | This file layout template can't be used. Check it against the fields listed under it.          |
+| `savePassword`           | `value.invalid`             | This value is not valid. (true while no password is kept)                                      |
+| `filters.albums`         | `value.invalid`             | This value is not valid. (over 100 names, an empty or long one)                                |
+| `filters.from`, `.to`    | `filters.date_invalid`      | Use a date such as 2024-01-31.                                                                 |
+| `filters.to`             | `filters.range_invalid`     | The first day must come before the last day.                                                   |
+| `filters.recent`         | `filters.recent_invalid`    | Use a whole number above 0.                                                                    |
+| `filters.media`          | `filters.media_invalid`     | Choose photos, videos or Live Photos.                                                          |
 
-and `409 account.mirror_unconfirmed`, `409 account.freeing_space`, `403
-auth.forbidden` (viewers; the owner sending `enabled`), `404`.
+The schedule's problems show under "How often" and the window in the
+schedule dialog (a stored cron the server no longer takes shows there too).
+After the fields: `409 account.mirror_unconfirmed`, `409
+account.freeing_space` (addition), `403 auth.forbidden` (viewers; the owner
+sending `enabled`), `404`.
 
-## Removing an account (addition)
+## Removing an account
 
-`DELETE /accounts/{id}` → `204`. Administrators only (the catalog's
-`delete_account`). A run in progress stops. The account, its sync history,
-its viewers and everything the catalog knows about its photos are removed,
-so they leave the album; **the files in its backup folder stay on the disk**
-(delete them by hand if they are no longer wanted). Its notifications go
-too. Audited as `account.delete`, "{actor} removed an iCloud account." (args
-`actor`), and `account.updated` is sent (reading the account then answers
-`404`). Errors: `403 auth.forbidden` (the owner, viewers), `404`.
+`GET /accounts/{id}/removal` → `200 { name, backupFolder, items, files,
+backupBytes }`: what removing would take away (`files`: the files this
+service wrote into the backup folder). Administrators only.
+
+`DELETE /accounts/{id}`, optionally with `{ files: 'keep' | 'erase',
+confirmName? }`. Administrators only (the catalog's `delete_account`). A run
+in progress stops first (`409 sync.already_running` if it does not within
+ten seconds). The account, its sync history, its viewers, its Apple sessions
+and everything the catalog knows about its photos are removed, so they leave
+the album; its notifications go too.
+
+- Without a body, or with `files: 'keep'`, **the files in its backup folder
+  stay on the disk**. Without a body the answer is `204`; with one, `200 {
+filesErased: 0, filesKept }`.
+- With `files: 'erase'` and `confirmName` equal to the account's name
+  (trimmed), the files this service wrote there are deleted (nothing else in
+  the folder; no links followed), folders left empty below it, and its cache.
+  The answer is `200 { filesErased, filesKept }`. A wrong or missing name is
+  `422` with `fields.confirmName.code` `account.remove_confirmation` ("Type
+  the account's name to confirm."); another `files` value is `422
+value.invalid`.
+
+The website's dialog asks which, keeping them by default, shows the preview's
+file count and size for erasing, and always asks for the name (it sends
+`{ files: 'keep' }` or `{ files: 'erase', confirmName }`). Audited as
+`account.delete`, "{actor} removed an iCloud account." (args `actor`), and
+`account.updated` is sent (reading the account then answers `404`). Errors:
+`403 auth.forbidden` (anyone but administrators, before anything else),
+`404`.
 
 ## Who can see it
 
-| Request                                  | Answer              | Errors                                          |
-| ---------------------------------------- | ------------------- | ----------------------------------------------- |
-| `PUT /accounts/{id}/viewers/{userId}`    | `200 AccountDetail` | `404`, `409 account.owner_is_not_viewer`, `403` |
-| `DELETE /accounts/{id}/viewers/{userId}` | `200 AccountDetail` | `404`, `403`                                    |
+| Request                                  | Body         | Answer              | Errors                                                                 |
+| ---------------------------------------- | ------------ | ------------------- | ---------------------------------------------------------------------- |
+| `PUT /accounts/{id}/viewers/{userId}`    |              | `200 AccountDetail` | `404` (also a disabled user), `409 account.owner_is_not_viewer`, `403` |
+| `DELETE /accounts/{id}/viewers/{userId}` |              | `200 AccountDetail` | `404`, `403`                                                           |
+| `PUT /accounts/{id}/owner`               | `{ userId }` | `200 AccountDetail` | `422` `fields.userId` `owner.required`, `403`, `404`                   |
 
 Adding is idempotent. An administrator adding themself is written to the audit
 log as `access.self_grant` ("{actor} gave themself access to an iCloud
 account."); others as `access.grant` ("{actor} gave {target} access to an
 iCloud account."), removals as `access.revoke` ("{actor} removed the access
-of {target} to an iCloud account."). Each sends `account.updated`.
+of {target} to an iCloud account."). Each sends `account.updated`. Nobody is
+notified: the owner is not told when someone is given access, and the
+website's confirmations say only that it is written to the audit log.
 
-**Server addition:** the owner is told when someone else is given access
-(the website's confirmation says so); the notification is not specified yet.
+**Another owner** (`PUT /accounts/{id}/owner`, administrators only): any
+enabled user (else `422 owner.required`, "Choose who owns this iCloud
+account."). The owner before stays as a viewer, so nobody loses sight of the
+photos unasked; the new owner stops being a viewer. The same owner again
+changes nothing. Audited as `access.grant` with `detail.role` `owner`, which
+the audit log words "{actor} made {target} the owner of an iCloud account."
+(args `actor`, `target`); an administrator making themself the owner is
+written as `access.self_grant` and reads "{actor} gave themself access to an
+iCloud account.". The website offers it on the "Who can see it" tab ("Change
+owner…", or "Choose an owner…" for an account without one), picks from `GET
+/users` (enabled users but the owner) and says before it is done that the
+owner before stays as a viewer.
 
-`GET /accounts/{id}/viewer-candidates` → `200 { items: UserSummary[] }`
-(**addition**): the users who could be added, for the picker: every user
-except the owner, the current viewers and the super administrator (who sees
-every account anyway). `GET /users` is for administrators only, but owners add
-viewers too. Errors: `404`, `403` (viewers).
+`GET /accounts/{id}/viewer-candidates` → `200 { items: UserSummary[] }`: the
+users who could be added, for the picker: every enabled user except the
+owner, the current viewers and the super administrator (who sees every
+account anyway), by display name. `GET /users` is for administrators only,
+but owners add viewers too. Errors: `404`, `403` (viewers).
 
 ## Mirror mode: held deletions
 
@@ -291,12 +375,12 @@ Administrators and the owner.
   again only if they come back to iCloud and leave it once more.
 
 Both end the hold (`held` becomes null) and are audited as the catalog does:
-`deletions.confirm` and `deletions.dismiss`. The server's audit text for
-these is the generic "{actor}: {action}." (args `actor`, `action`) today;
-**server addition**: wordings of their own, such as "{actor} let the photos
-held for an iCloud account go to the trash." and "{actor} kept the photos
-held for an iCloud account." A hold also ends by itself when what it waits
-for is back in iCloud, and when the account goes back to vault mode.
+`deletions.confirm` ("{actor} let the photos held for an iCloud account go to
+the trash.") and `deletions.dismiss` ("{actor} kept the photos held for an
+iCloud account."). A hold also ends by itself when what it waits for is back
+in iCloud, and when the account goes back to vault mode. `GET
+/accounts/{id}/held/items` lists the held photos (see the server's
+description).
 Errors: `409 account.nothing_held`, `403` (viewers), `404`.
 
 The notification `account.deletions_held` (title "{account} is on hold",
@@ -318,13 +402,16 @@ starts; `notified` lists who was told.
 | `account.disabled`            | This account is turned off. Turn it on first.                                                                                                       |
 | `free_space.not_owner`        | Only the owner, {owner}, can free iCloud space; the photos stay in the vault.                                                                       |
 | `free_space.mirror_mode`      | Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.                                                                 |
+| `free_space.not_available`    | Freeing iCloud space is not available yet.                                                                                                          |
+| `account.no_session`          | No Apple sign-in is kept for this account. Sign in to Apple again.                                                                                  |
+| `account.remove_confirmation` | Type the account's name to confirm.                                                                                                                 |
 | `account.owner_is_not_viewer` | The owner sees the account already.                                                                                                                 |
 | `account.mirror_unconfirmed`  | Confirm turning on mirror mode: photos deleted in iCloud will then be deleted here too.                                                             |
 | `account.freeing_space`       | This account is freeing up iCloud storage. Turn on mirror mode once that has finished.                                                              |
 | `account.nothing_held`        | Nothing is waiting for a decision on this account.                                                                                                  |
 
-The last three are additions, as are the field messages under "Changing an
-account" (`name.invalid` is the server's own).
+`account.freeing_space` is the website's addition; every other one is the
+server's.
 
 ## Events
 
@@ -334,16 +421,20 @@ for the account, also its removal.
 
 ## Audit log
 
-| Action                 | When                                                | Message                                                      |
-| ---------------------- | --------------------------------------------------- | ------------------------------------------------------------ |
-| `account.update`       | name, schedule, versions, filters, turned off or on | {actor} changed an iCloud account.                           |
-| `account.vault_policy` | sync mode or its delay                              | {actor} changed an iCloud account.                           |
-| `account.delete`       | removed                                             | {actor} removed an iCloud account.                           |
-| `deletions.confirm`    | held deletions confirmed                            | {actor}: {action}. (see "Mirror mode: held deletions")       |
-| `deletions.dismiss`    | held photos kept                                    | {actor}: {action}.                                           |
-| `access.grant`         | a viewer added                                      | {actor} gave {target} access to an iCloud account.           |
-| `access.self_grant`    | an administrator added themself                     | {actor} gave themself access to an iCloud account.           |
-| `access.revoke`        | a viewer removed                                    | {actor} removed the access of {target} to an iCloud account. |
+| Action                                  | When                                                                         | Message                                                            |
+| --------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `account.update`                        | name, template, schedule, versions, concurrency, filters, password forgotten | {actor} changed an iCloud account.                                 |
+| `account.vault_policy`                  | sync mode, its delay, the trash period                                       | {actor} changed an iCloud account.                                 |
+| `account.disable`                       | turned off                                                                   | {actor} turned off an iCloud account.                              |
+| `account.enable`                        | turned on                                                                    | {actor} turned on an iCloud account.                               |
+| `account.delete`                        | removed                                                                      | {actor} removed an iCloud account.                                 |
+| `account.sign_in`                       | signed in to Apple again ([link.md](link.md))                                | {actor} signed in to Apple for an iCloud account.                  |
+| `deletions.confirm`                     | held deletions confirmed                                                     | {actor} let the photos held for an iCloud account go to the trash. |
+| `deletions.dismiss`                     | held photos kept                                                             | {actor} kept the photos held for an iCloud account.                |
+| `access.grant`                          | a viewer added                                                               | {actor} gave {target} access to an iCloud account.                 |
+| `access.grant` (`detail.role: 'owner'`) | another owner                                                                | {actor} made {target} the owner of an iCloud account.              |
+| `access.self_grant`                     | an administrator added themself                                              | {actor} gave themself access to an iCloud account.                 |
+| `access.revoke`                         | a viewer removed                                                             | {actor} removed the access of {target} to an iCloud account.       |
 
 Starting, pausing and cancelling a sync and retrying failures are not
 audited (the sync history records runs).

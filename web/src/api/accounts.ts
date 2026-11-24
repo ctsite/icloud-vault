@@ -17,6 +17,9 @@ import type {
   AccountDetail,
   AccountList,
   AccountUpdate,
+  RemovalPreview,
+  RemovalResult,
+  RemoveAccountRequest,
   RetryFailuresResult,
   SyncFailureList,
   SyncProgress,
@@ -31,6 +34,7 @@ export const accountKeys = {
   runs: (id: string) => ['accounts', 'runs', id] as const,
   failures: (id: string) => ['accounts', 'failures', id] as const,
   candidates: (id: string) => ['accounts', 'candidates', id] as const,
+  removal: (id: string) => ['accounts', 'removal', id] as const,
 }
 
 function path(id: string, rest = ''): string {
@@ -76,7 +80,13 @@ export const accountsApi = {
   viewerCandidates: (id: string, options?: RequestOptions) =>
     apiRequest<ViewerCandidates>('GET', path(id, '/viewer-candidates'), undefined, options),
   update: (id: string, body: AccountUpdate) => apiRequest<AccountDetail>('PATCH', path(id), body),
-  remove: (id: string) => apiRequest<undefined>('DELETE', path(id)),
+  /** Without a body the files stay and the answer is `204`; with one it is `200` and what was done. */
+  remove: (id: string, body?: RemoveAccountRequest) =>
+    apiRequest<RemovalResult | undefined>('DELETE', path(id), body),
+  removal: (id: string, options?: RequestOptions) =>
+    apiRequest<RemovalPreview>('GET', path(id, '/removal'), undefined, options),
+  changeOwner: (id: string, userId: string) =>
+    apiRequest<AccountDetail>('PUT', path(id, '/owner'), { userId }),
   decideHeld: (id: string, decision: 'confirm' | 'keep') =>
     apiRequest<AccountDetail>('POST', path(id, `/held/${decision}`)),
   retryFailures: (id: string, ids: string[] | null) =>
@@ -177,14 +187,39 @@ export function useUpdateAccount(id: string) {
   })
 }
 
-/** Removes the account (administrators); its files stay in the backup folder. */
+/**
+ * Removes the account (administrators). Its files stay in the backup folder,
+ * unless `erase` with the name typed again deletes those this service wrote.
+ */
 export function useRemoveAccount(id: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: () => accountsApi.remove(id),
+    mutationFn: (body: RemoveAccountRequest) => accountsApi.remove(id, body),
     onSuccess: () => {
       client.removeQueries({ queryKey: accountKeys.detail(id) })
       invalidateAccounts(client)
+    },
+  })
+}
+
+/** What removing the account would take away; only asked for while the dialog is open. */
+export function useRemovalPreview(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: accountKeys.removal(id),
+    queryFn: ({ signal }) => accountsApi.removal(id, { signal }),
+    enabled,
+    staleTime: 0,
+  })
+}
+
+/** Gives the account another owner (administrators); the owner before becomes a viewer. */
+export function useOwnerChange(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (userId: string) => accountsApi.changeOwner(id, userId),
+    onSuccess: (detail) => {
+      client.setQueryData(accountKeys.detail(id), detail)
+      invalidateAccounts(client, id)
     },
   })
 }

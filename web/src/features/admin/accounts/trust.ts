@@ -4,7 +4,7 @@ import { daysUntil, formatInDays } from './format'
 
 import type { AccountStatus } from '@/api/types'
 
-/** Apple's trust is said to run out soon within this many days (owners are told a week ahead). */
+/** Apple's trust is said to run out soon within this many days. */
 export const trustWarningDays = 7
 
 export interface TrustState {

@@ -394,7 +394,7 @@ test.describe('an iCloud account', () => {
     })
     await expect(
       dialog.getByText(
-        zhT('The files in {path} stay on the disk. Delete them there if you no longer want them.', {
+        zhT('The files in {path} stay. Delete them there if you no longer want them.', {
           path: '/photos-2/dad',
         }),
       ),
@@ -494,8 +494,8 @@ test.describe('who can see an iCloud account', () => {
     await expect(
       dialog.getByText(
         zhT(
-          "You'll see this account's {n} photos and videos (hidden photos ask for your password again). This is written to the audit log, and the owner, {owner}, is told.",
-          { n: '3,208', owner: 'Hua Wang' },
+          "You'll see this account's {n} photos and videos (hidden photos ask for your password again). This is written to the audit log.",
+          { n: '3,208' },
         ),
       ),
     ).toBeVisible()

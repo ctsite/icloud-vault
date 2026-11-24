@@ -15,7 +15,7 @@ import { useCurrentUser, useSuperAdministrator } from '@/api/queries'
 import type { AccountDetail, UserSummary, Versions } from '@/api/types'
 import { EyeIcon, PlusIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
-import { Avatar } from '@/components/ui/avatar'
+import { Avatar, PersonAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, hintClass } from '@/components/ui/field'
@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
 import { formatDate, formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 function isAdministrator(role: string): boolean {
   return role === 'admin' || role === 'super_admin'
@@ -33,11 +34,14 @@ export function ViewersTab({
   onAdd,
   onRemove,
   onSelfGrant,
+  onChangeOwner,
 }: {
   account: AccountDetail
   onAdd: () => void
   onRemove: (viewer: UserSummary) => void
   onSelfGrant: () => void
+  /** Administrators give the account another owner. */
+  onChangeOwner?: () => void
 }) {
   const { t } = useTranslation()
   const user = useCurrentUser()
@@ -71,10 +75,21 @@ export function ViewersTab({
         }
       >
         <ul className="flex flex-col">
-          <li className="flex min-h-14 items-center gap-3 border-b border-border py-2">
-            <Avatar name={account.owner.displayName} colorIndex={account.owner.avatarColor} />
-            <span className="flex-1 text-sm">{account.owner.displayName}</span>
-            <Badge variant="brand">{t('Owner')}</Badge>
+          <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2">
+            <PersonAvatar person={account.owner} />
+            <span className={cn('flex-1 text-sm', !account.owner && 'text-muted-foreground')}>
+              {account.owner
+                ? account.owner.id === user.id
+                  ? t('{name} (you)', { name: account.owner.displayName })
+                  : account.owner.displayName
+                : t('No owner')}
+            </span>
+            {account.owner ? <Badge variant="brand">{t('Owner')}</Badge> : null}
+            {onChangeOwner ? (
+              <Button variant="ghost" size="sm" onClick={onChangeOwner}>
+                {account.owner ? t('Change owner…') : t('Choose an owner…')}
+              </Button>
+            ) : null}
           </li>
           {account.viewers.map((viewer) => (
             <li

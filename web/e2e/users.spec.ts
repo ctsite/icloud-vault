@@ -86,8 +86,8 @@ const flows = {
     await expect(confirm).toBeFocused()
     await expect(confirm).toContainText(
       tr(
-        '{name} will see the {n} photos and videos of this account (hidden photos need the password again). This access is written to the audit log, and the owner, {owner}, is told too.',
-        { name: 'Meiling Chen', n: '9,870', owner: 'Qiang Wang' },
+        '{name} will see the {n} photos and videos of this account (hidden photos need the password again). This access is written to the audit log.',
+        { name: 'Meiling Chen', n: '9,870' },
       ),
     )
     await confirm.getByRole('button', { name: tr('Give access') }).click()
@@ -150,8 +150,8 @@ test.describe('users and access', () => {
     })
     await expect(confirm).toContainText(
       zhT(
-        'You will see the {n} photos and videos of this account (hidden photos need your password again). Administrators see photos only this way, so it is written to the audit log, and the owner, {owner}, is told too.',
-        { n: '9,870', owner: 'Qiang Wang' },
+        'You will see the {n} photos and videos of this account (hidden photos need your password again). Administrators see photos only this way, so it is written to the audit log.',
+        { n: '9,870' },
       ),
     )
     await scan(page)

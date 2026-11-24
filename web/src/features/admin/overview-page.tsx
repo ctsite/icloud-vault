@@ -23,7 +23,7 @@ import {
   notificationText,
 } from '@/components/shell/notification-center'
 import { PageBody, PageHeader } from '@/components/shell/page'
-import { Avatar } from '@/components/ui/avatar'
+import { PersonAvatar } from '@/components/ui/avatar'
 import { Count } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -344,7 +344,7 @@ function BackupCard({ account }: { account: AccountSummary }) {
       className="flex min-w-0 flex-1 flex-col gap-3.5 rounded-xl border border-border bg-card p-5 hover:bg-muted"
     >
       <span className="flex items-start gap-3">
-        <Avatar name={account.owner.displayName} colorIndex={account.owner.avatarColor} />
+        <PersonAvatar person={account.owner} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate font-semibold">{account.name}</span>
           <span className="text-cap text-muted-foreground tabular-nums">
@@ -501,7 +501,7 @@ function StorageCard({ accounts }: { accounts: AccountSummary[] }) {
   const storage = useStorage()
   const colour = (id: string, disabled: boolean): string => {
     if (disabled) return 'bg-st-off-dot'
-    const owner = accounts.find((a) => a.id === id)?.owner.avatarColor ?? 0
+    const owner = accounts.find((a) => a.id === id)?.owner?.avatarColor ?? 0
     return avatarBar[owner]
   }
   return (

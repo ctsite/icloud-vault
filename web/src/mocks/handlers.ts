@@ -189,13 +189,13 @@ function canSee(user: MockUser, account: MockAccount): boolean {
 }
 
 function accountSummary(db: MockDb, user: MockUser, account: MockAccount): AccountSummary {
+  // The server allows an account without an owner (its user was deleted).
   const owner = db.users.find((u) => u.id === account.ownerId)
-  if (!owner) throw new Error(`mock: account ${account.id} has no owner`)
   return {
     id: account.id,
     name: account.name,
     appleId: account.appleId,
-    owner: summary(owner),
+    owner: owner ? summary(owner) : null,
     viewers: account.viewerIds
       .map((id) => db.users.find((u) => u.id === id))
       .filter((u): u is MockUser => !!u)

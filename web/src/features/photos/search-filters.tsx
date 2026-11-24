@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next'
 
 import { useAlbums, useFacets, useSearchOptions } from '@/api/albums'
 import type { AccountSummary } from '@/api/types'
-import { Avatar } from '@/components/ui/avatar'
+import { PersonAvatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, hintClass, labelClass } from '@/components/ui/field'
@@ -148,11 +148,7 @@ export function SearchFilters({
                   })
                 }
               />
-              <Avatar
-                size="sm"
-                name={account.owner.displayName}
-                colorIndex={account.owner.avatarColor}
-              />
+              <PersonAvatar size="sm" person={account.owner} />
               <span className="min-w-0 truncate">{account.name}</span>
             </label>
           ))}

@@ -144,6 +144,31 @@ function shots(tr: Translate): ShotTuple[] {
         await expect(page.getByRole('dialog')).toBeVisible()
       },
     ],
+    [
+      'accounts-remove-erase',
+      '/admin/accounts/a_dad',
+      'admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('More actions'), exact: true }).click()
+        await page.getByRole('menuitem', { name: tr('Remove…') }).click()
+        const dialog = page.getByRole('dialog')
+        await dialog.getByRole('radio', { name: tr('Delete them too') }).check()
+        await expect(dialog.getByText(/11,351/)).toBeVisible()
+      },
+    ],
+    [
+      'accounts-owner-dialog',
+      '/admin/accounts/a_hua',
+      'admin',
+      async (page) => {
+        await tab('Who can see it')(page)
+        await page.getByRole('button', { name: tr('Change owner…') }).click()
+        await page.getByRole('dialog').getByRole('radio', { name: 'Qiang Wang' }).check()
+      },
+    ],
+    ['accounts-no-owner', `${ming}?tweak=ming-no-owner`, 'super-admin', tab('Who can see it')],
+    ['accounts-list-no-owner', '/admin/accounts?tweak=ming-no-owner', 'super-admin'],
+    ['accounts-failures-hidden', `${ming}?tweak=meiling-off-ming`, 'admin', tab('Sync history')],
   ]
   // Each screen waits for its page's heading before its own step.
   return list.map(([name, path, scenario, step]) => [
@@ -170,6 +195,8 @@ export const accountsShots: ShotList = {
     'accounts-filters-dialog',
     'accounts-turn-off-dialog',
     'accounts-remove-dialog',
+    'accounts-remove-erase',
+    'accounts-owner-dialog',
   ],
   english: [
     'accounts-list',
@@ -178,6 +205,9 @@ export const accountsShots: ShotList = {
     'accounts-settings',
     'accounts-mode-dialog',
     'accounts-remove-dialog',
+    'accounts-remove-erase',
+    'accounts-owner-dialog',
+    'accounts-no-owner',
   ],
   main: ['accounts-list', 'accounts-detail', 'accounts-detail-held'],
 }

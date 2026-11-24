@@ -41,9 +41,7 @@ test.describe('iCloud accounts list', () => {
     })
     await expect(
       remove.getByText(
-        zhT(
-          'The files in its backup folder stay on the disk. Delete them there if you no longer want them.',
-        ),
+        zhT('The files in its backup folder stay. Delete them there if you no longer want them.'),
       ),
     ).toBeVisible()
     const confirm = remove.getByRole('button', { name: zhT('Remove iCloud account') })

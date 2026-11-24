@@ -17,12 +17,13 @@ import { accountMessages } from '@/api/model/accounts'
 import { useSuperAdministrator } from '@/api/queries'
 import type { AccountDetail } from '@/api/types'
 import { FreeSpaceIcon, PlusIcon } from '@/components/icons/icons'
-import { Avatar } from '@/components/ui/avatar'
+import { Avatar, PersonAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Pill } from '@/components/ui/status'
 import { formatBytes, formatDay, formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { ownerName } from '@/lib/owner'
 
 export function ScheduleCard({
   account,
@@ -151,7 +152,7 @@ export function SpaceCard({ account }: { account: AccountDetail }) {
       <p id={reasonId} className="text-cap text-muted-foreground">
         {reason
           ? serverText(t, reason.message, reason.args)
-          : serverText(t, accountMessages.notOwner, { owner: account.owner.displayName })}
+          : serverText(t, accountMessages.notOwner, { owner: ownerName(t, account.owner) })}
         {reason?.code === 'free_space.mirror_mode' && account.canManage
           ? ` ${t('Switch back to vault mode to use it.')}`
           : null}
@@ -204,10 +205,7 @@ export function SignInCard({ account }: { account: AccountDetail }) {
         </p>
       ) : null}
       <p className="text-cap text-muted-foreground">
-        {t(
-          "{owner} is told a week before it runs out. When signing in again, the code goes to this Apple ID's trusted devices.",
-          { owner: account.owner.displayName },
-        )}
+        {t("When signing in again, the code goes to this Apple ID's trusted devices.")}
         {sign.passwordStored ? null : ` ${t("The password isn't stored, so it is asked for too.")}`}
       </p>
     </CardSection>
@@ -234,13 +232,11 @@ export function ViewersCard({ account, onAdd }: { account: AccountDetail; onAdd?
     >
       <ul className="flex flex-col gap-2.5">
         <li className="flex items-center gap-2.5">
-          <Avatar
-            size="sm"
-            name={account.owner.displayName}
-            colorIndex={account.owner.avatarColor}
-          />
-          <span className="flex-1 text-sm">{account.owner.displayName}</span>
-          <Badge variant="brand">{t('Owner')}</Badge>
+          <PersonAvatar size="sm" person={account.owner} />
+          <span className={cn('flex-1 text-sm', !account.owner && 'text-muted-foreground')}>
+            {ownerName(t, account.owner)}
+          </span>
+          {account.owner ? <Badge variant="brand">{t('Owner')}</Badge> : null}
         </li>
         {account.viewers.map((viewer) => (
           <li key={viewer.id} className="flex items-center gap-2.5">

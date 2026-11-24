@@ -157,8 +157,11 @@ export interface AppleSignIn {
 export interface BackupFolder {
   path: string
   usedBytes: number
-  /** Free space on the disk that holds it. */
-  freeBytes: number
+  /**
+   * Free space on the disk that holds it; null when unknown. (The server
+   * sends 0 when it cannot read the disk.)
+   */
+  freeBytes: number | null
   /** The file layout template, e.g. `{yyyy}/{mm}/{dd}/{filename}`. */
   template: string
 }
@@ -189,7 +192,8 @@ export interface AccountDetail {
   id: string
   name: string
   appleId: string
-  owner: UserSummary
+  /** Null when the account has no owner. */
+  owner: UserSummary | null
   viewers: UserSummary[]
   access: AccountAccess
   status: 'new' | 'ok' | 'syncing' | 'needs_reauth' | 'error' | 'disabled'
@@ -232,14 +236,52 @@ export interface SyncFailureList {
 export interface AccountUpdate {
   name?: string
   schedule?: Schedule
-  /** The trash period is the instance's; only the mode and its delay change here. */
-  policy?: { mode: SyncMode; mirrorAfterDays: number }
+  /** `trashDays` (1 to 365) left out keeps the account's trash period. */
+  policy?: { mode: SyncMode; mirrorAfterDays: number; trashDays?: number }
   /** Must be true when `policy.mode` turns mirror mode on (as the command line's `--yes`). */
   confirmMirror?: boolean
   /** Merges with the current versions. */
   versions?: Partial<Versions>
   filters?: Filters
   enabled?: boolean
+  /** The file layout template for files from now on. */
+  template?: string
+  /** Requests to iCloud at a time, from 1 to the service's limit; null: the default. */
+  concurrency?: number | null
+  /** `false` forgets the stored Apple ID password; `true` only while one is kept. */
+  savePassword?: boolean
+}
+
+/** `PUT /accounts/{id}/owner` (administrators): the owner before becomes a viewer. */
+export interface OwnerChange {
+  userId: string
+}
+
+/**
+ * `DELETE /accounts/{id}` with a body. `keep` leaves the backed-up files on
+ * the disk (as without a body); `erase` also deletes the files this service
+ * wrote there, and needs the account's name typed again.
+ */
+export interface RemoveAccountRequest {
+  files: 'keep' | 'erase'
+  confirmName?: string
+}
+
+/** What removing did (`200`, when a body was sent). */
+export interface RemovalResult {
+  filesErased: number
+  /** Files the catalog knew that stayed (all of them with `keep`). */
+  filesKept: number
+}
+
+/** `GET /accounts/{id}/removal`: what removing would take away. */
+export interface RemovalPreview {
+  name: string
+  backupFolder: string
+  items: number
+  /** Files this service wrote into the backup folder. */
+  files: number
+  backupBytes: number
 }
 
 /** `POST /accounts/{id}/failures/retry`: which failures (null: every retryable one). */
@@ -283,6 +325,8 @@ export const accountMessages = {
   mirrorMode: msg(
     'Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.',
   ),
+  freeSpaceLater: msg('Freeing iCloud space is not available yet.'),
+  removeConfirmation: msg("Type the account's name to confirm."),
   viewerExists: msg('{name} can already see this account.'),
   ownerIsNotViewer: msg('The owner sees the account already.'),
   mirrorUnconfirmed: msg(
@@ -298,10 +342,16 @@ export const accountMessages = {
 export const accountFieldMessages = {
   nameInvalid: msg('Enter a name of 1 to 100 characters.'),
   intervalInvalid: msg('Sync at most every 15 minutes and at least once a week.'),
+  cronInvalid: msg('Use a cron expression of five fields, such as 30 2 * * *.'),
+  numberRange: msg('Use a number from {min} to {max}.'),
+  valueInvalid: msg('This value is not valid.'),
+  templateInvalid: msg(
+    "This file layout template can't be used. Check it against the fields listed under it.",
+  ),
   windowInvalid: msg('Use a start and an end time such as 02:00 and 06:00, not the same time.'),
   daysInvalid: msg('Use 0 to 365 days.'),
   dateInvalid: msg('Use a date such as 2024-01-31.'),
-  rangeInvalid: msg('The first day must come before the last day.'),
+  dateRangeInvalid: msg('The first day must come before the last day.'),
   recentInvalid: msg('Use a whole number above 0.'),
   mediaInvalid: msg('Choose photos, videos or Live Photos.'),
 } as const
