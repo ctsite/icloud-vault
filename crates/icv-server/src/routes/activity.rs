@@ -151,12 +151,22 @@ fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
             .and_then(Value::as_str)
             .map_or_else(|| "?".to_owned(), str::to_owned),
     };
-    let owner =
-        r.action == "access.grant" && r.detail.get("role").and_then(Value::as_str) == Some("owner");
+    // Owner changes were written as `access.grant` (role `owner`) before
+    // they had an action of their own.
+    let owner = r.action == "account.owner_change"
+        || (r.action == "access.grant"
+            && r.detail.get("role").and_then(Value::as_str) == Some("owner"));
+    let previous_owner = r
+        .detail
+        .get("previousOwnerName")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let count = r.detail.get("count").and_then(Value::as_i64).unwrap_or(0);
     let one = count == 1;
     let pick = |many: Key, single: Key| if one { single } else { many };
-    let key = if owner {
+    let key = if owner && previous_owner.is_some() {
+        m::AUDIT_OWNER_CHANGE_FROM
+    } else if owner {
         m::AUDIT_OWNER_CHANGE
     } else {
         match r.action.as_str() {
@@ -186,6 +196,7 @@ fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
             "count" => Value::from(count),
             "account" => target.clone().into(),
             "days" => r.detail.get("days").cloned().unwrap_or(Value::from(30)),
+            "previous" => previous_owner.clone().unwrap_or_else(|| "?".into()).into(),
             _ => Value::from("?"),
         };
         msg = msg.arg(p, v);

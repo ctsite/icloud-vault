@@ -564,6 +564,12 @@ async fn sign_ins_are_limited_also_across_restarts() {
     assert_eq!((r.status, r.code()), (429, "apple.throttled"), "{}", r.text);
     assert!(r.header("retry-after").is_some());
     assert!(r.body["args"]["minutes"].as_u64().unwrap() > 60);
+    // A day's wait is said in hours, not as 1,440 minutes.
+    assert_eq!(r.body["args"]["hours"], 24, "{}", r.text);
+    assert_eq!(
+        r.body["message"],
+        "Apple is limiting sign-ins for this Apple ID. Wait {hours} hours before trying again; trying sooner can lock it."
+    );
     assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, 2);
     // The Apple ID counts in any case of letters.
     let r = start(
@@ -629,6 +635,16 @@ async fn without_a_stored_password_signing_in_again_asks_for_it() {
     assert_eq!(d["statusDetail"]["code"], "account.session_expired");
     assert_eq!(d["signIn"]["state"], "expired");
     assert!(d["statusDetail"]["args"]["owner"].is_string());
+    // The run that stopped says the same, with its arguments filled in.
+    let runs = ann.get(&format!("/api/v1/accounts/{account}/runs")).await;
+    let error = &runs.body["items"][0]["error"];
+    assert_eq!(error["code"], "account.session_expired", "{}", runs.text);
+    assert_eq!(error["args"]["owner"], "ann");
+    assert!(
+        error["args"]["expiredAt"].as_str().unwrap().ends_with('Z'),
+        "{}",
+        runs.text
+    );
     let sign_ins = fake.apple_stats(APPLE_ID).sign_ins;
     let n = ann.get("/api/v1/notifications").await;
     assert_eq!(

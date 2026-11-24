@@ -103,3 +103,21 @@ The pictures are small (640×480 and 480×640, thumbnails 320×240, large enough
 item's copy is unique, so no two items share an original. Without libvips
 and ffmpeg on the machine that runs the server, what would be made there
 (previews of the HEIC stand-ins) is not; everything else shows.
+
+## Every test override
+
+Only **debug builds** read these; release builds ignore them (a real
+installation never talks to anything but Apple, GitHub and the Docker
+socket at its usual place).
+
+| Variable | Meaning |
+| --- | --- |
+| `ICV_TEST_ICLOUD_BASE` | Apple's and iCloud's services at this loopback address (`http://127.0.0.1:<port>`), such as `icv-stand-in`'s |
+| `ICV_TEST_GITHUB_API` | GitHub's releases API at this loopback address |
+| `ICV_TEST_DOCKER_SOCKET` | The Docker socket at this absolute path (a Unix socket, such as a stand-in's) instead of `/var/run/docker.sock`, for the upgrade through the Docker socket |
+| `ICV_TEST_CONTAINER_ID` | This container's id or name, instead of finding it from the cgroups and mounts (with a stand-in for Docker there is no real container to find) |
+| `ICV_TEST_BREAK_AFTER_MIGRATION` | `serve` changes the database's structure and never answers: a new version that breaks, for testing a rolled-back upgrade |
+
+`icv-stand-in` does not serve a stand-in for Docker; the Rust tests use
+`icv_testkit::docker::FakeDocker`, which listens on a Unix socket in a
+temporary folder that these variables can point at.

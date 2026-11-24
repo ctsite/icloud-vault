@@ -217,6 +217,21 @@ pub async fn create_first_admin(
     .await;
     tracing::info!(user = user.get(), "first-run setup is done");
     crate::adopt_ownerless_accounts(&state).await;
+    // What went wrong before anyone could be told (accounts added from the
+    // host, syncing before first-run setup) is told now.
+    match state
+        .db(move |c| c.writer()?.deliver_unaddressed_notifications(user))
+        .await
+    {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(
+            notifications = n,
+            "gave the super administrator what happened before setup"
+        ),
+        Err(e) => {
+            tracing::warn!(error = %e.code, "cannot deliver the notifications from before setup")
+        }
+    }
     let session = start_session(&state, user, false, &meta, &headers, "setup").await?;
     state
         .db(move |c| c.writer()?.record_login_success(user, now))

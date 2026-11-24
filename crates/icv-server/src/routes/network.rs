@@ -232,3 +232,251 @@ pub async fn apply_network(
         }
     }
 }
+
+/// One entry of a folder.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    /// `folder` or `file`.
+    pub kind: String,
+    /// Files only.
+    pub size_bytes: Option<u64>,
+    /// Files only.
+    pub modified_at: Option<String>,
+}
+
+/// A folder's entries, for choosing a certificate or key file.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FileListing {
+    /// The folder listed; null for the list of allowed folders.
+    pub path: Option<String>,
+    /// Null at an allowed folder (and for the list).
+    pub parent: Option<String>,
+    /// The allowed folders: the data folder and the certificate folders
+    /// mounted into the container (`ICV_CERT_DIRS`).
+    pub roots: Vec<String>,
+    /// Folders first, then files, by name.
+    pub entries: Vec<FileEntry>,
+}
+
+/// Which folder to list.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct FilesQuery {
+    /// An absolute path under an allowed folder; none for the allowed
+    /// folders themselves.
+    pub path: Option<String>,
+}
+
+/// The folders certificates may come from, as they really are (symbolic
+/// links resolved); those that do not exist are left out.
+fn file_roots(state: &AppState) -> Vec<std::path::PathBuf> {
+    let o = state.options();
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    for r in std::iter::once(&o.data_dir).chain(o.certificate_dirs.iter()) {
+        if let Ok(real) = std::fs::canonicalize(r)
+            && real.is_dir()
+            && !out.contains(&real)
+        {
+            out.push(real);
+        }
+    }
+    out
+}
+
+fn outside() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "files.outside_allowed")
+}
+
+/// Lists a folder for the certificate file chooser (blocking: on the
+/// blocking pool).
+fn list_files(roots: &[std::path::PathBuf], path: Option<&str>) -> ApiResult<FileListing> {
+    use std::path::{Component, Path, PathBuf};
+    let shown = |p: &Path| p.display().to_string();
+    let inside = |p: &Path| roots.iter().any(|r| p.starts_with(r));
+    let entry = |name: String, path: &Path, meta: &std::fs::Metadata| FileEntry {
+        name,
+        path: shown(path),
+        kind: if meta.is_dir() { "folder" } else { "file" }.into(),
+        size_bytes: meta.is_file().then_some(meta.len()),
+        modified_at: meta
+            .is_file()
+            .then(|| meta.modified().ok())
+            .flatten()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .map(crate::util::rfc3339),
+    };
+    let root_names: Vec<String> = roots.iter().map(|r| shown(r)).collect();
+    let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) else {
+        let mut entries = Vec::new();
+        for r in roots {
+            if let Ok(m) = std::fs::metadata(r) {
+                entries.push(entry(shown(r), r, &m));
+            }
+        }
+        return Ok(FileListing {
+            path: None,
+            parent: None,
+            roots: root_names,
+            entries,
+        });
+    };
+    let asked = Path::new(path);
+    // An absolute path of plain names: no `.`, `..` or anything odd.
+    if !asked.is_absolute()
+        || path.chars().any(char::is_control)
+        || asked
+            .components()
+            .any(|c| !matches!(c, Component::RootDir | Component::Normal(_)))
+    {
+        return Err(outside());
+    }
+    let asked: PathBuf = asked.components().collect();
+    // Where it really is (links followed): it must stay inside too.
+    let real = match std::fs::canonicalize(&asked) {
+        Ok(r) => r,
+        Err(_) if inside(&asked) => return Err(ApiError::not_found()),
+        Err(_) => return Err(outside()),
+    };
+    if !inside(&asked) || !inside(&real) {
+        return Err(outside());
+    }
+    if !real.is_dir() {
+        return Err(ApiError::not_found());
+    }
+    let mut folders = Vec::new();
+    let mut files = Vec::new();
+    for e in std::fs::read_dir(&real).map_err(|_| ApiError::not_found())? {
+        let Ok(e) = e else { continue };
+        let name = e.file_name().to_string_lossy().into_owned();
+        let p = asked.join(&name);
+        // A link is listed only when it leads to something inside.
+        let Ok(target) = std::fs::canonicalize(e.path()) else {
+            continue;
+        };
+        if !inside(&target) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&target) else {
+            continue;
+        };
+        if meta.is_dir() {
+            folders.push(entry(name, &p, &meta));
+        } else if meta.is_file() {
+            files.push(entry(name, &p, &meta));
+        }
+    }
+    folders.sort_by(|a, b| a.name.cmp(&b.name));
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    folders.extend(files);
+    let parent = if roots.contains(&asked) {
+        None
+    } else {
+        asked.parent().map(shown)
+    };
+    Ok(FileListing {
+        path: Some(shown(&asked)),
+        parent,
+        roots: root_names,
+        entries: folders,
+    })
+}
+
+/// The folders and files directly in a folder under the data folder or a
+/// mounted certificate folder, for choosing the certificate and key files;
+/// without `path`, the allowed folders themselves. Nothing about a file's
+/// content is read. Links are followed only where they stay inside.
+#[utoipa::path(get, path = "/api/v1/settings/network/files", tag = "settings",
+    params(FilesQuery),
+    responses(
+        (status = 200, body = FileListing),
+        (status = 403, body = Problem, description = "`files.outside_allowed`, `auth.forbidden`"),
+        (status = 404, body = Problem, description = "No such folder"),
+    ), security(("session" = [])))]
+pub async fn list_certificate_files(
+    State(state): State<AppState>,
+    _admin: Admin,
+    crate::extract::ApiQuery(q): crate::extract::ApiQuery<FilesQuery>,
+) -> ApiResult<Json<FileListing>> {
+    let roots = file_roots(&state);
+    tokio::task::spawn_blocking(move || list_files(&roots, q.path.as_deref()))
+        .await?
+        .map(Json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chooser_lists_only_inside_the_allowed_folders() {
+        let dir = tempfile_dir();
+        let root = std::fs::canonicalize(&dir).unwrap();
+        std::fs::create_dir_all(root.join("tls/live")).unwrap();
+        std::fs::write(root.join("tls/cert.pem"), "x").unwrap();
+        std::fs::write(root.join("tls/a-key.pem"), "yy").unwrap();
+        let outside_dir = root.parent().unwrap().join(format!(
+            "{}-out",
+            root.file_name().unwrap().to_string_lossy()
+        ));
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        std::fs::write(outside_dir.join("secret"), "s").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside_dir, root.join("tls/away")).unwrap();
+            std::os::unix::fs::symlink(root.join("tls/cert.pem"), root.join("tls/live/cert.pem"))
+                .unwrap();
+        }
+        let roots = vec![root.clone()];
+        let top = list_files(&roots, None).unwrap();
+        assert_eq!(top.path, None);
+        assert_eq!(top.entries[0].kind, "folder");
+        let tls = list_files(&roots, Some(&root.join("tls").display().to_string())).unwrap();
+        let names: Vec<&str> = tls.entries.iter().map(|e| e.name.as_str()).collect();
+        // Folders first, then files by name; the link out is left out.
+        assert_eq!(names, ["live", "a-key.pem", "cert.pem"]);
+        assert_eq!(tls.entries[1].size_bytes, Some(2));
+        assert!(tls.entries[0].size_bytes.is_none());
+        assert_eq!(
+            tls.parent.as_deref(),
+            Some(root.display().to_string().as_str())
+        );
+        // A link inside, to a file inside: listed.
+        let live = list_files(&roots, Some(&root.join("tls/live").display().to_string())).unwrap();
+        assert_eq!(live.entries[0].name, "cert.pem");
+        let at_root = list_files(&roots, Some(&root.display().to_string())).unwrap();
+        assert!(at_root.parent.is_none());
+        // Outside, through `..`, through a link out, relative: refused.
+        for bad in [
+            outside_dir.display().to_string(),
+            format!("{}/tls/../../x", root.display()),
+            root.join("tls/away").display().to_string(),
+            "tls".to_owned(),
+            "/etc".to_owned(),
+        ] {
+            let e = list_files(&roots, Some(&bad)).unwrap_err();
+            assert_eq!(e.code, "files.outside_allowed", "{bad}");
+        }
+        // Inside but missing, or a file: not found.
+        for missing in [root.join("nope"), root.join("tls/cert.pem")] {
+            let e = list_files(&roots, Some(&missing.display().to_string())).unwrap_err();
+            assert_eq!(e.code, "not_found", "{}", missing.display());
+        }
+        let _ = std::fs::remove_dir_all(&outside_dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn tempfile_dir() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "icv-files-{}-{}",
+            std::process::id(),
+            crate::util::random_token()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+}

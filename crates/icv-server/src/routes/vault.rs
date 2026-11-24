@@ -538,6 +538,12 @@ pub struct LayoutPreviewRequest {
     pub template: String,
     /// Shown in front of the examples when given.
     pub backup_folder: Option<String>,
+    /// The account's name as typed (linking, or changing it): fills
+    /// `{account}` (addition).
+    pub account_name: Option<String>,
+    /// An existing account whose name fills `{account}` when no
+    /// `accountName` is given (addition; one the caller may manage).
+    pub account_id: Option<String>,
 }
 
 /// Where a few example files would go.
@@ -548,14 +554,16 @@ pub struct LayoutPreview {
 }
 
 /// Where a few example files would go with a file layout (`422
-/// template.invalid` for one that cannot be used).
+/// template.invalid` for one that cannot be used). `{account}` is the
+/// account's name (`accountName`, else the account `accountId`'s), else
+/// "iCloud".
 #[utoipa::path(post, path = "/api/v1/accounts/layout-preview", tag = "accounts",
     request_body = LayoutPreviewRequest,
     responses((status = 200, body = LayoutPreview), (status = 422, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn layout_preview(
-    State(_state): State<AppState>,
-    SignedIn(_s): SignedIn,
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
     ApiJson(req): ApiJson<LayoutPreviewRequest>,
 ) -> ApiResult<Json<LayoutPreview>> {
     use icv_catalog::{FileKind, MediaKind};
@@ -589,6 +597,22 @@ pub async fn layout_preview(
             None,
         ),
     ];
+    let account = match (
+        req.account_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty()),
+        &req.account_id,
+    ) {
+        (Some(name), _) => name.chars().take(200).collect(),
+        (None, Some(id)) => {
+            crate::routes::accounts::load_managed(&state, &s, id)
+                .await?
+                .account
+                .display_name
+        }
+        (None, None) => "iCloud".to_owned(),
+    };
     let prefix = req
         .backup_folder
         .as_deref()
@@ -605,7 +629,7 @@ pub async fn layout_preview(
                 kind: FileKind::Original,
                 uti: Some(uti),
                 album: *album,
-                account: "iCloud",
+                account: &account,
                 media: *media,
                 live: false,
                 item: &item,

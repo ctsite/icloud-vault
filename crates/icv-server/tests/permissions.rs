@@ -125,6 +125,7 @@ fn table() -> Vec<Route> {
         route(Method::GET, "/api/v1/users/{id}/passkeys", Admin, None),
         route(Method::DELETE, "/api/v1/users/{id}/passkeys", Admin, None),
         route(Method::GET, "/api/v1/settings/passkeys", Admin, None),
+        route(Method::GET, "/api/v1/settings/network/files", Admin, None),
         route(Method::GET, "/api/v1/setup", Public, None),
         route(
             Method::POST,

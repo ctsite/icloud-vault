@@ -346,6 +346,12 @@ async fn the_event_stream() {
     let mut seen = String::new();
     assert!(read_until(&mut seen, &mut body, "event: ready").await);
     assert!(read_until(&mut seen, &mut body, ": ping").await);
+    // The user it is for, camelCase like the rest of the API.
+    let me = root.get("/api/v1/me").await.body["id"].clone();
+    assert!(
+        seen.contains(&format!("data: {{\"userId\":{me}}}")),
+        "{seen}"
+    );
     // Events for this user arrive, with ids; others' do not.
     let state = t.server().state().clone();
     state.publish(icv_server::ServerEvent {

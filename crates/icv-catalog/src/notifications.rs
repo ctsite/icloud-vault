@@ -1,6 +1,6 @@
 //! The website's notification centre, and the external channels.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -59,7 +59,36 @@ pub(crate) fn notify(
     Ok(NotificationId::new(conn.last_insert_rowid()))
 }
 
+/// The `server_state` key of account notifications that had nobody to go
+/// to (before first-run setup), kept for the first administrator.
+const UNADDRESSED: &str = "notifications.unaddressed";
+/// The most kept.
+const MAX_UNADDRESSED: usize = 100;
+
+/// An account notification nobody could receive yet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Unaddressed {
+    kind: String,
+    severity: String,
+    account: AccountId,
+    payload: Value,
+    created_at: i64,
+}
+
+fn unaddressed(conn: &Connection) -> Result<Vec<Unaddressed>> {
+    let text: Option<String> = conn
+        .prepare_cached("SELECT value FROM server_state WHERE key = ?1")?
+        .query_row([UNADDRESSED], |r| r.get(0))
+        .optional()?;
+    Ok(text
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default())
+}
+
 /// Notifies an account's owner and every enabled administrator, once each.
+/// With nobody to tell (an account added from the host before first-run
+/// setup), the notification is kept for the first administrator (see
+/// [`Writer::deliver_unaddressed_notifications`]).
 pub(crate) fn notify_account(
     conn: &Connection,
     account: AccountId,
@@ -78,6 +107,24 @@ pub(crate) fn notify_account(
         && !users.contains(&owner)
     {
         users.push(owner);
+    }
+    if users.is_empty() {
+        let mut held = unaddressed(conn)?;
+        held.push(Unaddressed {
+            kind: kind.to_owned(),
+            severity: severity.to_owned(),
+            account,
+            payload: payload.clone(),
+            created_at: now,
+        });
+        let skip = held.len().saturating_sub(MAX_UNADDRESSED);
+        let held: Vec<_> = held.into_iter().skip(skip).collect();
+        conn.execute(
+            "INSERT INTO server_state (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![UNADDRESSED, serde_json::to_string(&held)?, now],
+        )?;
+        return Ok(0);
     }
     for u in &users {
         notify(conn, *u, kind, severity, Some(account), payload, now)?;
@@ -115,6 +162,37 @@ impl Writer<'_> {
         let id = notify(&tx, user, kind, severity, Some(account), payload, now)?;
         tx.commit()?;
         Ok(id)
+    }
+
+    /// Gives `user` (the first administrator) the account notifications
+    /// that had nobody to go to, as they were made; returns how many.
+    /// Those about accounts that are gone are dropped.
+    pub fn deliver_unaddressed_notifications(&mut self, user: UserId) -> Result<usize> {
+        let tx = self.tx()?;
+        let held = unaddressed(&tx)?;
+        let mut n = 0;
+        for h in &held {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ?1)",
+                [h.account],
+                |r| r.get(0),
+            )?;
+            if exists {
+                notify(
+                    &tx,
+                    user,
+                    &h.kind,
+                    &h.severity,
+                    Some(h.account),
+                    &h.payload,
+                    h.created_at,
+                )?;
+                n += 1;
+            }
+        }
+        tx.execute("DELETE FROM server_state WHERE key = ?1", [UNADDRESSED])?;
+        tx.commit()?;
+        Ok(n)
     }
 
     /// Adds a notification about an account for its owner and the

@@ -55,6 +55,30 @@
   },
   {
     "args": [
+      "days"
+    ],
+    "message": "Apple is limiting sign-ins for this Apple ID. Wait {days} days before trying again; trying sooner can lock it."
+  },
+  {
+    "args": [
+      "hours"
+    ],
+    "message": "Apple is limiting sign-ins for this Apple ID. Wait {hours} hour before trying again; trying sooner can lock it."
+  },
+  {
+    "args": [
+      "hours"
+    ],
+    "message": "Apple is limiting sign-ins for this Apple ID. Wait {hours} hours before trying again; trying sooner can lock it."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
+    "message": "Apple is limiting sign-ins for this Apple ID. Wait {minutes} minute before trying again; trying sooner can lock it."
+  },
+  {
+    "args": [
       "minutes"
     ],
     "message": "Apple is limiting sign-ins for this Apple ID. Wait {minutes} minutes before trying again; trying sooner can lock it."
@@ -87,6 +111,10 @@
   {
     "args": [],
     "message": "At least one backup root must remain."
+  },
+  {
+    "args": [],
+    "message": "Certificates must be under /data or a certificate folder mounted into the container."
   },
   {
     "args": [
@@ -230,7 +258,21 @@
     "args": [
       "days"
     ],
+    "message": "HTTPS certificate expires in {days} day"
+  },
+  {
+    "args": [
+      "days"
+    ],
     "message": "HTTPS certificate expires in {days} days"
+  },
+  {
+    "args": [],
+    "message": "HTTPS certificate expires today"
+  },
+  {
+    "args": [],
+    "message": "HTTPS certificate has expired"
   },
   {
     "args": [],
@@ -823,6 +865,12 @@
     "args": [
       "minutes"
     ],
+    "message": "Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minute, or ask an administrator."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
     "message": "Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator."
   },
   {
@@ -833,7 +881,19 @@
     "args": [
       "minutes"
     ],
+    "message": "Too many sign-ins to Apple are under way. Try again in {minutes} minute."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
     "message": "Too many sign-ins to Apple are under way. Try again in {minutes} minutes."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
+    "message": "Too many tries. Try again in {minutes} minute."
   },
   {
     "args": [
@@ -946,6 +1006,12 @@
       "required"
     ],
     "message": "Version {version} needs version {required} or later of the QNAP package. Upgrade the package in QTS first."
+  },
+  {
+    "args": [
+      "seconds"
+    ],
+    "message": "Wait {seconds} second before asking for another code."
   },
   {
     "args": [
@@ -1231,6 +1297,14 @@
       "target"
     ],
     "message": "{actor} made {target} the owner of an iCloud account."
+  },
+  {
+    "args": [
+      "actor",
+      "target",
+      "previous"
+    ],
+    "message": "{actor} made {target} the owner of an iCloud account; {previous}, the owner before, can still see it as a viewer."
   },
   {
     "args": [

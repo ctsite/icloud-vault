@@ -133,6 +133,21 @@ pub async fn serve(settings: Settings) -> Result<u8> {
             .map_err(|_| anyhow!("ICV_BIND={b:?} is not an address"))?;
     }
     options.photo_roots = settings.photo_roots.clone();
+    // Certificate folders mounted into the container, for the website's
+    // file chooser (`:`-separated, absolute).
+    if let Ok(v) = std::env::var("ICV_CERT_DIRS") {
+        for d in v.split(':').map(str::trim).filter(|d| !d.is_empty()) {
+            let p = std::path::PathBuf::from(d);
+            if p.is_absolute() {
+                options.certificate_dirs.push(p);
+            } else {
+                tracing::warn!(
+                    folder = d,
+                    "ICV_CERT_DIRS takes absolute paths; this one is ignored"
+                );
+            }
+        }
+    }
     if let Ok(v) = std::env::var("ICV_UPGRADE_HEALTH_TIMEOUT")
         && !v.trim().is_empty()
     {

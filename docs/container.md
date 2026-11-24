@@ -57,6 +57,7 @@ override what System settings saved, as a way back in.
 | `ICV_SECRET_KEY` | | The master key itself. |
 | `ICV_HTTP_PORT`, `ICV_HTTPS`, `ICV_HTTPS_PORT`, `ICV_TLS_CERT`, `ICV_TLS_KEY`, `ICV_HTTPS_REDIRECT` | | Override the network settings (`ICV_HTTPS`, `ICV_HTTPS_REDIRECT`: `on`/`off`). |
 | `ICV_TRUSTED_PROXIES` | | Addresses or networks of reverse proxies whose `X-Forwarded-*` headers count. |
+| `ICV_CERT_DIRS` | | Certificate folders mounted into the container (`:`-separated), which the website's certificate file chooser offers besides the data folder. |
 | `ICV_BIND` | `0.0.0.0` | The address the listeners bind to. |
 | `ICV_LOG` | | A log filter (`info`, `icloud_vault=debug,info`, ...). |
 | `ICV_LOG_FORMAT` | `text` | `json` for JSON lines. |

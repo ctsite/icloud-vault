@@ -196,6 +196,9 @@ pub struct ServerOptions {
     /// The folders backup folders must stay inside (the photo mounts of
     /// the container). Empty: any folder the administrators allow.
     pub photo_roots: Vec<PathBuf>,
+    /// Certificate folders mounted into the container (besides the data
+    /// folder), offered by the certificate file chooser.
+    pub certificate_dirs: Vec<PathBuf>,
     /// Events kept for streams that reconnect.
     pub event_buffer: usize,
     /// How often the notification dispatcher looks for new notifications.
@@ -251,6 +254,7 @@ impl ServerOptions {
             apple_realm: None,
             apple_limits: AppleLimits::default(),
             photo_roots: Vec::new(),
+            certificate_dirs: Vec::new(),
             event_buffer: 512,
             notify_interval: Duration::from_secs(1),
             channel_timeout: Duration::from_secs(10),

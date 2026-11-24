@@ -688,8 +688,9 @@ impl Writer<'_> {
     ///
     /// Administrators may grant any role. The owner may add viewers. Making
     /// someone owner turns the previous owner into a viewer. Every grant is
-    /// written to the audit log; an administrator granting themselves is
-    /// logged as `access.self_grant`.
+    /// written to the audit log: a new owner as `account.owner_change`
+    /// (with the owner before, now a viewer), an administrator granting
+    /// themselves as `access.self_grant`, others as `access.grant`.
     pub fn grant_access(
         &mut self,
         actor: &Actor,
@@ -719,6 +720,18 @@ impl Writer<'_> {
                 "make someone else owner first; an account keeps one owner".into(),
             ));
         }
+        // The owner before, who stays a viewer.
+        let before: Option<(UserId, String)> = if role == AccessRole::Owner {
+            tx.query_row(
+                "SELECT g.user_id, u.username FROM account_access g JOIN users u ON u.id = g.user_id
+                 WHERE g.account_id = ?1 AND g.role = 'owner' AND g.user_id != ?2",
+                params![account, user],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+        } else {
+            None
+        };
         if role == AccessRole::Owner {
             tx.execute(
                 "UPDATE account_access SET role = 'viewer' WHERE account_id = ?1 AND role = 'owner'",
@@ -733,17 +746,26 @@ impl Writer<'_> {
             params![account, user, role, actor.user, now],
         )?;
         let self_grant = actor.user == Some(user);
-        audit::record(
-            &tx,
-            actor,
-            &AuditEntry::new(if self_grant {
+        let entry = if role == AccessRole::Owner {
+            AuditEntry::new("account.owner_change").detail(json!({
+                "role": role,
+                "previous": previous,
+                "previousOwnerId": before.as_ref().map(|b| b.0),
+                "previousOwnerName": before.as_ref().map(|b| b.1.clone()),
+                "previousOwnerIsViewer": before.is_some(),
+            }))
+        } else {
+            AuditEntry::new(if self_grant {
                 "access.self_grant"
             } else {
                 "access.grant"
             })
-            .target("user", user.get())
-            .account(account)
-            .detail(json!({ "role": role, "previous": previous })),
+            .detail(json!({ "role": role, "previous": previous }))
+        };
+        audit::record(
+            &tx,
+            actor,
+            &entry.target("user", user.get()).account(account),
             now,
         )?;
         tx.commit()?;

@@ -83,13 +83,14 @@ pub struct UpdateOptions {
 
 impl Default for UpdateOptions {
     fn default() -> Self {
+        let (docker_socket, container_id) = docker_from_env();
         Self {
             github_api: github::api_base_from_env(),
             check_every: Duration::from_secs(6 * 3600),
             retry_failed_after: Duration::from_secs(3600),
             background_every: Duration::from_secs(12 * 3600),
-            docker_socket: PathBuf::from(docker::DEFAULT_SOCKET),
-            container_id: None,
+            docker_socket: docker_socket.unwrap_or_else(|| PathBuf::from(docker::DEFAULT_SOCKET)),
+            container_id,
             manager: None,
             health_timeout: Duration::from_secs(120),
             stop_timeout: Duration::from_secs(90),
@@ -98,6 +99,60 @@ impl Default for UpdateOptions {
             runner_gone_after: Duration::from_secs(60),
         }
     }
+}
+
+/// The Docker socket and this container's id from the environment: in
+/// debug builds `ICV_TEST_DOCKER_SOCKET` (an absolute path: a Unix socket,
+/// such as a stand-in's) and `ICV_TEST_CONTAINER_ID`, so the upgrade
+/// through the Docker socket can be tested from outside the program.
+/// Release builds ignore both: a real installation only ever talks to the
+/// Docker socket at its usual place and finds itself there.
+fn docker_from_env() -> (Option<PathBuf>, Option<String>) {
+    #[cfg(debug_assertions)]
+    {
+        docker_overrides(|k| std::env::var(k).ok())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        for k in ["ICV_TEST_DOCKER_SOCKET", "ICV_TEST_CONTAINER_ID"] {
+            if std::env::var_os(k).is_some() {
+                tracing::warn!("{k} is only for debug builds; it is ignored");
+            }
+        }
+        (None, None)
+    }
+}
+
+/// See [`docker_from_env`]; values that do not fit are refused (logged).
+pub fn docker_overrides(get: impl Fn(&str) -> Option<String>) -> (Option<PathBuf>, Option<String>) {
+    let socket = get("ICV_TEST_DOCKER_SOCKET")
+        .filter(|v| !v.trim().is_empty())
+        .and_then(|v| {
+            let p = PathBuf::from(v.trim());
+            if p.is_absolute() {
+                Some(p)
+            } else {
+                tracing::error!("ICV_TEST_DOCKER_SOCKET must be an absolute path to a Unix socket; it is ignored");
+                None
+            }
+        });
+    let id = get("ICV_TEST_CONTAINER_ID")
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .and_then(|v| {
+            let ok = v.len() <= 128
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+            if ok {
+                Some(v)
+            } else {
+                tracing::error!(
+                    "ICV_TEST_CONTAINER_ID is not a container id or name; it is ignored"
+                );
+                None
+            }
+        });
+    (socket, id)
 }
 
 impl UpdateOptions {
@@ -1614,6 +1669,36 @@ pub(crate) fn latest_log(state: &AppState) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_overrides_are_checked() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        assert_eq!(
+            docker_overrides(env(&[
+                ("ICV_TEST_DOCKER_SOCKET", "/tmp/stand-in/docker.sock"),
+                ("ICV_TEST_CONTAINER_ID", "icv-test-svc"),
+            ])),
+            (
+                Some(PathBuf::from("/tmp/stand-in/docker.sock")),
+                Some("icv-test-svc".into())
+            )
+        );
+        assert_eq!(
+            docker_overrides(env(&[
+                ("ICV_TEST_DOCKER_SOCKET", "docker.sock"),
+                ("ICV_TEST_CONTAINER_ID", "a b"),
+            ])),
+            (None, None)
+        );
+        assert_eq!(docker_overrides(env(&[])), (None, None));
+    }
 
     #[test]
     fn times_from_the_manager() {

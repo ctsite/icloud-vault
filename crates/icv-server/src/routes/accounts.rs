@@ -456,25 +456,40 @@ fn status_detail(a: &Account, owner: Option<&User>) -> Option<MessageView> {
     if !matches!(a.status, AccountStatus::NeedsReauth | AccountStatus::Error) {
         return None;
     }
-    let mut msg = Message::new(m::of_code(&code));
-    if let Value::Object(args) = &a.status_args {
+    let msg = completed(&code, &a.status_args, a, owner, a.status_since);
+    Some(MessageView::new(&code, msg))
+}
+
+/// The message of a code with its stored arguments, and what they leave
+/// out filled from the account: its owner's name, when (`expiredAt`, an
+/// RFC 3339 time: the stored one, else `at`), the free space of its backup
+/// folder. A placeholder nothing fills gets "?".
+fn completed(
+    code: &str,
+    args: &Value,
+    a: &Account,
+    owner: Option<&User>,
+    at: Option<i64>,
+) -> Message {
+    let mut msg = Message::new(m::of_code(code));
+    if let Value::Object(args) = args {
         for (k, v) in args {
             msg = msg.arg(k, v.clone());
         }
     }
-    for p in m::of_code(&code).placeholders() {
+    for p in m::of_code(code).placeholders() {
         if msg.args.contains_key(p) && p != "expiredAt" {
             continue;
         }
         let v: Value = match p {
             "owner" => owner.map_or("?".into(), |u| u.display_name.clone()).into(),
             "expiredAt" => {
-                let at = msg
-                    .args
-                    .get("expiredAt")
-                    .and_then(Value::as_i64)
-                    .or(a.status_since);
-                at.map_or(Value::from("?"), |t| Value::from(rfc3339(t)))
+                let at = msg.args.get("expiredAt").and_then(Value::as_i64).or(at);
+                match (at, msg.args.get("expiredAt")) {
+                    (Some(t), _) => Value::from(rfc3339(t)),
+                    (None, Some(Value::String(s))) => Value::from(s.clone()),
+                    (None, _) => Value::from("?"),
+                }
             }
             "freeBytes" => crate::backup::free_bytes(Path::new(&a.backup_dir))
                 .map_or(Value::from(0), Value::from),
@@ -483,7 +498,7 @@ fn status_detail(a: &Account, owner: Option<&User>) -> Option<MessageView> {
         };
         msg = msg.arg(p, v);
     }
-    Some(MessageView::new(&code, msg))
+    msg
 }
 
 fn free_space_view(l: &Loaded, me: UserId) -> FreeSpaceView {
@@ -1329,22 +1344,16 @@ pub struct SyncRunList {
     pub next: Option<String>,
 }
 
-fn run_view(r: &icv_catalog::SyncRun, users: &HashMap<UserId, User>) -> SyncRunView {
+fn run_view(r: &icv_catalog::SyncRun, l: &Loaded) -> SyncRunView {
+    let users = &l.users;
     let apply = &r.counts["apply"];
     let n = |v: &Value| v.as_u64().unwrap_or(0);
+    let owner = l.account.owner.and_then(|o| users.get(&o));
     let error = r.error_code.as_deref().map(|code| {
-        let mut msg = Message::new(m::of_code(code));
-        if let Value::Object(args) = &r.error_args {
-            for (k, v) in args {
-                msg = msg.arg(k, v.clone());
-            }
-        }
-        for p in m::of_code(code).placeholders() {
-            if !msg.args.contains_key(p) {
-                msg = msg.arg(p, "?");
-            }
-        }
-        MessageView::new(code, msg)
+        // A run that ended because Apple's sign-in expired: it expired by
+        // the time the run stopped.
+        let at = r.finished_at.or(Some(r.started_at));
+        MessageView::new(code, completed(code, &r.error_args, &l.account, owner, at))
     });
     SyncRunView {
         id: r.id.to_string(),
@@ -1414,7 +1423,7 @@ pub async fn list_runs(
         .then(|| rows.last().map(|r| r.id.to_string()))
         .flatten();
     Ok(Json(SyncRunList {
-        items: rows.iter().map(|r| run_view(r, &l.users)).collect(),
+        items: rows.iter().map(|r| run_view(r, &l)).collect(),
         next,
     }))
 }
@@ -1462,7 +1471,7 @@ pub async fn get_run(
             p
         });
     Ok(Json(SyncRunDetail {
-        run: run_view(&row, &l.users),
+        run: run_view(&row, &l),
         plan,
     }))
 }

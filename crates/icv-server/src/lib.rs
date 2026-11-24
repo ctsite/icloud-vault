@@ -599,7 +599,7 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
                 "tls.expiring",
                 "warning",
                 messages::Notice::new(
-                    messages::NOTE_TLS_EXPIRING_TITLE,
+                    messages::tls_expiry_title(cert.days_left),
                     Some(messages::NOTE_TLS_EXPIRING_BODY),
                 )
                 .arg("domain", domain)

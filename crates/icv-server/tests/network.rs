@@ -767,3 +767,66 @@ async fn elliptic_curve_and_ed25519_pairs_work_and_odd_certificates_are_named() 
         r.text
     );
 }
+
+#[tokio::test]
+async fn the_certificate_file_chooser_lists_the_allowed_folders_only() {
+    let certs = tempfile::tempdir().unwrap();
+    let certs_path = std::fs::canonicalize(certs.path()).unwrap();
+    let c2 = certs_path.clone();
+    let t = TestServer::start_with(move |o| o.certificate_dirs = vec![c2]).await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    let data = std::fs::canonicalize(t.dir.path()).unwrap();
+    std::fs::create_dir_all(data.join("tls")).unwrap();
+    certificate(&data.join("tls"), "site", &["localhost"], 90);
+    let r = root.get("/api/v1/settings/network/files").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let roots: Vec<&str> = r.body["roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        roots,
+        [data.display().to_string(), certs_path.display().to_string()]
+    );
+    assert!(r.body["path"].is_null());
+    let tls = data.join("tls").display().to_string();
+    let r = root
+        .get(&format!(
+            "/api/v1/settings/network/files?path={}",
+            percent_encode(&tls)
+        ))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let names: Vec<&str> = r.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["site-cert.pem", "site-key.pem"]);
+    assert_eq!(r.body["parent"], data.display().to_string());
+    let r = root.get("/api/v1/settings/network/files?path=%2Fetc").await;
+    assert_eq!((r.status, r.code()), (403, "files.outside_allowed"));
+    assert_eq!(
+        r.body["message"],
+        "Certificates must be under /data or a certificate folder mounted into the container."
+    );
+    assert_eq!(
+        ann.get("/api/v1/settings/network/files").await.code(),
+        "auth.forbidden"
+    );
+}
+
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}

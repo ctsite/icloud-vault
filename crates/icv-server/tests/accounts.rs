@@ -118,7 +118,16 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
     assert_eq!(r.body["canManage"], true);
     assert_eq!(r.body["itemCount"], 3);
     assert_eq!(r.body["viewers"][0]["username"], "bob");
+    // Freeing iCloud space comes later: for the owner, the documented reason.
     assert_eq!(r.body["freeSpace"]["allowed"], false);
+    assert_eq!(
+        r.body["freeSpace"]["reason"]["code"],
+        "free_space.not_available"
+    );
+    assert_eq!(
+        r.body["freeSpace"]["reason"]["message"],
+        "Freeing iCloud space is not available yet."
+    );
     let r = w.bob.get(&path).await;
     assert_eq!((r.status, r.body["canManage"].clone()), (200, json!(false)));
     assert_eq!(
@@ -459,6 +468,41 @@ async fn settings_are_checked_and_mirror_mode_needs_confirming() {
     assert_eq!(ex.len(), 3);
     assert!(ex[0].starts_with("/photos/ann/2026/"), "{ex:?}");
     assert!(ex[1].contains("/Summer/IMG_3301.JPG"), "{ex:?}");
+    // {account}: the name being typed, else the account's, else "iCloud".
+    let preview = |body: Value| {
+        let ann = w.ann.clone();
+        async move {
+            let r = ann.post("/api/v1/accounts/layout-preview", body).await;
+            assert_eq!(r.status, 200, "{}", r.text);
+            r.body["examples"][0].as_str().unwrap().to_owned()
+        }
+    };
+    let name = w.ann.get(&path).await.body["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let t = "{account}/{filename}";
+    assert_eq!(
+        preview(json!({"template": t})).await,
+        "iCloud/IMG_5012.HEIC"
+    );
+    assert_eq!(
+        preview(json!({"template": t, "accountName": "Ann's phone"})).await,
+        "Ann's phone/IMG_5012.HEIC"
+    );
+    assert_eq!(
+        preview(json!({"template": t, "accountId": w.account})).await,
+        format!("{name}/IMG_5012.HEIC")
+    );
+    // Only an account the caller manages.
+    let r = w
+        .cat
+        .post(
+            "/api/v1/accounts/layout-preview",
+            json!({"template": t, "accountId": w.account}),
+        )
+        .await;
+    assert_eq!(r.status, 404, "{}", r.text);
     let r = w
         .ann
         .post(
@@ -675,11 +719,30 @@ async fn owners_change_and_requiring_two_step_shows_who_is_affected() {
         .map(|u| u["username"].as_str().unwrap())
         .collect();
     assert_eq!(names, vec!["ann"], "{}", r.text);
-    let audit = w.root.get("/api/v1/audit?action=access.grant").await;
+    let audit = w
+        .root
+        .get("/api/v1/audit?action=account.owner_change")
+        .await;
+    let entry = &audit.body["items"][0];
     assert_eq!(
-        audit.body["items"][0]["message"], "{actor} made {target} the owner of an iCloud account.",
+        entry["message"],
+        "{actor} made {target} the owner of an iCloud account; {previous}, the owner before, can still see it as a viewer.",
         "{}",
         audit.text
+    );
+    assert_eq!(entry["args"]["previous"], "ann", "{}", audit.text);
+    assert_eq!(entry["detail"]["previousOwnerIsViewer"], true);
+    assert!(entry["accountId"].is_string());
+    // Not an access grant any more.
+    let grants = w.root.get("/api/v1/audit?action=access.grant").await;
+    assert!(
+        grants.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["detail"]["role"] != "owner"),
+        "{}",
+        grants.text
     );
     // Now Ann can be deleted; the history keeps her name.
     let ann_id = my_id(&w.ann).await;
@@ -910,11 +973,35 @@ async fn accounts_added_from_the_command_line_belong_to_the_super_administrator(
             )
             .unwrap()
     };
-    // Before setup: added, nobody to own it yet.
+    // Before setup: added, nobody to own it yet. A problem with it then
+    // (as a sync's) has nobody to tell...
     let first = added("first");
+    let told = t
+        .catalog
+        .writer()
+        .unwrap()
+        .notify_account(
+            first,
+            "sync.failed",
+            "error",
+            &json!({"title": "{account} could not sync", "body": "Check the backup folder.", "args": {}}),
+            2,
+        )
+        .unwrap();
+    assert_eq!(told, 0);
     let root = t.setup().await;
     let r = root.get(&format!("/api/v1/accounts/{first}")).await;
     assert_eq!(r.body["owner"]["username"], "root", "{}", r.text);
+    // ...so the super administrator hears of it once setup made them.
+    let n = root.get("/api/v1/notifications").await;
+    let items = n.body["items"].as_array().unwrap();
+    assert_eq!(
+        items.iter().filter(|i| i["code"] == "sync.failed").count(),
+        1,
+        "{}",
+        n.text
+    );
+    assert_eq!(items[0]["account"]["id"], first.to_string());
     // After setup: owned when the server starts again.
     let second = added("second");
     let mut t = t;

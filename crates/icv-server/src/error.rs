@@ -123,6 +123,7 @@ pub fn key_of(code: &str) -> Key {
         "conflict" => m::CONFLICT,
         "rate_limited" => m::RATE_LIMITED,
         "server.unavailable" => m::UNAVAILABLE,
+        "files.outside_allowed" => m::FILES_OUTSIDE_ALLOWED,
         "passkey.challenge_expired" => m::PASSKEY_CHALLENGE_EXPIRED,
         "passkey.not_registered" => m::PASSKEY_NOT_REGISTERED,
         "passkey.invalid" => m::PASSKEY_INVALID,
@@ -246,10 +247,20 @@ impl ApiError {
 
     /// `args.minutes` (for the message), `args.retryAfterSeconds` and the
     /// `Retry-After` header.
+    /// The message is worded for the time (one minute, hours or days; see
+    /// [`m::waiting`]).
     pub fn retry_after(self, seconds: u64) -> Self {
         let seconds = seconds.max(1);
-        self.arg("minutes", seconds.div_ceil(60))
-            .arg("retryAfterSeconds", seconds)
+        let mut e = self
+            .arg("minutes", seconds.div_ceil(60))
+            .arg("retryAfterSeconds", seconds);
+        if let Some((key, extra)) = m::waiting(&e.message.message, seconds) {
+            e.message.message = key.text().to_owned();
+            if let Some((name, value)) = extra {
+                e = e.arg(name, value);
+            }
+        }
+        e
     }
 
     /// A field with the message of its code.

@@ -195,7 +195,7 @@ impl Feed {
 }
 
 /// Opens the event stream (server-sent events). Events have ids and
-/// names, with JSON data: `ready` first, then (after a reconnect) the
+/// names, with JSON data: `ready` first (`{"userId": "<id>"}`), then (after a reconnect) the
 /// events missed meanwhile, the progress of the runs in progress, and
 /// then `notification`, `sync.progress`, `sync.finished`,
 /// `account.updated` as they happen; comments (`: ping`) keep it open. It
@@ -270,7 +270,7 @@ pub async fn open_stream(
         Event::default()
             .id(latest.to_string())
             .event("ready")
-            .data(serde_json::json!({ "user_id": s.user.id.get() }).to_string()),
+            .data(serde_json::json!({ "userId": s.user.id.to_string() }).to_string()),
     );
     if let Some(last) = last.filter(|l| *l < latest) {
         // Nothing after `last` was dropped from the buffer, and `last` is

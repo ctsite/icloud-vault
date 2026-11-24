@@ -59,7 +59,9 @@ messages! {
     INVALID_CREDENTIALS_ONE_LEFT = "The user name or password is not right. One more failed try locks sign-in for {lockMinutes} minutes.";
     INVALID_CREDENTIALS_SOME_LEFT = "The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes.";
     LOCKED = "Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator.";
+    LOCKED_ONE = "Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minute, or ask an administrator.";
     RATE_LIMITED = "Too many tries. Try again in {minutes} minutes.";
+    RATE_LIMITED_ONE = "Too many tries. Try again in {minutes} minute.";
     ACCOUNT_DISABLED = "This user is disabled. Ask an administrator to enable it.";
     TOTP_INVALID = "That code is wrong or has expired. Check the current digits in the app and try again.";
     RECOVERY_CODE_INVALID = "That recovery code is wrong or has been used.";
@@ -85,6 +87,7 @@ messages! {
     CANNOT_CHANGE_SELF = "You cannot do this to your own user. Ask another administrator.";
     CERTIFICATE_INVALID = "The certificate cannot be used. See the fields for the reason.";
     NETWORK_APPLY_FAILED = "The new network settings could not be applied. The previous settings are still in use.";
+    FILES_OUTSIDE_ALLOWED = "Certificates must be under /data or a certificate folder mounted into the container.";
     TOO_MANY_STREAMS = "Too many live connections are open. Close some browser tabs and try again.";
     METHOD_NOT_ALLOWED = "This request is not supported.";
     INVALID_JSON = "The request could not be read.";
@@ -109,6 +112,7 @@ messages! {
     // Linking an Apple ID and signing in to Apple again.
     LINK_IN_PROGRESS = "Someone is already signing in to this Apple ID here. Finish or cancel that first.";
     LINK_TOO_MANY = "Too many sign-ins to Apple are under way. Try again in {minutes} minutes.";
+    LINK_TOO_MANY_ONE = "Too many sign-ins to Apple are under way. Try again in {minutes} minute.";
     LINK_WRONG_STEP = "This step does not fit where the sign-in is now. Reload and continue.";
     LINK_RESEND_LIMIT = "No more codes can be sent for this sign-in. Cancel it and start again later.";
     LINK_NOT_ALLOWED = "Only administrators can link iCloud accounts on this site. Ask an administrator to add yours.";
@@ -123,6 +127,10 @@ messages! {
     APPLE_ID_INVALID = "Enter the Apple ID as an email address or a phone number.";
     APPLE_ACCOUNT_LOCKED = "Apple has locked this Apple ID for security. Unlock it at iforgot.apple.com, then try again.";
     APPLE_THROTTLED = "Apple is limiting sign-ins for this Apple ID. Wait {minutes} minutes before trying again; trying sooner can lock it.";
+    APPLE_THROTTLED_MINUTE = "Apple is limiting sign-ins for this Apple ID. Wait {minutes} minute before trying again; trying sooner can lock it.";
+    APPLE_THROTTLED_HOUR = "Apple is limiting sign-ins for this Apple ID. Wait {hours} hour before trying again; trying sooner can lock it.";
+    APPLE_THROTTLED_HOURS = "Apple is limiting sign-ins for this Apple ID. Wait {hours} hours before trying again; trying sooner can lock it.";
+    APPLE_THROTTLED_DAYS = "Apple is limiting sign-ins for this Apple ID. Wait {days} days before trying again; trying sooner can lock it.";
     APPLE_SECURITY_KEY = "This Apple ID signs in with a security key, which Vault for iCloud can't use yet, so it can't be linked.";
     APPLE_SMS_ONLY = "This Apple ID gets its codes only by text message, which Vault for iCloud can't use yet. Sign in to it on an iPhone, iPad or Mac first, so that device can show the code.";
     APPLE_ADP = "This Apple ID has Advanced Data Protection on, so its photos can't be read through iCloud on the web. Vault for iCloud can't back it up while that is on.";
@@ -134,6 +142,7 @@ messages! {
     APPLE_CODE_WRONG = "That code is not right. Check the digits shown on the device and enter them again.";
     APPLE_TOO_MANY_CODES = "Too many wrong codes, so Apple stopped this sign-in. Wait a few minutes, then sign in again for a new code.";
     APPLE_CODE_TOO_SOON = "Wait {seconds} seconds before asking for another code.";
+    APPLE_CODE_TOO_SOON_ONE = "Wait {seconds} second before asking for another code.";
     ACCOUNT_NAME_REQUIRED = "Enter a name for this iCloud account.";
     OWNER_REQUIRED = "Choose who owns this iCloud account.";
     FOLDER_OUTSIDE_ROOTS = "Choose a folder inside one of the allowed folders.";
@@ -251,6 +260,9 @@ messages! {
     NOTE_HELD_TITLE = "{account} is on hold";
     NOTE_HELD_BODY = "{count} photos were deleted in iCloud at once, so mirror mode paused until you decide.";
     NOTE_TLS_EXPIRING_TITLE = "HTTPS certificate expires in {days} days";
+    NOTE_TLS_EXPIRING_ONE_TITLE = "HTTPS certificate expires in {days} day";
+    NOTE_TLS_EXPIRING_TODAY_TITLE = "HTTPS certificate expires today";
+    NOTE_TLS_EXPIRED_TITLE = "HTTPS certificate has expired";
     NOTE_TLS_EXPIRING_BODY = "The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.";
     NOTE_TLS_RELOAD_TITLE = "The new HTTPS certificate files cannot be used";
     NOTE_NETWORK_TITLE = "Network settings could not be applied";
@@ -335,6 +347,7 @@ messages! {
     AUDIT_ROOTS_ADD = "{actor} allowed backups under {path}.";
     AUDIT_ROOTS_REMOVE = "{actor} removed {path} from the backup roots.";
     AUDIT_OWNER_CHANGE = "{actor} made {target} the owner of an iCloud account.";
+    AUDIT_OWNER_CHANGE_FROM = "{actor} made {target} the owner of an iCloud account; {previous}, the owner before, can still see it as a viewer.";
     AUDIT_ASSETS_TRASH = "{actor} removed {count} items of {account} from the vault.";
     AUDIT_ASSETS_TRASH_ONE = "{actor} removed {count} item of {account} from the vault.";
     AUDIT_ASSETS_RESTORE = "{actor} restored {count} items of {account} from the trash.";
@@ -385,6 +398,9 @@ pub const ALL_TITLES: &[Key] = &[
     NOTE_REAUTH_TITLE,
     NOTE_HELD_TITLE,
     NOTE_TLS_EXPIRING_TITLE,
+    NOTE_TLS_EXPIRING_ONE_TITLE,
+    NOTE_TLS_EXPIRING_TODAY_TITLE,
+    NOTE_TLS_EXPIRED_TITLE,
     NOTE_TLS_RELOAD_TITLE,
     NOTE_NETWORK_TITLE,
     NOTE_OTHER_TITLE,
@@ -401,6 +417,54 @@ pub const ALL_TITLES: &[Key] = &[
     ACTIVITY_SYNC_FAILED,
     ACTIVITY_VIEWER,
 ];
+
+/// The message that says to wait `seconds` in the words of `key`'s family:
+/// a singular sentence for one (minute, second), and Apple's limits, which
+/// can last a day, in hours or days (`hours`, `days` are then set beside
+/// `minutes`). `None` when `key` reads well as it is.
+pub fn waiting(key: &str, seconds: u64) -> Option<(Key, Option<(&'static str, u64)>)> {
+    let minutes = seconds.div_ceil(60);
+    let one = |single: Key| (minutes == 1).then_some((single, None));
+    match key {
+        k if k == LOCKED.text() => one(LOCKED_ONE),
+        k if k == RATE_LIMITED.text() => one(RATE_LIMITED_ONE),
+        k if k == LINK_TOO_MANY.text() => one(LINK_TOO_MANY_ONE),
+        k if k == APPLE_CODE_TOO_SOON.text() => {
+            (seconds == 1).then_some((APPLE_CODE_TOO_SOON_ONE, None))
+        }
+        k if k == APPLE_THROTTLED.text() => {
+            let hours = seconds.div_ceil(3600);
+            if minutes < 60 {
+                one(APPLE_THROTTLED_MINUTE)
+            } else if minutes == 60 {
+                None
+            } else if hours < 48 {
+                let key = if hours == 1 {
+                    APPLE_THROTTLED_HOUR
+                } else {
+                    APPLE_THROTTLED_HOURS
+                };
+                Some((key, Some(("hours", hours))))
+            } else {
+                Some((
+                    APPLE_THROTTLED_DAYS,
+                    Some(("days", seconds.div_ceil(86_400))),
+                ))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The title of a certificate's expiry notice for `days` left.
+pub fn tls_expiry_title(days: i64) -> Key {
+    match days {
+        d if d < 0 => NOTE_TLS_EXPIRED_TITLE,
+        0 => NOTE_TLS_EXPIRING_TODAY_TITLE,
+        1 => NOTE_TLS_EXPIRING_ONE_TITLE,
+        _ => NOTE_TLS_EXPIRING_TITLE,
+    }
+}
 
 /// The message of a code the engine or the catalog stores (why an
 /// account or a run is in its state).
@@ -601,6 +665,49 @@ mod tests {
         assert_eq!(Message::new(PORT_IN_USE).missing(), vec!["port"]);
         let back = Message::from_value(&m.to_value()).unwrap();
         assert_eq!(back, m);
+    }
+
+    #[test]
+    fn waiting_is_worded_for_the_time() {
+        use crate::error::ApiError;
+        use http::StatusCode;
+        let e = |code, s| ApiError::new(StatusCode::TOO_MANY_REQUESTS, code).retry_after(s);
+        let one = e("rate_limited", 40);
+        assert_eq!(one.message.message, RATE_LIMITED_ONE.text());
+        assert_eq!(one.message.args["minutes"], 1);
+        assert_eq!(e("rate_limited", 61).message.message, RATE_LIMITED.text());
+        assert_eq!(e("auth.locked", 59).message.message, LOCKED_ONE.text());
+        assert_eq!(
+            e("link.too_many", 60).message.message,
+            LINK_TOO_MANY_ONE.text()
+        );
+        // Apple's limits: minutes, then hours, then days.
+        assert_eq!(
+            e("apple.throttled", 60).message.message,
+            APPLE_THROTTLED_MINUTE.text()
+        );
+        assert_eq!(
+            e("apple.throttled", 900).message.message,
+            APPLE_THROTTLED.text()
+        );
+        let hour = e("apple.throttled", 3_601);
+        assert_eq!(hour.message.message, APPLE_THROTTLED_HOURS.text());
+        assert_eq!(hour.message.args["hours"], 2);
+        assert_eq!(hour.message.args["minutes"], 61);
+        let day = e("apple.throttled", 86_400);
+        assert_eq!(day.message.message, APPLE_THROTTLED_HOURS.text());
+        assert_eq!(day.message.args["hours"], 24);
+        let days = e("apple.throttled", 3 * 86_400);
+        assert_eq!(days.message.message, APPLE_THROTTLED_DAYS.text());
+        assert_eq!(days.message.args["days"], 3);
+        assert_eq!(
+            e("apple.code_too_soon", 1).message.message,
+            APPLE_CODE_TOO_SOON_ONE.text()
+        );
+        assert_eq!(tls_expiry_title(30), NOTE_TLS_EXPIRING_TITLE);
+        assert_eq!(tls_expiry_title(1), NOTE_TLS_EXPIRING_ONE_TITLE);
+        assert_eq!(tls_expiry_title(0), NOTE_TLS_EXPIRING_TODAY_TITLE);
+        assert_eq!(tls_expiry_title(-2), NOTE_TLS_EXPIRED_TITLE);
     }
 
     #[test]

@@ -142,6 +142,7 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(settings::get_instance))
         .routes(routes!(network::get_network, network::apply_network))
         .routes(routes!(network::validate_certificate))
+        .routes(routes!(network::list_certificate_files))
         .routes(routes!(activity::list_audit))
         .routes(routes!(activity::list_notifications))
         .routes(routes!(activity::mark_notification_read))
