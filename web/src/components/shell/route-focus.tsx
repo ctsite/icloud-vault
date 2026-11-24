@@ -26,28 +26,26 @@ export function useRouteFocus(mainId = 'main'): void {
     let frame = 0
     const focus = () => {
       const main = document.getElementById(mainId)
-      const active = document.activeElement
-      if (
-        active instanceof HTMLElement &&
-        active !== before &&
-        active !== document.body &&
-        active !== main &&
-        main?.contains(active)
-      ) {
-        return
-      }
       const heading = main?.querySelector<HTMLElement>('h1')
       if (!heading && tries < 30) {
         tries += 1
         frame = requestAnimationFrame(focus)
         return
       }
+      const active = document.activeElement
+      const placed =
+        active instanceof HTMLElement &&
+        active !== before &&
+        active !== document.body &&
+        active !== main &&
+        !!main?.contains(active)
       const target = heading ?? main
-      if (!target) return
-      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
-      target.focus({ preventScroll: true })
+      if (target && !placed) {
+        if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
+        target.focus({ preventScroll: true })
+      }
       // A page that puts its own scroll position back (the photo grid on back and forward) marks itself.
-      if (!main?.querySelector('[data-keep-scroll]')) window.scrollTo({ top: 0 })
+      if (main && !main.querySelector('[data-keep-scroll]')) window.scrollTo({ top: 0 })
     }
     frame = requestAnimationFrame(focus)
     return () => cancelAnimationFrame(frame)
