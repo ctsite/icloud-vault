@@ -299,9 +299,20 @@ function NetworkForm({ view }: { view: NetworkView }) {
   const [outcome, setOutcome] = useState<Outcome>(null)
   const [chooser, setChooser] = useState<'certificatePath' | 'privateKeyPath' | null>(null)
   // The file chooser is the website's addition: a server without it answers
-  // 404, and the paths are typed instead.
-  const listing = useFiles(null, draft.httpsEnabled)
+  // 404 for its folders. That is asked when the chooser is first opened; on
+  // 404 the chooser closes, its buttons go, and a note says to type the paths.
+  const [asked, setAsked] = useState(false)
+  const listing = useFiles(null, asked)
   const noChooser = isApiError(listing.error) && listing.error.status === 404
+  const choose = (field: 'certificatePath' | 'privateKeyPath') => {
+    setAsked(true)
+    setChooser(field)
+  }
+  useEffect(() => {
+    if (!noChooser || chooser === null) return
+    // The chooser stays shut; focus goes to the field the person was about to fill.
+    requestAnimationFrame(() => document.getElementById(pathFieldId[chooser])?.focus())
+  }, [noChooser, chooser])
 
   const changed = changedFields(draft, view.settings)
   const fixed = (field: DraftField) => view.overriddenByEnvironment.includes(field)
@@ -482,6 +493,7 @@ function NetworkForm({ view }: { view: NetworkView }) {
           {draft.httpsEnabled ? (
             <>
               <PathField
+                id={pathFieldId.certificatePath}
                 label={t('Certificate file')}
                 changed={changed.includes('certificatePath')}
                 value={draft.certificatePath}
@@ -491,9 +503,10 @@ function NetworkForm({ view }: { view: NetworkView }) {
                 disabled={fixed('certificatePath')}
                 onChange={(value) => edit({ certificatePath: value })}
                 chooseLabel={t('Choose file for the certificate')}
-                onChoose={noChooser ? undefined : () => setChooser('certificatePath')}
+                onChoose={noChooser ? undefined : () => choose('certificatePath')}
               />
               <PathField
+                id={pathFieldId.privateKeyPath}
                 label={t('Private key file')}
                 changed={changed.includes('privateKeyPath')}
                 value={draft.privateKeyPath}
@@ -503,7 +516,7 @@ function NetworkForm({ view }: { view: NetworkView }) {
                 disabled={fixed('privateKeyPath')}
                 onChange={(value) => edit({ privateKeyPath: value })}
                 chooseLabel={t('Choose file for the private key')}
-                onChoose={noChooser ? undefined : () => setChooser('privateKeyPath')}
+                onChoose={noChooser ? undefined : () => choose('privateKeyPath')}
               />
               {noChooser ? (
                 <p className="text-cap text-muted-foreground">
@@ -605,7 +618,7 @@ function NetworkForm({ view }: { view: NetworkView }) {
         </div>
       </Card>
       <FileChooser
-        open={chooser !== null}
+        open={chooser !== null && !noChooser}
         onOpenChange={(open) => {
           if (!open) setChooser(null)
         }}
@@ -661,7 +674,13 @@ function SwitchRow({
   )
 }
 
+const pathFieldId = {
+  certificatePath: 'net-certificate-path',
+  privateKeyPath: 'net-private-key-path',
+} as const
+
 function PathField({
+  id,
   label,
   changed,
   value,
@@ -684,10 +703,16 @@ function PathField({
   chooseLabel: string
   /** Left out when the server has no file chooser. */
   onChoose?: () => void
+  id: string
 }) {
   const { t } = useTranslation()
   return (
-    <Field label={<LabelWithBadge label={label} changed={changed} />} hint={hint} error={error}>
+    <Field
+      id={id}
+      label={<LabelWithBadge label={label} changed={changed} />}
+      hint={hint}
+      error={error}
+    >
       <div className="flex min-w-0 items-stretch">
         <Input
           className={cn('min-w-0 flex-1', onChoose && 'rounded-r-none md:rounded-r-none')}

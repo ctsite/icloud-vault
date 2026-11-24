@@ -172,9 +172,10 @@ settings back to the defaults; a running service applies it by itself.
 ### The certificate file chooser (addition)
 
 **Not on the server yet**: it answers `404 not_found` for this path. The
-website then hides the "Choose file" buttons and says to type the full paths
-(it asks for the allowed folders once while HTTPS is on, to know); the mock
-answers like that with the tweak `no-file-chooser`.
+website asks for the allowed folders when the chooser is first opened; on
+404 the chooser stays shut, the "Choose file" buttons go, and a note says to
+type the full paths (focus goes to the field). The mock answers like that
+with the tweak `no-file-chooser`.
 
 `GET /settings/network/files?path=<folder>` → `200 FileListing`, the folders
 and files directly in a folder under `/data` or a certificate folder mounted

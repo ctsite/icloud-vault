@@ -143,6 +143,9 @@ test.describe('network and HTTPS', () => {
 
   test('without a file chooser on the server, the paths are typed', async ({ page }) => {
     await openNetwork(page, zhT, 'no-file-chooser')
+    const choose = page.getByRole('button', { name: zhT('Choose file for the certificate') })
+    await choose.click()
+    // The server answers 404 for the chooser's folders: it stays shut and says so.
     await expect(
       page.getByText(
         zhT(
@@ -150,20 +153,16 @@ test.describe('network and HTTPS', () => {
         ),
       ),
     ).toBeVisible()
-    await expect(
-      page.getByRole('button', { name: zhT('Choose file for the certificate') }),
-    ).toHaveCount(0)
-    await page
-      .getByRole('textbox', { name: zhT('Certificate file') })
-      .fill('/data/tls/old-fullchain.pem')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(choose).toHaveCount(0)
+    const cert = page.getByRole('textbox', { name: zhT('Certificate file') })
+    await expect(cert).toBeFocused()
+    await cert.fill('/data/tls/old-fullchain.pem')
     await page
       .getByRole('textbox', { name: zhT('Private key file') })
       .fill('/data/tls/old-privkey.pem')
     await page.getByRole('button', { name: zhT('Verify') }).click()
-    await expect(page.getByRole('textbox', { name: zhT('Certificate file') })).toHaveAttribute(
-      'aria-invalid',
-      'true',
-    )
+    await expect(cert).toHaveAttribute('aria-invalid', 'true')
     await scan(page)
   })
 
