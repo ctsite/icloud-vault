@@ -198,8 +198,17 @@ export function useRemoveAccount(id: string) {
     mutationFn: (body: RemoveAccountRequest) => accountsApi.remove(id, body),
     onSuccess: () => {
       client.removeQueries({ queryKey: accountKeys.removal(id) })
-      client.removeQueries({ queryKey: accountKeys.detail(id) })
-      invalidateAccounts(client)
+      // The account is gone: everything else about accounts reloads, but not
+      // its own page, which is left right after (asking for it would be a 404).
+      void client.cancelQueries({ queryKey: accountKeys.detail(id) })
+      void client.invalidateQueries({
+        queryKey: accountKeys.all,
+        predicate: (query) => !(query.queryKey[1] === 'detail' && query.queryKey[2] === id),
+      })
+      void client.invalidateQueries({ queryKey: queryKeys.attention })
+      void client.invalidateQueries({ queryKey: queryKeys.vault })
+      // Forgotten once the page has moved on.
+      setTimeout(() => client.removeQueries({ queryKey: accountKeys.detail(id) }), 0)
     },
   })
 }
