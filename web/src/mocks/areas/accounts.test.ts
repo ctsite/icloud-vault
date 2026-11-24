@@ -482,6 +482,13 @@ describe('viewers', () => {
     expect(answer.body.items.map((u) => u.id)).toEqual(['u_hua', 'u_qiang'])
   })
 
+  it('leaves disabled users out, and refuses to give them access', async () => {
+    mock.reset('admin', 'hua-disabled')
+    const answer = await call<ViewerCandidates>('GET', '/accounts/a_ming/viewer-candidates')
+    expect(answer.body.items.map((u) => u.id)).toEqual(['u_qiang'])
+    expect((await call('PUT', '/accounts/a_ming/viewers/u_hua')).status).toBe(404)
+  })
+
   it('records an administrator giving themself access', async () => {
     mock.reset('admin')
     const answer = await call<AccountDetail>('PUT', '/accounts/a_hua/viewers/u_meiling')

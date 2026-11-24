@@ -39,9 +39,12 @@ test.describe('iCloud accounts list', () => {
     const remove = page.getByRole('dialog', {
       name: zhT('Remove {name}?', { name: "Ming's old iCloud" }),
     })
+    // The folder is named once the preview of the removal has come.
     await expect(
       remove.getByText(
-        zhT('The files in its backup folder stay. Delete them there if you no longer want them.'),
+        zhT('The files in {path} stay. Delete them there if you no longer want them.', {
+          path: '/photos/ming-old',
+        }),
       ),
     ).toBeVisible()
     const confirm = remove.getByRole('button', { name: zhT('Remove iCloud account') })

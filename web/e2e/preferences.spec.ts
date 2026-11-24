@@ -127,15 +127,16 @@ test.describe('preferences', () => {
   })
 
   test('notification channels switch on and off', async ({ page }) => {
+    // The server has ntfy channels only: the household's one is on to start with.
     await open(page, '/me', 'admin')
-    const email = page.getByRole('switch', { name: /Email/ })
-    await expect(email).toHaveAttribute('aria-checked', 'false')
-    await email.click()
-    await expect(email).toHaveAttribute('aria-checked', 'true')
+    const ntfy = page.getByRole('switch', { name: /ntfy/ })
+    await expect(ntfy).toHaveAttribute('aria-checked', 'true')
+    await ntfy.click()
+    await expect(ntfy).toHaveAttribute('aria-checked', 'false')
     await page.reload()
-    await expect(page.getByRole('switch', { name: /Email/ })).toHaveAttribute(
+    await expect(page.getByRole('switch', { name: /ntfy/ })).toHaveAttribute(
       'aria-checked',
-      'true',
+      'false',
     )
   })
 })

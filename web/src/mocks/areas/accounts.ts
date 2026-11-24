@@ -844,14 +844,17 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const found = loadToManage(params)
         if ('error' in found) return found.error
         const { db, account } = found
+        // As the server: enabled users only, by display name.
         const body: ViewerCandidates = {
           items: db.users
             .filter(
               (u) =>
+                !u.disabled &&
                 u.id !== account.ownerId &&
                 !account.viewerIds.includes(u.id) &&
                 u.role !== 'super_admin',
             )
+            .sort((a, b) => a.displayName.localeCompare(b.displayName))
             .map(kit.summary),
         }
         return HttpResponse.json(body)
@@ -865,7 +868,8 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const found = loadToManage(params)
         if ('error' in found) return found.error
         const { db, user, account } = found
-        const viewer = db.users.find((u) => u.id === params.userId)
+        // A disabled user cannot be given access (404, as the server).
+        const viewer = db.users.find((u) => u.id === params.userId && !u.disabled)
         if (!viewer) return kit.problem(404, 'not_found')
         if (viewer.id === account.ownerId) {
           return conflict(kit, 'account.owner_is_not_viewer', accountMessages.ownerIsNotViewer)
