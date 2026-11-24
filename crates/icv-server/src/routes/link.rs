@@ -662,7 +662,10 @@ pub async fn create_account(
         s.user.id,
         Some(verified.session.clone()),
         verified.password.clone(),
-        verified.trusted,
+        link::SignedIn {
+            trusted: verified.trusted,
+            with_code: verified.code_verified,
+        },
         false,
     )
     .await
@@ -762,7 +765,7 @@ pub async fn sign_in_again(
             s.user.id,
             Some(auth.state()),
             link::PasswordChoice::Keep,
-            false,
+            link::SignedIn::default(),
             true,
         )
         .await?;

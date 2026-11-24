@@ -100,6 +100,9 @@ pub(crate) struct SessionInner {
     wrong_codes: u32,
     /// Whether a new trust token came back (the trust then runs from now).
     trusted: bool,
+    /// Whether Apple accepted a code from a trusted device in this flow
+    /// (the account's last verification then).
+    code_verified: bool,
     first_name: Option<String>,
 }
 
@@ -348,6 +351,7 @@ pub async fn start(state: &AppState, s: Start) -> Result<AppleSessionView, ApiEr
                 resends: 0,
                 wrong_codes: 0,
                 trusted: false,
+                code_verified: false,
                 first_name: None,
             }),
         });
@@ -656,8 +660,11 @@ async fn finish_sign_in(
             } else {
                 PasswordChoice::Forget
             };
-            let trusted = inner.trusted;
-            match save_signed_in(state, account, session.user, st, choice, trusted, true).await {
+            let how = SignedIn {
+                trusted: inner.trusted,
+                with_code: inner.code_verified,
+            };
+            match save_signed_in(state, account, session.user, st, choice, how, true).await {
                 Ok(()) => {
                     inner.stage = Stage::Done;
                     inner.password = Zeroizing::default();
@@ -670,6 +677,15 @@ async fn finish_sign_in(
     }
 }
 
+/// How a sign-in to Apple went.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct SignedIn {
+    /// A new trust token came back.
+    pub trusted: bool,
+    /// It went through the code from a trusted device.
+    pub with_code: bool,
+}
+
 /// Keeps a new session for an account (and its password, as chosen),
 /// marks it signed in, and lets it sync.
 pub(crate) async fn save_signed_in(
@@ -678,7 +694,7 @@ pub(crate) async fn save_signed_in(
     actor_user: UserId,
     session: Option<SessionState>,
     password: PasswordChoice,
-    trusted: bool,
+    how: SignedIn,
     sync_now: bool,
 ) -> Result<(), ApiError> {
     if let Some(s) = session {
@@ -696,7 +712,7 @@ pub(crate) async fn save_signed_in(
         PasswordChoice::Keep => None,
     };
     let now = state.now_ms();
-    let trust = trusted.then_some(now + TRUST_LIFETIME_MS);
+    let trust = how.trusted.then_some(now + TRUST_LIFETIME_MS);
     let actor = Actor::user(actor_user);
     let resolved = state
         .db(move |c| {
@@ -716,7 +732,7 @@ pub(crate) async fn save_signed_in(
                     )?;
                 }
             }
-            w.record_account_sign_in(&actor, account, trust, now)
+            w.record_account_sign_in(&actor, account, trust, how.with_code, now)
         })
         .await?;
     crate::notify::republish(state, resolved).await;
@@ -876,6 +892,7 @@ async fn step_code(
             Err(code_wrong())
         }
         Ok(CodeOutcome::Accepted { escrow_required }) => {
+            inner.code_verified = true;
             if escrow_required {
                 escrow(state, session, &mut inner).await?;
             }
@@ -946,6 +963,8 @@ pub struct Verified {
     pub session: SessionState,
     pub password: PasswordChoice,
     pub trusted: bool,
+    /// Apple accepted a code from a trusted device.
+    pub code_verified: bool,
 }
 
 /// The verified state of a linking session, for making its account. The
@@ -976,6 +995,7 @@ pub async fn verified(session: &Arc<AppleSession>) -> Result<Verified, ApiError>
             PasswordChoice::Forget
         },
         trusted: inner.trusted,
+        code_verified: inner.code_verified,
     })
 }
 
@@ -1081,7 +1101,7 @@ pub async fn after_session_ended(state: &AppState, account: AccountId) {
     if let Ok(resolved) = state
         .db(move |c| {
             c.writer()?
-                .record_account_sign_in(&Actor::system(), account, None, now)
+                .record_account_sign_in(&Actor::system(), account, None, false, now)
         })
         .await
     {

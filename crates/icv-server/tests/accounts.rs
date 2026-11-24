@@ -992,6 +992,14 @@ async fn accounts_added_from_the_command_line_belong_to_the_super_administrator(
     let root = t.setup().await;
     let r = root.get(&format!("/api/v1/accounts/{first}")).await;
     assert_eq!(r.body["owner"]["username"], "root", "{}", r.text);
+    // Its session came from the host: never verified with a code here.
+    assert!(r.body["signIn"]["lastVerifiedAt"].is_null(), "{}", r.text);
+    let list = root.get("/api/v1/accounts").await;
+    assert!(
+        list.body["items"][0]["lastVerifiedAt"].is_null(),
+        "{}",
+        list.text
+    );
     // ...so the super administrator hears of it once setup made them.
     let n = root.get("/api/v1/notifications").await;
     let items = n.body["items"].as_array().unwrap();

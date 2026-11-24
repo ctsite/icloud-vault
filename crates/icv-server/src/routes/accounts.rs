@@ -162,7 +162,14 @@ pub struct AccountSummary {
     pub next_run_at: Option<String>,
     /// `vault` or `mirror`.
     pub mode: String,
+    /// An estimate only (30 days after the last code): Apple does not say
+    /// how long its trust lasts, and it is not renewed by itself. Do not
+    /// rely on it; `lastVerifiedAt` is what is known.
     pub trust_expires_at: Option<String>,
+    /// When the account last went through the code from a trusted device
+    /// (linking, or signing in again with a code); null for an account
+    /// whose session was imported, until its first code.
+    pub last_verified_at: Option<String>,
     pub sync: Option<SyncProgress>,
     pub held_count: Option<i64>,
 }
@@ -173,7 +180,14 @@ pub struct AccountSummary {
 pub struct SignInView {
     /// `valid` or `expired`.
     pub state: String,
+    /// An estimate only (30 days after the last code): Apple does not say
+    /// how long its trust lasts, and it is not renewed by itself. Do not
+    /// rely on it; `lastVerifiedAt` is what is known.
     pub trust_expires_at: Option<String>,
+    /// When the account last went through the code from a trusted device
+    /// (linking, or signing in again with a code); null for an account
+    /// whose session was imported, until its first code.
+    pub last_verified_at: Option<String>,
     pub password_stored: bool,
     /// `global` or `china`.
     pub realm: String,
@@ -381,6 +395,7 @@ fn summary_of(
         next_run_at: next.filter(|_| a.enabled).map(rfc3339),
         mode: a.policy.mode.as_str().into(),
         trust_expires_at: rfc3339_opt(trust),
+        last_verified_at: rfc3339_opt(a.last_verified_at),
         sync: state.progress(a.id),
         held_count: held,
     }
@@ -609,6 +624,7 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
             }
             .into(),
             trust_expires_at: summary.trust_expires_at.clone(),
+            last_verified_at: rfc3339_opt(a.last_verified_at),
             password_stored: a.save_password && password,
             realm: a.realm.as_str().into(),
             signed_in_at: rfc3339_opt(a.signed_in_at),

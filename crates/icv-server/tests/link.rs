@@ -232,6 +232,15 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
     assert_eq!(r.body["policy"]["mirrorAfterDays"], 3);
     assert_eq!(r.body["signIn"]["passwordStored"], true);
     assert!(r.body["signIn"]["trustExpiresAt"].is_string());
+    // Linked with the code from a trusted device: verified now (also in
+    // the list).
+    let verified = r.body["signIn"]["lastVerifiedAt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(verified.ends_with('Z'), "{verified}");
+    let list = ann.get("/api/v1/accounts").await;
+    assert_eq!(list.body["items"][0]["lastVerifiedAt"], verified.as_str());
     assert_eq!(r.body["schedule"]["everyMinutes"], 1440);
     assert!(!r.text.contains(APPLE_PASSWORD));
     assert!(t.photos().join("meiling").is_dir());
@@ -672,6 +681,9 @@ async fn without_a_stored_password_signing_in_again_asks_for_it() {
         "apple.password_required"
     );
     assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, sign_ins);
+    let linked = d["signIn"]["lastVerifiedAt"].clone();
+    assert!(linked.is_string());
+    t.advance(Duration::from_secs(60));
     // With it, the trust token spares the code; the password is kept now.
     let mut events = Events::open(&ann, None).await;
     let r = ann
@@ -692,6 +704,8 @@ async fn without_a_stored_password_signing_in_again_asks_for_it() {
     );
     let d = wait_status(&ann, &account, "ok").await;
     assert_eq!(d["signIn"]["passwordStored"], true);
+    // No code: the last verification is still the one of linking.
+    assert_eq!(d["signIn"]["lastVerifiedAt"], linked);
     // Its notification no longer asks for anything.
     let n = ann.get("/api/v1/notifications").await;
     assert_eq!(n.body["needsActionCount"], 0, "{}", n.text);
@@ -718,6 +732,20 @@ async fn signing_in_again_by_the_owner_an_administrator_or_the_service() {
     .await;
     let id = AccountId::new(account.parse().unwrap());
     let path = format!("/api/v1/accounts/{account}/sign-in");
+    let last_verified = |c: &Client| {
+        let c = c.clone();
+        let account = account.clone();
+        async move {
+            c.get(&format!("/api/v1/accounts/{account}")).await.body["signIn"]["lastVerifiedAt"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    // Linked with a code: verified then. Signing in again without a code
+    // (the web session or the trust token) leaves that as it was.
+    let linked = last_verified(&ann).await;
+    t.advance(Duration::from_secs(60));
     // Marked as needing a sign-in while its web session still works: no
     // sign-in at all, verified at once.
     t.catalog
@@ -758,6 +786,7 @@ async fn signing_in_again_by_the_owner_an_administrator_or_the_service() {
     }
     assert!(ok, "the service did not sign in again by itself");
     assert_eq!(fake.apple_stats(APPLE_ID).codes_sent, codes);
+    assert_eq!(last_verified(&ann).await, linked);
     // Trust gone too: it tries once (it may again 12 hours after the last
     // time), asks for no code, and leaves it to a person.
     t.advance(Duration::from_secs(12 * 3600 + 60));
@@ -797,6 +826,9 @@ async fn signing_in_again_by_the_owner_an_administrator_or_the_service() {
     let d = wait_status(&ann, &account, "ok").await;
     assert!(d["statusDetail"].is_null());
     assert!(d["signIn"]["trustExpiresAt"].is_string());
+    // Through the code: verified again, now.
+    let again = d["signIn"]["lastVerifiedAt"].as_str().unwrap().to_owned();
+    assert!(again > linked, "{again} after {linked}");
     // The audit log names who signed in.
     let audit = root.get("/api/v1/audit?action=account.sign_in").await;
     assert!(

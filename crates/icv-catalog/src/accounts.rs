@@ -81,10 +81,14 @@ pub struct Account {
     pub status_args: Value,
     /// The last sign-in to Apple (password and code) for the account.
     pub signed_in_at: Option<i64>,
-    /// When the trust of that sign-in is expected to run out.
+    /// When the trust of that sign-in is expected to run out (an estimate:
+    /// Apple does not say).
     pub trust_expires_at: Option<i64>,
     /// Mirror mode: when it was turned on.
     pub mirror_since: Option<i64>,
+    /// The last time a sign-in for the account went through the code from
+    /// a trusted device (none for an imported session before its first).
+    pub last_verified_at: Option<i64>,
 }
 
 /// An account as a viewer sees it in the album: no settings.
@@ -223,7 +227,7 @@ const ACCOUNT_COLUMNS: &str = "a.id, a.display_name, a.apple_id, a.realm, a.back
      (SELECT g.user_id FROM account_access g WHERE g.account_id = a.id AND g.role = 'owner'),
      a.created_at, a.vault_mode, a.mirror_after_days, a.trash_days, a.deletions_held_at,
      a.status_since, a.status_code, a.status_args, a.signed_in_at, a.trust_expires_at,
-     a.mirror_since";
+     a.mirror_since, a.last_verified_at";
 
 fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let realm: String = r.get(3)?;
@@ -262,6 +266,7 @@ fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         signed_in_at: r.get(24)?,
         trust_expires_at: r.get(25)?,
         mirror_since: r.get(26)?,
+        last_verified_at: r.get(27)?,
     })
 }
 
@@ -599,13 +604,16 @@ impl Writer<'_> {
 
     /// Someone signed in to Apple for the account again (password and,
     /// unless trust allowed skipping it, the code): it may sync again. A
-    /// disabled account stays disabled. Its unread `account.needs_reauth`
-    /// notifications are marked read; they are returned, with their users.
+    /// disabled account stays disabled. `with_code`: the sign-in went
+    /// through the code from a trusted device (then it is the account's
+    /// last verification). Its unread `account.needs_reauth` notifications
+    /// are marked read; they are returned, with their users.
     pub fn record_account_sign_in(
         &mut self,
         actor: &Actor,
         account: AccountId,
         trust_expires_at: Option<i64>,
+        with_code: bool,
         now: i64,
     ) -> Result<Vec<(UserId, NotificationId)>> {
         let tx = self.tx()?;
@@ -623,9 +631,10 @@ impl Writer<'_> {
                                       ELSE status_detail END,
                  signed_in_at = ?2,
                  trust_expires_at = coalesce(?3, trust_expires_at),
+                 last_verified_at = CASE WHEN ?4 THEN ?2 ELSE last_verified_at END,
                  updated_at = ?2
              WHERE id = ?1",
-            params![account, now, trust_expires_at],
+            params![account, now, trust_expires_at, with_code],
         )?;
         audit::record(
             &tx,
