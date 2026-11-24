@@ -207,6 +207,8 @@ impl Engine {
             };
             after = Some(last);
             for asset in ids {
+                // What a file written from now on brings is planned again.
+                let read_at = icv_catalog::time::now_ms();
                 let Some(inputs) = inner.db(move |c| c.writer()?.media_inputs(asset)).await? else {
                     continue;
                 };
@@ -335,7 +337,7 @@ impl Engine {
                 }
                 let now = icv_catalog::time::now_ms();
                 inner
-                    .db(move |c| c.writer()?.mark_media_planned(asset, now))
+                    .db(move |c| c.writer()?.mark_media_planned_since(asset, read_at, now))
                     .await?;
                 report.assets_planned += 1;
             }

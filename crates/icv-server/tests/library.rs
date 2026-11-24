@@ -605,6 +605,18 @@ async fn nobody_reaches_another_accounts_photos() {
     let video = &names[&name_of(Kind::Video, 3)];
     let live = &names[&name_of(Kind::LivePhoto, 5)];
     let d = l.bob.get(&format!("/api/v1/assets/{any}")).await;
+    if d.body["summary"]["thumb"].is_null() {
+        let runs = l.bob.get(&format!("/api/v1/accounts/{}/runs", l.b)).await;
+        let fails = l
+            .bob
+            .get(&format!("/api/v1/accounts/{}/failures", l.b))
+            .await;
+        let acc = l.bob.get(&format!("/api/v1/accounts/{}", l.b)).await;
+        panic!(
+            "no thumbnail\nRUNS {}\nFAILURES {}\nACCOUNT {}",
+            runs.text, fails.text, acc.text
+        );
+    }
     let thumb = d.body["summary"]["thumb"]["url"]
         .as_str()
         .unwrap()

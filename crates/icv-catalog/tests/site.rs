@@ -299,3 +299,25 @@ fn an_item_asked_for_is_planned_again_only_when_nothing_was_tried() {
     // Already due: nothing more.
     assert_eq!(wr.replan_media_if_untried(&ids, T0).unwrap(), 0);
 }
+
+#[test]
+fn planning_beside_a_download_leaves_the_item_due() {
+    let w = world();
+    apply(&w.cat, w.lib_a, &pair("x", T0, "X.HEIC"));
+    // Files written at T0 (the original on the master, the thumbnail).
+    download_all(&w.cat, w.acc_a, None);
+    let mut wr = w.cat.writer().unwrap();
+    let due = wr.assets_due_for_media(w.acc_a, None, 10).unwrap();
+    assert_eq!(due.len(), 1);
+    let x = due[0];
+    // Read before the files landed: stays due.
+    assert!(!wr.mark_media_planned_since(x, T0 - 1, T0 + 5).unwrap());
+    assert_eq!(wr.assets_due_for_media(w.acc_a, None, 10).unwrap(), [x]);
+    // Read after: planned.
+    assert!(wr.mark_media_planned_since(x, T0 + 1, T0 + 5).unwrap());
+    assert!(
+        wr.assets_due_for_media(w.acc_a, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+}

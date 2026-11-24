@@ -1249,10 +1249,18 @@ impl Downloader {
                 };
                 let file = FileId::new(id);
                 let account = self.account.id;
-                let keep = self
+                // The cache is shared by every account: another account's
+                // download may be under way right now.
+                let (owner, keep) = self
                     .inner
-                    .db(move |c| c.writer()?.partial_of(account, file))
+                    .db(move |c| {
+                        let mut w = c.writer()?;
+                        Ok((w.file_account(file)?, w.partial_of(account, file)?))
+                    })
                     .await?;
+                if owner.is_some_and(|o| o != account) {
+                    continue;
+                }
                 if keep.is_none() {
                     let _ = fsx::remove_if_exists(&e.path());
                     removed += 1;

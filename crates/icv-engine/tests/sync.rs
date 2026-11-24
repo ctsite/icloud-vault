@@ -522,3 +522,103 @@ fn photos_hidden_when_first_seen_are_backed_up_too() {
     assert_eq!(h.files_in_backup(), 3);
     h.check_invariants();
 }
+
+/// The cache is shared by every account: the end of one account's run
+/// leaves another account's downloads under way alone (it used to delete
+/// their partial files, so they failed with "no such file").
+#[test]
+fn a_run_leaves_other_accounts_partial_downloads_alone() {
+    use icv_catalog::{
+        Actor, ApplyStats, ChangeBatch, CkDatabase, Destination, FileKind, LibraryKind,
+        MasterRecord, NewAccount, Realm, RecordChange, RemoteFile, ZoneInput,
+    };
+    let h = Harness::new();
+    h.fake.add_photos(0, 2);
+    let cat = h.catalog();
+    // A second account with a file of its own in the cache.
+    let other = cat
+        .writer()
+        .unwrap()
+        .create_unowned_account(
+            &Actor::system(),
+            &NewAccount {
+                display_name: "Other",
+                apple_id: "other@example.invalid",
+                realm: Realm::Global,
+                backup_dir: h.dir.path().join("photos/other").to_str().unwrap(),
+                layout_template: icv_engine::DEFAULT_TEMPLATE,
+                schedule: serde_json::json!({}),
+                filters: serde_json::json!({}),
+                options: serde_json::json!({}),
+                save_password: false,
+            },
+            0,
+        )
+        .unwrap();
+    let library = cat
+        .writer()
+        .unwrap()
+        .upsert_library(
+            other,
+            &ZoneInput {
+                database: CkDatabase::Private,
+                zone_name: "PrimarySync",
+                zone_owner: Some("_o"),
+                zone_type: Some("REGULAR_CUSTOM_ZONE"),
+                kind: LibraryKind::Primary,
+            },
+            0,
+        )
+        .unwrap();
+    let _: ApplyStats = cat
+        .writer()
+        .unwrap()
+        .apply_changes(
+            &ChangeBatch {
+                library,
+                changes: &[RecordChange::Master(Box::new(MasterRecord {
+                    record_name: "m-other".into(),
+                    filename: Some("O.HEIC".into()),
+                    files: vec![RemoteFile {
+                        kind: FileKind::Thumb,
+                        destination: Destination::Cache,
+                        wanted: true,
+                        uti: Some("public.jpeg".into()),
+                        width: Some(320),
+                        height: Some(240),
+                        size: Some(10),
+                        fingerprint: Some("fp".into()),
+                        checksum: Some("AQ==".into()),
+                    }],
+                    ..MasterRecord::default()
+                }))],
+                sync_token: None,
+                run: None,
+                extract_version: 1,
+                enumeration: None,
+            },
+            0,
+        )
+        .unwrap();
+    let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
+    let theirs: i64 = conn
+        .query_row(
+            "SELECT id FROM asset_files WHERE account_id = ?1",
+            [other.get()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let partial = h.cache.join(".icloud-vault/partial");
+    std::fs::create_dir_all(&partial).unwrap();
+    let in_flight = partial.join(format!("{theirs}.part"));
+    std::fs::write(&in_flight, b"half a thumbnail").unwrap();
+    let orphan = partial.join("999999.part");
+    std::fs::write(&orphan, b"left over").unwrap();
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert!(
+        in_flight.exists(),
+        "another account's download is left alone"
+    );
+    assert!(!orphan.exists(), "a partial file of no download is removed");
+}

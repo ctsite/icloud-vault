@@ -1040,6 +1040,33 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Records that an asset's media work was planned from what it had at
+    /// `read_at`: unless a file of it was written since (planning ran
+    /// beside a sync), in which case it stays due and is planned again.
+    /// Returns whether it was marked.
+    pub fn mark_media_planned_since(
+        &mut self,
+        asset: AssetId,
+        read_at: i64,
+        now: i64,
+    ) -> Result<bool> {
+        let tx = self.tx()?;
+        let n = tx
+            .prepare_cached(
+                "UPDATE assets SET media_planned_at = ?2 WHERE id = ?1
+                   AND NOT EXISTS (SELECT 1 FROM asset_files f
+                                   WHERE f.asset_id = ?1 AND f.downloaded_at >= ?3)
+                   AND NOT EXISTS (SELECT 1 FROM assets a
+                                   JOIN masters m ON m.library_id = a.library_id
+                                                 AND m.record_name = a.master_record
+                                   JOIN asset_files f ON f.master_id = m.id
+                                   WHERE a.id = ?1 AND f.downloaded_at >= ?3)",
+            )?
+            .execute(params![asset, now, read_at])?;
+        tx.commit()?;
+        Ok(n > 0)
+    }
+
     /// The path of an asset's derivative for a purpose and source.
     pub fn derivative_path(
         &mut self,
@@ -1101,6 +1128,15 @@ impl Writer<'_> {
                  AND state IN ('pending', 'downloading') AND partial_path IS NOT NULL",
             )?
             .query_row(params![file, account], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// The account a file belongs to, if the file exists.
+    pub fn file_account(&mut self, file: FileId) -> Result<Option<AccountId>> {
+        Ok(self
+            .conn()
+            .prepare_cached("SELECT account_id FROM asset_files WHERE id = ?1")?
+            .query_row([file], |r| r.get(0))
             .optional()?)
     }
 
