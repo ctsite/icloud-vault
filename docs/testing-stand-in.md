@@ -1,0 +1,105 @@
+# Testing against stand-ins for Apple and GitHub
+
+`icv-stand-in` runs local stand-ins for the services the server talks to,
+so the real server can be tested from outside (for example by the
+website's full-stack tests) without an Apple ID or the internet:
+
+- Apple's sign-in service (passwords checked with SRP, a code shown on
+  "trusted devices", trust) and iCloud Photos (the CloudKit calls the
+  engine makes, and a download host with byte ranges), on one loopback
+  port;
+- GitHub's releases API, on another.
+
+It is a program of the test kit (`crates/icv-testkit`), built with the
+workspace and not part of the service or its container image.
+
+## Running it
+
+```sh
+cargo build --bin icv-stand-in --bin icloud-vault
+target/debug/icv-stand-in --items 60 --code 123456 --gone 6
+```
+
+It prints the environment for the server, then one line of JSON, and runs
+until it is stopped:
+
+```text
+ICV_TEST_ICLOUD_BASE=http://127.0.0.1:50123
+ICV_TEST_GITHUB_API=http://127.0.0.1:50124
+{"icloud":"http://127.0.0.1:50123","github":"http://127.0.0.1:50124","appleIds":["ann@example.invalid"],"password":"stand-in password","code":"123456","items":60,...}
+```
+
+Start a **debug build** of the server with those two variables (release
+builds ignore them, so a real installation can never be pointed
+elsewhere) and the usual ones for a test (`ICV_DATA_DIR`,
+`ICV_CACHE_DIR`, `ICV_PHOTO_ROOTS`, `ICV_BIND=127.0.0.1`):
+
+```sh
+ICV_TEST_ICLOUD_BASE=http://127.0.0.1:50123 ICV_TEST_GITHUB_API=http://127.0.0.1:50124 \
+  ICV_DATA_DIR=/tmp/icv/data ICV_CACHE_DIR=/tmp/icv/cache ICV_PHOTO_ROOTS=/tmp/icv/photos \
+  ICV_BIND=127.0.0.1 target/debug/icloud-vault serve
+```
+
+Then link an iCloud account on the website (or through the API) with one
+of the Apple IDs and the password the JSON line names. The code to type:
+
+- with `--code`, always that code;
+- otherwise a new random one each time a code is sent:
+  `GET <icloud>/_stand-in/code?appleId=<Apple ID>` answers
+  `{"appleId": "...", "code": "123456"}` (`null` before one was sent).
+
+## Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--items N` | 60 | Items of the synthetic library |
+| `--apple-id ID` | `ann@example.invalid` | An Apple ID that signs in; repeat for several (they all see the same library, as separate accounts) |
+| `--password PW` | `stand-in password` | Their password |
+| `--code CODE` | random each time | The six digits the devices always show |
+| `--gone N` | 0 | N items leave iCloud once the first sync has listed and downloaded the library (about five quiet seconds): half go to iCloud's Recently Deleted, half are deleted for good. The next sync sees them leave; they stay in the vault |
+| `--failure KIND` | none | A failure scenario (repeatable, below) |
+| `--release VERSION` | none | GitHub lists release `VERSION` of the service and of the QNAP package |
+| `--github MODE` | `normal` | `failing` (500) or `rate-limited` (403 with the rate-limit headers) |
+
+Failure scenarios:
+
+| `--failure` | What happens |
+| --- | --- |
+| `locked` | Apple says the Apple ID is locked |
+| `security-key` | The Apple ID signs in with a security key (not supported) |
+| `adp` | Advanced Data Protection is on (web access to the photos is not possible) |
+| `web-access-off` | "Access iCloud Data on the Web" is off |
+| `sms-only` | No trusted device: codes only by text message (not supported) |
+| `repair-needed` | Apple asks for an action at icloud.com first |
+| `sign-in-throttled` | The first sign-in is answered "slow down" (503) |
+| `photos-throttled` | The first change listing of the photos is throttled (503 with a retry time) |
+| `photos-unavailable` | Listing the photo libraries fails 20 times (500) |
+| `bad-downloads` | Every seventh original arrives corrupted (its checksum does not match) |
+
+A wrong password needs no option: type another one.
+
+## The synthetic library
+
+The same options always give the same library (`icv_testkit::library`),
+newest item 2024-06-01, about one item every seven hours before that:
+
+- JPEG photos (shown by browsers as they are), with Apple-style JPEG
+  thumbnails;
+- every tenth item from the fourth on a video (H.264, two seconds), with
+  Apple's playable rendition;
+- every tenth from the sixth a Live Photo (a HEIC stand-in with a
+  QuickTime video and Apple's playable rendition of it);
+- every tenth from the eighth a HEIC photo (a stand-in that only carries
+  the signature: its preview has to be made on the server, Apple's
+  thumbnail stands in until then, so without libvips it keeps the
+  thumbnail);
+- a screenshot every twentieth item;
+- favourites (every ninth), hidden items (every seventeenth, from the
+  fifth), titles ("Harbour walk …"), keywords (`holiday`, `trip0` to
+  `trip2`) and locations on some;
+- albums "Summer trip", "Family" and "Cats".
+
+The pictures are small (640×480 and 480×640, thumbnails 240×180) and each
+item's copy is unique, so no two items share an original. Without libvips
+and ffmpeg on the machine that runs the server, what would be made there
+(previews of the HEIC stand-ins) is not; everything else shows.

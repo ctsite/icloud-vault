@@ -186,6 +186,9 @@ pub struct Identity {
     pub trust_lifetime: i64,
     /// Seconds a web session stays valid without use.
     pub web_lifetime: i64,
+    /// The code the devices show, always the same (a stand-in run by
+    /// hand); a random one each time when unset.
+    pub fixed_code: Option<String>,
 }
 
 impl Default for Identity {
@@ -206,6 +209,7 @@ impl Default for Identity {
             code_lifetime: 300,
             trust_lifetime: 30 * 86_400,
             web_lifetime: 30 * 86_400,
+            fixed_code: None,
         }
     }
 }
@@ -602,7 +606,7 @@ impl Identity {
         let key = s.apple_id.clone();
         let devices = self.accounts.get(&key).map_or(0, |a| a.trusted_devices);
         if devices > 0 {
-            let code = random_code();
+            let code = self.fixed_code.clone().unwrap_or_else(random_code);
             if let Some((_, s)) = self.session(q) {
                 s.code = Some((code, now));
             }

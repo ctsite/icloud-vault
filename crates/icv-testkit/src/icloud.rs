@@ -975,6 +975,7 @@ async fn handle(
 ) -> Response<Body> {
     use http_body_util::BodyExt;
     let path = req.uri().path().to_owned();
+    let query = req.uri().query().unwrap_or("").to_owned();
     let method = req.method().as_str().to_owned();
     let headers = req.headers().clone();
     let base = format!("http://{addr}");
@@ -990,6 +991,17 @@ async fn handle(
         .map(|b| b.to_bytes())
         .unwrap_or_default();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    // For tests driven from outside (a browser): the code an Apple ID's
+    // devices show now.
+    if path == "/_stand-in/code" {
+        let apple_id = query
+            .split('&')
+            .find_map(|p| p.strip_prefix("appleId="))
+            .map(|v| v.replace("%40", "@"))
+            .unwrap_or_default();
+        let code = state.lock().unwrap().identity.current_code(&apple_id);
+        return json_response(200, json!({ "appleId": apple_id, "code": code }));
+    }
     {
         let mut s = state.lock().unwrap();
         let asked = crate::apple::Asked {
