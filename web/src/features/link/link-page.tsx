@@ -264,7 +264,7 @@ function LinkFlow({
     case 'folder':
       return <FolderStep {...props} />
     case 'options':
-      return <OptionsStep {...props} accountName={accountName} />
+      return <OptionsStep {...props} />
     case 'summary':
       return (
         <SummaryStep

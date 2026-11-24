@@ -321,11 +321,25 @@ The website sends every field, as the person chose them.
 | 403    | `link.not_allowed`          | A user while linking is off                                                                                                                                         | (above)                                                                               |
 | 403    | `auth.forbidden`            | A user naming another owner                                                                                                                                         | (core)                                                                                |
 
+### Previewing the file layout
+
+`POST /accounts/layout-preview` `{ template, backupFolder? }` → `200 {
+template, examples: string[] }`: where three made-up files would go (a HEIC
+photo taken 2026-11-23 10:12, a JPEG of 2025-08-10 18:40 in the album
+"Summer", a video of 2025-01-01 12:00), with `backupFolder` in front when
+given; `{account}` is filled with "iCloud" and `{id}` from made-up item
+names. `422` with `fields.template.code` `template.invalid` for a template
+that cannot be used (also over 300 characters). Any signed-in user. The
+link flow's sync settings show these examples as they are, so they match
+what the server will do; it asks a quarter of a second after the person
+stops typing, and keeps the examples before while the next ones load.
+
 The website checks the template the way the engine does
 (`src/features/link/template.ts`): the fields `{yyyy} {yy} {mm} {dd} {hh} {mi}
 {ss} {filename} {name} {ext} {album} {account} {media} {id}`, a relative path,
 no empty or dots-only parts, at most 12 levels, and a last part with
-`{filename}` or `{name}`.
+`{filename}` or `{name}`, so it can say at once what is wrong; the server's
+refusal shows under the field too.
 
 ## Messages
 

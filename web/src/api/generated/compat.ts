@@ -74,6 +74,7 @@ export const responses: {
   appleSession: Fits<Server.AppleSessionView, Web.AppleSession>
   // `reason` is described as a free object (it is a Message with a code).
   linkContext: Fits<Omit<Server.LinkContext, 'reason'>, Omit<Web.LinkContext, 'reason'>>
+  layoutPreview: Fits<Server.LayoutPreview, Web.LayoutPreview>
 } = {
   session: true,
   currentUser: true,
@@ -108,6 +109,7 @@ export const responses: {
   sessionList: true,
   appleSession: true,
   linkContext: true,
+  layoutPreview: true,
 }
 
 // What the website sends, as the server reads it.
@@ -134,6 +136,7 @@ export const requests: {
   ownerChange: Fits<Web.OwnerChange, Server.OwnerChange>
   removeAccount: Fits<Web.RemoveAccountRequest, Server.RemoveAccount>
   retryFailures: Fits<Web.RetryFailuresRequest, Server.RetryRequest>
+  layoutPreview: Fits<Web.LayoutPreviewRequest, Server.LayoutPreviewRequest>
 } = {
   signIn: true,
   totp: true,
@@ -157,4 +160,5 @@ export const requests: {
   ownerChange: true,
   removeAccount: true,
   retryFailures: true,
+  layoutPreview: true,
 }

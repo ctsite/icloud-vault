@@ -471,6 +471,23 @@ describe('the link mock', () => {
     expect(detail.nextRunAt).not.toBeNull()
   })
 
+  it("previews a layout with the server's example files", async () => {
+    mock.reset('user')
+    await api.session.get()
+    const preview = await linkApi.layoutPreview({
+      template: '{yyyy}/{album}/{media}-{id}-{filename}',
+      backupFolder: '/photos/hua-family/',
+    })
+    expect(preview.examples).toEqual([
+      '/photos/hua-family/2026/Unsorted/photo-d25315c9-IMG_5012.HEIC',
+      '/photos/hua-family/2025/Summer/photo-bb7d0cf1-IMG_3301.JPG',
+      '/photos/hua-family/2025/Unsorted/video-6c9b19cb-IMG_0420.MOV',
+    ])
+    await expect(failure(linkApi.layoutPreview({ template: '{yyyy}' }))).resolves.toMatchObject({
+      fields: { template: { code: 'template.invalid' } },
+    })
+  })
+
   it('refuses unknown values and people who cannot own or view', async () => {
     mock.reset('admin', 'hua-disabled')
     await api.session.get()

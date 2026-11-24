@@ -12,7 +12,8 @@ import {
   type WindowChoice,
 } from './flow'
 import { stepFormId, type StepProps } from './step-types'
-import { parseTemplate, renderTemplate, sampleItems, templateFields } from './template'
+import { parseTemplate, templateFields } from './template'
+import { useDebounced } from './use-debounced'
 import {
   allMedia,
   filtersText,
@@ -32,6 +33,8 @@ import { RowButton } from '@/components/ui/row-link'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { AlertCircleIcon } from '@/components/icons/icons'
+import { useLayoutPreview } from '@/api/link'
+import { fieldMessage } from '@/api/errors'
 
 function VersionsDialog({
   open,
@@ -214,13 +217,7 @@ function FiltersDialog({
 }
 
 /** Sync settings: sync mode, schedule, versions, filters and the file layout, with examples. */
-export function OptionsStep({
-  frame,
-  draft,
-  update,
-  next,
-  accountName,
-}: StepProps & { accountName: string }) {
+export function OptionsStep({ frame, draft, update, next }: StepProps) {
   const { t } = useTranslation()
   const [dialog, setDialog] = useState<'versions' | 'filters' | null>(null)
   const versionsRow = useRef<HTMLButtonElement>(null)
@@ -237,12 +234,16 @@ export function OptionsStep({
   const [editing, setEditing] = useState(false)
   const parsed = parseTemplate(draft.template)
   const folder = backupFolderOf(draft) ?? ''
+  // The examples come from the server, so they show exactly where it will put files.
+  const asked = useDebounced(parsed.ok ? draft.template.trim() : null, 250)
+  const preview = useLayoutPreview(asked, folder)
+  const serverProblem = parsed.ok ? fieldMessage(t, preview.error, 'template') : undefined
   const frequency = frequencyOf(draft.schedule)
   const window = windowOf(draft.schedule)
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!parsed.ok) {
+    if (!parsed.ok || serverProblem) {
       setEditing(true)
       requestAnimationFrame(() => document.getElementById('link-template')?.focus())
       return
@@ -400,7 +401,7 @@ export function OptionsStep({
               <Field
                 id="link-template"
                 label={t('Template')}
-                error={parsed.ok ? undefined : templateProblemText(t, parsed.problem)}
+                error={parsed.ok ? serverProblem : templateProblemText(t, parsed.problem)}
                 hint={
                   <Trans
                     i18nKey="Fields: <fields>{fields}</fields>. The last part must contain {a} or {b}."
@@ -430,11 +431,9 @@ export function OptionsStep({
             className="flex flex-col gap-1 rounded-lg border border-border bg-muted px-3 py-2.5 mono text-[12.5px] leading-5 break-all"
           >
             <span className="text-muted-foreground">{draft.template}</span>
-            {parsed.ok
-              ? sampleItems.map((item) => (
-                  <span
-                    key={item.id}
-                  >{`${folder}/${renderTemplate(parsed, item, accountName)}`}</span>
+            {parsed.ok && !serverProblem
+              ? (preview.data?.examples ?? []).map((example) => (
+                  <span key={example}>{example}</span>
                 ))
               : null}
           </div>

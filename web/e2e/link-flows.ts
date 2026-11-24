@@ -138,7 +138,8 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
   await nextButton(page, tr).click()
   await expect(template).toBeFocused()
   await template.fill('{yyyy}/{album}/{filename}')
-  await expect(page.getByText('/photos/hua-family/2026/Family/IMG_5012.HEIC')).toBeVisible()
+  // The examples are the server's: the photo of 2025-08-10 is in the album Summer.
+  await expect(page.getByText('/photos/hua-family/2025/Summer/IMG_3301.JPG')).toBeVisible()
   await check()
   await page.getByRole('button', { name: startsWith(tr('Filters')) }).click()
   const filters = page.getByRole('dialog', { name: tr('Filters') })

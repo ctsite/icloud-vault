@@ -137,6 +137,19 @@ export interface NewAccountRequest {
   firstRun?: FirstRun
 }
 
+/** `POST /accounts/layout-preview`: where a few example files would go with a file layout. */
+export interface LayoutPreviewRequest {
+  template: string
+  /** Put in front of the examples when given. */
+  backupFolder?: string
+}
+
+export interface LayoutPreview {
+  template: string
+  /** Three made-up files (a HEIC photo, a JPEG in an album, a video) as the server places them. */
+  examples: string[]
+}
+
 /** Messages the server sends while linking and signing in to Apple (codes in docs/api/link.md). */
 export const linkMessages = {
   notAllowed: msg(

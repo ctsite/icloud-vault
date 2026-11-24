@@ -2,13 +2,15 @@
  * Linking an iCloud account and signing in to Apple again: calls and queries
  * (docs/api/link.md).
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { accountKeys, invalidateAccounts } from './accounts'
 import { apiRequest, type RequestOptions } from './client'
 import type {
   AccountDetail,
   AppleSession,
+  LayoutPreview,
+  LayoutPreviewRequest,
   LinkContext,
   NewAccountRequest,
   SignInAgainRequest,
@@ -50,6 +52,27 @@ export const linkApi = {
     apiRequest<AppleSession>('POST', `${session(id)}/verify`, { code }),
   cancel: (id: string) => apiRequest<undefined>('DELETE', session(id)),
   create: (body: NewAccountRequest) => apiRequest<AccountDetail>('POST', '/accounts', body),
+  layoutPreview: (body: LayoutPreviewRequest, options?: RequestOptions) =>
+    apiRequest<LayoutPreview>('POST', '/accounts/layout-preview', body, options),
+}
+
+/**
+ * Where example files would go with a layout, as the server places them
+ * (null: nothing to ask). The examples before stay while new ones load.
+ */
+export function useLayoutPreview(template: string | null, backupFolder: string) {
+  return useQuery({
+    queryKey: ['link', 'layout', template, backupFolder] as const,
+    queryFn: ({ signal }) =>
+      linkApi.layoutPreview(
+        { template: template ?? '', ...(backupFolder ? { backupFolder } : {}) },
+        { signal },
+      ),
+    enabled: template !== null,
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+    retry: false,
+  })
 }
 
 /** Whether this user may link, the people to choose from, the folders and the defaults. */

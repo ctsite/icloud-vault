@@ -37,6 +37,8 @@ import { detailBody, startRun } from './accounts'
 
 import type {
   AppleSession,
+  LayoutPreview,
+  LayoutPreviewRequest,
   LinkContext,
   LinkFolder,
   NewAccountRequest,
@@ -46,7 +48,12 @@ import type {
 } from '@/api/types'
 import { accountFieldMessages } from '@/api/model/accounts'
 import { linkAuditMessages, linkMessages } from '@/api/model/link'
-import { defaultTemplate, parseTemplate } from '@/features/link/template'
+import {
+  defaultTemplate,
+  parseTemplate,
+  renderTemplate,
+  type SampleItem,
+} from '@/features/link/template'
 
 /** The code the mock Apple shows on every trusted device. */
 export const mockAppleCode = '112358'
@@ -199,6 +206,21 @@ function sameAppleId(a: string, b: string): boolean {
 /** Folder paths overlap when one equals or lies inside the other. */
 function overlaps(a: string, b: string): boolean {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+}
+
+/** The server's example files for a layout preview (local times, as the engine takes them). */
+const layoutSamples: Omit<SampleItem, 'id'>[] = [
+  { takenAt: '2026-11-23T10:12:00', fileName: 'IMG_5012.HEIC', album: null, media: 'photo' },
+  { takenAt: '2025-08-10T18:40:00', fileName: 'IMG_3301.JPG', album: 'Summer', media: 'photo' },
+  { takenAt: '2025-01-01T12:00:00', fileName: 'IMG_0420.MOV', album: null, media: 'video' },
+]
+
+/** The engine's `{id}`: the first eight hex digits of the SHA-256 of the item's name. */
+async function shortId(item: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(item))
+  return Array.from(new Uint8Array(digest).slice(0, 4), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('')
 }
 
 /** Whole seconds until `at`, at least one, and the minutes a message names. */
@@ -751,6 +773,31 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const session = findSession(db, user, String(params.id))
         if (session) dropSession(db, session.id)
         return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    // Where example files would go: the server's three samples, rendered as the engine does.
+    http.post(
+      `${base}/accounts/layout-preview`,
+      route(async ({ request }) => {
+        const db = kit.store.get()
+        if (!kit.signedIn(db)) return kit.problem(401, 'auth.unauthenticated')
+        const body = await kit.readJson<LayoutPreviewRequest>(request)
+        const source = body.template ?? ''
+        const parsed = parseTemplate(source)
+        if (source.length > 300 || !parsed.ok) {
+          return kit.validation({
+            template: { code: 'template.invalid', message: linkMessages.templateInvalid },
+          })
+        }
+        const prefix = body.backupFolder?.trim().replace(/\/+$/, '')
+        const examples: string[] = []
+        for (const [i, sample] of layoutSamples.entries()) {
+          const id = await shortId(`example-${i}`)
+          const rel = renderTemplate(parsed, { ...sample, id }, 'iCloud')
+          examples.push(prefix ? `${prefix}/${rel}` : rel)
+        }
+        return HttpResponse.json<LayoutPreview>({ template: source.trim(), examples })
       }),
     ),
 
