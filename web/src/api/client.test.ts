@@ -88,10 +88,10 @@ describe('the API client against the mock API', () => {
     mock.reset('user')
     await api.session.get()
     const error = await api.me
-      .changePassword({ currentPassword: mockPassword, newPassword: 'short' })
+      .changePassword({ currentPassword: mockPassword, newPassword: '' })
       .catch((e: unknown) => e)
     expect(error).toMatchObject({ status: 422, code: 'validation.failed' })
-    expect(fieldMessage(t, error, 'newPassword')).toBe('Use at least 12 characters.')
+    expect(fieldMessage(t, error, 'newPassword')).toBe('Enter a password.')
     expect(fieldMessage(t, error, 'currentPassword')).toBeUndefined()
   })
 
@@ -145,17 +145,17 @@ describe('first-run setup', () => {
     })
     expect(await api.setup.verifyCode({ code: 'k7qp 4xwm 9tda' })).toEqual({ step: 'admin' })
     const invalid = await api.setup
-      .createAdmin({ username: 'M', displayName: '', password: 'short' })
+      .createAdmin({ username: 'M', displayName: '', password: '' })
       .catch((e: unknown) => e)
     expect(invalid).toMatchObject({
       code: 'validation.failed',
       fields: {
         username: { code: 'username.invalid' },
         displayName: { code: 'display_name.required' },
-        password: { code: 'password.too_short', args: { min: 12 } },
+        password: { code: 'password.required' },
       },
     })
-    expect(fieldMessage(t, invalid, 'password')).toBe('Use at least 12 characters.')
+    expect(fieldMessage(t, invalid, 'password')).toBe('Enter a password.')
     const session = await api.setup.createAdmin({
       username: 'ming',
       displayName: 'Ming',

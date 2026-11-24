@@ -33,7 +33,7 @@ export function PasswordChangeFields({
       <Field
         label={t('New password')}
         hint={t(
-          'At least 12 characters. A long sentence of unrelated words is easiest to remember and hardest to guess.',
+          'Longer is safer. A sentence of a few unrelated words is easiest to remember and hardest to guess.',
         )}
         error={form.errors.next}
         after={<PasswordMeter password={form.values.next} />}

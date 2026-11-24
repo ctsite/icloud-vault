@@ -111,11 +111,9 @@ export function accountStatusLine(
   }
 }
 
-/** What the password meter says, by strength 0–4. */
-export function strengthText(t: TFunction, level: 0 | 1 | 2 | 3 | 4): string {
+/** What the password meter says, by strength 1–4 (advice: it never blocks a password). */
+export function strengthText(t: TFunction, level: 1 | 2 | 3 | 4): string {
   switch (level) {
-    case 0:
-      return t('Strength: too short')
     case 1:
       return t('Strength: weak')
     case 2:

@@ -199,12 +199,9 @@ type FieldErrors = Record<string, { code: string; message: string; args?: Record
 function passwordProblem(field: string, password: string, fields: FieldErrors): void {
   if (new TextEncoder().encode(password).length > 1024) {
     fields[field] = { code: 'password.too_long', message: errorMessages['password.too_long'] }
-  } else if (Array.from(password).length < 12) {
-    fields[field] = {
-      code: 'password.too_short',
-      message: errorMessages['password.too_short'],
-      args: { min: 12 },
-    }
+  } else if (password.length === 0) {
+    // Any password that is not empty is accepted.
+    fields[field] = { code: 'password.required', message: errorMessages['password.required'] }
   }
 }
 

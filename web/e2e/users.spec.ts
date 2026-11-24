@@ -203,13 +203,14 @@ test.describe('users and access', () => {
     const dialog = page.getByRole('dialog', { name: zhT('Add user') })
     await dialog.getByLabel(zhT('User name'), { exact: true }).fill('A')
     await dialog.getByRole('radio', { name: new RegExp(zhT('Type one')) }).check()
-    await dialog.getByLabel(zhT('New password')).fill('short')
+    // Only an empty password is refused: there is no length rule.
+    await dialog.getByLabel(zhT('New password')).fill('')
     await dialog.getByRole('button', { name: zhT('Add user') }).click()
     await expect(
       dialog.getByText(zhT('Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens.')),
     ).toBeVisible()
     await expect(dialog.getByText(zhT('Enter a display name.'))).toBeVisible()
-    await expect(dialog.getByText(zhT('Use at least {min} characters.', { min: 12 }))).toBeVisible()
+    await expect(dialog.getByText(zhT('Enter a password.'))).toBeVisible()
     await expect(dialog.getByLabel(zhT('User name'), { exact: true })).toHaveAttribute(
       'aria-invalid',
       'true',

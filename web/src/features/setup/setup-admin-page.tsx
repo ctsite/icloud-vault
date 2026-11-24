@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Field, hintClass } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
-import { minPasswordLength } from '@/lib/password'
+import { passwordTooLong } from '@/lib/password'
 
 /**
  * Setup step 2: the first account, which is the super administrator. The page
@@ -35,7 +35,8 @@ export function Component() {
 
   if (status.data?.step === 'code') return <Navigate to="/setup" replace />
 
-  const tooShort = Array.from(password).length < minPasswordLength
+  const empty = password.length === 0
+  const tooLong = passwordTooLong(password)
   const mismatch = confirm.length > 0 && confirm !== password
   const local = {
     username:
@@ -44,9 +45,11 @@ export function Component() {
         : undefined,
     displayName: tried && !displayName.trim() ? t('Enter a display name.') : undefined,
     password:
-      tried && tooShort
-        ? t('Use at least {min} characters.', { min: minPasswordLength })
-        : undefined,
+      tried && empty
+        ? t('Enter a password.')
+        : tooLong
+          ? t('That password is too long.')
+          : undefined,
     confirm:
       (tried || confirm.length >= password.length) && mismatch
         ? t("The passwords don't match")
@@ -65,7 +68,7 @@ export function Component() {
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     setTried(true)
-    if (!username.trim() || !displayName.trim() || tooShort || confirm !== password) return
+    if (!username.trim() || !displayName.trim() || empty || tooLong || confirm !== password) return
     // On success the setup guard moves on to step 3.
     create.mutate({
       username: username.trim().toLowerCase(),
@@ -126,7 +129,7 @@ export function Component() {
         <Field
           label={t('Password')}
           hint={t(
-            'At least 12 characters. A long sentence of unrelated words is easiest to remember and hardest to guess.',
+            'Longer is safer. A sentence of a few unrelated words is easiest to remember and hardest to guess.',
           )}
           error={local.password ?? server.password}
           after={<PasswordMeter password={password} />}

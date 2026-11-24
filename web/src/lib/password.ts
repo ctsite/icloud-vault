@@ -1,16 +1,23 @@
 /**
- * A password strength hint (not a policy: the server only enforces the
- * minimum length). Long passphrases score well; short or repetitive ones,
- * and well-known patterns, score low.
+ * Passwords: the one rule and a strength hint. Any password that is not
+ * empty is accepted, up to 1024 bytes (UTF-8), the server's technical limit;
+ * the strength is advice only and never blocks. Long passphrases score
+ * well; short or repetitive ones, and well-known patterns, score low.
  */
-export const minPasswordLength = 12
+export const maxPasswordBytes = 1024
+
+/** Whether a password is over the server's limit of 1024 bytes. */
+export function passwordTooLong(password: string): boolean {
+  return new TextEncoder().encode(password).length > maxPasswordBytes
+}
 
 export type Strength = 0 | 1 | 2 | 3 | 4
 
-/** 0 too short, 1 weak, 2 fair, 3 good, 4 strong. */
+/** 0 nothing typed yet, 1 weak, 2 fair, 3 good, 4 strong. */
 export function passwordStrength(password: string): Strength {
   const chars = Array.from(password)
-  if (chars.length < minPasswordLength) return 0
+  if (chars.length === 0) return 0
+  if (chars.length < 8) return 1
   const lower = password.toLowerCase()
   if (/^(.)\1+$/.test(password) || /^(?:0123456789|1234567890|abcdefghij|qwertyuiop)/.test(lower)) {
     return 1
@@ -29,5 +36,7 @@ export function passwordStrength(password: string): Strength {
   if (words.length >= 3) score += 1
   if (unique < chars.length / 3) score -= 2
   if (/password|passwort|qwerty|123456|111111|abc123|letmein|admin/.test(lower)) score -= 2
-  return Math.max(1, Math.min(4, score)) as Strength
+  // Under 12 characters, a password is at most fair however it is made.
+  const most = chars.length < 12 ? 2 : 4
+  return Math.max(1, Math.min(most, score)) as Strength
 }

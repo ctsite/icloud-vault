@@ -85,6 +85,13 @@ function validation(fields: Record<string, ErrorCode>, args?: MessageArgs) {
   return problem(422, 'validation.failed', { fields: described })
 }
 
+/** The one rule for a new password: not empty, at most 1024 bytes (UTF-8). */
+function newPasswordProblem(password: string): 'password.required' | 'password.too_long' | null {
+  if (password.length === 0) return 'password.required'
+  if (new TextEncoder().encode(password).length > 1024) return 'password.too_long'
+  return null
+}
+
 function iso(ms: number | null): string | null {
   return ms === null ? null : new Date(ms).toISOString()
 }
@@ -589,8 +596,10 @@ export function createHandlers(store: MockStore) {
         const fields: Record<string, ErrorCode> = {}
         if (!/^[a-z0-9][a-z0-9._-]{1,31}$/.test(username)) fields.username = 'username.invalid'
         if (!displayName) fields.displayName = 'display_name.required'
-        if (Array.from(password).length < 12) fields.password = 'password.too_short'
-        if (Object.keys(fields).length > 0) return validation(fields, { min: 12 })
+        // Any password that is not empty, up to 1024 bytes.
+        const passwordProblem = newPasswordProblem(password)
+        if (passwordProblem) fields.password = passwordProblem
+        if (Object.keys(fields).length > 0) return validation(fields)
         const user: MockUser = {
           id: `u_${db.nextId++}`,
           username,
@@ -680,9 +689,8 @@ export function createHandlers(store: MockStore) {
           return validation({ currentPassword: 'auth.password_incorrect' })
         }
         const next = body.newPassword ?? ''
-        if (Array.from(next).length < 12) {
-          return validation({ newPassword: 'password.too_short' }, { min: 12 })
-        }
+        const nextProblem = newPasswordProblem(next)
+        if (nextProblem) return validation({ newPassword: nextProblem })
         if (next === user.password) return validation({ newPassword: 'password.same_as_current' })
         user.password = next
         user.mustChangePassword = false

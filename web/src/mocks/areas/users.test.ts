@@ -90,13 +90,13 @@ describe('the users mock, as the server', () => {
   it('checks a new user as the server does', async () => {
     await as('admin')
     const error = await failure(
-      usersApi.create({ username: 'A', displayName: ' ', role: 'super_admin', password: 'short' }),
+      usersApi.create({ username: 'A', displayName: ' ', role: 'super_admin', password: '' }),
     )
     expect(error.status).toBe(422)
     expect(error.fields).toMatchObject({
       username: { code: 'username.invalid' },
       displayName: { code: 'display_name.required' },
-      password: { code: 'password.too_short', args: { min: 12 } },
+      password: { code: 'password.required' },
       role: { code: 'role.invalid' },
     })
     const taken = await failure(

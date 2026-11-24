@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { errorMessage, fieldMessage, isApiError } from '@/api/errors'
 import { useChangePassword } from '@/api/queries'
-import { minPasswordLength } from '@/lib/password'
+import { passwordTooLong } from '@/lib/password'
 
 /**
  * The fields of a password change (current, new with its meter, again) and
@@ -26,16 +26,19 @@ export function usePasswordChangeForm({ onChanged }: { onChanged: () => void }) 
     change.reset()
   }
 
-  const tooShort = Array.from(next).length < minPasswordLength
+  const empty = next.length === 0
+  const tooLong = passwordTooLong(next)
   const mismatch = confirm !== next
   const errors = {
     current:
       (tried && !current ? t('That password is wrong.') : undefined) ??
       fieldMessage(t, change.error, 'currentPassword'),
     next:
-      (tried && tooShort
-        ? t('Use at least {min} characters.', { min: minPasswordLength })
-        : undefined) ?? fieldMessage(t, change.error, 'newPassword'),
+      (tried && empty
+        ? t('Enter a password.')
+        : tooLong
+          ? t('That password is too long.')
+          : undefined) ?? fieldMessage(t, change.error, 'newPassword'),
     confirm: tried && mismatch ? t("The passwords don't match") : undefined,
   }
   const general =
@@ -46,7 +49,7 @@ export function usePasswordChangeForm({ onChanged }: { onChanged: () => void }) 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     setTried(true)
-    if (!current || tooShort || mismatch) return
+    if (!current || empty || tooLong || mismatch) return
     change.mutate(
       { currentPassword: current, newPassword: next },
       {

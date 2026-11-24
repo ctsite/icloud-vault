@@ -73,7 +73,7 @@ function PasswordChoice({
         checked={mode === 'set'}
         onChange={() => onModeChange('set')}
         title={t('Type one')}
-        description={t('At least 12 characters.')}
+        description={t('Any length; longer is safer.')}
       />
       {mode === 'set' ? (
         <Field label={t('New password')} error={error}>

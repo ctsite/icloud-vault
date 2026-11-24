@@ -44,7 +44,10 @@ export const errorMessages = {
   'username.taken': msg('That user name is taken.'),
   'username.invalid': msg('Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens.'),
   'display_name.required': msg('Enter a display name.'),
+  // No longer a rule (any password that is not empty is accepted); kept while the server still sends it.
   'password.too_short': msg('Use at least {min} characters.'),
+  // Addition: an empty password.
+  'password.required': msg('Enter a password.'),
   'password.too_long': msg('That password is too long.'),
   'password.same_as_current': msg('The new password is the same as the current one.'),
   'totp.not_enabled': msg('Two-step verification is off.'),

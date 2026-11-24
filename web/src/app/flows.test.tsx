@@ -143,14 +143,13 @@ describe('first-run setup', () => {
     expect(screen.getByText("This account sees everyone's photos")).toBeInTheDocument()
     await user.type(screen.getByLabelText('User name'), 'ming')
     await user.type(screen.getByLabelText('Display name'), 'Ming Wang')
-    await user.type(screen.getByLabelText('Password'), 'too short')
-    expect(screen.getByText('Strength: too short')).toBeInTheDocument()
-    await user.type(screen.getByLabelText('Enter the password again'), 'too short')
-    await user.click(screen.getByRole('button', { name: 'Create and continue' }))
-    expect(screen.getByText('Use at least 12 characters.')).toBeInTheDocument()
+    // Any password that is not empty is accepted; the meter only advises.
+    await user.type(screen.getByLabelText('Password'), 'short')
+    expect(screen.getByText('Strength: weak')).toBeInTheDocument()
     await user.clear(screen.getByLabelText('Password'))
+    await user.click(screen.getByRole('button', { name: 'Create and continue' }))
+    expect(screen.getByText('Enter a password.')).toBeInTheDocument()
     await user.type(screen.getByLabelText('Password'), 'Correct-Horse-Battery-Staple-42')
-    await user.clear(screen.getByLabelText('Enter the password again'))
     await user.type(
       screen.getByLabelText('Enter the password again'),
       'Correct-Horse-Battery-Staple-42',

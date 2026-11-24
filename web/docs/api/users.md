@@ -88,8 +88,9 @@ true. The new user then signs in with a restriction
 (`auth.password_change_required`, see [../api.md](../api.md)).
 
 Errors: `422 validation.failed` with, per field, `username.invalid`,
-`username.taken`, `display_name.required`, `password.too_short` (args `min`),
-`password.too_long`, `language.invalid`, `role.invalid`. User names are 2–32
+`username.taken`, `display_name.required`, `password.required` (empty;
+**addition**, replacing `password.too_short`: there is no minimum length),
+`password.too_long` (over 1024 bytes), `language.invalid`, `role.invalid`. User names are 2–32
 characters of `a-z 0-9 . _ -` starting with a letter or digit, trimmed and
 stored in lower case; display names are 1–100 characters.
 
@@ -119,7 +120,7 @@ an owner and says why with the same sentence, counted from
 Without `password` one is made and returned once; `mustChangePassword`
 defaults to true. The user is signed out everywhere (the caller's own session
 stays when they reset their own) and a sign-in lock is lifted. Errors: `403
-user.super_admin_protected`, `422` with `fields.password` `password.too_short`
+user.super_admin_protected`, `422` with `fields.password` `password.required`
 or `password.too_long`.
 
 ### Two-step verification and sessions
