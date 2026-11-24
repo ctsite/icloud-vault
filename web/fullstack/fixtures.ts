@@ -6,6 +6,8 @@
  * verification codes, and to age a session.
  */
 import { createHmac } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type { APIRequestContext, Page, Response } from '@playwright/test'
 
@@ -199,6 +201,76 @@ export async function setUpServer(page: Page, server: RunningServer): Promise<vo
     headers: { 'X-CSRF-Token': token },
   })
   expect(created.status(), await created.text()).toBe(201)
+}
+
+/** An answer of the API to a request the test makes itself. */
+export interface Answer<T = unknown> {
+  status: number
+  body: T
+}
+
+/** A request to the API as the page's browser (its cookies, with the CSRF token). */
+export async function callApi<T = unknown>(
+  page: Page,
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<Answer<T>> {
+  const token = await csrf(page.request)
+  const response = await page.request.fetch(`/api/v1${path}`, {
+    method,
+    headers: { 'X-CSRF-Token': token },
+    ...(body === undefined ? {} : { data: body }),
+  })
+  const text = await response.text()
+  return { status: response.status(), body: (text ? JSON.parse(text) : null) as T }
+}
+
+/** An iCloud account added from the command line before the server starts. */
+export interface SeedAccount {
+  name: string
+  appleId: string
+  /** Its backup folder, under the allowed root. */
+  folder: string
+}
+
+/**
+ * Adds iCloud accounts with `icloud-vault account add` before the server
+ * starts (as an operator could): no owner, no Apple session, never synced.
+ */
+export function seedAccounts(...accounts: SeedAccount[]): NonNullable<ServerOptions['prepare']> {
+  return ({ command, photos }) => {
+    for (const account of accounts) {
+      const dir = join(photos, account.folder)
+      mkdirSync(dir, { recursive: true })
+      command(
+        'account',
+        'add',
+        '--name',
+        account.name,
+        '--apple-id',
+        account.appleId,
+        '--backup-dir',
+        dir,
+      )
+    }
+  }
+}
+
+/** An account's id, found by its name in the list (as an administrator). */
+export async function accountId(page: Page, name: string): Promise<string> {
+  const list = await callApi<{ items: { id: string; name: string }[] }>(page, 'GET', '/accounts')
+  const found = list.body.items.find((a) => a.name === name)
+  if (!found) throw new Error(`no account ${name} in ${JSON.stringify(list.body)}`)
+  return found.id
+}
+
+/** A user's id, found by user name (as an administrator). */
+export async function userId(page: Page, username: string): Promise<string> {
+  const list = await callApi<{ items: { id: string; username: string }[] }>(page, 'GET', '/users')
+  const found = list.body.items.find((u) => u.username === username)
+  if (!found) throw new Error(`no user ${username}`)
+  return found.id
 }
 
 /** Signs the page's browser out through the API. */

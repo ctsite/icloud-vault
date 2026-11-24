@@ -20,6 +20,9 @@ export default defineConfig({
     locale: 'zh-TW',
     timezoneId: 'Asia/Taipei',
     trace: 'retain-on-failure',
+    // A control that never comes fails in seconds, not at the test's timeout.
+    actionTimeout: 15_000,
+    navigationTimeout: 20_000,
   },
   projects: [
     {
