@@ -184,7 +184,7 @@ export type AuditPage = {
   nextBefore?: string | null
 }
 
-/** A newer release (not looked for yet). */
+/** A newer release to remind administrators of. */
 export type AvailableUpdate = {
   version: string
 }
@@ -192,23 +192,27 @@ export type AvailableUpdate = {
 export type BackupFolderView = {
   path: string
   usedBytes: number
-  freeBytes?: number | null
+  /** Free on its disk (0 when the disk cannot be read). */
+  freeBytes: number
   template: string
 }
 
-/** The allowed backup folders. */
-export type BackupRoots = {
-  roots: RootView[]
-  /** The photo folders mounted into the container: roots must lie inside
-   * one (empty: any folder). */
-  mounts: string[]
-  /** The roots were never set: the mounts are used. */
-  fromMounts: boolean
+/** An allowed backup root and its disk. */
+export type BackupRoot = {
+  path: string
+  totalBytes: number
+  freeBytes: number
+  /** Accounts whose backup folder is under it. */
+  accounts: RootAccount[]
 }
 
-/** New allowed backup folders. */
-export type BackupRootsChange = {
-  roots: string[]
+export type BackupRootList = {
+  items: BackupRoot[]
+}
+
+export type BackupView = {
+  fileName: string
+  sizeBytes: number
 }
 
 /** A certificate and key to check. */
@@ -255,32 +259,59 @@ export type ChangePasswordRequest = {
 export type ChannelChange = {
   name?: string | null
   enabled?: boolean | null
-  server?: string | null
-  /** null: no shared topic. */
-  topic?: string | null
-  /** null: forget the token. */
-  token?: string | null
+  settings?: null | ChannelSettingsInput
 }
 
-export type ChannelList = {
-  items: ChannelView[]
-}
-
-/** A channel, as administrators see it (never its token). */
-export type ChannelView = {
+/** A channel, as administrators see it. */
+export type ChannelConfig = {
   id: string
-  /** `ntfy`. */
   kind: string
   name: string
   enabled: boolean
-  /** The ntfy server. */
-  server: string
-  /** The topic for those who chose none of their own. */
+  settings: ChannelSettingsView
+  /** Users who receive it (chose it on Me, or take the shared topic). */
+  recipients: number
+  lastDelivery?: null | LastDelivery
+}
+
+export type ChannelConfigList = {
+  items: ChannelConfig[]
+}
+
+/** A channel's settings as sent: the kind and its fields, the secret as a
+ * plain value. */
+export type ChannelSettingsInput = {
+  /** `ntfy` (the only kind so far). */
+  kind: string
+  serverUrl?: string | null
   topic?: string | null
-  /** Whether an access token is kept (it is never shown). */
-  hasToken: boolean
-  /** Users who receive it. */
-  subscribers: number
+  /** Left out: kept; null: cleared. */
+  token?: string | null
+}
+
+/** A channel's settings as administrators see them: secrets never, only
+ * whether one is set. */
+export type ChannelSettingsView = {
+  /** `ntfy`. */
+  kind: string
+  serverUrl: string
+  /** The topic for everyone who chose none of their own. */
+  topic: string
+  tokenSet: boolean
+}
+
+/** What an administrator's test did. */
+export type ChannelTest = {
+  ok: boolean
+  error?: Record<string, unknown> | null
+}
+
+/** A message with its stable code, as the website shows it. */
+export type CodedMessage = {
+  code: string
+  /** English message key with `{placeholders}`. */
+  message: string
+  args: Record<string, unknown>
 }
 
 /** The code shown on the trusted devices. */
@@ -320,6 +351,16 @@ export type CurrentUser = {
   mustChangePassword: boolean
 }
 
+/** The version that runs. */
+export type CurrentVersion = {
+  version: string
+  /** When it was built; null when unknown (a development build). */
+  builtAt?: string | null
+  /** The commit (short hash), or `unknown`. */
+  commit: string
+  release?: null | Release
+}
+
 export type DeliveryList = {
   items: DeliveryView[]
 }
@@ -337,6 +378,12 @@ export type DeliveryView = {
   createdAt: string
 }
 
+export type DownloadView = {
+  doneBytes: number
+  totalBytes: number
+  seconds?: number | null
+}
+
 /** What runs now. */
 export type EffectiveNetwork = {
   http?: null | ListenerView
@@ -344,6 +391,13 @@ export type EffectiveNetwork = {
   certificate?: null | CertificateInfo
   redirectHttpToHttps: boolean
   trustedProxies: string[]
+}
+
+export type FailureView = {
+  summary: CodedMessage
+  reason: CodedMessage
+  /** The last lines of the log. */
+  log: string[]
 }
 
 /** One input that was not accepted. */
@@ -432,6 +486,18 @@ export type HeldView = {
   notified: UserSummary[]
 }
 
+export type InstallMode = "qpkg" | "docker_socket" | "manual"
+
+/** How the instance was installed. */
+export type InstallView = {
+  mode: InstallMode
+  /** `mode` is not `manual`. */
+  canUpgrade: boolean
+  problem?: null | CodedMessage
+  /** `manual`: the commands that upgrade a `docker compose` setup. */
+  commands: string[]
+}
+
 /** What anyone may know about the instance (for the sign-in page). */
 export type InstanceInfo = {
   name: string
@@ -463,6 +529,13 @@ export type InstanceSettingsUpdate = {
   usersMayLinkAccounts?: boolean | null
   requireTotp?: boolean | null
   updateCheck?: null | UpdateCheckSettings
+}
+
+/** What the last message through a channel did. */
+export type LastDelivery = {
+  at: string
+  ok: boolean
+  error?: Record<string, unknown> | null
 }
 
 /** Where a few example files would go. */
@@ -643,15 +716,9 @@ export type NewAccountRequest = {
 
 /** A new channel. */
 export type NewChannel = {
-  /** `ntfy`. */
-  kind: string
   name: string
-  /** The ntfy server, such as `https://ntfy.sh`. */
-  server: string
-  /** A topic for everyone who chooses none of their own. */
-  topic?: string | null
-  /** An access token, for servers that need one (never shown again). */
-  token?: string | null
+  enabled?: boolean
+  settings: ChannelSettingsInput
 }
 
 /** A new account's sync mode. */
@@ -659,6 +726,11 @@ export type NewPolicy = {
   /** `vault` or `mirror`. */
   mode: string
   mirrorAfterDays: number
+}
+
+/** A folder to allow. */
+export type NewRoot = {
+  path: string
 }
 
 /** A new user. */
@@ -683,19 +755,16 @@ export type NotificationAccount = {
 }
 
 /** Where a notification's action leads. */
-export type NotificationLink =
-  | {
-      accountId: string
-      kind: 'account'
-    }
-  | {
-      /** `network`, `security`, `storage` or `notifications`. */
-      section: string
-      kind: 'system'
-    }
-  | {
-      kind: 'about'
-    }
+export type NotificationLink = {
+  accountId: string
+  kind: "account"
+} | {
+  /** `network`, `security`, `storage` or `notifications`. */
+  section: string
+  kind: "system"
+} | {
+  kind: "about"
+}
 
 /** The notification centre. */
 export type NotificationList = {
@@ -737,6 +806,14 @@ export type NotificationView = {
   link?: null | NotificationLink
 }
 
+/** How an upgrade stands. */
+export type Outcome = "running" | "succeeded" | "rolled_back"
+
+/** The new owner of an account. */
+export type OwnerChange = {
+  userId: string
+}
+
 /** A password confirmation. */
 export type PasswordConfirmation = {
   password: string
@@ -754,6 +831,11 @@ export type PasswordReset = {
 export type PasswordResetResult = {
   /** The password that was made, when none was given. Shown only now. */
   generatedPassword?: string | null
+}
+
+export type PausedAccountView = {
+  id: string
+  name: string
 }
 
 /** A sync mode to set. */
@@ -828,6 +910,27 @@ export type RecoveryCodes = {
   recoveryCodes: string[]
 }
 
+/** A release, as the website shows it. */
+export type Release = {
+  version: string
+  publishedAt: string
+  /** A preview (pre-release). */
+  prerelease: boolean
+  /** One sentence on what is new. */
+  summary: string
+  notes: ReleaseNotes
+  /** The release page on GitHub. */
+  url: string
+}
+
+/** A release's notes in three groups (English, as written on GitHub). */
+export type ReleaseNotes = {
+  added: string[]
+  fixed: string[]
+  /** Things to know before upgrading. */
+  notes: string[]
+}
+
 /** What removing an account would do. */
 export type RemovalPreview = {
   name: string
@@ -866,13 +969,13 @@ export type RetryResult = {
 }
 
 /** A user's role on the website. */
-export type RoleView = 'super_admin' | 'admin' | 'user'
+export type RoleView = "super_admin" | "admin" | "user"
 
-/** An allowed root, as administrators see it. */
-export type RootView = {
-  path: string
-  exists: boolean
-  freeBytes?: number | null
+/** An account backing up under a root. */
+export type RootAccount = {
+  id: string
+  name: string
+  backupFolder: string
 }
 
 export type RunCounts = {
@@ -883,6 +986,9 @@ export type RunCounts = {
   failed: number
   bytesDownloaded: number
 }
+
+/** Who replaces the container. */
+export type Runner = "qpkg" | "docker_socket"
 
 /** The scheduler's view of one account. */
 export type ScheduledAccount = {
@@ -909,6 +1015,13 @@ export type ScheduleView = {
   windows: WindowView[]
 }
 
+/** Who would be affected by requiring two-step verification. */
+export type SecuritySummary = {
+  userCount: number
+  /** Enabled users without two-step verification. */
+  withoutTotp: UserSummary[]
+}
+
 /** One of the own sessions. */
 export type SessionInfo = {
   id: string
@@ -927,7 +1040,7 @@ export type SessionList = {
 }
 
 /** Where a browser stands. */
-export type SessionState = 'setup_required' | 'anonymous' | 'totp_required' | 'authenticated'
+export type SessionState = "setup_required" | "anonymous" | "totp_required" | "authenticated"
 
 /** The browser's session. `csrfToken` goes into the `X-CSRF-Token` header
  * of every request that changes something; it changes whenever the
@@ -959,7 +1072,7 @@ export type SetupStatus = {
 }
 
 /** Which step of setup the browser is on. */
-export type SetupStep = 'code' | 'admin' | 'done'
+export type SetupStep = "code" | "admin" | "done"
 
 /** Signing in to Apple again. */
 export type SignInAgain = {
@@ -996,6 +1109,9 @@ export type StartLink = {
    * sign in again by itself while Apple's trust lasts. Default true. */
   keepPassword?: boolean | null
 }
+
+/** The steps the website shows. */
+export type Step = "download" | "backup" | "stop" | "start" | "verify"
 
 /** An account's backup folder on a root's disk. */
 export type StorageAccount = {
@@ -1065,8 +1181,9 @@ export type SyncFailureView = {
   id: string
   runId?: string | null
   /** The file's name; null for administrators who manage the account
-   * without seeing its photos. */
-  fileName?: string | null
+   * without seeing its photos.
+   * Empty for an administrator who may not see the account's photos. */
+  fileName: string
   /** `download`, `verify`, `write`, `media`… */
   stage: string
   reason: MessageView
@@ -1147,7 +1264,7 @@ export type TestResult = {
 }
 
 /** Light, dark, or as the system. */
-export type Theme = 'system' | 'light' | 'dark'
+export type Theme = "system" | "light" | "dark"
 
 /** An API token, as it sees itself. */
 export type TokenView = {
@@ -1200,6 +1317,58 @@ export type UpdateCheckSettings = {
   automatic?: boolean
   /** Also offer preview releases. */
   includePrereleases?: boolean
+}
+
+/** `GET /updates`. */
+export type UpdateStatus = {
+  current: CurrentVersion
+  install: InstallView
+  sourceUrl: string
+  /** The last check that reached GitHub. */
+  lastCheckedAt?: string | null
+  checkError?: null | CodedMessage
+  available?: null | Release
+  /** The oldest QNAP package that can run `available` (when it says). */
+  availableRequiresPackage?: string | null
+  skippedVersion?: string | null
+  /** "Remind me later": no reminders until then. */
+  remindAfter?: string | null
+  /** Remind now: available, not skipped, not postponed, no upgrade running. */
+  remind: boolean
+  upgrade?: null | UpgradeView
+}
+
+/** The latest upgrade. */
+export type UpgradeAnswer = {
+  upgrade?: null | UpgradeView
+}
+
+/** An upgrade's log. */
+export type UpgradeLog = {
+  /** English, one entry per line, each starting with its time. */
+  lines: string[]
+}
+
+/** An upgrade, as the website shows it (`GET /upgrade`). */
+export type UpgradeView = {
+  id: string
+  from: string
+  to: string
+  runner: Runner
+  state: Outcome
+  /** The current step, or the last one reached. */
+  step: Step
+  stepStartedAt: string
+  startedAt: string
+  startedBy?: null | UserSummary
+  finishedAt?: string | null
+  download: DownloadView
+  backup?: null | BackupView
+  pausedAccounts: PausedAccountView[]
+  restartedAt?: string | null
+  /** The target release's "Added" notes. */
+  newFeatures: string[]
+  failure?: null | FailureView
 }
 
 /** A user with their access. */
@@ -1278,6 +1447,11 @@ export type VaultSummary = {
   accounts: AccountVault[]
 }
 
+/** A version. */
+export type VersionRequest = {
+  version: string
+}
+
 /** Versions to change; the others stay. */
 export type VersionsPatch = {
   originals?: boolean | null
@@ -1316,93 +1490,104 @@ export type WindowView = {
 
 /** Every method and path the server answers. */
 export const serverOperations = [
-  'GET /api/v1/accounts',
-  'POST /api/v1/accounts',
-  'GET /api/v1/accounts/{id}',
-  'DELETE /api/v1/accounts/{id}',
-  'PATCH /api/v1/accounts/{id}',
-  'GET /api/v1/accounts/{id}/failures',
-  'POST /api/v1/accounts/{id}/failures/retry',
-  'POST /api/v1/accounts/{id}/held/confirm',
-  'GET /api/v1/accounts/{id}/held/items',
-  'POST /api/v1/accounts/{id}/held/keep',
-  'GET /api/v1/accounts/{id}/removal',
-  'GET /api/v1/accounts/{id}/runs',
-  'GET /api/v1/accounts/{id}/runs/{runId}',
-  'POST /api/v1/accounts/{id}/sign-in',
-  'POST /api/v1/accounts/{id}/sync',
-  'POST /api/v1/accounts/{id}/sync/cancel',
-  'POST /api/v1/accounts/{id}/sync/pause',
-  'POST /api/v1/accounts/{id}/sync/resume',
-  'GET /api/v1/accounts/{id}/viewer-candidates',
-  'PUT /api/v1/accounts/{id}/viewers/{userId}',
-  'DELETE /api/v1/accounts/{id}/viewers/{userId}',
-  'POST /api/v1/accounts/layout-preview',
-  'GET /api/v1/activity',
-  'POST /api/v1/apple/sessions',
-  'GET /api/v1/apple/sessions/{id}',
-  'DELETE /api/v1/apple/sessions/{id}',
-  'POST /api/v1/apple/sessions/{id}/code',
-  'POST /api/v1/apple/sessions/{id}/verify',
-  'GET /api/v1/attention',
-  'GET /api/v1/audit',
-  'GET /api/v1/backup-folders',
-  'GET /api/v1/events',
-  'GET /api/v1/health',
-  'GET /api/v1/instance',
-  'GET /api/v1/link',
-  'GET /api/v1/me',
-  'PATCH /api/v1/me',
-  'GET /api/v1/me/notification-channels',
-  'PATCH /api/v1/me/notification-channels/{id}',
-  'POST /api/v1/me/notification-channels/{id}/test',
-  'POST /api/v1/me/password',
-  'PATCH /api/v1/me/preferences',
-  'GET /api/v1/me/sessions',
-  'DELETE /api/v1/me/sessions',
-  'DELETE /api/v1/me/sessions/{id}',
-  'POST /api/v1/me/totp/disable',
-  'POST /api/v1/me/totp/enable',
-  'POST /api/v1/me/totp/recovery-codes',
-  'POST /api/v1/me/totp/setup',
-  'GET /api/v1/notification-channels',
-  'POST /api/v1/notification-channels',
-  'DELETE /api/v1/notification-channels/{id}',
-  'PATCH /api/v1/notification-channels/{id}',
-  'GET /api/v1/notification-channels/{id}/deliveries',
-  'POST /api/v1/notification-channels/{id}/test',
-  'GET /api/v1/notifications',
-  'POST /api/v1/notifications/{id}/read',
-  'POST /api/v1/notifications/read-all',
-  'GET /api/v1/openapi.json',
-  'POST /api/v1/password/strength',
-  'GET /api/v1/session',
-  'POST /api/v1/session',
-  'DELETE /api/v1/session',
-  'POST /api/v1/session/elevate',
-  'POST /api/v1/session/totp',
-  'GET /api/v1/settings',
-  'PATCH /api/v1/settings',
-  'GET /api/v1/settings/backup-roots',
-  'PUT /api/v1/settings/backup-roots',
-  'GET /api/v1/settings/network',
-  'PUT /api/v1/settings/network',
-  'POST /api/v1/settings/network/validate',
-  'GET /api/v1/setup',
-  'POST /api/v1/setup/admin',
-  'POST /api/v1/setup/code',
-  'GET /api/v1/storage',
-  'GET /api/v1/super-admin',
-  'POST /api/v1/super-admin/transfer',
-  'GET /api/v1/sync/schedule',
-  'GET /api/v1/users',
-  'POST /api/v1/users',
-  'GET /api/v1/users/{id}',
-  'DELETE /api/v1/users/{id}',
-  'PATCH /api/v1/users/{id}',
-  'POST /api/v1/users/{id}/password',
-  'DELETE /api/v1/users/{id}/sessions',
-  'DELETE /api/v1/users/{id}/totp',
-  'GET /api/v1/vault/summary',
-  'GET /api/v1/whoami',
+  "GET /api/v1/accounts",
+  "POST /api/v1/accounts",
+  "GET /api/v1/accounts/{id}",
+  "DELETE /api/v1/accounts/{id}",
+  "PATCH /api/v1/accounts/{id}",
+  "GET /api/v1/accounts/{id}/failures",
+  "POST /api/v1/accounts/{id}/failures/retry",
+  "POST /api/v1/accounts/{id}/held/confirm",
+  "GET /api/v1/accounts/{id}/held/items",
+  "POST /api/v1/accounts/{id}/held/keep",
+  "PUT /api/v1/accounts/{id}/owner",
+  "GET /api/v1/accounts/{id}/removal",
+  "GET /api/v1/accounts/{id}/runs",
+  "GET /api/v1/accounts/{id}/runs/{runId}",
+  "POST /api/v1/accounts/{id}/sign-in",
+  "POST /api/v1/accounts/{id}/sync",
+  "POST /api/v1/accounts/{id}/sync/cancel",
+  "POST /api/v1/accounts/{id}/sync/pause",
+  "POST /api/v1/accounts/{id}/sync/resume",
+  "GET /api/v1/accounts/{id}/viewer-candidates",
+  "PUT /api/v1/accounts/{id}/viewers/{userId}",
+  "DELETE /api/v1/accounts/{id}/viewers/{userId}",
+  "POST /api/v1/accounts/layout-preview",
+  "GET /api/v1/activity",
+  "POST /api/v1/apple/sessions",
+  "GET /api/v1/apple/sessions/{id}",
+  "DELETE /api/v1/apple/sessions/{id}",
+  "POST /api/v1/apple/sessions/{id}/code",
+  "POST /api/v1/apple/sessions/{id}/verify",
+  "GET /api/v1/attention",
+  "GET /api/v1/audit",
+  "GET /api/v1/backup-folders",
+  "GET /api/v1/events",
+  "GET /api/v1/health",
+  "GET /api/v1/instance",
+  "GET /api/v1/link",
+  "GET /api/v1/me",
+  "PATCH /api/v1/me",
+  "GET /api/v1/me/notification-channels",
+  "PATCH /api/v1/me/notification-channels/{id}",
+  "POST /api/v1/me/notification-channels/{id}/test",
+  "POST /api/v1/me/password",
+  "PATCH /api/v1/me/preferences",
+  "GET /api/v1/me/sessions",
+  "DELETE /api/v1/me/sessions",
+  "DELETE /api/v1/me/sessions/{id}",
+  "POST /api/v1/me/totp/disable",
+  "POST /api/v1/me/totp/enable",
+  "POST /api/v1/me/totp/recovery-codes",
+  "POST /api/v1/me/totp/setup",
+  "GET /api/v1/notifications",
+  "POST /api/v1/notifications/{id}/read",
+  "POST /api/v1/notifications/read-all",
+  "GET /api/v1/openapi.json",
+  "POST /api/v1/password/strength",
+  "GET /api/v1/session",
+  "POST /api/v1/session",
+  "DELETE /api/v1/session",
+  "POST /api/v1/session/elevate",
+  "POST /api/v1/session/totp",
+  "GET /api/v1/settings",
+  "PATCH /api/v1/settings",
+  "GET /api/v1/settings/network",
+  "PUT /api/v1/settings/network",
+  "POST /api/v1/settings/network/validate",
+  "GET /api/v1/settings/notification-channels",
+  "POST /api/v1/settings/notification-channels",
+  "DELETE /api/v1/settings/notification-channels/{id}",
+  "PATCH /api/v1/settings/notification-channels/{id}",
+  "GET /api/v1/settings/notification-channels/{id}/deliveries",
+  "POST /api/v1/settings/notification-channels/{id}/test",
+  "GET /api/v1/settings/roots",
+  "POST /api/v1/settings/roots",
+  "DELETE /api/v1/settings/roots",
+  "GET /api/v1/settings/security",
+  "GET /api/v1/setup",
+  "POST /api/v1/setup/admin",
+  "POST /api/v1/setup/code",
+  "GET /api/v1/storage",
+  "GET /api/v1/super-admin",
+  "POST /api/v1/super-admin/transfer",
+  "GET /api/v1/sync/schedule",
+  "GET /api/v1/updates",
+  "POST /api/v1/updates/check",
+  "POST /api/v1/updates/remind-later",
+  "POST /api/v1/updates/skip",
+  "DELETE /api/v1/updates/skip",
+  "GET /api/v1/upgrade",
+  "POST /api/v1/upgrade",
+  "GET /api/v1/upgrade/log",
+  "GET /api/v1/users",
+  "POST /api/v1/users",
+  "GET /api/v1/users/{id}",
+  "DELETE /api/v1/users/{id}",
+  "PATCH /api/v1/users/{id}",
+  "POST /api/v1/users/{id}/password",
+  "DELETE /api/v1/users/{id}/sessions",
+  "DELETE /api/v1/users/{id}/totp",
+  "GET /api/v1/vault/summary",
+  "GET /api/v1/whoami"
 ] as const
