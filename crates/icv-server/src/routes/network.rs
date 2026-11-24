@@ -17,7 +17,6 @@ use crate::net::tls::{self, CertificateInfo};
 use crate::net::{NetSnapshot, NetworkProblem, NetworkSettings, SETTING};
 use crate::routes::session::audit;
 use crate::state::AppState;
-use crate::util::now_ms;
 
 /// One listener.
 #[derive(Debug, Serialize, ToSchema)]
@@ -160,12 +159,13 @@ pub struct CertificateCheck {
         (status = 422, body = Problem, description = "`tls.certificate_invalid`; `fields.certificatePath` or `fields.privateKeyPath` says why: `tls.certificate_unreadable`, `tls.certificate_missing`, `tls.certificate_unparsable`, `tls.key_unreadable`, `tls.key_missing`, `tls.key_invalid`, `tls.key_mismatch` (on `privateKeyPath`), `tls.certificate_version`, `tls.certificate_explicit_curve`, `tls.certificate_expired`, `tls.certificate_not_yet_valid`, `tls.path_not_absolute`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn validate_certificate(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     _admin: Admin,
     ApiJson(req): ApiJson<CertificateCheck>,
 ) -> ApiResult<Json<CertificateInfo>> {
+    let now = state.now_ms();
     let loaded = tokio::task::spawn_blocking(move || {
-        tls::load(&req.certificate_path, &req.private_key_path, now_ms())
+        tls::load(&req.certificate_path, &req.private_key_path, now)
     })
     .await?;
     match loaded {
@@ -199,7 +199,7 @@ pub async fn apply_network(
     let outcome = state
         .network()
         .apply_and_store(&req, || async move {
-            let now = now_ms();
+            let now = store_state.now_ms();
             store_state
                 .db(move |c| c.writer()?.set_setting(&actor, SETTING, &value, now))
                 .await

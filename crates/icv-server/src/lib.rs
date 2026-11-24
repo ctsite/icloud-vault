@@ -71,7 +71,7 @@ use tower_http::sensitive_headers::SetSensitiveRequestHeadersLayer;
 use tower_http::trace::TraceLayer;
 
 pub use crate::error::{ApiError, Problem};
-pub use crate::net::{NetworkOverrides, NetworkSettings};
+pub use crate::net::{Handover, NetworkOverrides, NetworkSettings};
 pub use crate::password::PasswordParams;
 pub use crate::secrets::{CatalogSessionStore, KeyRing, KeySource};
 pub use crate::state::{
@@ -167,6 +167,7 @@ pub async fn start(
     keys: Arc<KeyRing>,
     options: ServerOptions,
 ) -> Result<RunningServer, StartError> {
+    let catalog = catalog.with_clock(options.clock.clone());
     let cat = catalog.clone();
     let (needs_setup, stored) = tokio::task::spawn_blocking(move || {
         let r = cat.reader()?;
@@ -185,6 +186,7 @@ pub async fn start(
         grace: options.grace,
         max_connections: options.max_connections,
         runtime_file: Some(options.data_dir.join("server.json")),
+        handover: options.handover.clone(),
     })?);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (events, _) = broadcast::channel(1024);
@@ -214,6 +216,7 @@ pub async fn start(
         .saturating_mul(1000);
     let mut scheduler = icv_engine::Scheduler::new(sync.engine.clone());
     scheduler.recheck = options.scheduler_recheck;
+    scheduler.clock = options.clock.clone();
     let scheduler = Arc::new(scheduler);
     let state = AppState {
         inner: Arc::new(Shared {
@@ -229,37 +232,43 @@ pub async fn start(
                     sign_in.ip_window,
                     sign_in.ip_window,
                     10_000,
-                ),
+                )
+                .clocked(options.clock.clone()),
                 sign_in_name: Limiter::new(
                     sign_in.lock_after,
                     sign_in.lock_for,
                     sign_in.lock_for,
                     10_000,
-                ),
+                )
+                .clocked(options.clock.clone()),
                 setup_ip: Limiter::new(
                     10,
                     Duration::from_secs(900),
                     Duration::from_secs(900),
                     10_000,
-                ),
+                )
+                .clocked(options.clock.clone()),
                 setup_all: Limiter::new(
                     100,
                     Duration::from_secs(3600),
                     Duration::from_secs(3600),
                     16,
-                ),
+                )
+                .clocked(options.clock.clone()),
                 mfa: Limiter::new(
                     5,
                     Duration::from_secs(900),
                     Duration::from_secs(900),
                     10_000,
-                ),
+                )
+                .clocked(options.clock.clone()),
                 strength_ip: Limiter::new(
                     120,
                     Duration::from_secs(60),
                     Duration::from_secs(60),
                     10_000,
-                ),
+                )
+                .clocked(options.clock.clone()),
             },
             network: network.clone(),
             setup,
@@ -588,11 +597,12 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
             )
             .await;
         }
-        let now = util::now_ms();
+        let now = state.now_ms();
         if now - last_prune > 3_600_000 {
             last_prune = now;
             let _ = state.db(move |c| c.writer()?.prune_sessions(now)).await;
         }
+        state.network().watched();
     }
 }
 

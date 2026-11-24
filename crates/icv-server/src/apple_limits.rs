@@ -23,7 +23,7 @@ use icv_catalog::{AccountId, AppleSignIn, UserId};
 
 use crate::error::ApiError;
 use crate::state::AppState;
-use crate::util::{hex, now_ms, sha256_labelled};
+use crate::util::{hex, sha256_labelled};
 
 /// How a sign-in ended, as recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,7 +159,7 @@ pub async fn begin(
 ) -> Result<Attempt, ApiError> {
     let key = apple_key(apple_id);
     let limits = state.options().apple_limits;
-    let now = now_ms();
+    let now = state.now_ms();
     let since = now
         - [
             limits.window,
@@ -199,7 +199,7 @@ pub async fn finish(state: &AppState, attempt: Attempt, outcome: Outcome) {
 /// password within the window), besides the limits above.
 pub async fn unattended_allowed(state: &AppState, apple_id: &str, account: AccountId) -> bool {
     let limits = state.options().apple_limits;
-    let now = now_ms();
+    let now = state.now_ms();
     let key = apple_key(apple_id);
     let since = now - ms(limits.unattended_every.max(limits.wrong_password_window));
     let Ok(all) = state
@@ -231,7 +231,7 @@ pub async fn prune(state: &AppState) {
     .map(ms)
     .max()
     .unwrap_or(0);
-    let before = now_ms() - keep - 3_600_000;
+    let before = state.now_ms() - keep - 3_600_000;
     let _ = state
         .db(move |c| c.writer()?.prune_apple_sign_ins(before))
         .await;

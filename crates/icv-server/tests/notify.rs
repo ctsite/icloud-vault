@@ -31,7 +31,8 @@ fn header_text(v: &str) -> String {
 }
 
 async fn wait_for(ntfy: &Capture, n: usize) -> Vec<icv_testkit::Captured> {
-    for _ in 0..200 {
+    let end = tokio::time::Instant::now() + PATIENCE;
+    while tokio::time::Instant::now() < end {
         let r = ntfy.requests();
         if r.len() >= n {
             return r;
@@ -203,11 +204,7 @@ async fn account_problems_reach_their_people_in_their_language() {
     assert_eq!(item["code"], "account.needs_reauth");
     assert_eq!(item["title"], "{account} needs sign-in");
     assert_eq!(item["args"]["owner"], "ann");
-    assert!(
-        ann_events
-            .until("event: notification", Duration::from_secs(5))
-            .await
-    );
+    assert!(ann_events.until("event: notification", PATIENCE).await);
     assert!(ann_events.seen.contains("account.needs_reauth"));
     assert!(
         bob.get("/api/v1/notifications").await.body["items"]

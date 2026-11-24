@@ -21,6 +21,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::error::{Error, Result};
 use crate::migrations::{self, MIGRATIONS, MigrationReport};
+use crate::time::Clock;
 
 /// How a catalog is opened.
 #[derive(Debug, Clone)]
@@ -51,6 +52,7 @@ impl Default for CatalogOptions {
 #[derive(Clone)]
 pub struct Catalog {
     inner: Arc<Inner>,
+    clock: Clock,
 }
 
 struct Inner {
@@ -101,6 +103,7 @@ impl Catalog {
                 path: Some(path),
                 migration,
             }),
+            clock: Clock::system(),
         })
     }
 
@@ -118,7 +121,22 @@ impl Catalog {
                 path: None,
                 migration,
             }),
+            clock: Clock::system(),
         })
+    }
+
+    /// The same catalog, judging time windows (sessions, the hidden
+    /// area, API tokens) by `clock`.
+    pub fn with_clock(&self, clock: Clock) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            clock,
+        }
+    }
+
+    /// The clock time windows are judged by.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     /// The database file, unless in memory.
@@ -140,7 +158,10 @@ impl Catalog {
             },
             None => ReadConn::Shared(lock(&self.inner.writer)),
         };
-        Ok(Reader { conn })
+        Ok(Reader {
+            conn,
+            clock: self.clock.clone(),
+        })
     }
 
     /// The writing connection. Blocks while another writer is held.
@@ -316,6 +337,7 @@ impl Drop for ReadConn<'_> {
 /// [`Viewer`]: crate::Viewer
 pub struct Reader<'a> {
     conn: ReadConn<'a>,
+    pub(crate) clock: Clock,
 }
 
 impl Reader<'_> {

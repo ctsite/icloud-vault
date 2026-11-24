@@ -36,7 +36,6 @@ use crate::routes::accounts::{
 };
 use crate::routes::views::{UserSummary, display_name};
 use crate::state::AppState;
-use crate::util::now_ms;
 
 /// A direct subfolder of an allowed root.
 #[derive(Debug, Serialize, ToSchema)]
@@ -609,7 +608,7 @@ pub async fn create_account(
     }
     let options = serde_json::to_value(&options).map_err(ApiError::internal)?;
     let actor = s.actor();
-    let now = now_ms();
+    let now = state.now_ms();
     let folder_text = folder.display().to_string();
     let (apple_id, realm, owner) = (verified.apple_id.clone(), verified.realm, owner_user.id);
     let keep = matches!(verified.password, link::PasswordChoice::Store(_));
@@ -669,10 +668,11 @@ pub async fn create_account(
     .await
     {
         // No account without its session: taken back, so linking again works.
+        let now = state.now_ms();
         let _ = state
             .db(move |c| {
                 c.writer()?
-                    .delete_account(&icv_catalog::Actor::system(), created, now_ms())
+                    .delete_account(&icv_catalog::Actor::system(), created, now)
             })
             .await;
         return Err(e);
@@ -766,7 +766,13 @@ pub async fn sign_in_again(
             true,
         )
         .await?;
-        let view = link::verified_view(&l.account.apple_id, l.account.realm, account, keep);
+        let view = link::verified_view(
+            &l.account.apple_id,
+            l.account.realm,
+            account,
+            keep,
+            state.now_ms(),
+        );
         return Ok((StatusCode::CREATED, Json(view)).into_response());
     }
     let password = match req.password.filter(|p| !p.is_empty()) {

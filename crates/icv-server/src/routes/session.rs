@@ -21,7 +21,7 @@ use crate::messages;
 use crate::net::client::ClientMeta;
 use crate::routes::views::{CurrentUser, PasswordConfirmation, current_user};
 use crate::state::AppState;
-use crate::util::{now_ms, random_token, rfc3339, rfc3339_opt};
+use crate::util::{random_token, rfc3339, rfc3339_opt};
 
 /// Where a browser stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -111,7 +111,7 @@ pub(crate) async fn view(
         Auth::User(s) => {
             let user = current_user(state, s.user.id).await?;
             let sa = state.db(|c| c.reader()?.super_admin()).await?;
-            let now = now_ms();
+            let now = state.now_ms();
             let mut v = empty(SessionState::Authenticated, s.csrf());
             v.user = Some(user);
             v.super_administrator = sa.map(|x| SuperAdministratorRef {
@@ -141,7 +141,7 @@ pub(crate) async fn start_session(
     let token = Zeroizing::new(random_token());
     let hash = auth::session_hash(&token);
     let lt = state.options().sessions;
-    let now = now_ms();
+    let now = state.now_ms();
     let expires = if mfa_pending {
         now + ms(lt.mfa_pending)
     } else {
@@ -233,7 +233,7 @@ pub(crate) async fn rotate(
     let token = Zeroizing::new(random_token());
     let hash = auth::session_hash(&token);
     let id = s.session.id;
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| {
             c.writer()?
@@ -244,7 +244,7 @@ pub(crate) async fn rotate(
 }
 
 pub(crate) async fn audit(state: &AppState, actor: Actor, entry: AuditEntry<'static>) {
-    let now = now_ms();
+    let now = state.now_ms();
     if let Err(e) = state
         .db(move |c| c.writer()?.record_audit(&actor, &entry, now))
         .await
@@ -267,7 +267,7 @@ async fn count_failure(
     action: &'static str,
 ) -> ApiResult<(i64, Option<i64>)> {
     let limits = state.options().sign_in;
-    let now = now_ms();
+    let now = state.now_ms();
     let lock_ms = i64::try_from(limits.lock_for.as_millis()).unwrap_or(i64::MAX);
     let ip = meta.ip.to_string();
     state
@@ -302,14 +302,14 @@ pub(crate) async fn failed_proof(
     error: ApiError,
 ) -> ApiError {
     match count_failure(state, user, meta, action).await {
-        Ok((_, Some(until))) => locked(seconds_until(until)),
+        Ok((_, Some(until))) => locked(seconds_until(until, state.now_ms())),
         Ok((_, None)) => error,
         Err(e) => e,
     }
 }
 
-fn seconds_until(t: i64) -> u64 {
-    u64::try_from((t - now_ms()) / 1000).unwrap_or(1)
+fn seconds_until(t: i64, now: i64) -> u64 {
+    u64::try_from((t - now) / 1000).unwrap_or(1)
 }
 
 /// The answer to a wrong user name or password, with the tries left
@@ -330,7 +330,7 @@ fn invalid_credentials(remaining: u32, lock_minutes: u64) -> ApiError {
 
 /// Errors when the user is locked after failed sign-ins.
 pub(crate) async fn check_lock(state: &AppState, user: UserId) -> ApiResult<()> {
-    let now = now_ms();
+    let now = state.now_ms();
     let until = state
         .db(move |c| {
             let r = c.reader()?;
@@ -457,9 +457,9 @@ pub async fn sign_in(
             Ok(remaining) => invalid_credentials(remaining, lock_minutes),
         });
     };
-    let now = now_ms();
+    let now = state.now_ms();
     if let Some(until) = creds.locked_until.filter(|t| *t > now) {
-        return Err(locked(seconds_until(until)));
+        return Err(locked(seconds_until(until, state.now_ms())));
     }
     let ok = match creds.password_hash.clone() {
         Some(h) => state.passwords().verify(password, h).await?,
@@ -471,7 +471,7 @@ pub async fn sign_in(
     if !ok {
         let (count, until) = count_failure(&state, creds.id, &meta, "auth.sign_in_failed").await?;
         return Err(match until {
-            Some(t) => locked(seconds_until(t)),
+            Some(t) => locked(seconds_until(t, state.now_ms())),
             None => {
                 let left = i64::from(sign_in.lock_after).saturating_sub(count).max(0);
                 invalid_credentials(u32::try_from(left).unwrap_or(0), lock_minutes)
@@ -553,7 +553,7 @@ pub async fn complete_totp(
         .map_err(ApiError::rate_limited)?;
     check_lock(&state, s.user.id).await?;
     let user = s.user.id;
-    let now = now_ms();
+    let now = state.now_ms();
     let (ok, wrong) = match (req.code, req.recovery_code) {
         (Some(code), None) => {
             let keys = state.keys().clone();
@@ -633,7 +633,7 @@ pub async fn elevate_session(
     ApiJson(req): ApiJson<PasswordConfirmation>,
 ) -> ApiResult<Response> {
     confirm_password(&state, &s, "password", req.password).await?;
-    let until = now_ms() + ms(state.options().sessions.elevation);
+    let until = state.now_ms() + ms(state.options().sessions.elevation);
     audit(
         &state,
         s.actor(),

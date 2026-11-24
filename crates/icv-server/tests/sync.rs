@@ -58,8 +58,7 @@ async fn syncs_are_started_paused_resumed_and_cancelled_with_live_progress() {
     let marker = format!("\"accountId\":\"{account}\"");
     for e in [&mut ann_events, &mut bob_events, &mut ada_events] {
         assert!(
-            e.until("event: sync.progress", Duration::from_secs(10))
-                .await,
+            e.until("event: sync.progress", PATIENCE).await,
             "{}",
             e.seen
         );
@@ -67,7 +66,8 @@ async fn syncs_are_started_paused_resumed_and_cancelled_with_live_progress() {
     }
     // Downloading, then paused: nothing moves.
     let mut downloading = false;
-    for _ in 0..200 {
+    let end = tokio::time::Instant::now() + PATIENCE;
+    while tokio::time::Instant::now() < end {
         let p = ann.get(&path).await.body["sync"].clone();
         if p["stage"] == "downloading" && p["done"].as_u64().unwrap_or(0) > 0 {
             downloading = true;
@@ -83,15 +83,24 @@ async fn syncs_are_started_paused_resumed_and_cancelled_with_live_progress() {
         "{}",
         r.text
     );
-    // Requests under way finish, and progress is reported each second.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let a = ann.get(&path).await.body["sync"]["done"].as_u64().unwrap();
+    // Requests under way finish; then nothing more reaches iCloud.
+    let id = icv_catalog::AccountId::new(account.parse().unwrap());
+    let engine = t.server().state().engine();
+    assert!(
+        eventually(PATIENCE, || async {
+            engine.requests_under_way(id) == Some(0)
+        })
+        .await
+    );
+    let served = fake.counters.get(icv_testkit::Endpoint::Download);
+    // (A window to see that nothing starts; it cannot fail a paused run.)
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let p = ann.get(&path).await.body["sync"].clone();
     assert_eq!(p["state"], "paused");
+    assert_eq!(engine.requests_under_way(id), Some(0));
     assert_eq!(
-        p["done"].as_u64().unwrap(),
-        a,
+        fake.counters.get(icv_testkit::Endpoint::Download),
+        served,
         "nothing is downloaded while paused"
     );
     assert_eq!(
@@ -107,11 +116,7 @@ async fn syncs_are_started_paused_resumed_and_cancelled_with_live_progress() {
     // Cancelled: the run ends as such.
     let r = ann.post_empty(&format!("{path}/sync/cancel")).await;
     assert_eq!(r.status, 204, "{}", r.text);
-    assert!(
-        ann_events
-            .until("event: sync.finished", Duration::from_secs(10))
-            .await
-    );
+    assert!(ann_events.until("event: sync.finished", PATIENCE).await);
     assert!(ann_events.seen.contains(&format!("\"runId\":\"{run}\"")));
     let d = settled(&ann, &account, "new").await;
     assert!(d["sync"].is_null());
@@ -186,15 +191,11 @@ async fn a_reconnecting_stream_gets_what_it_missed() {
     .await;
     let mut back = Events::open(&ann, Some(&ready)).await;
     assert!(
-        back.until("event: sync.finished", Duration::from_secs(5))
-            .await,
+        back.until("event: sync.finished", PATIENCE).await,
         "{}",
         back.seen
     );
-    assert!(
-        back.until("event: account.updated", Duration::from_secs(5))
-            .await
-    );
+    assert!(back.until("event: account.updated", PATIENCE).await);
     // In order, each once, newer than where it left off.
     let ids: Vec<u64> = back
         .ids()
@@ -214,18 +215,10 @@ async fn a_reconnecting_stream_gets_what_it_missed() {
         .await;
     }
     let mut old = Events::open(&ann, Some(&ready)).await;
-    assert!(
-        old.until("event: lagged", Duration::from_secs(5)).await,
-        "{}",
-        old.seen
-    );
+    assert!(old.until("event: lagged", PATIENCE).await, "{}", old.seen);
     // An id the server never gave: reload too.
     let mut odd = Events::open(&ann, Some("99999999999999999999")).await;
-    assert!(
-        odd.until("event: lagged", Duration::from_secs(5)).await,
-        "{}",
-        odd.seen
-    );
+    assert!(odd.until("event: lagged", PATIENCE).await, "{}", odd.seen);
 }
 
 #[tokio::test]
@@ -244,13 +237,26 @@ async fn a_stream_opened_during_a_run_gets_its_progress_at_once() {
     )
     .await;
     sync_now(&ann, &account).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let mut e = Events::open(&ann, None).await;
+    // Under way (and paused, so it is still under way when the stream
+    // opens, however slow the machine).
+    let path = format!("/api/v1/accounts/{account}");
     assert!(
-        e.until("event: sync.progress", Duration::from_secs(2))
-            .await
+        eventually(PATIENCE, || async {
+            ann.get(&path).await.body["sync"]["stage"] == "downloading"
+        })
+        .await
     );
-    ann.post_empty(&format!("/api/v1/accounts/{account}/sync/cancel"))
-        .await;
+    let r = ann.post_empty(&format!("{path}/sync/pause")).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let mut e = Events::open(&ann, None).await;
+    assert!(e.until("event: sync.progress", PATIENCE).await);
+    // At once: the first event after `ready`, before anything else.
+    let events: Vec<&str> = e
+        .seen
+        .lines()
+        .filter_map(|l| l.strip_prefix("event: "))
+        .collect();
+    assert_eq!(events[..2], ["ready", "sync.progress"], "{}", e.seen);
+    ann.post_empty(&format!("{path}/sync/cancel")).await;
     settled(&ann, &account, "new").await;
 }

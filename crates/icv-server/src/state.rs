@@ -146,6 +146,9 @@ pub struct ServerOptions {
     pub overrides: NetworkOverrides,
     /// Accept port 0 in the network settings (tests).
     pub allow_any_port: bool,
+    /// Listeners opened beforehand, used instead of binding their ports
+    /// (tests).
+    pub handover: crate::net::Handover,
     pub sessions: SessionLifetimes,
     pub sign_in: SignInLimits,
     /// Sessions kept per user; signing in again drops the least recently
@@ -204,6 +207,9 @@ pub struct ServerOptions {
     /// ZIP archives written at a time, in all and per user or token.
     pub archives: usize,
     pub archives_per_caller: usize,
+    /// What time it is. Sign-in, sessions, locks, challenges, linking
+    /// flows and the schedules read it; tests move it instead of sleeping.
+    pub clock: icv_catalog::time::Clock,
     /// Media jobs run between looks for new work.
     pub media_batch: usize,
     /// The website hears of finished media jobs at most this often per
@@ -221,6 +227,7 @@ impl ServerOptions {
             bind: IpAddr::from([0, 0, 0, 0]),
             overrides: NetworkOverrides::default(),
             allow_any_port: false,
+            handover: crate::net::Handover::default(),
             sessions: SessionLifetimes::default(),
             sign_in: SignInLimits::default(),
             max_sessions_per_user: 20,
@@ -250,6 +257,7 @@ impl ServerOptions {
             updates: crate::updates::UpdateOptions::default(),
             archives: 4,
             archives_per_caller: 2,
+            clock: icv_catalog::time::Clock::system(),
             media_batch: 16,
             media_event_interval: Duration::from_secs(10),
             media_idle_interval: Duration::from_secs(60),
@@ -385,6 +393,16 @@ impl AppState {
         &self.inner.network
     }
 
+    /// The clock time windows are judged by.
+    pub fn clock(&self) -> &icv_catalog::time::Clock {
+        &self.options().clock
+    }
+
+    /// Milliseconds since the Unix epoch, by [`AppState::clock`].
+    pub fn now_ms(&self) -> i64 {
+        self.options().clock.now_ms()
+    }
+
     pub(crate) fn passwords(&self) -> &Passwords {
         &self.inner.passwords
     }
@@ -464,8 +482,8 @@ impl AppState {
             .setup_accepted
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let now = std::time::Instant::now();
-        m.retain(|_, at| now.duration_since(*at) < SETUP_ACCEPTED_FOR);
+        let now = self.clock().instant();
+        m.retain(|_, at| now.saturating_duration_since(*at) < SETUP_ACCEPTED_FOR);
         if m.len() < 1000 {
             m.insert(crate::auth::session_hash(token), now);
         }
@@ -478,8 +496,9 @@ impl AppState {
             .setup_accepted
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = self.clock().instant();
         m.get(&crate::auth::session_hash(token))
-            .is_some_and(|at| at.elapsed() < SETUP_ACCEPTED_FOR)
+            .is_some_and(|at| now.saturating_duration_since(*at) < SETUP_ACCEPTED_FOR)
     }
 
     /// Runs a catalog call on the blocking pool.

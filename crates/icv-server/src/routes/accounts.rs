@@ -355,7 +355,7 @@ fn summary_of(
     held: Option<i64>,
 ) -> AccountSummary {
     let a = &l.account;
-    let now = now_ms();
+    let now = state.now_ms();
     let owner = a.owner.and_then(|o| l.users.get(&o)).map(UserSummary::from);
     let viewers = l
         .grants
@@ -529,7 +529,7 @@ fn free_space_view(l: &Loaded, me: UserId) -> FreeSpaceView {
 pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResult<AccountDetail> {
     let a = l.account.clone();
     let id = a.id;
-    let now = now_ms();
+    let now = state.now_ms();
     let mirror_before = a.policy.mirror_before(now).unwrap_or(now);
     let (figures, only, held, usual, password) = state
         .db(move |c| {
@@ -655,6 +655,7 @@ pub async fn list_accounts(
         return Err(ApiError::forbidden());
     }
     let me = s.user.id;
+    let now = state.now_ms();
     let rows = state
         .db(move |c| {
             let r = c.reader()?;
@@ -665,7 +666,7 @@ pub async fn list_accounts(
                 let figures = r.account_figures(a.id)?;
                 let held = if a.deletions_held_at.is_some() {
                     Some(
-                        r.mirror_summary(a.id, a.policy.mirror_before(now_ms()).unwrap_or(0))?
+                        r.mirror_summary(a.id, a.policy.mirror_before(now).unwrap_or(0))?
                             .due,
                     )
                 } else {
@@ -986,7 +987,7 @@ pub async fn update_account(
         .transpose()
         .map_err(ApiError::internal)?;
     let actor = s.actor();
-    let now = now_ms();
+    let now = state.now_ms();
     let enabled = req.enabled;
     let forget_password = req.save_password == Some(false);
     let template = req.template.clone();
@@ -1052,7 +1053,7 @@ pub async fn add_viewer(
         ));
     }
     if !l.grants.iter().any(|g| g.user == user) {
-        let (actor, account, now) = (s.actor(), l.account.id, now_ms());
+        let (actor, account, now) = (s.actor(), l.account.id, state.now_ms());
         state
             .db(move |c| {
                 c.writer()?
@@ -1094,7 +1095,7 @@ pub async fn change_owner(
         .filter(|u| l.users.get(u).is_some_and(|x| !x.disabled))
         .ok_or_else(|| ApiError::validation("userId", "owner.required"))?;
     if l.account.owner != Some(user) {
-        let (actor, account, now) = (s.actor(), l.account.id, now_ms());
+        let (actor, account, now) = (s.actor(), l.account.id, state.now_ms());
         state
             .db(move |c| {
                 c.writer()?
@@ -1127,7 +1128,7 @@ pub async fn remove_viewer(
     {
         return Err(ApiError::not_found());
     }
-    let (actor, account, now) = (s.actor(), l.account.id, now_ms());
+    let (actor, account, now) = (s.actor(), l.account.id, state.now_ms());
     state
         .db(move |c| c.writer()?.revoke_access(&actor, account, user, now))
         .await?;
@@ -1611,7 +1612,7 @@ pub async fn retry_failures(
         None => None,
     };
     let account = l.account.id;
-    let now = now_ms();
+    let now = state.now_ms();
     let queued = state
         .db(move |c| {
             c.writer()?
@@ -1703,7 +1704,7 @@ async fn resolve_held(
     if l.account.deletions_held_at.is_none() {
         return Err(ApiError::new(StatusCode::CONFLICT, "account.nothing_held"));
     }
-    let (actor, account, now) = (s.actor(), l.account.id, now_ms());
+    let (actor, account, now) = (s.actor(), l.account.id, state.now_ms());
     state
         .db(move |c| {
             c.writer()?
@@ -1752,7 +1753,7 @@ pub async fn held_items(
     }
     let viewer = s.viewer.clone().ok_or_else(ApiError::unauthenticated)?;
     let account = l.account.id;
-    let now = now_ms();
+    let now = state.now_ms();
     let page = state
         .db(move |c| c.reader()?.left_icloud(&viewer, 3650, None, 1000, now))
         .await?;
@@ -1957,7 +1958,7 @@ pub async fn remove_account(
     };
     let sessions = state.inner.sessions.clone();
     let _ = tokio::task::spawn_blocking(move || sessions.forget(account)).await;
-    let (actor, now) = (s.actor(), now_ms());
+    let (actor, now) = (s.actor(), state.now_ms());
     state
         .db(move |c| c.writer()?.delete_account(&actor, account, now))
         .await?;

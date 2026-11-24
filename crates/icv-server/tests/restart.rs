@@ -22,15 +22,11 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// A daily schedule whose start window begins two hours from now.
+/// A daily schedule whose start window begins two hours from now (test
+/// servers' clocks say it is noon where they are).
 fn not_now() -> serde_json::Value {
-    let local = icv_catalog::time::now_ms() + icv_engine::scheduler::local_offset_ms();
-    let minute = |ms: i64| (ms.div_euclid(60_000)).rem_euclid(1440);
-    let hm = |m: i64| format!("{:02}:{:02}", m / 60, m % 60);
-    let start = minute(local + 2 * 3_600_000);
-    let end = minute(local + 3 * 3_600_000);
     json!({"enabled": true, "everyMinutes": 1440, "cron": null,
-           "windows": [{"start": hm(start), "end": hm(end)}]})
+           "windows": [{"start": "14:00", "end": "15:00"}]})
 }
 
 #[test]
@@ -58,7 +54,8 @@ fn a_restart_in_the_middle_of_a_sync_picks_up_cleanly() {
         sync_now(&ann, &account).await;
         // Well into downloading.
         let mut ok = false;
-        for _ in 0..400 {
+        let end = tokio::time::Instant::now() + PATIENCE;
+        while tokio::time::Instant::now() < end {
             let p = ann.get(&format!("/api/v1/accounts/{account}")).await.body["sync"].clone();
             if p["stage"] == "downloading" && p["done"].as_u64().unwrap_or(0) >= 5 {
                 ok = true;
@@ -92,7 +89,8 @@ fn a_restart_in_the_middle_of_a_sync_picks_up_cleanly() {
         // The run it was in shows as interrupted; a new one goes to the
         // end by itself.
         let mut done = false;
-        for _ in 0..400 {
+        let end = tokio::time::Instant::now() + PATIENCE;
+        while tokio::time::Instant::now() < end {
             let runs = t.catalog.reader().unwrap().sync_runs(id, None, 5).unwrap();
             if runs.len() >= 2
                 && runs[0].status == RunStatus::Succeeded

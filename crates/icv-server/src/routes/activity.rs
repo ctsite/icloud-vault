@@ -18,7 +18,7 @@ use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiPath, ApiQuery, parse_id};
 use crate::messages::{self as m, Key, Message, Notice};
 use crate::state::AppState;
-use crate::util::{now_ms, rfc3339, rfc3339_opt};
+use crate::util::{rfc3339, rfc3339_opt};
 
 /// Which audit entries to list, newest first.
 #[derive(Debug, Deserialize, IntoParams)]
@@ -473,7 +473,7 @@ pub async fn mark_notification_read(
 ) -> ApiResult<StatusCode> {
     let id = NotificationId::new(parse_id("id", &id).map_err(|_| ApiError::not_found())?);
     let user = s.user.id;
-    let now = now_ms();
+    let now = state.now_ms();
     let found = state
         .db(move |c| {
             // Only the user's own: the newest of theirs at or below the id.
@@ -507,7 +507,7 @@ pub async fn mark_all_notifications_read(
     SignedIn(s): SignedIn,
 ) -> ApiResult<StatusCode> {
     let user = s.user.id;
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| c.writer()?.mark_notifications_read(user, None, now))
         .await?;

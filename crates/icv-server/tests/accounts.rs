@@ -882,7 +882,6 @@ async fn the_scheduler_says_what_runs_when() {
         .await
         .body;
     assert!(d["nextRunAt"].is_string());
-    tokio::time::sleep(Duration::from_millis(1)).await;
 }
 
 #[tokio::test]

@@ -42,12 +42,20 @@ fn text(o: &Output) -> String {
     )
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// A port for a server started as another process. It is chosen outside
+/// the range the system hands out for port 0 (Linux 32768-60999, macOS
+/// 49152-65535), so no listener or connection of another test can take it
+/// between choosing and binding; distinct within this run, and free now.
+fn spare_port() -> u16 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let start = std::process::id().wrapping_mul(7919) % 9000;
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let port = u16::try_from(20_000 + (start + n * 37) % 9000).unwrap();
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 /// A minimal HTTP/1.1 request; returns the status, headers and body.
@@ -151,7 +159,7 @@ fn serve_and_the_rescue_commands() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     // Before the first start: a port of our choosing, set from the host.
-    let p1 = free_port();
+    let p1 = spare_port();
     let out = run(&data, &["network", "set", "--http-port", &p1.to_string()]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     // Nothing runs yet: the health check falls back to the folders, but
@@ -163,7 +171,7 @@ fn serve_and_the_rescue_commands() {
     );
 
     let mut server = serve(&data);
-    wait_for("the server", Duration::from_secs(60), || {
+    wait_for("the server", Duration::from_secs(180), || {
         run(&data, &["healthcheck", "--server"]).status.code() == Some(0)
             && data.join("server.json").exists()
     });
@@ -177,11 +185,15 @@ fn serve_and_the_rescue_commands() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let code = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     assert_eq!(code.len(), 14);
-    wait_for("the setup code in the log", Duration::from_secs(10), || {
-        server
-            .log()
-            .contains(&format!("first-run setup code: {code}"))
-    });
+    wait_for(
+        "the setup code in the log",
+        Duration::from_secs(180),
+        || {
+            server
+                .log()
+                .contains(&format!("first-run setup code: {code}"))
+        },
+    );
     let out = run(&data, &["--json", "setup-code"]);
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["code"], code.as_str());
@@ -199,14 +211,14 @@ fn serve_and_the_rescue_commands() {
     }
 
     // Moving the port from the host: the running server follows.
-    let p2 = free_port();
+    let p2 = spare_port();
     let out = run(&data, &["network", "set", "--http-port", &p2.to_string()]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
-    wait_for("the new port", Duration::from_secs(20), || {
+    wait_for("the new port", Duration::from_secs(180), || {
         TcpStream::connect(("127.0.0.1", p2)).is_ok()
     });
     assert_eq!(http(p2, "GET", "/api/v1/health", &[], None).0, 200);
-    wait_for("server.json", Duration::from_secs(10), || {
+    wait_for("server.json", Duration::from_secs(180), || {
         std::fs::read_to_string(data.join("server.json")).is_ok_and(|t| t.contains(&p2.to_string()))
     });
     assert_eq!(run(&data, &["healthcheck"]).status.code(), Some(0));

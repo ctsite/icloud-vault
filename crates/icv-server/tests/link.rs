@@ -65,9 +65,20 @@ async fn new_account(t: &TestServer, c: &Client, session: &str, extra: Value) ->
     c.post("/api/v1/accounts", body).await
 }
 
+/// A six-digit code that is not the one the stand-in's devices show now.
+fn wrong_code(fake: &icv_testkit::Fake) -> String {
+    let now = fake.device_code(APPLE_ID);
+    ["000000", "999999"]
+        .into_iter()
+        .find(|c| now.as_deref() != Some(*c))
+        .unwrap()
+        .to_owned()
+}
+
 async fn wait_status(c: &Client, account: &str, want: &str) -> Value {
     let mut last = Value::Null;
-    for _ in 0..200 {
+    let end = tokio::time::Instant::now() + PATIENCE;
+    while tokio::time::Instant::now() < end {
         let r = c.get(&format!("/api/v1/accounts/{account}")).await;
         last = r.body;
         if last["status"] == want && last["sync"].is_null() {
@@ -122,7 +133,7 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
     assert_eq!(fake.apple_stats(APPLE_ID).codes_sent, 1);
     // A wrong code: the tries left go down. Not a code at all: the same
     // answer, nothing sent to Apple.
-    let r = verify(&ann, &id, "000000").await;
+    let r = verify(&ann, &id, &wrong_code(&fake)).await;
     assert_eq!(r.status, 422, "{}", r.text);
     assert_eq!(r.body["fields"]["code"]["code"], "apple.code_wrong");
     assert_eq!(
@@ -421,12 +432,7 @@ async fn sign_in_outcomes_each_have_their_answer() {
 #[tokio::test]
 async fn codes_expire_and_can_be_sent_again_within_limits() {
     let fake = fake_with(|_| {});
-    let t = TestServer::with_fake(&fake, |o| {
-        o.apple_limits.code_lifetime = Duration::from_millis(600);
-        o.apple_limits.resend_after = Duration::from_millis(300);
-        o.apple_limits.resends = 2;
-    })
-    .await;
+    let t = TestServer::with_fake(&fake, |o| o.apple_limits.resends = 2).await;
     let root = t.setup().await;
     let r = start(&root, link_body()).await;
     let id = r.body["id"].as_str().unwrap().to_owned();
@@ -435,7 +441,8 @@ async fn codes_expire_and_can_be_sent_again_within_limits() {
     let r = another_code(&root, &id).await;
     assert_eq!((r.status, r.code()), (429, "apple.code_too_soon"));
     assert!(r.body["args"]["seconds"].as_u64().unwrap() >= 1);
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    // A code is accepted for five minutes.
+    t.advance(Duration::from_secs(5 * 60 + 1));
     // Too old: not even sent to Apple.
     let submitted = fake.apple_stats(APPLE_ID).codes_submitted;
     let r = verify(&root, &id, &first).await;
@@ -450,11 +457,12 @@ async fn codes_expire_and_can_be_sent_again_within_limits() {
         let r = verify(&root, &id, &first).await;
         assert_eq!(r.status, 422, "{}", r.text);
     }
-    tokio::time::sleep(Duration::from_millis(350)).await;
+    // Another code after 30 seconds.
+    t.advance(Duration::from_secs(31));
     let r = another_code(&root, &id).await;
     assert_eq!(r.status, 200, "{}", r.text);
     let third = fake.device_code(APPLE_ID).unwrap();
-    tokio::time::sleep(Duration::from_millis(350)).await;
+    t.advance(Duration::from_secs(31));
     // No more codes for this session.
     let r = another_code(&root, &id).await;
     assert_eq!((r.status, r.code()), (429, "link.resend_limit"));
@@ -465,7 +473,7 @@ async fn codes_expire_and_can_be_sent_again_within_limits() {
     let r = start(&root, link_body()).await;
     let id = r.body["id"].as_str().unwrap().to_owned();
     for i in 0..5 {
-        let r = verify(&root, &id, "999999").await;
+        let r = verify(&root, &id, &wrong_code(&fake)).await;
         if i < 4 {
             assert_eq!(r.status, 422, "{}", r.text);
         } else {
@@ -480,11 +488,7 @@ async fn codes_expire_and_can_be_sent_again_within_limits() {
 async fn sessions_expire_one_per_apple_id_and_users_may_be_kept_from_linking() {
     let fake = fake_with(|_| {});
     fake.add_apple_account(AppleAccount::new("x@example.invalid", APPLE_PASSWORD));
-    let t = TestServer::with_fake(&fake, |o| {
-        o.apple_limits.flow_lifetime = Duration::from_millis(500);
-        o.apple_limits.code_lifetime = Duration::from_millis(500);
-    })
-    .await;
+    let t = TestServer::with_fake(&fake, |_| {}).await;
     let root = t.setup().await;
     let (ann, _) = t.user(&root, "ann", "user").await;
     let (bob, bob_id) = t.user(&root, "bob", "user").await;
@@ -493,7 +497,8 @@ async fn sessions_expire_one_per_apple_id_and_users_may_be_kept_from_linking() {
     // Someone else cannot start on the same Apple ID meanwhile.
     let r = start(&bob, link_body()).await;
     assert_eq!((r.status, r.code()), (409, "link.in_progress"));
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    // Ten minutes after the last code, the sign-in is dropped.
+    t.advance(Duration::from_secs(10 * 60 + 1));
     let r = ann.get(&session_path(&id)).await;
     assert_eq!((r.status, r.code()), (410, "link.session_expired"));
     assert_eq!(t.server().state().flows_len(), 0);
@@ -674,20 +679,13 @@ async fn without_a_stored_password_signing_in_again_asks_for_it() {
     // Its notification no longer asks for anything.
     let n = ann.get("/api/v1/notifications").await;
     assert_eq!(n.body["needsActionCount"], 0, "{}", n.text);
-    assert!(
-        events
-            .until("event: notification", Duration::from_secs(5))
-            .await
-    );
+    assert!(events.until("event: notification", PATIENCE).await);
 }
 
 #[tokio::test]
 async fn signing_in_again_by_the_owner_an_administrator_or_the_service() {
     let fake = fake_with(|_| {});
-    let t = TestServer::with_fake(&fake, |o| {
-        o.apple_limits.unattended_every = Duration::from_millis(200);
-    })
-    .await;
+    let t = TestServer::with_fake(&fake, |_| {}).await;
     let root = t.setup().await;
     let (admin, _) = t.user(&root, "ada", "admin").await;
     let (ann, _) = t.user(&root, "ann", "user").await;
@@ -730,7 +728,8 @@ async fn signing_in_again_by_the_owner_an_administrator_or_the_service() {
     let codes = fake.apple_stats(APPLE_ID).codes_sent;
     sync_now(&ann, &account).await;
     let mut ok = false;
-    for _ in 0..200 {
+    let end = tokio::time::Instant::now() + PATIENCE;
+    while tokio::time::Instant::now() < end {
         let d = ann.get(&format!("/api/v1/accounts/{account}")).await.body;
         if fake.apple_stats(APPLE_ID).sign_ins == sign_ins + 1
             && d["status"] != "needs_reauth"
@@ -743,9 +742,9 @@ async fn signing_in_again_by_the_owner_an_administrator_or_the_service() {
     }
     assert!(ok, "the service did not sign in again by itself");
     assert_eq!(fake.apple_stats(APPLE_ID).codes_sent, codes);
-    // Trust gone too: it tries once, asks for no code, and leaves it to a
-    // person.
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    // Trust gone too: it tries once (it may again 12 hours after the last
+    // time), asks for no code, and leaves it to a person.
+    t.advance(Duration::from_secs(12 * 3600 + 60));
     fake.apple(|i| {
         i.expire_web_sessions(APPLE_ID);
         i.expire_trust(APPLE_ID);

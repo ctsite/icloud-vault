@@ -5,8 +5,6 @@
 
 mod common;
 
-use std::time::Duration;
-
 use common::*;
 use icv_catalog::{AccountId, Actor};
 use icv_testkit::library::{self, Synthetic};
@@ -125,9 +123,7 @@ async fn removing_restoring_and_clearing_follow_the_contract() {
     assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(r.body, json!({"removed": 3, "vaultOnly": 0}));
     assert!(
-        events
-            .until("\"reason\":\"removed\"", Duration::from_secs(5))
-            .await,
+        events.until("\"reason\":\"removed\"", PATIENCE).await,
         "{}",
         events.seen
     );
@@ -204,11 +200,7 @@ async fn removing_restoring_and_clearing_follow_the_contract() {
         .await;
     assert_eq!(r.body, json!({"restored": 1}));
     assert!(ids(&list(&l.ann, "").await).contains(&pick[0]));
-    assert!(
-        events
-            .until("\"reason\":\"restored\"", Duration::from_secs(5))
-            .await
-    );
+    assert!(events.until("\"reason\":\"restored\"", PATIENCE).await);
     let a = audit(&l.root, "assets.restore").await;
     assert_eq!(
         a[0]["message"],
@@ -254,11 +246,7 @@ async fn removing_restoring_and_clearing_follow_the_contract() {
             .status,
         404
     );
-    assert!(
-        events
-            .until("\"reason\":\"purged\"", Duration::from_secs(5))
-            .await
-    );
+    assert!(events.until("\"reason\":\"purged\"", PATIENCE).await);
     let a = audit(&l.root, "assets.purge").await;
     assert_eq!(
         a[0]["message"],
@@ -426,11 +414,7 @@ async fn the_trash_period_ends_by_itself() {
             .await
             .unwrap();
     assert_eq!(report.purged, 2);
-    assert!(
-        events
-            .until("\"reason\":\"purged\"", Duration::from_secs(5))
-            .await
-    );
+    assert!(events.until("\"reason\":\"purged\"", PATIENCE).await);
     assert_eq!(list(&l.ann, "area=trash").await.len(), 0);
     let a = audit(&l.root, "assets.purge").await;
     assert_eq!(
@@ -488,7 +472,7 @@ async fn purging_waits_for_a_sync_and_restoring_does_not() {
     fake.state.lock().unwrap().download_delay_ms = 150;
     sync_now(&ann, &a).await;
     assert!(
-        eventually(Duration::from_secs(5), || {
+        eventually(PATIENCE, || {
             let ann = ann.clone();
             let a = a.clone();
             async move { !ann.get(&format!("/api/v1/accounts/{a}")).await.body["sync"].is_null() }
@@ -543,9 +527,7 @@ async fn mirror_mode_sends_what_left_icloud_to_the_trash_without_a_person() {
     assert!(trash[0]["trashedBy"].is_null());
     assert_eq!(trash[0]["inIcloud"], false);
     assert!(
-        events
-            .until("\"reason\":\"removed\"", Duration::from_secs(5))
-            .await,
+        events.until("\"reason\":\"removed\"", PATIENCE).await,
         "{}",
         events.seen
     );

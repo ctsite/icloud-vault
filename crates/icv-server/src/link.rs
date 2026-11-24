@@ -42,7 +42,7 @@ use crate::error::ApiError;
 use crate::messages::{self as m, Message};
 use crate::secrets::account_context;
 use crate::state::AppState;
-use crate::util::{now_ms, random_token, rfc3339};
+use crate::util::{random_token, rfc3339};
 
 /// The `account_secrets` kind of a stored Apple ID password.
 pub const PASSWORD_SECRET: &str = "password";
@@ -111,6 +111,8 @@ pub struct AppleSession {
     pub apple_key: String,
     pub purpose: Purpose,
     deadline: Mutex<(Instant, i64)>,
+    /// The server's clock.
+    clock: icv_catalog::time::Clock,
     /// Cleared once verified-and-used or failed: it no longer holds its
     /// Apple ID.
     active: std::sync::atomic::AtomicBool,
@@ -201,7 +203,7 @@ impl AppleSession {
             .deadline
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *d = (Instant::now() + by, now_ms() + ms(by));
+        *d = (self.clock.instant() + by, self.clock.now_ms() + ms(by));
     }
 
     fn is_active(&self) -> bool {
@@ -218,7 +220,7 @@ impl AppleSession {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .0
-            <= Instant::now()
+            <= self.clock.instant()
     }
 
     fn expires_ms(&self) -> i64 {
@@ -230,10 +232,11 @@ impl AppleSession {
 
     fn view(&self, inner: &SessionInner, state: &AppState) -> AppleSessionView {
         let limits = state.options().apple_limits;
-        let now = now_ms();
+        let now = self.clock.now_ms();
+        let since = |at: Instant| self.clock.instant().saturating_duration_since(at);
         let resend_at = match (inner.stage, inner.code_sent_at) {
             (Stage::CodeSent | Stage::Verifying, Some(at)) => Some(rfc3339(
-                now + (ms(limits.resend_after) - ms(at.elapsed())).max(0),
+                now + (ms(limits.resend_after) - ms(since(at))).max(0),
             )),
             _ => None,
         };
@@ -317,7 +320,8 @@ pub async fn start(state: &AppState, s: Start) -> Result<AppleSessionView, ApiEr
             None => SessionState::new(),
         };
         let auth = AuthClient::new(realm, initial).map_err(ApiError::internal)?;
-        let now = now_ms();
+        let clock = state.clock().clone();
+        let now = clock.now_ms();
         let session = Arc::new(AppleSession {
             id: random_token(),
             user: s.user,
@@ -325,9 +329,10 @@ pub async fn start(state: &AppState, s: Start) -> Result<AppleSessionView, ApiEr
             apple_key: key,
             purpose: s.purpose,
             deadline: Mutex::new((
-                Instant::now() + limits.flow_lifetime,
+                clock.instant() + limits.flow_lifetime,
                 now + ms(limits.flow_lifetime),
             )),
+            clock,
             active: std::sync::atomic::AtomicBool::new(true),
             inner: tokio::sync::Mutex::new(SessionInner {
                 apple_id: s.apple_id.trim().to_owned(),
@@ -534,8 +539,8 @@ async fn request_code(
                 ));
             }
             inner.stage = Stage::CodeSent;
-            inner.code_sent_at = Some(Instant::now());
-            inner.code_sent_ms = Some(now_ms());
+            inner.code_sent_at = Some(session.clock.instant());
+            inner.code_sent_ms = Some(session.clock.now_ms());
             inner.code_length = r.code_length.unwrap_or(6);
             // Ten minutes from the last code asked for.
             session.extend(state.options().apple_limits.flow_lifetime);
@@ -690,7 +695,7 @@ pub(crate) async fn save_signed_in(
         PasswordChoice::Forget => Some(false),
         PasswordChoice::Keep => None,
     };
-    let now = now_ms();
+    let now = state.now_ms();
     let trust = trusted.then_some(now + TRUST_LIFETIME_MS);
     let actor = Actor::user(actor_user);
     let resolved = state
@@ -732,7 +737,7 @@ pub async fn store_password(
         &account_context(account, PASSWORD_SECRET),
         password.as_bytes(),
     );
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| {
             c.writer()?.put_account_secret(
@@ -776,8 +781,8 @@ pub fn verified_view(
     realm: icv_catalog::Realm,
     account: AccountId,
     keep: bool,
+    now: i64,
 ) -> AppleSessionView {
-    let now = now_ms();
     AppleSessionView {
         id: String::new(),
         purpose: "sign_in_again".into(),
@@ -845,10 +850,9 @@ async fn step_code(
     if inner.stage != Stage::CodeSent {
         return Err(ApiError::new(StatusCode::CONFLICT, "link.wrong_step"));
     }
-    if inner
-        .code_sent_at
-        .is_none_or(|at| at.elapsed() > limits.code_lifetime)
-    {
+    if inner.code_sent_at.is_none_or(|at| {
+        session.clock.instant().saturating_duration_since(at) > limits.code_lifetime
+    }) {
         // Too old to be accepted: not sent to Apple (Apple answers a
         // wrong and an expired code alike).
         return Err(code_wrong());
@@ -911,10 +915,11 @@ pub async fn resend(
         if inner.stage != Stage::CodeSent {
             return Err(ApiError::new(StatusCode::CONFLICT, "link.wrong_step"));
         }
+        let since = |at: Instant| f.clock.instant().saturating_duration_since(at);
         if let Some(at) = inner.code_sent_at
-            && at.elapsed() < limits.resend_after
+            && since(at) < limits.resend_after
         {
-            let wait = (limits.resend_after - at.elapsed()).as_secs().max(1);
+            let wait = (limits.resend_after - since(at)).as_secs().max(1);
             return Err(
                 ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.code_too_soon")
                     .retry_after(wait)
@@ -923,8 +928,9 @@ pub async fn resend(
         }
         if inner.resends >= limits.resends {
             return Err(
-                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.resend_limit")
-                    .retry_after(u64::try_from(f.expires_ms() - now_ms()).unwrap_or(1000) / 1000),
+                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.resend_limit").retry_after(
+                    u64::try_from(f.expires_ms() - f.clock.now_ms()).unwrap_or(1000) / 1000,
+                ),
             );
         }
         inner.resends += 1;
@@ -1006,7 +1012,7 @@ pub async fn after_session_ended(state: &AppState, account: AccountId) {
         return;
     };
     if session.trust_token.is_none()
-        || acct.trust_expires_at.is_some_and(|t| t <= now_ms())
+        || acct.trust_expires_at.is_some_and(|t| t <= state.now_ms())
         || !apple_limits::unattended_allowed(state, &acct.apple_id, account).await
     {
         return;
@@ -1071,7 +1077,7 @@ pub async fn after_session_ended(state: &AppState, account: AccountId) {
     {
         return;
     }
-    let now = now_ms();
+    let now = state.now_ms();
     if let Ok(resolved) = state
         .db(move |c| {
             c.writer()?

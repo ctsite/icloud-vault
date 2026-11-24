@@ -17,7 +17,6 @@ use crate::limit::ip_key;
 use crate::routes::session::{SessionView, answer_with_session, audit, start_session};
 use crate::routes::views::{display_name, username};
 use crate::state::AppState;
-use crate::util::now_ms;
 
 /// Which step of setup the browser is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -175,7 +174,7 @@ pub async fn create_first_admin(
     }
     let hash = state.passwords().hash(Zeroizing::new(req.password)).await?;
     let ip = meta.ip.to_string();
-    let now = now_ms();
+    let now = state.now_ms();
     let created = state
         .db(move |c| {
             c.writer()?.create_user(

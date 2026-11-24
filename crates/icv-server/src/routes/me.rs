@@ -20,7 +20,7 @@ use crate::routes::views::{
 };
 use crate::state::AppState;
 use crate::totp;
-use crate::util::{now_ms, rfc3339};
+use crate::util::rfc3339;
 
 /// The signed-in user.
 #[utoipa::path(get, path = "/api/v1/me", tag = "me",
@@ -52,7 +52,7 @@ pub async fn update_me(
     let name = display_name(&req.display_name)
         .ok_or_else(|| ApiError::validation("displayName", "display_name.required"))?;
     let user = s.user.id;
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| {
             c.writer()?
@@ -97,7 +97,7 @@ pub async fn update_preferences(
     let prefs = serde_json::to_value(&stored).map_err(ApiError::internal)?;
     let user = s.user.id;
     let language = req.language;
-    let now = now_ms();
+    let now = state.now_ms();
     let u = state
         .db(move |c| {
             c.writer()?.update_profile(
@@ -148,7 +148,7 @@ pub async fn change_password(
     let hash = state.passwords().hash(new).await?;
     let actor = s.actor();
     let (user, keep) = (s.user.id, s.session.id);
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| {
             let mut w = c.writer()?;
@@ -194,7 +194,7 @@ pub async fn list_sessions(
 ) -> ApiResult<Json<SessionList>> {
     let user = s.user.id;
     let list = state.db(move |c| c.reader()?.sessions(user)).await?;
-    let now = now_ms();
+    let now = state.now_ms();
     Ok(Json(SessionList {
         items: list
             .into_iter()
@@ -280,7 +280,7 @@ pub struct TotpSetup {
 
 /// Whether the session signed in or confirmed its password recently.
 fn recently_proven(state: &AppState, s: &SessionAuth) -> bool {
-    let now = now_ms();
+    let now = state.now_ms();
     let window = i64::try_from(state.options().sessions.elevation.as_millis()).unwrap_or(i64::MAX);
     s.session.created_at > now - window || s.session.elevated_until.is_some_and(|t| t > now)
 }
@@ -315,7 +315,7 @@ pub async fn start_totp(
         .keys()
         .seal(&crate::secrets::totp_context(s.user.id), &secret[..]);
     let user = s.user.id;
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| {
             c.writer()?
@@ -356,7 +356,7 @@ async fn new_recovery_codes(
 ) -> ApiResult<RecoveryCodes> {
     let codes = totp::new_recovery_codes();
     let hashes: Vec<Vec<u8>> = codes.iter().map(|c| totp::recovery_code_hash(c)).collect();
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| c.writer()?.replace_recovery_codes(user, &hashes, now))
         .await?;
@@ -390,7 +390,7 @@ pub async fn enable_totp(
         .map_err(ApiError::rate_limited)?;
     let user = s.user.id;
     let keys = state.keys().clone();
-    let now = now_ms();
+    let now = state.now_ms();
     let outcome = state
         .db(move |c| {
             let Some(secret) = c.reader()?.totp_secret(user)? else {
@@ -446,7 +446,7 @@ pub async fn disable_totp(
     confirm_password(&state, &s, "password", req.password).await?;
     let actor = s.actor();
     let user = s.user.id;
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| c.writer()?.remove_totp(&actor, user, now))
         .await?;

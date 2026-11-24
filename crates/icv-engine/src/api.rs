@@ -95,6 +95,21 @@ pub(crate) struct Api {
     pub cancel: Cancel,
     /// Set while a person paused the run: no request starts.
     paused: tokio::sync::watch::Receiver<bool>,
+    /// Requests under way (holding a permit).
+    under_way: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// A request slot; the request counts as under way while it is held.
+#[derive(Debug)]
+pub struct RequestPermit {
+    _slot: OwnedSemaphorePermit,
+    under_way: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Drop for RequestPermit {
+    fn drop(&mut self) {
+        self.under_way.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Api {
@@ -117,7 +132,15 @@ impl Api {
             counter,
             cancel,
             paused,
+            under_way: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
+    }
+
+    /// Counts the requests under way in `under_way` (the engine's view of
+    /// the run).
+    pub fn counting(mut self, under_way: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        self.under_way = under_way;
+        self
     }
 
     /// Waits while the run is paused (or until it is cancelled).
@@ -143,8 +166,24 @@ impl Api {
     }
 
     /// Waits out a pause (by a person, or for throttling) or a
-    /// cancellation, and takes a request slot.
-    pub async fn permit(&self) -> Result<OwnedSemaphorePermit> {
+    /// cancellation, and takes a request slot. A pause that comes while
+    /// waiting for the slot is honoured too: once paused, no request starts
+    /// after those under way.
+    pub async fn permit(&self) -> Result<RequestPermit> {
+        loop {
+            let slot = self.slot().await?;
+            self.under_way.fetch_add(1, Ordering::SeqCst);
+            let permit = RequestPermit {
+                _slot: slot,
+                under_way: self.under_way.clone(),
+            };
+            if !*self.paused.borrow() {
+                return Ok(permit);
+            }
+        }
+    }
+
+    async fn slot(&self) -> Result<OwnedSemaphorePermit> {
         self.unpaused().await?;
         loop {
             if self.cancel.is_cancelled() {

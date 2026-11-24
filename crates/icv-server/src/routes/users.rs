@@ -27,7 +27,7 @@ use crate::routes::views::{
     Count, RoleView, SuperAdminView, UserView, check_language, display_name, username,
 };
 use crate::state::AppState;
-use crate::util::{now_ms, rfc3339};
+use crate::util::rfc3339;
 
 /// A user in the administrators' list.
 #[derive(Debug, Serialize, ToSchema)]
@@ -196,7 +196,7 @@ pub async fn create_user(
         req.language,
         req.must_change_password || generated.is_some(),
     );
-    let now = now_ms();
+    let now = state.now_ms();
     let user = state
         .db(move |c| {
             let id = c.writer()?.create_user(
@@ -284,7 +284,7 @@ pub async fn get_user(
             Ok((r.user_grants(uid)?, r.sessions(uid)?))
         })
         .await?;
-    let now = now_ms();
+    let now = state.now_ms();
     Ok(Json(UserDetail {
         user: (&user).into(),
         grants: grants
@@ -353,7 +353,7 @@ pub async fn update_user(
     let actor = admin.actor();
     let uid = target.id;
     let disabled = req.disabled;
-    let now = now_ms();
+    let now = state.now_ms();
     let updated = state
         .db(move |c| {
             let mut w = c.writer()?;
@@ -432,7 +432,7 @@ pub async fn delete_user(
             .with_message(crate::messages::Message::new(key).arg("count", owned)));
     }
     let actor = admin.actor();
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| c.writer()?.delete_user(&actor, target.id, now))
         .await
@@ -490,7 +490,7 @@ pub async fn reset_user_password(
     let actor = admin.actor();
     let keep = (admin.user.id == target.id).then_some(admin.session.id);
     let must = req.must_change_password;
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| {
             let mut w = c.writer()?;
@@ -517,7 +517,7 @@ pub async fn remove_user_totp(
     let (target, sa) = load(&state, &id).await?;
     protect_super_admin(&admin, &target, sa)?;
     let actor = admin.actor();
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| c.writer()?.remove_totp(&actor, target.id, now))
         .await?;
@@ -591,7 +591,7 @@ pub async fn transfer_super_admin(
     }
     confirm_password(&state, &s, "password", req.password).await?;
     let actor = s.actor();
-    let now = now_ms();
+    let now = state.now_ms();
     state
         .db(move |c| c.writer()?.transfer_super_admin(&actor, to, now))
         .await?;

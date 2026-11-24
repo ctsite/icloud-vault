@@ -41,7 +41,7 @@ use zeroize::Zeroizing;
 use crate::error::ApiError;
 use crate::net::client::ClientMeta;
 use crate::state::{AppState, Touch};
-use crate::util::{b64url, constant_eq, now_ms, sha256_labelled};
+use crate::util::{b64url, constant_eq, sha256_labelled};
 
 pub const SESSION_COOKIE: &str = "icv_session";
 pub const SESSION_COOKIE_SECURE: &str = "__Host-icv_session";
@@ -334,7 +334,7 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
         let id = viewer
             .token()
             .ok_or_else(|| ApiError::internal("token viewer"))?;
-        let now = now_ms();
+        let now = state.now_ms();
         state.touch(Touch::Token(id), move |c| {
             c.writer()?.touch_api_token(id, now)
         });
@@ -362,7 +362,7 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
     let token = Zeroizing::new(token);
     let hash = session_hash(&token);
     let lifetimes = state.options().sessions;
-    let now = now_ms();
+    let now = state.now_ms();
     let found = state
         .db(move |c| {
             let r = c.reader()?;

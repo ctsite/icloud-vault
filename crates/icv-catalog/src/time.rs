@@ -6,7 +6,9 @@
 //! and its days and months are cut from that same number.
 
 use std::fmt;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +22,80 @@ pub fn now_ms() -> i64 {
         .ok()
         .and_then(|d| i64::try_from(d.as_millis()).ok())
         .unwrap_or(0)
+}
+
+/// Where the time comes from: the system clock, or one that tests move
+/// forward.
+///
+/// Everything that judges time windows (sessions, locks, challenges,
+/// schedules) reads one clock, so a test can let "fifteen minutes pass"
+/// by moving it instead of sleeping, and nothing depends on how fast the
+/// machine runs. A movable clock still runs with the system clock; moving
+/// it adds to both its wall-clock time ([`Clock::now_ms`]) and its
+/// monotonic time ([`Clock::instant`]).
+#[derive(Debug, Clone, Default)]
+pub struct Clock(Option<Arc<Shift>>);
+
+#[derive(Debug, Default)]
+struct Shift {
+    /// Added to the system clock, in milliseconds.
+    ms: AtomicI64,
+    /// The local time zone's offset from UTC, when it is fixed.
+    local_offset_ms: Option<i64>,
+}
+
+impl Clock {
+    /// The system clock.
+    pub fn system() -> Self {
+        Self(None)
+    }
+
+    /// A clock that starts at the system time and can be moved forward
+    /// with [`Clock::advance`] (for tests).
+    pub fn movable() -> Self {
+        Self(Some(Arc::new(Shift::default())))
+    }
+
+    /// A movable clock whose local time of day is `time_of_day` now (a
+    /// fixed time zone, so schedules do not depend on when tests run).
+    pub fn movable_at_local(time_of_day: Duration) -> Self {
+        let now = now_ms();
+        let want = i64::try_from(time_of_day.as_millis()).unwrap_or(0);
+        let offset = want - now.rem_euclid(DAY_MS);
+        Self(Some(Arc::new(Shift {
+            ms: AtomicI64::new(0),
+            local_offset_ms: Some(offset),
+        })))
+    }
+
+    fn shift_ms(&self) -> i64 {
+        self.0.as_ref().map_or(0, |s| s.ms.load(Ordering::SeqCst))
+    }
+
+    /// Milliseconds since the Unix epoch.
+    pub fn now_ms(&self) -> i64 {
+        now_ms().saturating_add(self.shift_ms())
+    }
+
+    /// Monotonic time, for deadlines in memory.
+    pub fn instant(&self) -> Instant {
+        let now = Instant::now();
+        let shift = u64::try_from(self.shift_ms()).unwrap_or(0);
+        now.checked_add(Duration::from_millis(shift)).unwrap_or(now)
+    }
+
+    /// The local time zone's offset from UTC, when this clock fixes it.
+    pub fn local_offset_ms(&self) -> Option<i64> {
+        self.0.as_ref().and_then(|s| s.local_offset_ms)
+    }
+
+    /// Moves a movable clock forward. Panics on the system clock: only
+    /// tests move time.
+    pub fn advance(&self, by: Duration) {
+        let s = self.0.as_ref().expect("only a movable clock can be moved");
+        let ms = i64::try_from(by.as_millis()).unwrap_or(i64::MAX);
+        s.ms.fetch_add(ms, Ordering::SeqCst);
+    }
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date.
@@ -138,6 +214,30 @@ impl fmt::Display for Month {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_movable_clock_moves_both_kinds_of_time() {
+        let c = Clock::movable();
+        let (wall, mono) = (c.now_ms(), c.instant());
+        c.advance(Duration::from_secs(3600));
+        assert!(c.now_ms() - wall >= 3_600_000);
+        assert!(c.instant().duration_since(mono) >= Duration::from_secs(3600));
+        // Clones share it.
+        let d = c.clone();
+        d.advance(Duration::from_secs(60));
+        assert!(c.now_ms() - wall >= 3_660_000);
+        assert_eq!(Clock::system().local_offset_ms(), None);
+        let noon = Clock::movable_at_local(Duration::from_secs(12 * 3600));
+        let local = noon.now_ms() + noon.local_offset_ms().unwrap();
+        let tod = local.rem_euclid(DAY_MS);
+        assert!((43_200_000..43_200_000 + 60_000).contains(&tod), "{tod}");
+    }
+
+    #[test]
+    #[should_panic(expected = "only a movable clock")]
+    fn the_system_clock_does_not_move() {
+        Clock::system().advance(Duration::from_secs(1));
+    }
 
     #[test]
     fn civil_round_trip() {

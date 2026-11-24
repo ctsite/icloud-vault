@@ -23,7 +23,6 @@ use crate::error::{Error, Result};
 use crate::ids::{AccountId, LibraryId, SessionId, TokenId, UserId};
 use crate::model::{Area, LibraryKind, Role, TokenScope};
 use crate::sql::placeholders;
-use crate::time::now_ms;
 
 /// Who a [`Viewer`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -315,7 +314,7 @@ impl Reader<'_> {
     /// `None` when there is no such session, it expired, it still waits
     /// for the second factor, or its user is disabled.
     pub fn viewer_for_session(&self, token_hash: &[u8]) -> Result<Option<(Viewer, Session)>> {
-        let now = now_ms();
+        let now = self.clock.now_ms();
         self.snapshot(|c| {
             let s = c
                 .prepare_cached(&format!(
@@ -341,7 +340,7 @@ impl Reader<'_> {
     /// there is no such token, it was revoked or expired, or its creator is
     /// disabled.
     pub fn viewer_for_api_token(&self, token_hash: &[u8]) -> Result<Option<Viewer>> {
-        let now = now_ms();
+        let now = self.clock.now_ms();
         self.snapshot(|c| {
             let id: Option<TokenId> = c
                 .prepare_cached("SELECT id FROM api_tokens WHERE token_hash = ?1")?
@@ -362,12 +361,12 @@ impl Reader<'_> {
 
     /// The accounts the viewer may see right now.
     pub fn visible_accounts(&self, viewer: &Viewer) -> Result<Vec<AccountId>> {
-        self.snapshot(|c| Ok(resolve(c, viewer, now_ms())?.accounts))
+        self.snapshot(|c| Ok(resolve(c, viewer, self.clock.now_ms())?.accounts))
     }
 
     /// Whether the viewer may open the hidden area right now.
     pub fn may_see_hidden(&self, viewer: &Viewer) -> Result<bool> {
-        self.snapshot(|c| Ok(resolve(c, viewer, now_ms())?.hidden))
+        self.snapshot(|c| Ok(resolve(c, viewer, self.clock.now_ms())?.hidden))
     }
 
     /// Runs a read of photos: one read transaction, the viewer's scope
@@ -378,7 +377,7 @@ impl Reader<'_> {
         f: impl FnOnce(&Connection, &Scope) -> Result<T>,
     ) -> Result<T> {
         self.snapshot(|c| {
-            let scope = resolve(c, viewer, now_ms())?;
+            let scope = resolve(c, viewer, self.clock.now_ms())?;
             f(c, &scope)
         })
     }

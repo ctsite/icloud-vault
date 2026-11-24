@@ -14,7 +14,6 @@ use crate::model::TokenScope;
 use crate::query::visible_asset;
 use crate::scope::{self, Viewer};
 use crate::sql::parse_json;
-use crate::time::now_ms;
 
 /// A new API token. The caller makes the token, shows it once and passes
 /// only its hash.
@@ -232,7 +231,7 @@ impl Writer<'_> {
             return Err(Error::Invalid("the annotation is too large".into()));
         }
         let tx = self.tx()?;
-        let scope = scope::resolve(&tx, viewer, now_ms())?;
+        let scope = scope::resolve(&tx, viewer, now)?;
         check_annotation_writer(&scope, namespace)?;
         let Some(info) = visible_asset(&tx, &scope, asset)? else {
             return Err(Error::NotFound("asset"));
@@ -275,7 +274,7 @@ impl Writer<'_> {
         now: i64,
     ) -> Result<bool> {
         let tx = self.tx()?;
-        let scope = scope::resolve(&tx, viewer, now_ms())?;
+        let scope = scope::resolve(&tx, viewer, now)?;
         check_annotation_writer(&scope, namespace)?;
         let Some(info) = visible_asset(&tx, &scope, asset)? else {
             return Err(Error::NotFound("asset"));

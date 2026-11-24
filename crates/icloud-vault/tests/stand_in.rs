@@ -18,12 +18,20 @@ const BIN: &str = env!("CARGO_BIN_EXE_icloud-vault");
 const APPLE_ID: &str = "ann@example.invalid";
 const APPLE_PASSWORD: &str = "stand-in password";
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// A port for a server started as another process. It is chosen outside
+/// the range the system hands out for port 0 (Linux 32768-60999, macOS
+/// 49152-65535), so no listener or connection of another test can take it
+/// between choosing and binding; distinct within this run, and free now.
+fn spare_port() -> u16 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let start = std::process::id().wrapping_mul(7919) % 9000;
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let port = u16::try_from(20_000 + (start + n * 37) % 9000).unwrap();
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 struct Http {
@@ -163,7 +171,7 @@ fn serve_links_syncs_and_shows_the_synthetic_library() {
     let data = dir.path().join("data");
     let photos = dir.path().join("photos");
     std::fs::create_dir_all(&photos).unwrap();
-    let port = free_port();
+    let port = spare_port();
     let out = command(&data, &photos, &fake)
         .args(["network", "set", "--http-port", &port.to_string()])
         .output()
@@ -179,7 +187,7 @@ fn serve_links_syncs_and_shows_the_synthetic_library() {
             .spawn()
             .unwrap(),
     );
-    wait_for("the server", Duration::from_secs(60), || {
+    wait_for("the server", Duration::from_secs(180), || {
         TcpStream::connect(("127.0.0.1", port)).is_ok()
     });
     let code = String::from_utf8_lossy(

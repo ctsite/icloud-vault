@@ -174,6 +174,29 @@ impl Updates {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = id;
     }
+
+    /// Clears the upgrade being prepared, if it is still `id`.
+    fn done_preparing(&self, id: &str) {
+        let mut p = self
+            .preparing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if p.as_deref() == Some(id) {
+            *p = None;
+        }
+    }
+
+    /// Whether an upgrade is being prepared that has not failed. A failed
+    /// one shows as rolled back as soon as its failure is written, while
+    /// the task that prepared it may still be finishing; a new upgrade may
+    /// start from then on.
+    fn preparing_unfailed(&self) -> bool {
+        self.preparing().is_some_and(|id| {
+            self.journal
+                .request(&id)
+                .is_none_or(|r| r.failure.is_none())
+        })
+    }
 }
 
 fn updates(state: &AppState) -> &Updates {
@@ -572,7 +595,7 @@ pub(crate) async fn start_upgrade(
     let Ok(_one) = updates(state).starting.try_lock() else {
         return Err(ApiError::new(StatusCode::CONFLICT, "upgrade.in_progress"));
     };
-    if upgrade_running(state) || updates(state).preparing().is_some() {
+    if upgrade_running(state) || updates(state).preparing_unfailed() {
         return Err(ApiError::new(StatusCode::CONFLICT, "upgrade.in_progress"));
     }
     let inst = install(state, true).await;
@@ -685,7 +708,7 @@ pub(crate) async fn start_upgrade(
     let st = state.clone();
     tokio::spawn(async move {
         prepare(&st, inst, req).await;
-        updates(&st).set_preparing(None);
+        updates(&st).done_preparing(&id);
         updates(&st).wake.notify_one();
     });
     Ok(view)

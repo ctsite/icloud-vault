@@ -7,6 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use icv_catalog::time::Clock;
 use icv_catalog::{Actor, Catalog};
 use icv_server::{KeyRing, NetworkSettings, PasswordParams, RunningServer, ServerOptions};
 use reqwest::Method;
@@ -34,14 +35,17 @@ pub fn options(dir: &std::path::Path) -> ServerOptions {
     o.grace = Duration::from_secs(2);
     o.stream_heartbeat = Duration::from_millis(200);
     // Nothing a test does may reach Apple: without a stand-in of its own,
-    // a test talks to a loopback port where nothing listens.
-    o.use_stand_in(&format!("http://127.0.0.1:{}", free_port()))
-        .unwrap();
+    // a test talks to a loopback port where nothing listens (port 9, a
+    // privileged port: a free port chosen now could be taken by another
+    // test's listener later).
+    o.use_stand_in("http://127.0.0.1:9").unwrap();
+    // Time moves when a test says so (sessions, locks, challenges), and
+    // the local time is noon, far from the default schedule's window
+    // (02:00-06:00), so no scheduled sync starts unless a test asks.
+    o.clock = Clock::movable_at_local(Duration::from_secs(12 * 3600));
     o.scheduler_recheck = Duration::from_millis(500);
     o.notify_interval = Duration::from_millis(100);
-    // Nor GitHub (port 9 is a privileged port nothing here listens on; a
-    // free port taken now could race with the ports tests pick), nor a
-    // Docker of the machine running the tests.
+    // Nor GitHub, nor a Docker of the machine running the tests.
     o.updates.use_github_stand_in("http://127.0.0.1:9").unwrap();
     o.updates.docker_socket = dir.join("no-docker.sock");
     o
@@ -189,6 +193,28 @@ impl TestServer {
 
     pub fn server(&self) -> &RunningServer {
         self.server.as_ref().unwrap()
+    }
+
+    /// The server's clock.
+    pub fn clock(&self) -> &Clock {
+        self.server().state().clock()
+    }
+
+    /// Lets `by` pass on the server's clock (instead of sleeping).
+    pub fn advance(&self, by: Duration) {
+        self.clock().advance(by);
+    }
+
+    /// A port of 127.0.0.1 kept open for the server: setting it in the
+    /// network settings serves this listener (nothing can take the port
+    /// in between).
+    pub fn reserve_port(&self) -> u16 {
+        self.server()
+            .state()
+            .options()
+            .handover
+            .reserve("127.0.0.1".parse().unwrap())
+            .unwrap()
     }
 
     pub fn client(&self) -> Client {
@@ -463,15 +489,6 @@ pub fn media_without_tools() -> icv_media::MediaProcessor {
     icv_media::MediaProcessor::new(config, icv_media::Capabilities::detect(&none))
 }
 
-/// A port nothing listens on right now.
-pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 /// A self-signed certificate for `names`, valid from `days_from` to
 /// `days_to` days from now, written as PEM files in `dir`.
 pub fn certificate(
@@ -505,6 +522,12 @@ pub fn certificate(
         cert.pem(),
     )
 }
+
+/// How long a test waits for something that happens in the background
+/// before calling it a failure: generous, because a loaded machine (the
+/// whole workspace's tests at once, a small NAS) can be slow, and a wait
+/// that succeeds ends as soon as it does.
+pub const PATIENCE: Duration = Duration::from_secs(120);
 
 /// Polls `f` until it is true or `timeout` passes.
 pub async fn eventually<F, Fut>(timeout: Duration, mut f: F) -> bool
@@ -598,7 +621,8 @@ pub async fn link_account(
 
 /// Starts a sync, waiting for one that runs to end first.
 pub async fn sync_now(c: &Client, account: &str) {
-    for _ in 0..200 {
+    let end = tokio::time::Instant::now() + PATIENCE;
+    while tokio::time::Instant::now() < end {
         let r = c
             .post_empty(&format!("/api/v1/accounts/{account}/sync"))
             .await;
@@ -614,7 +638,8 @@ pub async fn sync_now(c: &Client, account: &str) {
 /// Waits until the account has `status` and no run in progress.
 pub async fn settled(c: &Client, account: &str, status: &str) -> Value {
     let mut last = Value::Null;
-    for _ in 0..400 {
+    let end = tokio::time::Instant::now() + PATIENCE;
+    while tokio::time::Instant::now() < end {
         let r = c.get(&format!("/api/v1/accounts/{account}")).await;
         last = r.body;
         if last["status"] == status && last["sync"].is_null() {
@@ -643,7 +668,7 @@ impl Events {
             body: Box::pin(res.bytes_stream()),
             seen: String::new(),
         };
-        assert!(e.until("event: ready", Duration::from_secs(5)).await);
+        assert!(e.until("event: ready", PATIENCE).await);
         e
     }
 

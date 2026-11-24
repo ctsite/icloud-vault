@@ -25,6 +25,7 @@ pub struct Limiter {
     lock: Duration,
     cap: usize,
     entries: Mutex<HashMap<String, Entry>>,
+    clock: icv_catalog::time::Clock,
 }
 
 impl Limiter {
@@ -36,7 +37,14 @@ impl Limiter {
             lock,
             cap: cap.max(16),
             entries: Mutex::new(HashMap::new()),
+            clock: icv_catalog::time::Clock::system(),
         }
+    }
+
+    /// The same limiter, timed by `clock`.
+    pub fn clocked(mut self, clock: icv_catalog::time::Clock) -> Self {
+        self.clock = clock;
+        self
     }
 
     fn table(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
@@ -47,7 +55,7 @@ impl Limiter {
 
     /// `Err(seconds)` while the key is locked.
     pub fn check(&self, key: &str) -> Result<(), u64> {
-        self.check_at(key, Instant::now())
+        self.check_at(key, self.clock.instant())
     }
 
     fn check_at(&self, key: &str, now: Instant) -> Result<(), u64> {
@@ -60,7 +68,7 @@ impl Limiter {
     /// Counts an event. `Ok(events left before the lock)`, or
     /// `Err(seconds)` when the key is (now) locked.
     pub fn hit(&self, key: &str) -> Result<u32, u64> {
-        self.hit_at(key, Instant::now())
+        self.hit_at(key, self.clock.instant())
     }
 
     fn hit_at(&self, key: &str, now: Instant) -> Result<u32, u64> {

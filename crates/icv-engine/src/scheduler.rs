@@ -30,6 +30,8 @@ pub struct Scheduler {
     /// Longest sleep between looks at the accounts (their settings may
     /// change meanwhile).
     pub recheck: Duration,
+    /// What time it is, and the local time zone (tests fix both).
+    pub clock: icv_catalog::time::Clock,
 }
 
 impl Scheduler {
@@ -40,6 +42,7 @@ impl Scheduler {
             tx,
             rx: tokio::sync::Mutex::new(rx),
             recheck: Duration::from_secs(60),
+            clock: icv_catalog::time::Clock::system(),
         }
     }
 
@@ -50,8 +53,8 @@ impl Scheduler {
 
     /// When each enabled account is due next (UTC milliseconds).
     pub async fn due(&self) -> crate::Result<HashMap<AccountId, i64>> {
-        let offset = local_offset_ms();
-        let now = icv_catalog::time::now_ms();
+        let offset = self.clock.local_offset_ms().unwrap_or_else(local_offset_ms);
+        let now = self.clock.now_ms();
         let accounts = self.engine.inner.db(|c| c.reader()?.accounts()).await?;
         let mut out = HashMap::new();
         // An account that needs a person to sign in again waits for them.
@@ -109,7 +112,7 @@ impl Scheduler {
         let mut trash_checked = 0i64;
         loop {
             let due = self.due().await?;
-            let now = icv_catalog::time::now_ms();
+            let now = self.clock.now_ms();
             // Trash past its time is purged by a successful sync; accounts
             // that do not sync now (signed out, disabled, unscheduled, or
             // failing) are seen to here, before any sync starts.

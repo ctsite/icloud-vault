@@ -26,7 +26,6 @@ use crate::messages::{self as m, Notice};
 use crate::routes::activity::{NotificationView, names_of, view_of};
 use crate::routes::views::{NotificationPreferences, StoredPreferences};
 use crate::state::{AppState, Audience, ServerEvent};
-use crate::util::now_ms;
 
 /// Where the dispatcher is.
 const CURSOR: &str = "notify.cursor";
@@ -78,7 +77,7 @@ pub(crate) async fn dispatch_loop(state: AppState) {
                 .db(|c| c.reader()?.latest_notification_id())
                 .await
                 .unwrap_or(NotificationId::new(0));
-            let now = now_ms();
+            let now = state.now_ms();
             let _ = state
                 .db(move |c| c.writer()?.set_server_state(CURSOR, &latest.get(), now))
                 .await;
@@ -117,7 +116,7 @@ pub(crate) async fn dispatch_loop(state: AppState) {
             });
             deliver(&state, user, &view).await;
             cursor = id;
-            let now = now_ms();
+            let now = state.now_ms();
             let _ = state
                 .db(move |c| c.writer()?.set_server_state(CURSOR, &id.get(), now))
                 .await;
@@ -228,7 +227,7 @@ async fn deliver(state: &AppState, user: UserId, view: &NotificationView) {
         if let Err(e) = &r {
             tracing::warn!(channel = ch.id.get(), error = %e, "a notification could not be sent");
         }
-        let (cid, now) = (ch.id, now_ms());
+        let (cid, now) = (ch.id, state.now_ms());
         let _ = state
             .db(move |c| {
                 c.writer()?.record_channel_delivery(
@@ -301,7 +300,7 @@ pub async fn send_test(
         tags: "test_tube",
     };
     let r = channels::send(&cfg, &topic, &msg, state.options().channel_timeout).await;
-    let now = now_ms();
+    let now = state.now_ms();
     let err = r.as_ref().err().cloned();
     let _ = state
         .db(move |c| {
@@ -345,7 +344,7 @@ pub(crate) async fn after_run(state: &AppState, account: AccountId, run: SyncRun
     let Ok((Some(run), Some(acct), users)) = found else {
         return;
     };
-    let now = now_ms();
+    let now = state.now_ms();
     if ok && run.kind != RunKind::DryRun && run.status == RunStatus::Succeeded {
         let apply = &run.counts["apply"];
         let n = Notice::new(m::NOTE_SYNC_DONE_TITLE, Some(m::NOTE_SYNC_DONE_BODY))
@@ -413,7 +412,7 @@ pub(crate) async fn first_sync(state: &AppState, account: AccountId, by: UserId,
         .filter(|u| !u.disabled && u.role.is_admin() && u.id != by && prefs_of(u).sync_reports)
         .map(|u| (u.id, ()))
         .collect();
-    let now = now_ms();
+    let now = state.now_ms();
     let _ = state
         .db(move |c| {
             let mut w = c.writer()?;

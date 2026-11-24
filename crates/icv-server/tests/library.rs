@@ -6,7 +6,6 @@
 mod common;
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
 use common::*;
 use icv_testkit::library::{self, Kind, Synthetic};
@@ -1022,7 +1021,7 @@ async fn archives_hold_the_files_and_stop_when_the_client_goes() {
     assert_eq!((r.status, r.code()), (429, "rate_limited"));
     drop(stream);
     assert!(
-        eventually(Duration::from_secs(10), || {
+        eventually(PATIENCE, || {
             let s = state.clone();
             async move { s.archives_running() == 0 }
         })

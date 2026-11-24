@@ -237,6 +237,7 @@ impl Engine {
         });
         let active = self.activate(account, cancel.clone())?;
         let paused = active.paused.clone();
+        let requests = active.requests.clone();
         let started = Instant::now();
         let inner = self.inner.clone();
         let acct = inner
@@ -305,7 +306,7 @@ impl Engine {
                     &settings,
                     run,
                     &req,
-                    (cancel, paused),
+                    (cancel, paused, requests),
                     state,
                     counter.clone(),
                 )
@@ -451,7 +452,11 @@ impl Engine {
         settings: &AccountSettings,
         run: SyncRunId,
         req: &SyncRequest,
-        (cancel, paused): (Cancel, watch::Receiver<bool>),
+        (cancel, paused, requests): (
+            Cancel,
+            watch::Receiver<bool>,
+            Arc<std::sync::atomic::AtomicUsize>,
+        ),
         state: SessionState,
         counter: Arc<RequestCounter>,
     ) -> (Result<Body>, Option<SessionState>) {
@@ -482,19 +487,22 @@ impl Engine {
             .concurrency
             .unwrap_or(inner.config.account_concurrency)
             .clamp(1, inner.config.account_concurrency.max(1));
-        let api = Arc::new(Api::new(
-            client,
-            auth,
-            ApiLimits {
-                concurrency,
-                stop_on_throttle: inner.config.stop_on_throttle,
-                max_throttle_waits: inner.config.max_throttle_waits,
-                max_throttle_wait: inner.config.max_throttle_wait,
-            },
-            counter,
-            cancel,
-            paused,
-        ));
+        let api = Arc::new(
+            Api::new(
+                client,
+                auth,
+                ApiLimits {
+                    concurrency,
+                    stop_on_throttle: inner.config.stop_on_throttle,
+                    max_throttle_waits: inner.config.max_throttle_waits,
+                    max_throttle_wait: inner.config.max_throttle_wait,
+                },
+                counter,
+                cancel,
+                paused,
+            )
+            .counting(requests),
+        );
         let body = self.run_with_api(acct, settings, run, req, &api).await;
         let state = api.session_state().await;
         (body, Some(state))

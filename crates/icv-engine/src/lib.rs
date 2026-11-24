@@ -93,6 +93,8 @@ pub(crate) struct Inner {
 pub(crate) struct Running {
     pub cancel: Cancel,
     pub pause: tokio::sync::watch::Sender<bool>,
+    /// Requests to iCloud under way.
+    pub requests: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Inner {
@@ -112,6 +114,8 @@ pub(crate) struct Active {
     account: AccountId,
     /// The pause switch of this work.
     pub paused: tokio::sync::watch::Receiver<bool>,
+    /// Requests to iCloud under way.
+    pub requests: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Drop for Active {
@@ -202,6 +206,17 @@ impl Engine {
         }
     }
 
+    /// How many requests to iCloud a running sync of the account has
+    /// under way (`None` when nothing runs). Once a paused run has none, it
+    /// sends none until it is resumed (a slot taken meanwhile is given back
+    /// at once, without a request).
+    pub fn requests_under_way(&self, account: AccountId) -> Option<usize> {
+        self.inner.active.lock().ok().and_then(|a| {
+            a.get(&account)
+                .map(|r| r.requests.load(std::sync::atomic::Ordering::SeqCst))
+        })
+    }
+
     /// Whether a running sync of the account is paused.
     pub fn is_paused(&self, account: AccountId) -> bool {
         self.inner
@@ -240,11 +255,20 @@ impl Engine {
             return Err(EngineError::Busy);
         }
         let (pause, paused) = tokio::sync::watch::channel(false);
-        a.insert(account, Running { cancel, pause });
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        a.insert(
+            account,
+            Running {
+                cancel,
+                pause,
+                requests: requests.clone(),
+            },
+        );
         Ok(Active {
             inner: self.inner.clone(),
             account,
             paused,
+            requests,
         })
     }
 

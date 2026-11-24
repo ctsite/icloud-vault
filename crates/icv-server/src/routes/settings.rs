@@ -12,7 +12,6 @@ use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::ApiJson;
 use crate::routes::views::check_language;
 use crate::state::AppState;
-use crate::util::now_ms;
 
 const KEY_INSTANCE: &str = "instance";
 const KEY_SECURITY: &str = "security";
@@ -140,7 +139,7 @@ pub async fn update_settings(
         check_language("defaultLanguage", l.as_deref())?;
     }
     let actor = admin.actor();
-    let now = now_ms();
+    let now = state.now_ms();
     let out = state
         .db(move |c| {
             let current = {

@@ -6,8 +6,6 @@
 
 mod common;
 
-use std::time::Duration;
-
 use common::*;
 use icv_catalog::Actor;
 use icv_server::NetworkSettings;
@@ -137,7 +135,7 @@ async fn https_starts_without_a_restart_and_cookies_become_secure() {
     let t = TestServer::start().await;
     let root = t.setup().await;
     let (cert, key, _) = certificate(t.dir.path(), "a", &["localhost", "127.0.0.1"], 90);
-    let port = free_port();
+    let port = t.reserve_port();
     let r = root
         .put(
             "/api/v1/settings/network",
@@ -196,7 +194,10 @@ async fn https_starts_without_a_restart_and_cookies_become_secure() {
     assert_eq!(loc, format!("https://127.0.0.1:{port}/photos/2024?x=1"));
     assert_eq!(p.get("/api/v1/health").await.status, 200);
 
-    // Turning HTTPS off closes it.
+    // Turning HTTPS off closes it. (Its socket closing is seen from the
+    // server: once closed, the port is free for any other program, such as
+    // another test's server, so a connection to it proves nothing.)
+    assert_eq!(t.server().state().network().accepting(), 2);
     let r = c
         .put(
             "/api/v1/settings/network",
@@ -205,18 +206,11 @@ async fn https_starts_without_a_restart_and_cookies_become_secure() {
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
     assert!(r.body["effective"]["https"].is_null());
-    let gone = eventually(Duration::from_secs(5), || async {
-        reqwest::Client::builder()
-            .tls_danger_accept_invalid_certs(true)
-            .build()
-            .unwrap()
-            .get(format!("{https}/api/v1/health"))
-            .send()
-            .await
-            .is_err()
+    let gone = eventually(PATIENCE, || async {
+        t.server().state().network().accepting() == 1
     })
     .await;
-    assert!(gone);
+    assert!(gone, "the HTTPS listener is still open");
     assert_eq!(p.get("/api/v1/health").await.status, 200);
     assert_eq!(p.get("/").await.status, 200);
 }
@@ -249,7 +243,7 @@ async fn a_failed_apply_keeps_the_old_listeners_and_settings() {
     // A broken certificate: nothing changes either.
     let (cert, _, _) = certificate(t.dir.path(), "a", &["localhost"], 90);
     let (_, wrong_key, _) = certificate(t.dir.path(), "b", &["localhost"], 90);
-    let https_port = free_port();
+    let https_port = t.reserve_port();
     let r = root
         .put(
             "/api/v1/settings/network",
@@ -258,7 +252,9 @@ async fn a_failed_apply_keeps_the_old_listeners_and_settings() {
         .await;
     assert_eq!((r.status, r.code()), (409, "network.apply_failed"));
     assert_eq!(field_error(&r).1, "tls.key_mismatch");
-    assert!(std::net::TcpStream::connect(("127.0.0.1", https_port)).is_err());
+    // The port was never taken into use, and only plain HTTP listens.
+    assert!(t.server().state().options().handover.holds(https_port));
+    assert_eq!(t.server().state().network().accepting(), 1);
     // Settings that make no sense are refused as such.
     let r = root
         .put(
@@ -300,7 +296,7 @@ async fn a_failed_apply_keeps_the_old_listeners_and_settings() {
 async fn moving_the_http_port_answers_on_the_old_connection_first() {
     let t = TestServer::start().await;
     let root = t.setup().await;
-    let new_port = free_port();
+    let new_port = t.reserve_port();
     let r = root
         .put("/api/v1/settings/network", json!({"httpPort": new_port}))
         .await;
@@ -309,10 +305,10 @@ async fn moving_the_http_port_answers_on_the_old_connection_first() {
     assert_eq!(r.body["effective"]["http"]["port"], new_port);
     let moved = root.at(&format!("http://127.0.0.1:{new_port}"));
     assert_eq!(moved.get("/api/v1/me").await.status, 200);
-    let old = t.base.trim_start_matches("http://").to_owned();
-    let closed = eventually(Duration::from_secs(5), || {
-        let old = old.clone();
-        async move { std::net::TcpStream::connect(old).is_err() }
+    // The old listener closes. (Seen from the server: a closed port is
+    // free for any other program, so a connection to it proves nothing.)
+    let closed = eventually(PATIENCE, || async {
+        t.server().state().network().accepting() == 1
     })
     .await;
     assert!(closed, "the old port still accepts connections");
@@ -329,7 +325,7 @@ async fn changed_certificate_files_are_picked_up_and_bad_ones_are_not() {
     let root = t.setup().await;
     let dir = t.dir.path();
     let (cert, key, _) = certificate(dir, "live", &["localhost"], 90);
-    let port = free_port();
+    let port = t.reserve_port();
     let r = root
         .put(
             "/api/v1/settings/network",
@@ -349,7 +345,7 @@ async fn changed_certificate_files_are_picked_up_and_bad_ones_are_not() {
     let (c2, k2, _) = certificate(dir, "renewed", &["localhost", "renewed.example.test"], 60);
     std::fs::copy(&c2, &cert).unwrap();
     std::fs::copy(&k2, &key).unwrap();
-    let renewed = eventually(Duration::from_secs(5), || async {
+    let renewed = eventually(PATIENCE, || async {
         fingerprint(&root.get("/api/v1/settings/network").await) != first
     })
     .await;
@@ -366,7 +362,7 @@ async fn changed_certificate_files_are_picked_up_and_bad_ones_are_not() {
 
     // A broken renewal: the previous certificate stays, and it says so.
     std::fs::write(&cert, "garbage").unwrap();
-    let noticed = eventually(Duration::from_secs(5), || async {
+    let noticed = eventually(PATIENCE, || async {
         let r = root.get("/api/v1/settings/network").await;
         r.body["problems"]
             .as_array()
@@ -407,11 +403,11 @@ async fn administrators_hear_of_certificates_about_to_expire() {
     let r = root
         .put(
             "/api/v1/settings/network",
-            https_settings(&cert, &key, free_port()),
+            https_settings(&cert, &key, t.reserve_port()),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
-    let warned = eventually(Duration::from_secs(5), || async {
+    let warned = eventually(PATIENCE, || async {
         admin.get("/api/v1/notifications").await.body["items"]
             .as_array()
             .unwrap()
@@ -420,8 +416,11 @@ async fn administrators_hear_of_certificates_about_to_expire() {
     })
     .await;
     assert!(warned);
-    // Once, not on every check.
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    // Once, not on every check: two more rounds of the watcher see the
+    // same certificate.
+    let net = t.server().state().network();
+    let rounds = net.watch_rounds();
+    assert!(eventually(PATIENCE, || async { net.watch_rounds() >= rounds + 2 }).await);
     let n = admin.get("/api/v1/notifications").await;
     let items = n.body["items"].as_array().unwrap();
     assert_eq!(
@@ -473,7 +472,8 @@ async fn the_environment_and_the_command_line_are_ways_back_in() {
     let broken = NetworkSettings {
         http_port: 0,
         https_enabled: true,
-        https_port: free_port(),
+        // Never opened: the certificate files do not exist.
+        https_port: 9,
         certificate_path: Some("/nonexistent/cert.pem".into()),
         private_key_path: Some("/nonexistent/key.pem".into()),
         redirect_http_to_https: true,
@@ -519,7 +519,7 @@ async fn the_environment_and_the_command_line_are_ways_back_in() {
 
     // A change written to the catalog from outside (as `icloud-vault
     // network reset` or `network set` do) is applied by the running server.
-    let port = free_port();
+    let port = t2.reserve_port();
     cat2.writer()
         .unwrap()
         .set_setting(
@@ -533,7 +533,7 @@ async fn the_environment_and_the_command_line_are_ways_back_in() {
         )
         .unwrap();
     let moved = root2.at(&format!("http://127.0.0.1:{port}"));
-    let ok = eventually(Duration::from_secs(5), || async {
+    let ok = eventually(PATIENCE, || async {
         reqwest::get(format!("http://127.0.0.1:{port}/api/v1/health"))
             .await
             .is_ok_and(|r| r.status() == 200)

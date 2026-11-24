@@ -16,7 +16,7 @@ use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiJson, ApiPath, parse_id};
 use crate::routes::views::double_option;
 use crate::state::AppState;
-use crate::util::{now_ms, rfc3339};
+use crate::util::rfc3339;
 
 fn channel_id(id: &str) -> ApiResult<ChannelId> {
     parse_id("id", id)
@@ -241,7 +241,7 @@ pub async fn create_channel(
         return Err(err);
     };
     let actor = s.actor();
-    let now = now_ms();
+    let now = state.now_ms();
     let keys = state.keys().clone();
     let enabled = req.enabled;
     // Made with a placeholder, then sealed under its id.
@@ -318,7 +318,7 @@ pub async fn update_channel(
     if !err.fields.is_empty() {
         return Err(err);
     }
-    let (actor, now, enabled) = (s.actor(), now_ms(), req.enabled);
+    let (actor, now, enabled) = (s.actor(), state.now_ms(), req.enabled);
     state
         .db(move |c| {
             c.writer()?.update_channel(
@@ -353,7 +353,7 @@ pub async fn delete_channel(
     if state.db(move |c| c.reader()?.channel(id)).await?.is_none() {
         return Err(ApiError::not_found());
     }
-    let (actor, now) = (s.actor(), now_ms());
+    let (actor, now) = (s.actor(), state.now_ms());
     state
         .db(move |c| c.writer()?.delete_channel(&actor, id, now))
         .await?;
@@ -531,7 +531,7 @@ pub async fn update_my_channel(
     if enabled && address.is_none() && cfg.topic.is_none() {
         return Err(ApiError::new(StatusCode::CONFLICT, "channel.no_address"));
     }
-    let now = now_ms();
+    let now = state.now_ms();
     let a2 = address.clone();
     state
         .db(move |c| {

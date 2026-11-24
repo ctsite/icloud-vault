@@ -10,14 +10,26 @@ use icv_server::totp;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-fn code(secret: &[u8], offset: i64) -> String {
-    let step = totp::step_at(icv_catalog::time::now_ms()) + offset;
+/// The code `offset` steps from now on the server's clock.
+fn code(t: &TestServer, secret: &[u8], offset: i64) -> String {
+    let step = totp::step_at(t.clock().now_ms()) + offset;
     format!("{:06}", totp::code_at(secret, step))
 }
 
+/// A code that no step near now accepts (not a random guess that could
+/// be right).
+fn wrong_code(t: &TestServer, secret: &[u8]) -> String {
+    let near: Vec<String> = (-3..=3).map(|o| code(t, secret, o)).collect();
+    (0..1_000_000)
+        .map(|n| format!("{n:06}"))
+        .find(|c| !near.contains(c))
+        .unwrap()
+}
+
 /// Sets up a second factor for the signed-in client (just signed in, so no
-/// password is asked); returns the secret and the recovery codes.
-async fn enrol(c: &Client) -> (Vec<u8>, Vec<String>) {
+/// password is asked); returns the secret, the recovery codes and the code
+/// used to turn it on.
+async fn enrol(t: &TestServer, c: &Client) -> (Vec<u8>, Vec<String>, String) {
     let r = c.post_empty("/api/v1/me/totp/setup").await;
     assert_eq!(r.status, 200, "{}", r.text);
     let secret = totp::decode_secret(r.body["secret"].as_str().unwrap()).unwrap();
@@ -27,8 +39,9 @@ async fn enrol(c: &Client) -> (Vec<u8>, Vec<String>) {
             .unwrap()
             .starts_with("otpauth://totp/")
     );
+    let used = code(t, &secret, 0);
     let r = c
-        .post("/api/v1/me/totp/enable", json!({"code": code(&secret, 0)}))
+        .post("/api/v1/me/totp/enable", json!({"code": used}))
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
     let codes: Vec<String> = r.body["recoveryCodes"]
@@ -38,7 +51,7 @@ async fn enrol(c: &Client) -> (Vec<u8>, Vec<String>) {
         .map(|v| v.as_str().unwrap().to_owned())
         .collect();
     assert_eq!(codes.len(), 8);
-    (secret, codes)
+    (secret, codes, used)
 }
 
 /// A body without what differs per request.
@@ -51,11 +64,7 @@ fn comparable(mut v: Value) -> Value {
 
 #[tokio::test]
 async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
-    let t = TestServer::start_with(|o| {
-        o.sign_in.lock_after = 3;
-        o.sign_in.lock_for = std::time::Duration::from_secs(2);
-    })
-    .await;
+    let t = TestServer::start_with(|o| o.sign_in.lock_after = 3).await;
     let root = t.setup().await;
     t.user(&root, "ann", "user").await;
     let c = t.client();
@@ -75,7 +84,7 @@ async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
         (401, "auth.invalid_credentials")
     );
     assert_eq!(known.body["args"]["remainingAttempts"], 2);
-    assert_eq!(known.body["args"]["lockMinutes"], 1);
+    assert_eq!(known.body["args"]["lockMinutes"], 15);
     assert_eq!(
         known.body["message"],
         "The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes."
@@ -96,7 +105,7 @@ async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
     assert_eq!((r.status, r.code()), (429, "auth.locked"));
     assert!(r.header("retry-after").is_some());
     assert!(r.body["args"]["retryAfterSeconds"].as_u64().unwrap() >= 1);
-    assert_eq!(r.body["args"]["minutes"], 1);
+    assert_eq!(r.body["args"]["minutes"], 15);
     assert!(r.body["message"].as_str().unwrap().contains("{minutes}"));
     // Locked: even the right password waits.
     let r = c
@@ -109,7 +118,11 @@ async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
     // Unknown names lock the same way.
     assert_eq!(wrong("nobody").await.status, 401);
     assert_eq!(wrong("nobody").await.code(), "auth.locked");
-    tokio::time::sleep(Duration::from_millis(2100)).await;
+    // Still locked just before the end; free after it.
+    t.advance(Duration::from_secs(14 * 60));
+    assert_eq!(wrong("ann").await.code(), "auth.locked");
+    assert_eq!(wrong("nobody").await.code(), "auth.locked");
+    t.advance(Duration::from_secs(61));
     c.sign_in("ann", PASSWORD).await;
     // The audit log has the failures and the lock, with the address.
     let r = root.get("/api/v1/audit?action=auth.locked").await;
@@ -122,11 +135,7 @@ async fn wrong_passwords_lock_the_user_and_unknown_names_look_the_same() {
 
 #[tokio::test]
 async fn a_new_password_unlocks_and_a_lock_that_ran_out_starts_again() {
-    let t = TestServer::start_with(|o| {
-        o.sign_in.lock_after = 3;
-        o.sign_in.lock_for = Duration::from_secs(2);
-    })
-    .await;
+    let t = TestServer::start_with(|o| o.sign_in.lock_after = 3).await;
     let root = t.setup().await;
     let (_, ann_id) = t.user(&root, "ann", "user").await;
     t.user(&root, "bob", "user").await;
@@ -163,7 +172,7 @@ async fn a_new_password_unlocks_and_a_lock_that_ran_out_starts_again() {
     }
     assert_eq!(wrong("bob").await.code(), "auth.locked");
     assert_eq!(wrong("ghost").await.code(), "auth.locked");
-    tokio::time::sleep(Duration::from_millis(2100)).await;
+    t.advance(Duration::from_secs(15 * 60 + 1));
     let known = wrong("bob").await;
     let unknown = wrong("ghost").await;
     assert_eq!(known.code(), "auth.invalid_credentials");
@@ -284,7 +293,7 @@ async fn the_second_factor_from_setup_to_sign_in() {
     let t = TestServer::start().await;
     let root = t.setup().await;
     let (ann, ann_id) = t.user(&root, "ann", "user").await;
-    let (secret, recovery) = enrol(&ann).await;
+    let (secret, recovery, used) = enrol(&t, &ann).await;
     let me = ann.get("/api/v1/me").await;
     assert_eq!(me.body["totp"]["enabled"], true);
     assert_eq!(me.body["totp"]["recoveryCodesRemaining"], 8);
@@ -323,17 +332,23 @@ async fn the_second_factor_from_setup_to_sign_in() {
     // Nothing is readable while the code is due.
     let me = c.get("/api/v1/me").await;
     assert_eq!((me.status, me.code()), (401, "auth.unauthenticated"));
-    // The code just used during setup is a replay.
-    let r = c
-        .post("/api/v1/session/totp", json!({"code": code(&secret, 0)}))
-        .await;
+    // The code just used during setup is a replay (refused whether its
+    // step is still current or not).
+    let r = c.post("/api/v1/session/totp", json!({"code": used})).await;
     assert_eq!((r.status, r.code()), (401, "auth.totp_invalid"));
     let r = c
-        .post("/api/v1/session/totp", json!({"code": "000000"}))
+        .post(
+            "/api/v1/session/totp",
+            json!({"code": wrong_code(&t, &secret)}),
+        )
         .await;
     assert_eq!(r.status, 401);
+    // The next step's code is new (and within the accepted drift).
     let r = c
-        .post("/api/v1/session/totp", json!({"code": code(&secret, 1)}))
+        .post(
+            "/api/v1/session/totp",
+            json!({"code": code(&t, &secret, 1)}),
+        )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(r.body["state"], "authenticated");
@@ -412,10 +427,13 @@ async fn the_second_factor_from_setup_to_sign_in() {
 
 #[tokio::test]
 async fn setting_up_the_second_factor_later_needs_the_password() {
-    let t = TestServer::start_with(|o| o.sessions.elevation = Duration::from_secs(1)).await;
+    let t = TestServer::start().await;
     let root = t.setup().await;
     let (ann, _) = t.user(&root, "ann", "user").await;
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // Fourteen minutes after signing in, the sign-in is recent; after 15 not.
+    t.advance(Duration::from_secs(14 * 60));
+    let (fresh, _) = t.user(&root, "fresh", "user").await;
+    t.advance(Duration::from_secs(61));
     let r = ann.post_empty("/api/v1/me/totp/setup").await;
     assert_eq!((r.status, r.code()), (403, "auth.reauth_required"));
     let r = ann
@@ -432,9 +450,10 @@ async fn setting_up_the_second_factor_later_needs_the_password() {
         .post("/api/v1/me/totp/setup", json!({"password": PASSWORD}))
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(fresh.post_empty("/api/v1/me/totp/setup").await.status, 200);
     // Or confirm the password first.
     let (bob, _) = t.user(&root, "bob", "user").await;
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    t.advance(Duration::from_secs(16 * 60));
     assert_eq!(
         bob.post_empty("/api/v1/me/totp/setup").await.code(),
         "auth.reauth_required"
@@ -457,7 +476,7 @@ async fn wrong_codes_end_the_waiting_session() {
     let t = TestServer::start_with(|o| o.sign_in.lock_after = 50).await;
     let root = t.setup().await;
     let (ann, _) = t.user(&root, "ann", "user").await;
-    enrol(&ann).await;
+    let (secret, _, _) = enrol(&t, &ann).await;
     let c = t.client();
     c.post(
         "/api/v1/session",
@@ -466,7 +485,10 @@ async fn wrong_codes_end_the_waiting_session() {
     .await;
     for _ in 0..5 {
         let r = c
-            .post("/api/v1/session/totp", json!({"code": "111111"}))
+            .post(
+                "/api/v1/session/totp",
+                json!({"code": wrong_code(&t, &secret)}),
+            )
             .await;
         assert_eq!(r.status, 401);
     }
@@ -477,7 +499,7 @@ async fn wrong_codes_end_the_waiting_session() {
 
 #[tokio::test]
 async fn confirming_the_password_opens_the_hidden_area_for_a_while() {
-    let t = TestServer::start_with(|o| o.sessions.elevation = Duration::from_secs(1)).await;
+    let t = TestServer::start().await;
     let root = t.setup().await;
     let before = root.refresh().await;
     assert!(before.body["elevatedUntil"].is_null());
@@ -513,33 +535,49 @@ async fn confirming_the_password_opens_the_hidden_area_for_a_while() {
         )
         .await;
     assert_eq!(r.code(), "csrf.invalid");
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // Open for 15 minutes.
+    t.advance(Duration::from_secs(14 * 60));
+    assert!(root.refresh().await.body["elevatedUntil"].is_string());
+    t.advance(Duration::from_secs(61));
     let s = root.refresh().await;
     assert!(s.body["elevatedUntil"].is_null());
 }
 
 #[tokio::test]
 async fn sessions_end_when_idle_or_old() {
-    let t = TestServer::start_with(|o| {
-        o.sessions.idle = Duration::from_secs(1);
-        o.sessions.absolute = Duration::from_secs(60);
-    })
-    .await;
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+    let t = TestServer::start().await;
     let root = t.setup().await;
-    assert_eq!(root.get("/api/v1/me").await.status, 200);
-    tokio::time::sleep(Duration::from_millis(1300)).await;
-    let r = root.get("/api/v1/me").await;
+    let (ann, ann_id) = t.user(&root, "ann", "user").await;
+    assert_eq!(ann.get("/api/v1/me").await.status, 200);
+    // Seven days without a request end it.
+    t.advance(7 * DAY + Duration::from_secs(60));
+    let r = ann.get("/api/v1/me").await;
     assert_eq!((r.status, r.code()), (401, "auth.unauthenticated"));
 
-    let t = TestServer::start_with(|o| {
-        o.sessions.idle = Duration::from_secs(60);
-        o.sessions.absolute = Duration::from_secs(1);
-    })
-    .await;
-    let root = t.setup().await;
-    assert_eq!(root.get("/api/v1/me").await.status, 200);
-    tokio::time::sleep(Duration::from_millis(1300)).await;
-    assert_eq!(root.get("/api/v1/me").await.status, 401);
+    // Used every six days, it still ends 30 days after signing in.
+    let bob = t.client();
+    bob.sign_in("ann", PASSWORD).await;
+    let session_ends = || {
+        t.catalog
+            .reader()
+            .unwrap()
+            .sessions(icv_catalog::UserId::new(ann_id))
+            .unwrap()
+            .iter()
+            .map(|s| s.expires_at)
+            .max()
+            .unwrap()
+    };
+    for _ in 0..4 {
+        t.advance(6 * DAY);
+        let before = session_ends();
+        assert_eq!(bob.get("/api/v1/me").await.status, 200);
+        // The use is written in the background; wait for it.
+        assert!(eventually(PATIENCE, || async { session_ends() > before }).await);
+    }
+    t.advance(6 * DAY + Duration::from_secs(60));
+    assert_eq!(bob.get("/api/v1/me").await.status, 401);
 }
 
 #[tokio::test]
@@ -697,7 +735,7 @@ async fn new_users_change_their_password_first_and_a_required_second_factor_come
     let s = bob.refresh().await;
     assert_eq!(s.body["restriction"], "auth.totp_enrollment_required");
     // Bob's session is not recent any more only after 15 minutes: set up now.
-    enrol(&bob).await;
+    enrol(&t, &bob).await;
     assert_eq!(bob.get("/api/v1/notifications").await.status, 200);
 }
 

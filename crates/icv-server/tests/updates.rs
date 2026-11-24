@@ -152,7 +152,8 @@ fn run_helpers_and(
 }
 
 async fn eventually<T>(what: &str, mut f: impl AsyncFnMut() -> Option<T>) -> T {
-    for _ in 0..200 {
+    let end = tokio::time::Instant::now() + PATIENCE;
+    while tokio::time::Instant::now() < end {
         if let Some(v) = f().await {
             return v;
         }

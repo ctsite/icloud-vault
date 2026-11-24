@@ -314,7 +314,7 @@ async fn read_until<S>(seen: &mut String, body: &mut S, what: &str) -> bool
 where
     S: futures_util::Stream<Item = reqwest::Result<bytes::Bytes>> + Unpin,
 {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(PATIENCE, async {
         while !seen.contains(what) {
             match body.next().await {
                 Some(Ok(chunk)) => seen.push_str(&String::from_utf8_lossy(&chunk)),
@@ -394,7 +394,7 @@ async fn the_event_stream() {
     drop(again);
     // Signing out ends the stream.
     assert_eq!(root.delete("/api/v1/session").await.status, 204);
-    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+    let ended = tokio::time::timeout(PATIENCE, async {
         while let Some(Ok(_)) = body.next().await {}
     })
     .await;

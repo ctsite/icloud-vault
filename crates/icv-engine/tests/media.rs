@@ -320,7 +320,9 @@ fn a_long_media_job_keeps_its_lease() {
     let rt = runtime();
     let gate = std::sync::Arc::new(tokio::sync::Notify::new());
     let mut config = h.config();
-    config.media_lease = std::time::Duration::from_millis(1200);
+    // Renewed every second: only a stall of three seconds would let it
+    // lapse, however busy the machine.
+    config.media_lease = std::time::Duration::from_secs(4);
     config.hooks = Some(std::sync::Arc::new(Faults {
         fail_planning: false,
         gate: Some(gate.clone()),

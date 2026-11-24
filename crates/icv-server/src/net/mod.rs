@@ -305,6 +305,44 @@ struct Running {
     last_stored: Option<Option<NetworkSettings>>,
 }
 
+/// Listeners opened beforehand and handed to the server by port (tests):
+/// when the settings ask for a port found here, its listener is served
+/// instead of binding the port again, so nothing else can take the port
+/// in between choosing it and using it.
+#[derive(Debug, Clone, Default)]
+pub struct Handover(Arc<std::sync::Mutex<std::collections::HashMap<u16, std::net::TcpListener>>>);
+
+impl Handover {
+    fn map(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<u16, std::net::TcpListener>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Opens a listener on any free port of `ip` and keeps it for the
+    /// server; returns the port.
+    pub fn reserve(&self, ip: IpAddr) -> std::io::Result<u16> {
+        let l = std::net::TcpListener::bind(SocketAddr::new(ip, 0))?;
+        let port = l.local_addr()?.port();
+        self.map().insert(port, l);
+        Ok(port)
+    }
+
+    /// Whether the listener for `port` is still waiting to be used.
+    pub fn holds(&self, port: u16) -> bool {
+        self.map().contains_key(&port)
+    }
+
+    fn take(&self, port: u16) -> Option<std::net::TcpListener> {
+        if port == 0 {
+            return None;
+        }
+        self.map().remove(&port)
+    }
+}
+
 /// Knobs of the listeners.
 #[derive(Debug, Clone)]
 pub struct ListenOptions {
@@ -318,6 +356,8 @@ pub struct ListenOptions {
     pub max_connections: usize,
     /// Where `server.json` (the ports in use, for the health check) goes.
     pub runtime_file: Option<PathBuf>,
+    /// Listeners handed over instead of binding their ports (tests).
+    pub handover: Handover,
 }
 
 /// Owns the listeners.
@@ -328,6 +368,12 @@ pub struct NetworkManager {
     app: OnceLock<Router>,
     running: tokio::sync::Mutex<Running>,
     snapshot: RwLock<Arc<NetSnapshot>>,
+    /// Listeners still accepting connections (replaced ones included,
+    /// until they close).
+    accepting: Arc<std::sync::atomic::AtomicUsize>,
+    /// Completed rounds of the watcher (certificate files, stored
+    /// settings, expiry warnings).
+    watch_rounds: std::sync::atomic::AtomicU64,
 }
 
 impl NetworkManager {
@@ -349,7 +395,28 @@ impl NetworkManager {
                 trusted: Vec::new(),
                 redirect_to: None,
             })),
+            accepting: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            watch_rounds: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// How many listeners accept connections now: the current ones, and
+    /// replaced ones until their socket is closed.
+    pub fn accepting(&self) -> usize {
+        self.accepting.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// How many rounds the watcher finished (certificate files, stored
+    /// settings, expiry warnings), whether anything changed or not: a
+    /// round that starts after a change has seen it once this grows by two.
+    pub fn watch_rounds(&self) -> u64 {
+        self.watch_rounds.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Counts a finished round of the watcher.
+    pub(crate) fn watched(&self) {
+        self.watch_rounds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// The application the listeners serve. Set once, before starting.
@@ -565,6 +632,17 @@ impl NetworkManager {
     }
 
     async fn bind(&self, which: &'static str, port: u16) -> Result<TcpListener, ApplyError> {
+        if let Some(l) = self.options.handover.take(port) {
+            let handed = l
+                .set_nonblocking(true)
+                .and_then(|()| TcpListener::from_std(l));
+            return handed.map_err(|e| ApplyError::Bind {
+                which,
+                port,
+                in_use: false,
+                reason: e.to_string(),
+            });
+        }
         TcpListener::bind(SocketAddr::new(self.options.bind, port))
             .await
             .map_err(|e| ApplyError::Bind {
@@ -581,6 +659,8 @@ impl NetworkManager {
             .unwrap_or_else(|_| SocketAddr::new(self.options.bind, port));
         let (stop, stop_rx) = watch::channel(false);
         let acceptor = tls.then(|| self.acceptor.clone());
+        let accepting = self.accepting.clone();
+        accepting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let task = tokio::spawn(serve(
             listener,
             acceptor,
@@ -588,6 +668,7 @@ impl NetworkManager {
             stop_rx,
             self.options.grace,
             self.options.max_connections,
+            accepting,
         ));
         tracing::info!(%addr, tls, "listening");
         Listener {
@@ -761,6 +842,7 @@ async fn serve(
     mut stop: watch::Receiver<bool>,
     grace: Duration,
     max_connections: usize,
+    accepting: Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let graceful = GracefulShutdown::new();
     let permits = Arc::new(Semaphore::new(max_connections.max(1)));
@@ -804,6 +886,7 @@ async fn serve(
         });
     }
     drop(listener);
+    accepting.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     if tokio::time::timeout(grace, graceful.shutdown())
         .await
         .is_err()

@@ -17,7 +17,6 @@ use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiJson, ApiQuery};
 use crate::messages::{self as m, Message};
 use crate::state::AppState;
-use crate::util::now_ms;
 
 /// The allowed backup roots now.
 pub async fn roots(state: &AppState) -> ApiResult<Vec<PathBuf>> {
@@ -340,7 +339,7 @@ async fn save_roots(
 ) -> ApiResult<()> {
     let texts: Vec<String> = list.iter().map(|p| p.display().to_string()).collect();
     let actor = s.actor();
-    let now = now_ms();
+    let now = state.now_ms();
     let saved = texts.clone();
     state
         .db(move |c| {
