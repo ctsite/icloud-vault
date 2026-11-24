@@ -17,11 +17,25 @@ export function useRouteFocus(mainId = 'main'): void {
       return
     }
     if (keep) return
+    // What had focus when the address changed: anything else focused in the
+    // page before the heading is found was put there on purpose (a dialog
+    // giving focus back, the person tabbing on), and stays.
+    const before = document.activeElement
     // Wait for the lazily loaded page to render its heading.
     let tries = 0
     let frame = 0
     const focus = () => {
       const main = document.getElementById(mainId)
+      const active = document.activeElement
+      if (
+        active instanceof HTMLElement &&
+        active !== before &&
+        active !== document.body &&
+        active !== main &&
+        main?.contains(active)
+      ) {
+        return
+      }
       const heading = main?.querySelector<HTMLElement>('h1')
       if (!heading && tries < 30) {
         tries += 1

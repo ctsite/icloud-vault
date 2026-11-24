@@ -61,6 +61,19 @@ export function useFocusReturn(
       event.preventDefault()
       const target = before.current?.isConnected ? before.current : fallback()
       before.current = null
+      // The close can finish late (after its animation, on a slow device):
+      // when focus has moved on meanwhile (another dialog opened, the person
+      // went elsewhere), it stays there.
+      const active = document.activeElement
+      const closing = event.currentTarget instanceof Node ? event.currentTarget : null
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active.isConnected &&
+        !(closing?.contains(active) ?? false)
+      ) {
+        return
+      }
       target?.focus({ preventScroll: true })
     },
     [onCloseAutoFocus],
