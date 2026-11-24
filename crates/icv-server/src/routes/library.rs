@@ -424,13 +424,19 @@ pub fn summary_view(
 ) -> AssetSummaryView {
     let thumb = s.thumb.as_ref().map(|t| thumb_view(s.id, t));
     // Unknown sizes are laid out as 4:3 (the camera's usual shape) until
-    // the image is there.
+    // the image is there. The thumbnail is drawn as shown, so where its
+    // shape (portrait or landscape) disagrees with the recorded size, the
+    // recorded size is turned.
+    let thumb_size = s.thumb.as_ref().and_then(|t| match (t.width, t.height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
+        _ => None,
+    });
     let (width, height) = match (s.width, s.height) {
-        (Some(w), Some(h)) if w > 0 && h > 0 => (w, h),
-        _ => match s.thumb.as_ref().map(|t| (t.width, t.height)) {
-            Some((Some(w), Some(h))) if w > 0 && h > 0 => (w, h),
-            _ => (4032, 3024),
+        (Some(w), Some(h)) if w > 0 && h > 0 => match thumb_size {
+            Some((tw, th)) if tw != th && (tw > th) != (w > h) => (h, w),
+            _ => (w, h),
         },
+        _ => thumb_size.unwrap_or((4032, 3024)),
     };
     AssetSummaryView {
         id: s.id.to_string(),

@@ -421,8 +421,10 @@ pub(crate) async fn forward_engine_events(state: AppState) {
                 account, run, ok, ..
             }) => {
                 state.on_finished(account, run);
-                // What the run brought (or what it ended) shows in the lists.
+                // What the run brought (or what it ended) shows in the lists,
+                // and the media it planned starts at once.
                 state.library_changed(account, "synced");
+                state.inner.media_wake.notify_one();
                 crate::notify::after_run(&state, account, run, ok).await;
             }
             Ok(EngineEvent::LibraryChanged { account, reason }) => {

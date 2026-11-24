@@ -205,6 +205,15 @@ fn rendition_sendable(r: &RenditionFile) -> Sendable {
     }
 }
 
+/// Long caching only for a URL that names the current content.
+fn caching_for(asked: Option<&str>, current: &str) -> Caching {
+    if asked == Some(current) {
+        Caching::Immutable
+    } else {
+        Caching::Revalidate
+    }
+}
+
 async fn send(
     state: &AppState,
     headers: &HeaderMap,
@@ -382,7 +391,7 @@ pub async fn get_poster(
 /// The web version as an attachment (JPEG or what the NAS made for photos,
 /// the playable MP4 for videos).
 #[utoipa::path(get, path = "/api/v1/assets/{id}/web", tag = "library",
-    params(("id" = String, Path)),
+    params(("id" = String, Path), VersionParams),
     responses((status = 200, description = "The file"), (status = 404, body = Problem)),
     security(("session" = []), ("bearer" = [])))]
 pub async fn get_web(
@@ -390,16 +399,18 @@ pub async fn get_web(
     caller: Caller,
     headers: HeaderMap,
     ApiPath(id): ApiPath<String>,
+    ApiQuery(q): ApiQuery<VersionParams>,
 ) -> ApiResult<Response> {
     let item = media_item(&state, &caller, asset_id(&id)?).await?;
     let s = web_version(&item).ok_or_else(ApiError::not_found)?;
-    send(&state, &headers, s, Caching::Immutable, true).await
+    let caching = caching_for(q.v.as_deref(), &s.etag);
+    send(&state, &headers, s, caching, true).await
 }
 
 /// One file of the item as saved (in the backup folder, or one of Apple's
 /// renditions in the cache), as an attachment.
 #[utoipa::path(get, path = "/api/v1/assets/{id}/files/{fileId}", tag = "library",
-    params(("id" = String, Path), ("fileId" = String, Path)),
+    params(("id" = String, Path), ("fileId" = String, Path), VersionParams),
     responses((status = 200, description = "The file"), (status = 206, description = "A range of it"),
         (status = 404, body = Problem)),
     security(("session" = []), ("bearer" = [])))]
@@ -408,6 +419,7 @@ pub async fn get_file(
     caller: Caller,
     headers: HeaderMap,
     ApiPath((id, file)): ApiPath<(String, String)>,
+    ApiQuery(q): ApiQuery<VersionParams>,
 ) -> ApiResult<Response> {
     let item = media_item(&state, &caller, asset_id(&id)?).await?;
     let fid = file
@@ -417,12 +429,14 @@ pub async fn get_file(
         .map(FileId::new)
         .ok_or_else(ApiError::not_found)?;
     let f = item.file(fid).ok_or_else(ApiError::not_found)?;
-    send(&state, &headers, sendable_file(f), Caching::Immutable, true).await
+    let s = sendable_file(f);
+    let caching = caching_for(q.v.as_deref(), &s.etag);
+    send(&state, &headers, s, caching, true).await
 }
 
 /// The original as imported, as an attachment.
 #[utoipa::path(get, path = "/api/v1/assets/{id}/original", tag = "library",
-    params(("id" = String, Path)),
+    params(("id" = String, Path), VersionParams),
     responses((status = 200, description = "The file"), (status = 404, body = Problem)),
     security(("session" = []), ("bearer" = [])))]
 pub async fn get_original(
@@ -430,6 +444,7 @@ pub async fn get_original(
     caller: Caller,
     headers: HeaderMap,
     ApiPath(id): ApiPath<String>,
+    ApiQuery(q): ApiQuery<VersionParams>,
 ) -> ApiResult<Response> {
     let item = media_item(&state, &caller, asset_id(&id)?).await?;
     let f = item
@@ -438,7 +453,9 @@ pub async fn get_original(
         .find(|f| f.kind == FileKind::Original && f.of_master)
         .or_else(|| item.file_of_kind(FileKind::Original))
         .ok_or_else(ApiError::not_found)?;
-    send(&state, &headers, sendable_file(f), Caching::Immutable, true).await
+    let s = sendable_file(f);
+    let caching = caching_for(q.v.as_deref(), &s.etag);
+    send(&state, &headers, s, caching, true).await
 }
 
 /// One entry of an archive.
@@ -707,10 +724,10 @@ fn downloads_of(item: &MediaItem) -> Vec<DownloadOption> {
     if let Some(w) = web_version(item) {
         out.push(DownloadOption {
             variant: "web".into(),
+            url: format!("/api/v1/assets/{id}/web?v={}", w.etag),
             name: w.name,
             kind: w.content_type,
             size: w.size,
-            url: format!("/api/v1/assets/{id}/web"),
         });
     }
     let order = [
@@ -738,7 +755,7 @@ fn downloads_of(item: &MediaItem) -> Vec<DownloadOption> {
                 name: base_name(&f.path).to_owned(),
                 kind: files::media_type(f.uti.as_deref(), None).into(),
                 size: f.size,
-                url: format!("/api/v1/assets/{id}/files/{}", f.file),
+                url: format!("/api/v1/assets/{id}/files/{}?v={}", f.file, file_etag(f)),
             })
         })
         .collect();
@@ -811,11 +828,17 @@ fn detail_view(
         d.left_icloud_at,
     );
     let id = d.summary.id;
+    let versions: HashMap<FileId, String> =
+        item.files.iter().map(|f| (f.file, file_etag(f))).collect();
     let files = d
         .files
         .iter()
         .map(|f| {
             let path = view.file_paths.get(&f.id);
+            let url = path.map(|_| match versions.get(&f.id) {
+                Some(v) => format!("/api/v1/assets/{id}/files/{}?v={v}", f.id),
+                None => format!("/api/v1/assets/{id}/files/{}", f.id),
+            });
             AssetFileView {
                 id: f.id.to_string(),
                 kind: f.kind.as_str().into(),
@@ -834,7 +857,7 @@ fn detail_view(
                 path: path
                     .filter(|_| f.destination == Destination::Backup)
                     .cloned(),
-                url: path.map(|_| format!("/api/v1/assets/{id}/files/{}", f.id)),
+                url,
             }
         })
         .collect();

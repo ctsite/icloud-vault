@@ -511,3 +511,42 @@ async fn purging_waits_for_a_sync_and_restoring_does_not() {
     assert_eq!(r.body, json!({"purged": 1}));
     drop(root);
 }
+
+#[tokio::test]
+async fn mirror_mode_sends_what_left_icloud_to_the_trash_without_a_person() {
+    let l = library().await;
+    let r = l
+        .ann
+        .patch(
+            &format!("/api/v1/accounts/{}", l.a),
+            json!({"policy": {"mode": "mirror", "mirrorAfterDays": 0, "trashDays": 30},
+                   "confirmMirror": true}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let gone = l
+        .synthetic
+        .items
+        .iter()
+        .find(|i| !i.hidden)
+        .unwrap()
+        .asset
+        .clone();
+    let mut events = Events::open(&l.ann, None).await;
+    l.fake.expunge(&gone);
+    sync_now(&l.ann, &l.a).await;
+    settled(&l.ann, &l.a, "ok").await;
+    let trash = list(&l.ann, "area=trash").await;
+    assert_eq!(trash.len(), 1, "{trash:?}");
+    // In the trash with nobody as the one who removed it.
+    assert!(trash[0].get("trashedBy").is_some());
+    assert!(trash[0]["trashedBy"].is_null());
+    assert_eq!(trash[0]["inIcloud"], false);
+    assert!(
+        events
+            .until("\"reason\":\"removed\"", Duration::from_secs(5))
+            .await,
+        "{}",
+        events.seen
+    );
+}

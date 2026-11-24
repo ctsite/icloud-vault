@@ -513,13 +513,33 @@ async fn files_are_served_with_ranges_validators_and_caching() {
     let (s, h, _) = fetch(&l.ann, &stale, &[]).await;
     assert_eq!(s, 200);
     assert_eq!(h["cache-control"], "private, no-cache");
-    // The original as an attachment, the same bytes as in iCloud.
+    // The original as an attachment, the same bytes as in iCloud; cached
+    // for good only under the URL that names its version.
     let (s, h, body) = fetch(&l.ann, &format!("/api/v1/assets/{jpeg}/original"), &[]).await;
     assert_eq!(s, 200);
     assert_eq!(
         h["content-disposition"],
         "attachment; filename=\"IMG_0001.JPG\""
     );
+    assert_eq!(h["cache-control"], "private, no-cache");
+    let original_url = d.body["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["variant"] == "original")
+        .unwrap()["url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(original_url.contains("?v="), "{original_url}");
+    let (s, h, same) = fetch(&l.ann, &original_url, &[]).await;
+    assert_eq!(s, 200);
+    assert_eq!(h["cache-control"], "private, max-age=31536000, immutable");
+    assert_eq!(same, body);
+    let web_url = d.body["downloads"][0]["url"].as_str().unwrap().to_owned();
+    let (s, h, _) = fetch(&l.ann, &web_url, &[]).await;
+    assert_eq!(s, 200);
+    assert_eq!(h["cache-control"], "private, max-age=31536000, immutable");
     let item = &l.synthetic.items[1];
     let fake_item = l.fake.item(&item.asset);
     assert_eq!(body, *l.fake.file(&fake_item.original));
@@ -632,6 +652,22 @@ async fn nobody_reaches_another_accounts_photos() {
             "{u} (no such item)"
         );
     }
+    // Unnarrowed, Ann's lists, searches and counts hold her account only
+    // (both accounts have the same pictures).
+    let mine = walk(&l.ann, "", 100).await;
+    let ann_count = walk(&l.ann, &format!("accounts={}", l.a), 100).await.len();
+    assert_eq!(mine.len(), ann_count);
+    assert!(mine.iter().all(|i| i["accountId"] == l.a.as_str()));
+    let found = walk(&l.ann, "q=harb", 100).await;
+    assert!(!found.is_empty());
+    assert!(found.iter().all(|i| i["accountId"] == l.a.as_str()));
+    let c = l.ann.get("/api/v1/library/counts").await;
+    assert_eq!(c.body["library"], ann_count);
+    let b = l.ann.get("/api/v1/library/buckets?granularity=none").await;
+    assert_eq!(b.body["total"], ann_count);
+    let s = l.ann.get("/api/v1/search/suggestions?q=fam").await;
+    assert_eq!(s.body["albums"].as_array().unwrap().len(), 1);
+    assert_eq!(s.body["albums"][0]["accountId"], l.a.as_str());
     // Lists naming Bob's account list nothing for Ann; counts and
     // suggestions say nothing of it.
     let r = l
@@ -1018,18 +1054,19 @@ async fn files_are_never_read_through_links_or_from_outside_their_folder() {
     std::os::unix::fs::symlink(&secret, &file).unwrap();
     let r = l.ann.get(&format!("/api/v1/assets/{jpeg}/original")).await;
     assert_eq!((r.status, r.code()), (404, "not_found"));
-    // A folder on the way replaced by a link.
+    // A folder on the way replaced by a link (the real file is still
+    // there, under the folder the link leads to).
+    std::fs::remove_file(&file).unwrap();
+    std::fs::copy(&secret, &file).unwrap();
     let dir = file.parent().unwrap().to_path_buf();
     let moved = l.t.dir.path().join("moved");
     std::fs::rename(&dir, &moved).unwrap();
+    assert!(moved.join(file.file_name().unwrap()).exists());
     std::os::unix::fs::symlink(&moved, &dir).unwrap();
-    let other = &names[&name_of(Kind::Jpeg, 2)];
-    let d = l.ann.get(&format!("/api/v1/assets/{other}")).await;
-    let other_path = d.body["files"][0]["path"].as_str().unwrap_or("").to_owned();
-    if other_path.starts_with(&path[..path.rfind('/').unwrap_or(0)]) {
-        let r = l.ann.get(&format!("/api/v1/assets/{other}/original")).await;
-        assert_eq!(r.status, 404);
-    }
+    assert!(file.exists(), "readable through the link");
+    let r = l.ann.get(&format!("/api/v1/assets/{jpeg}/original")).await;
+    assert_eq!((r.status, r.code()), (404, "not_found"));
+    assert!(!r.text.contains("not a photo"));
     // Paths from the request never reach the disk.
     for bad in [
         format!("/api/v1/assets/{jpeg}/files/..%2F..%2Fetc%2Fpasswd"),
