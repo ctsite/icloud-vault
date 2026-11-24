@@ -474,6 +474,30 @@ impl Writer<'_> {
         Ok(id)
     }
 
+    /// Records how a session was signed in (see
+    /// [`Session::sign_in_method`](crate::Session::sign_in_method)).
+    pub fn set_session_sign_in_method(&mut self, session: SessionId, method: &str) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute(
+            "UPDATE user_sessions SET sign_in_method = ?2 WHERE id = ?1",
+            params![session, method],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stamps a sign-in that does not touch the password's failure count
+    /// or lock (a passkey).
+    pub fn record_sign_in_time(&mut self, user: UserId, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute(
+            "UPDATE users SET last_login_at = ?2 WHERE id = ?1",
+            params![user, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// The second factor was given.
     pub fn complete_session_mfa(&mut self, session: SessionId, now: i64) -> Result<()> {
         self.session_update(

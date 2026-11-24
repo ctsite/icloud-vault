@@ -659,13 +659,10 @@ async fn changing_the_password_signs_out_the_other_sessions() {
     let r = ann
         .post(
             "/api/v1/me/password",
-            json!({"currentPassword": PASSWORD, "newPassword": "short"}),
+            json!({"currentPassword": PASSWORD, "newPassword": ""}),
         )
         .await;
-    assert_eq!(
-        r.body["fields"]["newPassword"]["code"],
-        "password.too_short"
-    );
+    assert_eq!(r.body["fields"]["newPassword"]["code"], "password.required");
     let r = ann
         .post(
             "/api/v1/me/password",

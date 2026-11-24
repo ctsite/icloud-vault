@@ -95,6 +95,17 @@ messages! {
     SERVER_ERROR = "The server ran into an error. Try again later; if it keeps happening, check the service log.";
     UNAVAILABLE = "The service is unavailable for the moment, perhaps restarting. Try again shortly.";
 
+    // Passkeys.
+    PASSKEY_CHALLENGE_EXPIRED = "The passkey request timed out. Try again.";
+    PASSKEY_NOT_REGISTERED = "This passkey isn't registered here. It may have been removed; use your password instead.";
+    PASSKEY_INVALID = "The passkey's answer couldn't be verified. Try again, or use your password.";
+    PASSKEY_ALREADY_REGISTERED = "This passkey is already added.";
+    PASSKEY_NONE = "You have no passkeys here yet.";
+    PASSKEY_LIMIT = "You have {max} passkeys, the most allowed. Remove one first.";
+    PASSKEY_NAME_INVALID = "Give the passkey a name of 1 to 64 characters.";
+    PASSKEY_ALGORITHM = "This kind of passkey isn't accepted here. Try another device or password manager.";
+    PASSKEY_UNAVAILABLE = "Passkeys work only when this site is opened by its host name over HTTPS, or at localhost.";
+
     // Linking an Apple ID and signing in to Apple again.
     LINK_IN_PROGRESS = "Someone is already signing in to this Apple ID here. Finish or cancel that first.";
     LINK_TOO_MANY = "Too many sign-ins to Apple are under way. Try again in {minutes} minutes.";
@@ -199,7 +210,7 @@ messages! {
     USERNAME_INVALID = "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens.";
     USERNAME_TAKEN = "That user name is taken.";
     DISPLAY_NAME_REQUIRED = "Enter a display name.";
-    PASSWORD_TOO_SHORT = "Use at least {min} characters.";
+    PASSWORD_REQUIRED = "Enter a password.";
     PASSWORD_TOO_LONG = "That password is too long.";
     PASSWORD_SAME = "The new password is the same as the current one.";
     LANGUAGE_INVALID = "Use a language tag such as en or zh-TW.";
@@ -271,6 +282,11 @@ messages! {
     AUDIT_MFA_FAILED = "A two-step verification code for {target} was not right.";
     AUDIT_CONFIRM_FAILED = "{target} entered a wrong password to confirm an action.";
     AUDIT_ELEVATE = "{actor} confirmed their password.";
+    AUDIT_ELEVATE_PASSKEY = "{actor} confirmed it's them with a passkey.";
+    AUDIT_PASSKEY_FAILED = "A passkey sign-in as {target} failed.";
+    AUDIT_PASSKEY_ADD = "{actor} added a passkey.";
+    AUDIT_PASSKEY_REMOVE = "{actor} removed a passkey.";
+    AUDIT_PASSKEY_REMOVE_ALL = "{actor} removed the passkeys of {target}.";
     AUDIT_SIGN_OUT = "{actor} signed out.";
     AUDIT_SESSIONS_REVOKE = "{actor} signed {target} out of every browser.";
     AUDIT_SESSION_REVOKE = "{actor} signed out one of their browsers.";

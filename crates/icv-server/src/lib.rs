@@ -42,6 +42,7 @@ pub(crate) mod media;
 pub mod messages;
 pub mod net;
 pub mod notify;
+pub mod passkeys;
 pub mod password;
 pub mod routes;
 pub mod secrets;
@@ -52,6 +53,7 @@ pub mod totp;
 pub mod updates;
 pub mod util;
 pub mod web;
+pub mod webauthn;
 pub mod zip;
 
 use std::net::SocketAddr;
@@ -269,6 +271,14 @@ pub async fn start(
                     10_000,
                 )
                 .clocked(options.clock.clone()),
+                // Ten options in five minutes; the eleventh is refused.
+                passkey_options: Limiter::new(
+                    11,
+                    Duration::from_secs(300),
+                    Duration::from_secs(300),
+                    10_000,
+                )
+                .clocked(options.clock.clone()),
             },
             network: network.clone(),
             setup,
@@ -290,6 +300,7 @@ pub async fn start(
             sessions: sync.sessions.clone(),
             scheduler: scheduler.clone(),
             hub: sync::SyncHub::default(),
+            challenges: passkeys::Challenges::default(),
             flows: link::Flows::default(),
             recent: Mutex::new(Default::default()),
             access_generation: std::sync::atomic::AtomicU64::new(0),

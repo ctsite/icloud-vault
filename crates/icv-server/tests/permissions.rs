@@ -59,6 +59,12 @@ fn way_out(mut r: Route) -> Route {
     r
 }
 
+/// A passkey answer that names no stored passkey.
+fn assertion() -> Value {
+    json!({"id": "AAAA", "type": "public-key", "response": {
+        "clientDataJSON": "e30", "authenticatorData": "AAAA", "signature": "AAAA"}})
+}
+
 fn table() -> Vec<Route> {
     use Who::*;
     let pw = || Some(json!({"password": "not the password"}));
@@ -78,6 +84,47 @@ fn table() -> Vec<Route> {
             Some(json!({"code": "000000"})),
         ),
         way_out(route(Method::POST, "/api/v1/session/elevate", User, pw())),
+        // Passkeys. The test server is reached at 127.0.0.1, where they
+        // are unavailable (409): allowed, harmless.
+        route(
+            Method::POST,
+            "/api/v1/session/passkey/options",
+            Public,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/session/passkey",
+            Public,
+            Some(json!({"credential": assertion()})),
+        ),
+        way_out(route(
+            Method::POST,
+            "/api/v1/session/elevate/options",
+            User,
+            None,
+        )),
+        route(Method::GET, "/api/v1/me/passkeys", User, None),
+        route(
+            Method::POST,
+            "/api/v1/me/passkeys",
+            User,
+            Some(
+                json!({"name": "x", "credential": {"id": "AAAA", "type": "public-key",
+                "response": {"clientDataJSON": "e30", "attestationObject": "oA"}}}),
+            ),
+        ),
+        route(Method::POST, "/api/v1/me/passkeys/options", User, pw()),
+        route(
+            Method::PATCH,
+            "/api/v1/me/passkeys/{id}",
+            User,
+            Some(json!({"name": "x"})),
+        ),
+        route(Method::DELETE, "/api/v1/me/passkeys/{id}", User, None),
+        route(Method::GET, "/api/v1/users/{id}/passkeys", Admin, None),
+        route(Method::DELETE, "/api/v1/users/{id}/passkeys", Admin, None),
+        route(Method::GET, "/api/v1/settings/passkeys", Admin, None),
         route(Method::GET, "/api/v1/setup", Public, None),
         route(
             Method::POST,

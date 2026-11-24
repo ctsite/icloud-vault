@@ -80,7 +80,7 @@ async fn the_first_user_becomes_super_administrator_once() {
     let r = c
         .post(
             "/api/v1/setup/admin",
-            json!({"username": "Has Space", "displayName": " ", "password": "short"}),
+            json!({"username": "Has Space", "displayName": " ", "password": ""}),
         )
         .await;
     assert_eq!((r.status, r.code()), (422, "validation.failed"));
@@ -89,12 +89,23 @@ async fn the_first_user_becomes_super_administrator_once() {
         r.body["fields"]["displayName"]["code"],
         "display_name.required"
     );
-    assert_eq!(r.body["fields"]["password"]["code"], "password.too_short");
-    assert_eq!(
-        r.body["fields"]["password"]["message"],
-        "Use at least {min} characters."
-    );
-    assert_eq!(r.body["fields"]["password"]["args"]["min"], 12);
+    // No minimum length: only an empty password is refused.
+    assert_eq!(r.body["fields"]["password"]["code"], "password.required");
+    assert_eq!(r.body["fields"]["password"]["message"], "Enter a password.");
+    let r = c
+        .post(
+            "/api/v1/setup/admin",
+            json!({"username": "x", "displayName": " ", "password": "x".repeat(1025)}),
+        )
+        .await;
+    assert_eq!(r.body["fields"]["password"]["code"], "password.too_long");
+    let r = c
+        .post(
+            "/api/v1/setup/admin",
+            json!({"username": "Has Space", "displayName": " ", "password": "ab"}),
+        )
+        .await;
+    assert!(r.body["fields"]["password"].is_null(), "{}", r.text);
 
     let r = c
         .post(

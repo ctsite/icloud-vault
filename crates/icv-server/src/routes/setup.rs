@@ -136,7 +136,7 @@ pub struct CreateFirstAdminRequest {
         (status = 201, body = SessionView, description = "Created and signed in; sets the session cookie"),
         (status = 403, body = Problem, description = "`setup.code_required`"),
         (status = 409, body = Problem, description = "`setup.already_complete`"),
-        (status = 422, body = Problem, description = "`validation.failed`: `username.invalid`, `display_name.required`, `password.too_short`, `password.too_long`"),
+        (status = 422, body = Problem, description = "`validation.failed`: `username.invalid`, `display_name.required`, `password.required`, `password.too_long`"),
     ), security(("csrf" = [])))]
 pub async fn create_first_admin(
     State(state): State<AppState>,
@@ -217,7 +217,7 @@ pub async fn create_first_admin(
     .await;
     tracing::info!(user = user.get(), "first-run setup is done");
     crate::adopt_ownerless_accounts(&state).await;
-    let session = start_session(&state, user, false, &meta, &headers).await?;
+    let session = start_session(&state, user, false, &meta, &headers, "setup").await?;
     state
         .db(move |c| c.writer()?.record_login_success(user, now))
         .await?;

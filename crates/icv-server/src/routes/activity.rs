@@ -81,6 +81,10 @@ fn audit_key(action: &str) -> Key {
         "auth.mfa_failed" => m::AUDIT_MFA_FAILED,
         "auth.password_confirm_failed" => m::AUDIT_CONFIRM_FAILED,
         "auth.elevate" => m::AUDIT_ELEVATE,
+        "auth.passkey_failed" => m::AUDIT_PASSKEY_FAILED,
+        "passkey.add" => m::AUDIT_PASSKEY_ADD,
+        "passkey.remove" => m::AUDIT_PASSKEY_REMOVE,
+        "passkey.remove_all" => m::AUDIT_PASSKEY_REMOVE_ALL,
         "auth.sign_out" => m::AUDIT_SIGN_OUT,
         "auth.sessions_revoke" => m::AUDIT_SESSIONS_REVOKE,
         "auth.session_revoke" => m::AUDIT_SESSION_REVOKE,
@@ -162,6 +166,9 @@ fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
                 pick(m::AUDIT_ASSETS_EXPIRED, m::AUDIT_ASSETS_EXPIRED_ONE)
             }
             "assets.purge" => pick(m::AUDIT_ASSETS_CLEAR, m::AUDIT_ASSETS_CLEAR_ONE),
+            "auth.elevate" if r.detail.get("method").and_then(Value::as_str) == Some("passkey") => {
+                m::AUDIT_ELEVATE_PASSKEY
+            }
             other => audit_key(other),
         }
     };

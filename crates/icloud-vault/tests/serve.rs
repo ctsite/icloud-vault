@@ -273,6 +273,20 @@ fn serve_and_the_rescue_commands() {
     assert!(b.contains("auth.password_change_required"));
     let out = run(&data, &["user", "list"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("super_admin"));
+    // Lost passkeys, removed from the host (the super administrator's too).
+    let out = run(&data, &["user", "remove-passkeys", "root"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("removed 0 passkey(s) of root"),
+        "{}",
+        text(&out)
+    );
+    assert_ne!(
+        run(&data, &["user", "remove-passkeys", "nobody"])
+            .status
+            .code(),
+        Some(0)
+    );
 
     // Back to the defaults from the host: also applied live.
     let out = run(&data, &["network", "reset"]);

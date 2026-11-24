@@ -50,6 +50,7 @@ mod list;
 pub mod migrations;
 mod model;
 mod notifications;
+mod passkeys;
 mod query;
 mod scope;
 mod server;
@@ -94,6 +95,7 @@ pub use model::{
     RetryPolicy, Role, SmartAlbum, TokenScope, TrashReason, VaultMode, VaultPolicy,
 };
 pub use notifications::{Channel, Notification};
+pub use passkeys::{AddRefused, NewPasskey, Passkey, PasskeySummary};
 pub use query::{
     AlbumRef, AlbumSummary, AssetDetail, AssetFilter, AssetSummary, Bucket, BucketKey, Counts,
     Cursor, DerivativeLocation, DerivativeSummary, FileLocation, FileSummary, Granularity,

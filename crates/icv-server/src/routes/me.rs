@@ -13,10 +13,11 @@ use zeroize::Zeroizing;
 use crate::auth::{self, AnyUser, SessionAuth, SignedIn};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiJson, ApiPath, OptionalJson, parse_id};
+use crate::passkeys::{Confirmation, confirm};
 use crate::routes::session::{audit, confirm_password, cookie, rotate};
 use crate::routes::views::{
-    Count, CurrentUser, NotificationPreferences, PasswordConfirmation, Preferences,
-    StoredPreferences, Theme, check_language, current_user, display_name, double_option,
+    Count, CurrentUser, NotificationPreferences, Preferences, StoredPreferences, Theme,
+    check_language, current_user, display_name, double_option,
 };
 use crate::state::AppState;
 use crate::totp;
@@ -128,7 +129,7 @@ pub struct ChangePasswordRequest {
 #[utoipa::path(post, path = "/api/v1/me/password", tag = "me", request_body = ChangePasswordRequest,
     responses(
         (status = 204, description = "Changed; the session cookie is renewed"),
-        (status = 422, body = Problem, description = "`validation.failed`: `currentPassword` `auth.password_incorrect`; `newPassword` `password.too_short`, `password.too_long`, `password.same_as_current`"),
+        (status = 422, body = Problem, description = "`validation.failed`: `currentPassword` `auth.password_incorrect`; `newPassword` `password.required`, `password.too_long`, `password.same_as_current`"),
         (status = 429, body = Problem, description = "`auth.locked`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn change_password(
@@ -177,6 +178,10 @@ pub struct SessionInfo {
     pub expires_at: String,
     pub ip: Option<String>,
     pub user_agent: Option<String>,
+    /// How it signed in: `password`, `password_totp`,
+    /// `password_recovery_code`, `passkey` or `setup` (addition; null for
+    /// sessions from before this was kept).
+    pub sign_in_method: Option<String>,
 }
 
 /// The own sessions (signed-in browsers), the current one included.
@@ -207,6 +212,7 @@ pub async fn list_sessions(
                 expires_at: rfc3339(x.expires_at),
                 ip: x.ip,
                 user_agent: x.user_agent,
+                sign_in_method: x.sign_in_method,
             })
             .collect(),
     }))
@@ -278,35 +284,38 @@ pub struct TotpSetup {
     pub otpauth_uri: String,
 }
 
-/// Whether the session signed in or confirmed its password recently.
-fn recently_proven(state: &AppState, s: &SessionAuth) -> bool {
+/// Whether the session signed in or confirmed it's the user recently.
+pub(crate) fn recently_proven(state: &AppState, s: &SessionAuth) -> bool {
     let now = state.now_ms();
     let window = i64::try_from(state.options().sessions.elevation.as_millis()).unwrap_or(i64::MAX);
     s.session.created_at > now - window || s.session.elevated_until.is_some_and(|t| t > now)
 }
 
 /// Starts (or starts again) setting up the second factor. Needs a recent
-/// proof of the password: a sign-in or `POST /session/elevate` within the
-/// last 15 minutes, or `password` in the body; otherwise
+/// proof: a sign-in or `POST /session/elevate` within the last 15 minutes,
+/// or the password or a passkey in the body; otherwise
 /// `auth.reauth_required`. A second factor already set up must be turned
 /// off first.
-#[utoipa::path(post, path = "/api/v1/me/totp/setup", tag = "me", request_body(content = Option<PasswordConfirmation>, description = "Optional: the password, when the session is not recent"),
+#[utoipa::path(post, path = "/api/v1/me/totp/setup", tag = "me", request_body(content = Option<Confirmation>, description = "Optional: the password or a passkey, when the session is not recent"),
     responses(
         (status = 200, body = TotpSetup),
+        (status = 401, body = Problem, description = "`passkey.not_registered`, `passkey.invalid`"),
         (status = 403, body = Problem, description = "`auth.reauth_required`"),
-        (status = 409, body = Problem, description = "`totp.already_enabled`"),
+        (status = 409, body = Problem, description = "`totp.already_enabled`, `passkey.challenge_expired`"),
         (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn start_totp(
     State(state): State<AppState>,
     AnyUser(s): AnyUser,
-    OptionalJson(req): OptionalJson<PasswordConfirmation>,
+    OptionalJson(req): OptionalJson<Confirmation>,
 ) -> ApiResult<Json<TotpSetup>> {
     if s.user.totp_enabled {
         return Err(ApiError::new(StatusCode::CONFLICT, "totp.already_enabled"));
     }
     match req {
-        Some(p) => confirm_password(&state, &s, "password", p.password).await?,
+        Some(c) => {
+            confirm(&state, &s, "password", c).await?;
+        }
         None if recently_proven(&state, &s) => {}
         None => return Err(ApiError::new(StatusCode::FORBIDDEN, "auth.reauth_required")),
     }
@@ -428,22 +437,23 @@ pub async fn enable_totp(
     }
 }
 
-/// Turns the own second factor off (needs the password).
-#[utoipa::path(post, path = "/api/v1/me/totp/disable", tag = "me", request_body = PasswordConfirmation,
+/// Turns the own second factor off (needs the password or a passkey).
+#[utoipa::path(post, path = "/api/v1/me/totp/disable", tag = "me", request_body = Confirmation,
     responses(
         (status = 204),
-        (status = 409, body = Problem, description = "`totp.not_enabled`"),
+        (status = 401, body = Problem, description = "`passkey.not_registered`, `passkey.invalid`"),
+        (status = 409, body = Problem, description = "`totp.not_enabled`, `passkey.challenge_expired`"),
         (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn disable_totp(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
-    ApiJson(req): ApiJson<PasswordConfirmation>,
+    ApiJson(req): ApiJson<Confirmation>,
 ) -> ApiResult<StatusCode> {
     if !s.user.totp_enabled {
         return Err(ApiError::new(StatusCode::CONFLICT, "totp.not_enabled"));
     }
-    confirm_password(&state, &s, "password", req.password).await?;
+    confirm(&state, &s, "password", req).await?;
     let actor = s.actor();
     let user = s.user.id;
     let now = state.now_ms();
@@ -453,23 +463,24 @@ pub async fn disable_totp(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Replaces the recovery codes (needs the password); the old ones stop
-/// working.
-#[utoipa::path(post, path = "/api/v1/me/totp/recovery-codes", tag = "me", request_body = PasswordConfirmation,
+/// Replaces the recovery codes (needs the password or a passkey); the old
+/// ones stop working.
+#[utoipa::path(post, path = "/api/v1/me/totp/recovery-codes", tag = "me", request_body = Confirmation,
     responses(
         (status = 200, body = RecoveryCodes),
-        (status = 409, body = Problem, description = "`totp.not_enabled`"),
+        (status = 401, body = Problem, description = "`passkey.not_registered`, `passkey.invalid`"),
+        (status = 409, body = Problem, description = "`totp.not_enabled`, `passkey.challenge_expired`"),
         (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn regenerate_recovery_codes(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
-    ApiJson(req): ApiJson<PasswordConfirmation>,
+    ApiJson(req): ApiJson<Confirmation>,
 ) -> ApiResult<Json<RecoveryCodes>> {
     if !s.user.totp_enabled {
         return Err(ApiError::new(StatusCode::CONFLICT, "totp.not_enabled"));
     }
-    confirm_password(&state, &s, "password", req.password).await?;
+    confirm(&state, &s, "password", req).await?;
     audit(
         &state,
         s.actor(),

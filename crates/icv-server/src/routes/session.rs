@@ -19,7 +19,8 @@ use crate::extract::ApiJson;
 use crate::limit::ip_key;
 use crate::messages;
 use crate::net::client::ClientMeta;
-use crate::routes::views::{CurrentUser, PasswordConfirmation, current_user};
+use crate::passkeys::Confirmation;
+use crate::routes::views::{CurrentUser, current_user};
 use crate::state::AppState;
 use crate::util::{random_token, rfc3339, rfc3339_opt};
 
@@ -130,13 +131,15 @@ fn ms(d: Duration) -> i64 {
     i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// A new session for `user`. Returns its token.
+/// A new session for `user`, signed in by `method` (`password`,
+/// `passkey`, `setup`). Returns its token.
 pub(crate) async fn start_session(
     state: &AppState,
     user: UserId,
     mfa_pending: bool,
     meta: &ClientMeta,
     headers: &HeaderMap,
+    method: &'static str,
 ) -> ApiResult<Zeroizing<String>> {
     let token = Zeroizing::new(random_token());
     let hash = auth::session_hash(&token);
@@ -156,7 +159,7 @@ pub(crate) async fn start_session(
     state
         .db(move |c| {
             let mut w = c.writer()?;
-            w.create_session(
+            let id = w.create_session(
                 user,
                 &hash,
                 mfa_pending,
@@ -165,6 +168,7 @@ pub(crate) async fn start_session(
                 ua.as_deref(),
                 now,
             )?;
+            w.set_session_sign_in_method(id, method)?;
             w.trim_user_sessions(user, keep)?;
             Ok(())
         })
@@ -493,6 +497,7 @@ pub async fn sign_in(
     // A browser that signs in again leaves its old session.
     if let Auth::User(s) | Auth::Pending(s) = &auth {
         let old: SessionId = s.session.id;
+        state.inner.challenges.forget_session(old);
         state.db(move |c| c.writer()?.delete_session(old)).await?;
     }
     let pending = creds.totp_enabled;
@@ -504,7 +509,7 @@ pub async fn sign_in(
             .db(move |c| c.writer()?.record_login_success(user_id, now))
             .await?;
     }
-    let token = start_session(&state, user_id, pending, &meta, &headers).await?;
+    let token = start_session(&state, user_id, pending, &meta, &headers, "password").await?;
     audit(
         &state,
         Actor::user(user_id).with_ip(meta.ip.to_string()),
@@ -604,8 +609,18 @@ pub async fn complete_totp(
         .await);
     };
     state.limits().mfa.clear(&key);
+    let session = s.session.id;
+    let how = if method == "totp" {
+        "password_totp"
+    } else {
+        "password_recovery_code"
+    };
     state
-        .db(move |c| c.writer()?.record_login_success(user, now))
+        .db(move |c| {
+            let mut w = c.writer()?;
+            w.record_login_success(user, now)?;
+            w.set_session_sign_in_method(session, how)
+        })
         .await?;
     audit(
         &state,
@@ -619,27 +634,32 @@ pub async fn complete_totp(
     answer_with_session(&state, &s.meta, &token, false, StatusCode::OK).await
 }
 
-/// Confirms the password again: opens the hidden area for 15 minutes (and
-/// counts as a fresh sign-in for setting up the second factor).
-#[utoipa::path(post, path = "/api/v1/session/elevate", tag = "session", request_body = PasswordConfirmation,
+/// Confirms it's the user again, with the password or a passkey: opens the
+/// hidden area for 15 minutes (and counts as a fresh sign-in for setting up
+/// the second factor and adding a passkey).
+#[utoipa::path(post, path = "/api/v1/session/elevate", tag = "session", request_body = Confirmation,
     responses(
         (status = 200, body = SessionView, description = "`elevatedUntil` is set; the session cookie is renewed"),
-        (status = 422, body = Problem, description = "`validation.failed`, `fields.password.code = auth.password_incorrect`"),
+        (status = 401, body = Problem, description = "`passkey.not_registered`, `passkey.invalid`"),
+        (status = 409, body = Problem, description = "`passkey.challenge_expired`"),
+        (status = 422, body = Problem, description = "`validation.failed`, `fields.password.code = auth.password_incorrect` or `password.required`"),
         (status = 429, body = Problem, description = "`auth.locked`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn elevate_session(
     State(state): State<AppState>,
     AnyUser(s): AnyUser,
-    ApiJson(req): ApiJson<PasswordConfirmation>,
+    ApiJson(req): ApiJson<Confirmation>,
 ) -> ApiResult<Response> {
-    confirm_password(&state, &s, "password", req.password).await?;
+    let how = crate::passkeys::confirm(&state, &s, "password", req).await?;
     let until = state.now_ms() + ms(state.options().sessions.elevation);
-    audit(
-        &state,
-        s.actor(),
-        AuditEntry::new("auth.elevate").target("user", s.user.id.get()),
-    )
-    .await;
+    if how == crate::passkeys::Confirmed::Password {
+        audit(
+            &state,
+            s.actor(),
+            AuditEntry::new("auth.elevate").target("user", s.user.id.get()),
+        )
+        .await;
+    }
     let token = rotate(&state, &s, false, Some(until)).await?;
     answer_with_session(&state, &s.meta, &token, false, StatusCode::OK).await
 }
@@ -655,6 +675,7 @@ pub async fn sign_out(
     let meta = auth.meta().clone();
     if let Auth::User(s) | Auth::Pending(s) = &auth {
         let id = s.session.id;
+        state.inner.challenges.forget_session(id);
         state.db(move |c| c.writer()?.delete_session(id)).await?;
         audit(
             &state,

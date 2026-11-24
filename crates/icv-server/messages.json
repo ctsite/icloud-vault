@@ -3,6 +3,12 @@
     "args": [
       "target"
     ],
+    "message": "A passkey sign-in as {target} failed."
+  },
+  {
+    "args": [
+      "target"
+    ],
     "message": "A sign-in as {target} failed."
   },
   {
@@ -156,6 +162,10 @@
   },
   {
     "args": [],
+    "message": "Enter a password."
+  },
+  {
+    "args": [],
     "message": "Enter the Apple ID as an email address or a phone number."
   },
   {
@@ -207,6 +217,10 @@
   {
     "args": [],
     "message": "Give the full path inside the container, starting with /."
+  },
+  {
+    "args": [],
+    "message": "Give the passkey a name of 1 to 64 characters."
   },
   {
     "args": [],
@@ -309,6 +323,10 @@
       "failures"
     ],
     "message": "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed. Free up space or choose another backup folder, then retry."
+  },
+  {
+    "args": [],
+    "message": "Passkeys work only when this site is opened by its host name over HTTPS, or at localhost."
   },
   {
     "args": [
@@ -547,6 +565,14 @@
   },
   {
     "args": [],
+    "message": "The passkey request timed out. Try again."
+  },
+  {
+    "args": [],
+    "message": "The passkey's answer couldn't be verified. Try again, or use your password."
+  },
+  {
+    "args": [],
     "message": "The private key does not belong to the certificate. Use the two files of the same pair."
   },
   {
@@ -751,7 +777,19 @@
   },
   {
     "args": [],
+    "message": "This kind of passkey isn't accepted here. Try another device or password manager."
+  },
+  {
+    "args": [],
     "message": "This page has expired. Reload it and try again."
+  },
+  {
+    "args": [],
+    "message": "This passkey is already added."
+  },
+  {
+    "args": [],
+    "message": "This passkey isn't registered here. It may have been removed; use your password instead."
   },
   {
     "args": [],
@@ -877,12 +915,6 @@
     "message": "Use a whole number above 0."
   },
   {
-    "args": [
-      "min"
-    ],
-    "message": "Use at least {min} characters."
-  },
-  {
     "args": [],
     "message": "Verify: the file did not match iCloud's, so it was not written."
   },
@@ -936,6 +968,16 @@
   {
     "args": [],
     "message": "You don't have permission to do that."
+  },
+  {
+    "args": [],
+    "message": "You have no passkeys here yet."
+  },
+  {
+    "args": [
+      "max"
+    ],
+    "message": "You have {max} passkeys, the most allowed. Remove one first."
   },
   {
     "args": [],
@@ -996,6 +1038,12 @@
       "account"
     ],
     "message": "{account} stopped after repeated failures"
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} added a passkey."
   },
   {
     "args": [
@@ -1097,6 +1145,12 @@
     "args": [
       "actor"
     ],
+    "message": "{actor} confirmed it's them with a passkey."
+  },
+  {
+    "args": [
+      "actor"
+    ],
     "message": "{actor} confirmed their password."
   },
   {
@@ -1189,6 +1243,12 @@
     "args": [
       "actor"
     ],
+    "message": "{actor} removed a passkey."
+  },
+  {
+    "args": [
+      "actor"
+    ],
     "message": "{actor} removed an iCloud account."
   },
   {
@@ -1204,6 +1264,13 @@
       "name"
     ],
     "message": "{actor} removed the notification channel {name}."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} removed the passkeys of {target}."
   },
   {
     "args": [

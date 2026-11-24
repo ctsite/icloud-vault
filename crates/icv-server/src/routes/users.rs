@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use crate::auth::{Admin, AnyUser, SessionAuth, SuperAdmin};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiJson, ApiPath, parse_id};
-use crate::routes::session::{SessionView, answer_with_session, audit, confirm_password, rotate};
+use crate::routes::session::{SessionView, answer_with_session, audit, rotate};
 use crate::routes::views::{
     Count, RoleView, SuperAdminView, UserView, check_language, display_name, username,
 };
@@ -146,7 +146,7 @@ fn to_role(r: RoleView) -> ApiResult<Role> {
 #[utoipa::path(post, path = "/api/v1/users", tag = "users", request_body = NewUserRequest,
     responses(
         (status = 201, body = CreatedUser),
-        (status = 422, body = Problem, description = "`validation.failed`: `username.invalid`, `username.taken`, `display_name.required`, `password.too_short`, `role.invalid`"),
+        (status = 422, body = Problem, description = "`validation.failed`: `username.invalid`, `username.taken`, `display_name.required`, `password.required`, `password.too_long`, `role.invalid`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn create_user(
     State(state): State<AppState>,
@@ -466,7 +466,7 @@ pub struct PasswordResetResult {
     responses(
         (status = 200, body = PasswordResetResult),
         (status = 403, body = Problem, description = "`user.super_admin_protected`"),
-        (status = 422, body = Problem, description = "`password.too_short`"),
+        (status = 422, body = Problem, description = "`password.required`, `password.too_long`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn reset_user_password(
     State(state): State<AppState>,
@@ -566,18 +566,23 @@ pub async fn get_super_admin(
 pub struct TransferRequest {
     /// The new super administrator (an enabled user).
     pub user_id: String,
-    /// The caller's password.
-    pub password: String,
+    /// The caller's password, or
+    pub password: Option<String>,
+    /// one of the caller's passkeys (an answer to `POST
+    /// /session/elevate/options`).
+    pub passkey: Option<crate::webauthn::AssertionResponse>,
 }
 
 /// Hands the super administrator role (and the view of every account's
 /// photos) to another user; the caller becomes an administrator. Only the
-/// current holder, with their password.
+/// current holder, with their password or a passkey.
 #[utoipa::path(post, path = "/api/v1/super-admin/transfer", tag = "users", request_body = TransferRequest,
     responses(
         (status = 200, body = SessionView, description = "Transferred; the session cookie is renewed"),
         (status = 403, body = Problem, description = "`auth.forbidden` (not the super administrator)"),
         (status = 404, body = Problem, description = "No such enabled user"),
+        (status = 401, body = Problem, description = "`passkey.not_registered`, `passkey.invalid`"),
+        (status = 409, body = Problem, description = "`passkey.challenge_expired`"),
         (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`, `fields.userId.code = user.same`"),
     ), security(("session" = []), ("csrf" = [])))]
 pub async fn transfer_super_admin(
@@ -589,7 +594,16 @@ pub async fn transfer_super_admin(
     if to == s.user.id {
         return Err(ApiError::validation("userId", "user.same"));
     }
-    confirm_password(&state, &s, "password", req.password).await?;
+    crate::passkeys::confirm(
+        &state,
+        &s,
+        "password",
+        crate::passkeys::Confirmation {
+            password: req.password,
+            passkey: req.passkey,
+        },
+    )
+    .await?;
     let actor = s.actor();
     let now = state.now_ms();
     state

@@ -230,13 +230,6 @@ pub struct Count {
     pub count: u64,
 }
 
-/// A password confirmation.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PasswordConfirmation {
-    pub password: String,
-}
-
 /// Errors unless `language` looks like a language tag (`en`, `zh-TW`):
 /// the website decides which it has translations for; the server keeps
 /// what it is given.

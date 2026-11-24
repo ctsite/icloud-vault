@@ -302,6 +302,9 @@ pub(crate) struct Limits {
     pub setup_all: Limiter,
     pub mfa: Limiter,
     pub strength_ip: Limiter,
+    /// Passkey options asked for by a signed-in session (registration and
+    /// confirmation).
+    pub passkey_options: Limiter,
 }
 
 pub(crate) struct Shared {
@@ -332,6 +335,8 @@ pub(crate) struct Shared {
     pub sessions: Arc<crate::secrets::CatalogSessionStore>,
     pub scheduler: Arc<icv_engine::Scheduler>,
     pub hub: crate::sync::SyncHub,
+    /// Passkey challenges issued and not used yet.
+    pub challenges: crate::passkeys::Challenges,
     pub flows: crate::link::Flows,
     /// Events kept for streams that reconnect (not the progress events,
     /// which the next one replaces).

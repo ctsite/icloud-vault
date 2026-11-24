@@ -11,6 +11,7 @@ build = "build.rs"
 
 [dependencies]
 argon2 = { version = "0.5", features = ["std"] }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "matched-path", "original-uri"] }
 base64 = "0.22"
 bytes = "1"
@@ -54,7 +55,6 @@ zeroize = "1"
 zxcvbn = "3"
 
 [dev-dependencies]
-aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 icv-media = { path = "../icv-media" }
 icv-testkit = { path = "../icv-testkit" }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }

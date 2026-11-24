@@ -35,13 +35,36 @@ async fn administrators_manage_users() {
     let r = admin
         .post(
             "/api/v1/users",
-            json!({"username": "e", "displayName": "", "role": "user", "password": "short"}),
+            json!({"username": "e", "displayName": "", "role": "user", "password": ""}),
         )
         .await;
     let fields = r.body["fields"].as_object().unwrap();
     assert_eq!(fields["username"]["code"], "username.invalid");
     assert_eq!(fields["displayName"]["code"], "display_name.required");
-    assert_eq!(fields["password"]["code"], "password.too_short");
+    assert_eq!(fields["password"]["code"], "password.required");
+    // A short password is the administrator's choice.
+    let r = admin
+        .post(
+            "/api/v1/users",
+            json!({"username": "evan", "displayName": "Evan", "role": "user", "password": "ab"}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let eve_id = r.body["user"]["id"].as_str().unwrap().to_owned();
+    let r = admin
+        .post(
+            &format!("/api/v1/users/{eve_id}/password"),
+            json!({"password": ""}),
+        )
+        .await;
+    assert_eq!(r.body["fields"]["password"]["code"], "password.required");
+    let r = admin
+        .post(
+            &format!("/api/v1/users/{eve_id}/password"),
+            json!({"password": "x"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
 
     // Plain users manage nothing.
     let r = ann.get("/api/v1/users").await;

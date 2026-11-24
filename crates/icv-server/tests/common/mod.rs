@@ -221,6 +221,17 @@ impl TestServer {
         Client::new(&self.base)
     }
 
+    /// A client that opens the site at `http://localhost:<port>` (a host
+    /// name, where browsers allow passkeys), still on 127.0.0.1.
+    pub fn localhost_client(&self) -> Client {
+        let addr = self.server().http_addr().unwrap();
+        Client::resolving(
+            &format!("http://localhost:{}", addr.port()),
+            "localhost",
+            addr,
+        )
+    }
+
     pub async fn stop(&mut self) {
         if let Some(s) = self.server.take() {
             s.shutdown().await;
@@ -351,6 +362,19 @@ impl Client {
         }
     }
 
+    /// A client for `base`, whose host name `host` is reached at `addr`.
+    pub fn resolving(base: &str, host: &str, addr: std::net::SocketAddr) -> Self {
+        let mut c = Self::new(base);
+        c.http = reqwest::Client::builder()
+            .cookie_store(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .tls_danger_accept_invalid_certs(true)
+            .resolve(host, addr)
+            .build()
+            .unwrap();
+        c
+    }
+
     /// The same cookies, against another address.
     pub fn at(&self, base: &str) -> Self {
         Self {
@@ -378,7 +402,11 @@ impl Client {
         // Like the website: the token comes from session answers only.
         if matches!(
             path.as_str(),
-            "/api/v1/session" | "/api/v1/session/totp" | "/api/v1/setup/admin"
+            "/api/v1/session"
+                | "/api/v1/session/totp"
+                | "/api/v1/session/passkey"
+                | "/api/v1/session/elevate"
+                | "/api/v1/setup/admin"
         ) && let Some(t) = body.get("csrfToken").and_then(Value::as_str)
         {
             *self.csrf.lock().unwrap() = Some(t.to_owned());

@@ -3,7 +3,9 @@
 //! Apple's sign-in service ([`apple`]) on the same address, and a server
 //! that records what is sent to it ([`capture`]), and stand-ins for
 //! GitHub's releases API ([`github`]), the Docker Engine API
-//! ([`docker`]) and the QNAP package's manager ([`qpkg`]). Nothing here talks to Apple, GitHub or a real Docker.
+//! ([`docker`]) and the QNAP package's manager ([`qpkg`]), and a software
+//! authenticator for passkeys ([`webauthn`]). Nothing here talks to Apple,
+//! GitHub or a real Docker.
 
 #![allow(clippy::missing_panics_doc)]
 
@@ -14,6 +16,7 @@ pub mod github;
 pub mod icloud;
 pub mod library;
 pub mod qpkg;
+pub mod webauthn;
 
 pub use apple::{AppleAccount, AppleStats, AuthFault, AuthStep};
 pub use capture::{Capture, Captured};

@@ -11,6 +11,7 @@ pub mod link;
 pub mod me;
 pub mod meta;
 pub mod network;
+pub mod passkeys;
 pub mod photos;
 pub mod session;
 pub mod settings;
@@ -103,6 +104,17 @@ pub fn api() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(session::complete_totp))
         .routes(routes!(session::elevate_session))
+        .routes(routes!(passkeys::passkey_sign_in_options))
+        .routes(routes!(passkeys::passkey_sign_in))
+        .routes(routes!(passkeys::passkey_confirm_options))
+        .routes(routes!(passkeys::list_my_passkeys, passkeys::add_passkey))
+        .routes(routes!(passkeys::passkey_registration_options))
+        .routes(routes!(passkeys::rename_passkey, passkeys::remove_passkey))
+        .routes(routes!(
+            passkeys::list_user_passkeys,
+            passkeys::remove_user_passkeys
+        ))
+        .routes(routes!(passkeys::passkey_summary))
         .routes(routes!(setup::get_setup))
         .routes(routes!(setup::verify_setup_code))
         .routes(routes!(setup::create_first_admin))

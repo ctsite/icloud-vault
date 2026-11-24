@@ -33,7 +33,7 @@ use crate::messages::{self as m, Key, Message};
 /// One input that was not accepted.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct FieldError {
-    /// A stable code, for example `password.too_short`.
+    /// A stable code, for example `password.too_long`.
     pub code: String,
     /// An English message key.
     pub message: String,
@@ -123,6 +123,15 @@ pub fn key_of(code: &str) -> Key {
         "conflict" => m::CONFLICT,
         "rate_limited" => m::RATE_LIMITED,
         "server.unavailable" => m::UNAVAILABLE,
+        "passkey.challenge_expired" => m::PASSKEY_CHALLENGE_EXPIRED,
+        "passkey.not_registered" => m::PASSKEY_NOT_REGISTERED,
+        "passkey.invalid" => m::PASSKEY_INVALID,
+        "passkey.already_registered" => m::PASSKEY_ALREADY_REGISTERED,
+        "passkey.none" => m::PASSKEY_NONE,
+        "passkey.limit" => m::PASSKEY_LIMIT,
+        "passkey.name_invalid" => m::PASSKEY_NAME_INVALID,
+        "passkey.algorithm" => m::PASSKEY_ALGORITHM,
+        "passkey.unavailable" => m::PASSKEY_UNAVAILABLE,
         "link.in_progress" => m::LINK_IN_PROGRESS,
         "link.too_many" => m::LINK_TOO_MANY,
         "link.wrong_step" => m::LINK_WRONG_STEP,
@@ -195,7 +204,7 @@ pub fn key_of(code: &str) -> Key {
         "username.invalid" => m::USERNAME_INVALID,
         "username.taken" => m::USERNAME_TAKEN,
         "display_name.required" => m::DISPLAY_NAME_REQUIRED,
-        "password.too_short" => m::PASSWORD_TOO_SHORT,
+        "password.required" => m::PASSWORD_REQUIRED,
         "password.too_long" => m::PASSWORD_TOO_LONG,
         "password.same_as_current" => m::PASSWORD_SAME,
         "language.invalid" => m::LANGUAGE_INVALID,

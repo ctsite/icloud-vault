@@ -35,6 +35,8 @@ pub enum UserCommand {
     /// Remove a user's second factor (when the phone and the recovery codes
     /// are lost).
     RemoveTotp { username: String },
+    /// Remove every passkey of a user (the super administrator's too).
+    RemovePasskeys { username: String },
 }
 
 #[derive(Subcommand)]
@@ -282,6 +284,13 @@ pub fn user(settings: &Settings, c: UserCommand) -> Result<u8> {
             let u = find_user(&catalog, &username)?;
             catalog.writer()?.remove_totp(&Actor::system(), u.id, now)?;
             eprintln!("the second factor of {} was removed", u.username);
+        }
+        UserCommand::RemovePasskeys { username } => {
+            let u = find_user(&catalog, &username)?;
+            let n = catalog
+                .writer()?
+                .remove_user_passkeys(&Actor::system(), u.id, now)?;
+            eprintln!("removed {n} passkey(s) of {}", u.username);
         }
     }
     Ok(0)

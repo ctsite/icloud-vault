@@ -10,10 +10,11 @@ use zeroize::Zeroizing;
 use crate::error::ApiError;
 use crate::util::random_bytes;
 
-/// The shortest password accepted.
-pub const MIN_LENGTH: usize = 12;
-/// The longest password accepted, in bytes (hashing cost does not depend on
-/// it, but the strength estimate does).
+/// The shortest password accepted: any that is not empty (the strength
+/// estimate is advice, not a rule).
+pub const MIN_LENGTH: usize = 1;
+/// The longest password accepted, in bytes: a technical limit (hashing
+/// cost does not depend on it, but the strength estimate does).
 pub const MAX_BYTES: usize = 1024;
 
 /// argon2id cost.
@@ -146,9 +147,9 @@ fn verify_now(params: PasswordParams, password: &str, hash: &str) -> bool {
 pub struct Strength {
     /// zxcvbn's score, 0 (guessable) to 4 (very hard to guess).
     pub score: u8,
-    /// Whether the password meets the rule (its length).
+    /// Whether the password may be used: not empty, at most 1024 bytes.
     pub acceptable: bool,
-    /// The shortest length accepted.
+    /// The shortest length accepted (1: any password that is not empty).
     pub min_length: usize,
 }
 
@@ -171,23 +172,15 @@ pub fn strength(password: &str, context: &[&str]) -> Strength {
     }
 }
 
-/// Errors unless the password may be used: at least [`MIN_LENGTH`]
-/// characters and at most [`MAX_BYTES`] bytes. The strength estimate is
-/// advice for the person choosing, not a rule.
+/// Errors unless the password may be used: not empty, at most
+/// [`MAX_BYTES`] bytes. There is no minimum length; the strength estimate
+/// is advice for the person choosing, not a rule.
 pub fn check_new(field: &str, password: &str) -> Result<(), ApiError> {
+    if password.is_empty() {
+        return Err(ApiError::validation(field, "password.required"));
+    }
     if password.len() > MAX_BYTES {
         return Err(ApiError::validation(field, "password.too_long"));
-    }
-    if password.chars().count() < MIN_LENGTH {
-        return Err(
-            ApiError::new(http::StatusCode::UNPROCESSABLE_ENTITY, "validation.failed")
-                .field_message(
-                    field,
-                    "password.too_short",
-                    crate::messages::Message::new(crate::messages::PASSWORD_TOO_SHORT)
-                        .arg("min", MIN_LENGTH),
-                ),
-        );
     }
     Ok(())
 }
@@ -229,22 +222,27 @@ mod tests {
     }
 
     #[test]
-    fn the_length_rule_and_the_estimate() {
-        let e = check_new("p", "short").unwrap_err();
-        assert_eq!(e.fields["p"].code, "password.too_short");
-        assert_eq!(e.fields["p"].args["min"], 12);
-        // Twelve characters, counted as characters, not bytes.
-        assert!(check_new("p", "ááááááááááá").is_err());
-        assert!(check_new("p", "áááááááááááá").is_ok());
-        assert!(check_new("p", "correct horse battery staple").is_ok());
+    fn any_password_but_an_empty_one_and_the_estimate() {
+        let e = check_new("p", "").unwrap_err();
+        assert_eq!(e.fields["p"].code, "password.required");
+        assert_eq!(e.fields["p"].message, "Enter a password.");
+        for ok in ["a", "short", " ", "á", "correct horse battery staple"] {
+            assert!(check_new("p", ok).is_ok(), "{ok:?}");
+        }
         assert!(check_new("p", &generate()).is_ok());
+        // The technical limit is in bytes.
+        assert!(check_new("p", &"x".repeat(1024)).is_ok());
+        assert!(check_new("p", &"á".repeat(512)).is_ok());
         assert_eq!(
-            check_new("p", &"x".repeat(2000)).unwrap_err().fields["p"].code,
+            check_new("p", &"á".repeat(513)).unwrap_err().fields["p"].code,
             "password.too_long"
         );
         let weak = strength("password1234", &[]);
         assert!(weak.acceptable && weak.score <= 1);
         assert!(strength("correct horse battery staple", &[]).score >= 3);
-        assert!(!strength("short", &[]).acceptable);
+        // A short one is weak, but it may be used.
+        let short = strength("ab", &[]);
+        assert!(short.acceptable && short.score <= 1 && short.min_length == 1);
+        assert!(!strength("", &[]).acceptable);
     }
 }

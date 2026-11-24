@@ -512,16 +512,22 @@ async fn settings_and_preferences() {
         .patch("/api/v1/me", json!({"displayName": "The Root"}))
         .await;
     assert_eq!(r.body["displayName"], "The Root");
-    // The estimate is advice; the rule is the length.
+    // The estimate is advice; any password but an empty one may be used.
+    for p in ["password1234", "ab"] {
+        let r = root
+            .post(
+                "/api/v1/password/strength",
+                json!({"password": p, "context": ["root"]}),
+            )
+            .await;
+        assert_eq!(r.body["acceptable"], true);
+        assert!(r.body["score"].as_u64().unwrap() <= 1);
+        assert_eq!(r.body["minLength"], 1);
+    }
     let r = root
-        .post(
-            "/api/v1/password/strength",
-            json!({"password": "password1234", "context": ["root"]}),
-        )
+        .post("/api/v1/password/strength", json!({"password": ""}))
         .await;
-    assert_eq!(r.body["acceptable"], true);
-    assert!(r.body["score"].as_u64().unwrap() <= 1);
-    assert_eq!(r.body["minLength"], 12);
+    assert_eq!(r.body["acceptable"], false);
 }
 
 /// The log of this test binary.

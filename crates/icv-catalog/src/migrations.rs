@@ -50,6 +50,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "album_site",
         sql: include_str!("../migrations/0004_album_site.sql"),
     },
+    Migration {
+        version: 5,
+        name: "passkeys",
+        sql: include_str!("../migrations/0005_passkeys.sql"),
+    },
 ];
 
 /// The schema version this build writes.
