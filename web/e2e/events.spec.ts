@@ -1,4 +1,4 @@
-import { expect, open, test } from './fixtures'
+import { expect, open, test, zhT } from './fixtures'
 
 test.describe('the event stream', () => {
   test('opens while signed in and sends progress of a running sync', async ({ page }) => {
@@ -24,6 +24,24 @@ test.describe('the event stream', () => {
     expect(events.some((event) => event.startsWith('sync.progress:{"accountId":"a_hua"'))).toBe(
       true,
     )
+  })
+})
+
+test.describe('updates.changed', () => {
+  test('reloads the update card and the navigation dot wherever they show', async ({ page }) => {
+    await open(page, '/admin', 'super-admin')
+    const card = page.getByText(zhT('Version {version} is available', { version: '1.4.0' }))
+    await expect(card).toBeVisible()
+    // Another administrator skips it (a request this page did not make itself).
+    await page.evaluate(async () => {
+      const session = (await (await fetch('/api/v1/session')).json()) as { csrfToken: string }
+      await fetch('/api/v1/updates/skip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
+        body: JSON.stringify({ version: '1.4.0' }),
+      })
+    })
+    await expect(card).toHaveCount(0)
   })
 })
 

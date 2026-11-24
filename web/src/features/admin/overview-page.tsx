@@ -7,7 +7,13 @@ import { errorMessage, serverText } from '@/api/errors'
 import { useActivity, useStorage } from '@/api/overview'
 import { useRemindLater, useUpdateStatus } from '@/api/updates'
 import { useAttention, useCurrentUser, useNotifications, useVaultSummary } from '@/api/queries'
-import type { AccountSummary, ActivityTone, Notification, StorageRoot } from '@/api/types'
+import type {
+  AccountSummary,
+  ActivityTone,
+  Attention,
+  Notification,
+  StorageRoot,
+} from '@/api/types'
 import {
   AlertCircleIcon,
   FreeSpaceIcon,
@@ -36,6 +42,7 @@ import { adminDescription, navLabel } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { notificationMessages } from '@/i18n/server-messages'
 
 type T = ReturnType<typeof useTranslation>['t']
 
@@ -162,11 +169,48 @@ function attentionLook(code: string): { icon: ReactNode; tone: 'warn' | 'err' } 
   return { icon: <AlertCircleIcon size={18} />, tone: 'warn' }
 }
 
-/** What needs someone: the notifications that ask for action. */
+/**
+ * An account `GET /attention` lists without a notification that asks for
+ * action (one that stopped before any administrator existed, or whose
+ * notice was read), worded as that notification would be.
+ */
+function attentionNotice(account: Attention['accounts'][number]): Notification {
+  const reauth = account.status === 'needs_reauth'
+  return {
+    id: `attention-${account.id}`,
+    code: reauth ? 'account.needs_reauth' : 'sync.failed',
+    title: reauth
+      ? notificationMessages['account.needs_reauth'].title
+      : notificationMessages['sync.failed'].title,
+    body: null,
+    args: { account: account.name },
+    severity: reauth ? 'warning' : 'error',
+    needsAction: true,
+    createdAt: '',
+    readAt: null,
+    account: { id: account.id, name: account.name },
+    link: { kind: 'account', accountId: account.id },
+  }
+}
+
+/**
+ * What needs someone: the notifications that ask for action, and every
+ * account `GET /attention` lists that none of them is about.
+ */
 function AttentionSection() {
   const { t } = useTranslation()
   const notes = useNotifications('needs_action')
-  const items = (notes.data?.items ?? []).filter((item) => item.needsAction)
+  const attention = useAttention()
+  const noted = (notes.data?.items ?? []).filter((item) => item.needsAction)
+  const covered = new Set(
+    noted.flatMap((item) => (item.link?.kind === 'account' ? [item.link.accountId] : [])),
+  )
+  const items = [
+    ...noted,
+    ...(attention.data?.accounts ?? [])
+      .filter((account) => !covered.has(account.id))
+      .map(attentionNotice),
+  ]
   return (
     <section aria-labelledby="ov-attention" className="flex flex-col gap-3.5">
       <SectionTitle id="ov-attention">{t('Needs attention', { context: 'heading' })}</SectionTitle>

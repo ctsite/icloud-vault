@@ -10,6 +10,7 @@ import { useEffect } from 'react'
 import { applyProgress, invalidateAccounts } from './accounts'
 import { queryKeys } from './queries'
 import { subscribe, type SseSubscription } from './sse'
+import { updateKeys } from './updates'
 import type { SyncProgress } from './types'
 
 type Handler = (data: unknown) => void
@@ -68,7 +69,17 @@ function coreHandlers(client: QueryClient): [string, Handler][] {
     ],
     ['sync.finished', (data) => invalidateAccounts(client, accountId(data))],
     ['account.updated', (data) => invalidateAccounts(client, accountId(data))],
-    // The server dropped events: reload everything shown.
+    // Administrators: a check, a skip, "remind me later", an upgrade starting or ending.
+    // The update status, the upgrade and the navigation's dot reload wherever they show.
+    [
+      'updates.changed',
+      () => {
+        void client.invalidateQueries({ queryKey: updateKeys.status })
+        void client.invalidateQueries({ queryKey: updateKeys.upgrade })
+        void client.invalidateQueries({ queryKey: queryKeys.attention })
+      },
+    ],
+    // The server dropped events it can no longer replay: reload everything shown.
     ['lagged', () => void client.invalidateQueries()],
   ]
 }
@@ -85,7 +96,8 @@ export function useServerEvents() {
       handlers: Object.fromEntries([...handlers.keys()].map((name) => [name, dispatch(name)])),
       onStateChange: (state) => {
         if (state !== 'open') return
-        // The server does not replay what was missed while away: reload what is shown.
+        // The server replays what was missed while away, or sends `lagged` when it
+        // cannot; reloading what is shown on reconnecting also covers a restarted server.
         if (openedBefore) void client.invalidateQueries()
         openedBefore = true
       },

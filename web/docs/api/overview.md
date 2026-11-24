@@ -3,18 +3,26 @@
 What `/admin` shows, for administrators and the super administrator. Most of
 it comes from endpoints described elsewhere:
 
-| Part                                  | Source                                                                                                |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| The summary line and the backup cards | `GET /accounts?scope=manage` ([../api.md](../api.md)), live through `sync.progress`                   |
-| Needs attention                       | `GET /notifications?filter=needs_action`: the items that need action, with their title, body and link |
-| Retry (an account that stopped)       | `POST /accounts/{id}/sync` ([accounts.md](accounts.md))                                               |
-| Vault                                 | `GET /vault/summary` (the signed-in user's own accounts)                                              |
-| New version                           | `GET /attention` (`update`), and the updates endpoints ([updates.md](updates.md))                     |
-| Storage                               | `GET /storage` (below)                                                                                |
-| Recent activity                       | `GET /activity` (below)                                                                               |
+| Part                                  | Source                                                                                                                                                                     |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The summary line and the backup cards | `GET /accounts?scope=manage` ([../api.md](../api.md)), live through `sync.progress`                                                                                        |
+| Needs attention                       | `GET /notifications?filter=needs_action`: the items that need action, with their title, body and link; and every account `GET /attention` lists that none of them is about |
+| Retry (an account that stopped)       | `POST /accounts/{id}/sync` ([accounts.md](accounts.md))                                                                                                                    |
+| Vault                                 | `GET /vault/summary` (the signed-in user's own accounts)                                                                                                                   |
+| New version                           | `GET /attention` (`update`), and the updates endpoints ([updates.md](updates.md))                                                                                          |
+| Storage                               | `GET /storage` (below)                                                                                                                                                     |
+| Recent activity                       | `GET /activity` (below)                                                                                                                                                    |
 
-Both endpoints below are server additions. Others get `403 auth.forbidden`.
-Types: `src/api/model/overview.ts`; mock: `src/mocks/areas/overview.ts`.
+Both endpoints below are the server's, for administrators; others get `403
+auth.forbidden`. Types: `src/api/model/overview.ts`; mock:
+`src/mocks/areas/overview.ts`.
+
+**Needs attention.** An account can need sign-in or have stopped without a
+notification that asks for action: one that stopped before any
+administrator existed, or one whose notice was read. `GET /attention` still
+lists it, so the overview adds each such account, worded as its
+notification would be ("{account} needs sign-in", "{account} stopped after
+repeated failures") and leading to the account.
 
 ## Storage
 
@@ -32,14 +40,25 @@ StorageSummary = {
 }
 ```
 
-The website marks a root whose disk has less than 5 % free.
+The website marks a root whose disk has less than 5 % free. A disk the
+server cannot read has `totalBytes` and `freeBytes` 0: the website then says
+its free space can't be read and draws no bar.
 
 ## Recent activity
 
-`GET /activity?limit=10` → `200 { items: ActivityItem[] }`, newest first: what
-happened to the backups (syncs finished, started, failed) and changes people
-made to access. The audit log ([audit.md](audit.md)) keeps the full record;
-this is the short version for the overview.
+`GET /activity?limit=10` → `200 { items: ActivityItem[] }` (1 to 50), newest
+first: what happened to the backups and changes people made to access. The
+audit log ([audit.md](audit.md)) keeps the full record; this is the short
+version for the overview. As the server lists it:
+
+- each account's recent runs that succeeded or failed (not dry runs, not
+  cancelled or interrupted ones);
+- "started its first sync" only while that first sync runs;
+- viewers added by someone (`access.grant` with the viewer role: not an
+  administrator adding themself, not another owner).
+
+People are named by their **user names** (`ming`, not "Ming Wang"), as the
+server writes them; accounts by their names.
 
 ```ts
 ActivityItem = {

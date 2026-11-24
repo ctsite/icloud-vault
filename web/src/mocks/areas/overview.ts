@@ -28,12 +28,17 @@ function storage(db: MockDb): StorageSummary {
   }
 }
 
-/** Recent activity: finished and started syncs, failures, and people's changes to access. */
+/**
+ * Recent activity, as the server lists it: finished and failed syncs (not
+ * dry runs, not cancelled or interrupted ones), a first sync while it runs,
+ * and viewers added by someone else (`access.grant` with the viewer role),
+ * naming people by user name.
+ */
 function activity(db: MockDb): ActivityItem[] {
   const items: ActivityItem[] = []
   for (const account of db.accounts) {
     const run = account.detail.run
-    if (run && !account.lastSuccessAt) {
+    if (run && run.kind !== 'dry_run' && !account.lastSuccessAt) {
       items.push({
         id: `act_${run.id}_start`,
         at: new Date(run.startedAt).toISOString(),
@@ -44,7 +49,8 @@ function activity(db: MockDb): ActivityItem[] {
       })
     }
     for (const record of account.detail.runs.slice(0, 2)) {
-      if (record.status === 'cancelled') continue
+      if (record.kind === 'dry_run') continue
+      if (record.status !== 'succeeded' && record.status !== 'failed') continue
       const failed = record.status === 'failed'
       items.push({
         id: `act_${record.id}`,
@@ -55,20 +61,22 @@ function activity(db: MockDb): ActivityItem[] {
             ? activityMessages.syncFailedDiskFull
             : activityMessages.syncFailed
           : activityMessages.syncCompleted,
-        args: { account: account.name, added: record.added, updated: record.updated },
+        args: failed
+          ? { account: account.name }
+          : { account: account.name, added: record.added, updated: record.updated },
         accountId: account.id,
       })
     }
   }
-  // People's names, as the website shows them (the log records user names).
-  const shown = (name: unknown): string => {
+  // The log records display names in its arguments; the server names people by user name.
+  const username = (name: unknown): string => {
     const text = typeof name === 'string' ? name : ''
-    return db.users.find((u) => u.username === text)?.displayName ?? text
+    return db.users.find((u) => u.displayName === text || u.username === text)?.username ?? text
   }
   for (const entry of auditEntries(db)) {
-    if (entry.action !== 'access.grant' && entry.action !== 'access.self_grant') {
-      continue
-    }
+    if (entry.action !== 'access.grant') continue
+    const role = (entry.detail as { role?: unknown } | null)?.role
+    if (role !== undefined && role !== 'viewer') continue
     const account = db.accounts.find((a) => a.id === entry.accountId)
     items.push({
       id: entry.id,
@@ -76,8 +84,8 @@ function activity(db: MockDb): ActivityItem[] {
       tone: 'neutral',
       message: activityMessages.viewerAdded,
       args: {
-        actor: shown(entry.args.actor ?? entry.actorName),
-        target: shown(entry.args.target),
+        actor: username(entry.args.actor ?? entry.actorName),
+        target: username(entry.args.target),
         account: account?.name ?? '',
       },
       accountId: entry.accountId,
@@ -120,4 +128,14 @@ export function handlers(kit: MockKit): HttpHandler[] {
 }
 
 /** Named changes to a fresh state, for screenshots and tests (`?mock=admin&tweak=<name>`). */
-export const tweaks: Record<string, (db: MockDb) => void> = {}
+export const tweaks: Record<string, (db: MockDb) => void> = {
+  /**
+   * Meiling's iCloud needs sign-in, but no notification asks for it (it
+   * stopped before any administrator existed): only `GET /attention` says so.
+   */
+  'reauth-unnoticed': (db) => {
+    db.notifications = db.notifications.filter(
+      (n) => !(n.accountId === 'a_meiling' && n.kind === 'account.needs_reauth'),
+    )
+  },
+}

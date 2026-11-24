@@ -35,6 +35,43 @@ test.describe('administration overview', () => {
     await scan(page)
   })
 
+  test('an account /attention lists without a notice is under Needs attention too', async ({
+    page,
+  }) => {
+    await open(page, '/admin', 'super-admin', 'reauth-unnoticed')
+    const attention = page.getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
+    const item = attention
+      .getByRole('listitem')
+      .filter({ hasText: zhT('{account} needs sign-in', { account: "Meiling's iCloud" }) })
+    await expect(item).toBeVisible()
+    await item.getByRole('link', { name: zhT('View account') }).click()
+    await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
+  })
+
+  test('recent activity names people by their user names, as the server does', async ({ page }) => {
+    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await page.getByRole('tab', { name: zhT('Who can see it') }).click()
+    await page
+      .getByRole('button', { name: zhT('Add viewer') })
+      .first()
+      .click()
+    const dialog = page.getByRole('dialog', { name: zhT('Add a viewer') })
+    await dialog.getByRole('radio', { name: 'Qiang Wang' }).check()
+    await dialog.getByRole('button', { name: zhT('Give access') }).click()
+    await expect(dialog).toHaveCount(0)
+    await page.goto('/admin')
+    const activity = page.getByRole('region', { name: zhT('Recent activity') })
+    await expect(
+      activity.getByText(
+        zhT('{actor} made {target} a viewer of {account}', {
+          actor: 'ming',
+          target: 'qiang',
+          account: "Ming's iCloud",
+        }),
+      ),
+    ).toBeVisible()
+  })
+
   test('the live progress of the first sync moves on its own', async ({ page }) => {
     await page.clock.install()
     await open(page, '/admin', 'admin')

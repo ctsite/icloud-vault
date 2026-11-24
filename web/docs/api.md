@@ -12,9 +12,11 @@ settings, network and the audit log; its OpenAPI description
 those. `npm run api:types` turns it into `src/api/generated/server.ts`
 (committed, so the website builds without the Rust toolchain), and
 `src/api/generated/compat.ts` fails the type check when the website's own
-types stop matching it. Not on the server yet, written against this
-document: updates, API tokens and webhooks, freeing iCloud space and the
-album site (see "By area" below).
+types stop matching it. The server also has the accounts, linking and
+signing in again, the overview, the backup roots, notification channels and
+updates. Not on the server yet, written against this document: API tokens
+and webhooks, freeing iCloud space and the album site (see "By area"
+below).
 
 ## Conventions
 
@@ -382,6 +384,8 @@ in English):
 | `sync.failed` (disk full) | {account} stopped after repeated failures | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.           | `account`, `freeBytes`, `failures` |
 | `sync.completed`          | {account} finished syncing                | {added} added, {updated} updated.                                                                  | `account`, `added`, `updated`      |
 | `sync.started`            | {account} started its first sync          | {owner} just linked this account. Photos will appear as they arrive.                               | `account`, `owner`                 |
+| `upgrade.succeeded`       | Upgraded to {version}                     | Syncing has continued. See what's new in About and updates.                                        | `version`                          |
+| `upgrade.rolled_back`     | The upgrade to {version} didn't finish    | {from} was put back and nothing changed. See why in About and updates.                             | `version`, `from`                  |
 | `tls.expiring`            | HTTPS certificate expires in {days} days  | The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.   | `days`, `domain`, `expiresAt`      |
 | `update.available`        | Version {version} is available            | See what's new in About and updates.                                                               | `version`                          |
 
@@ -437,17 +441,20 @@ an `id`; after a dropped connection the browser sends `Last-Event-ID`, and
 after the website reconnects on its own it passes `?lastEventId=<id>`. Events
 are named and carry JSON in `data`. The website opens one stream while signed
 in (`src/api/events.ts`), reconnecting with backoff (`src/api/sse.ts`). The
-server does not replay missed events yet: after reconnecting, the website
-reloads what it shows (as after `lagged`).
+server replays the events missed since that id from a bounded buffer (the
+progress of runs comes as it is now instead), or sends `lagged` when it no
+longer has them (also after it restarted). The website also reloads what it
+shows after reconnecting, which costs little and covers every case.
 
-| Event             | `data`                                          | Who gets it                                                                      | The website                         |
-| ----------------- | ----------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------- |
-| `ready`           | `{}`                                            | the user, first                                                                  | —                                   |
-| `notification`    | a `Notification`                                | its user                                                                         | reloads notifications and attention |
-| `lagged`          | the number of events dropped                    | the user                                                                         | reloads everything shown            |
-| `sync.progress`   | `{ accountId, progress: SyncProgress \| null }` | those who can see or manage the account, about once a second while a run goes on | shows it in place                   |
-| `sync.finished`   | `{ accountId, runId }`                          | the same                                                                         | reloads the account                 |
-| `account.updated` | `{ accountId }`                                 | the same                                                                         | reloads the account                 |
+| Event             | `data`                                          | Who gets it                                                                      | The website                                                                             |
+| ----------------- | ----------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `ready`           | `{ user_id }` (the server's, in snake case)     | the user, first                                                                  | —                                                                                       |
+| `notification`    | a `Notification`                                | its user                                                                         | reloads notifications and attention                                                     |
+| `lagged`          | the number of events dropped                    | the user                                                                         | reloads everything shown                                                                |
+| `sync.progress`   | `{ accountId, progress: SyncProgress \| null }` | those who can see or manage the account, about once a second while a run goes on | shows it in place                                                                       |
+| `sync.finished`   | `{ accountId, runId }`                          | the same                                                                         | reloads the account                                                                     |
+| `account.updated` | `{ accountId }`                                 | the same                                                                         | reloads the account                                                                     |
+| `updates.changed` | `{}`                                            | administrators                                                                   | reloads the update status, the upgrade and attention ([api/updates.md](api/updates.md)) |
 
 Each area adds its events to its own document below.
 
