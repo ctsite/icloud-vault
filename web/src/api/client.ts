@@ -3,13 +3,13 @@ import type {
   AccountList,
   Attention,
   ChangePasswordRequest,
+  Confirmation,
   CreateFirstAdminRequest,
   CurrentUser,
   NotificationChannel,
   NotificationChannelList,
   NotificationFilter,
   NotificationList,
-  PasswordConfirmation,
   Preferences,
   Problem,
   RecoveryCodes,
@@ -195,11 +195,12 @@ export const api = {
     updatePreferences: (body: Partial<Preferences>) =>
       send<Preferences>('PATCH', '/me/preferences', body),
     changePassword: (body: ChangePasswordRequest) => send<undefined>('POST', '/me/password', body),
-    // The password is needed when the session is not recent (403 auth.reauth_required).
-    startTotp: (body?: PasswordConfirmation) => send<TotpSetup>('POST', '/me/totp/setup', body),
+    // A proof is needed when the session is not recent (403 auth.reauth_required): the
+    // password, or a passkey (docs/api/passkeys.md).
+    startTotp: (body?: Confirmation) => send<TotpSetup>('POST', '/me/totp/setup', body),
     enableTotp: (body: TotpEnableRequest) => send<RecoveryCodes>('POST', '/me/totp/enable', body),
-    disableTotp: (body: PasswordConfirmation) => send<undefined>('POST', '/me/totp/disable', body),
-    newRecoveryCodes: (body: PasswordConfirmation) =>
+    disableTotp: (body: Confirmation) => send<undefined>('POST', '/me/totp/disable', body),
+    newRecoveryCodes: (body: Confirmation) =>
       send<RecoveryCodes>('POST', '/me/totp/recovery-codes', body),
     channels: (options?: RequestOptions) =>
       send<NotificationChannelList>('GET', '/me/notification-channels', undefined, options),

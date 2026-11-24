@@ -13,6 +13,7 @@ import { lockMinutes, maxFailedSignIns, type MockAccount, type MockDb, type Mock
 import { areaState, type MockKit } from '../kit'
 
 import { accountOfAsset, assetsFor, thumbnailSvg, type MockAsset } from './free-space-data'
+import { confirmPasskey } from './passkeys'
 
 import { accountMessages } from '@/api/model/accounts'
 import {
@@ -808,7 +809,11 @@ export function handlers(kit: MockKit): HttpHandler[] {
           return conflict('free_space.run_active', freeSpaceMessages.runActive)
         }
         const body = await kit.readJson<StartFreeSpaceRun>(request)
-        const wrong = checkPassword(db, user, body.password)
+        // Addition: a passkey instead of the password (docs/api/passkeys.md).
+        const wrong =
+          'passkey' in body
+            ? await confirmPasskey(kit, db, user, (body as { passkey: unknown }).passkey)
+            : checkPassword(db, user, body.password)
         if (wrong) return wrong
         const resolved = resolve(db, user, account, body.selection)
         if ('error' in resolved) return resolved.error

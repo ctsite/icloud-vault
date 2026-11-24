@@ -187,7 +187,9 @@ endpoints answer `401 auth.unauthenticated`.
 `POST /session/elevate` `{ password }` → `200 Session` with `elevatedUntil`
 set (15 minutes; the session cookie is renewed). Errors: `422` with
 `fields.password.code` `auth.password_incorrect`, `429 auth.locked`. It opens
-hidden photos and counts as a recent proof of the password.
+hidden photos and counts as a recent proof of the password. **Addition**:
+`{ passkey }` in place of `{ password }`, and signing in with a passkey
+(`POST /session/passkey`), in [api/passkeys.md](api/passkeys.md).
 
 `GET /instance` → `200 { name, defaultLanguage: string | null, version, setupRequired }`.
 
@@ -472,21 +474,22 @@ Each area adds its events to its own document below.
 The rest of the API is described per area; the backend is written from these
 documents too.
 
-| Area                                                      | Document                                   |
-| --------------------------------------------------------- | ------------------------------------------ |
-| iCloud accounts: detail, sync, history, settings, viewers | [api/accounts.md](api/accounts.md)         |
-| Linking an iCloud account, signing in to Apple again      | [api/link.md](api/link.md)                 |
-| Users and access                                          | [api/users.md](api/users.md)               |
-| API tokens and webhooks                                   | [api/integrations.md](api/integrations.md) |
-| Audit log                                                 | [api/audit.md](api/audit.md)               |
-| System settings, network and HTTPS                        | [api/system.md](api/system.md)             |
-| About, update checks, upgrading                           | [api/updates.md](api/updates.md)           |
-| Freeing iCloud space                                      | [api/free-space.md](api/free-space.md)     |
-| Administration overview                                   | [api/overview.md](api/overview.md)         |
-| Photo lists (every grid), thumbnails                      | [api/library.md](api/library.md)           |
-| Albums, smart albums, search, the hidden photos           | [api/albums.md](api/albums.md)             |
-| The viewer: detail, files, downloads                      | [api/viewer.md](api/viewer.md)             |
-| Removing from the vault, the trash, what left iCloud      | [api/trash.md](api/trash.md)               |
+| Area                                                                | Document                                   |
+| ------------------------------------------------------------------- | ------------------------------------------ |
+| iCloud accounts: detail, sync, history, settings, viewers           | [api/accounts.md](api/accounts.md)         |
+| Linking an iCloud account, signing in to Apple again                | [api/link.md](api/link.md)                 |
+| Users and access                                                    | [api/users.md](api/users.md)               |
+| Passkeys: signing in, confirming it's you, managing them (addition) | [api/passkeys.md](api/passkeys.md)         |
+| API tokens and webhooks                                             | [api/integrations.md](api/integrations.md) |
+| Audit log                                                           | [api/audit.md](api/audit.md)               |
+| System settings, network and HTTPS                                  | [api/system.md](api/system.md)             |
+| About, update checks, upgrading                                     | [api/updates.md](api/updates.md)           |
+| Freeing iCloud space                                                | [api/free-space.md](api/free-space.md)     |
+| Administration overview                                             | [api/overview.md](api/overview.md)         |
+| Photo lists (every grid), thumbnails                                | [api/library.md](api/library.md)           |
+| Albums, smart albums, search, the hidden photos                     | [api/albums.md](api/albums.md)             |
+| The viewer: detail, files, downloads                                | [api/viewer.md](api/viewer.md)             |
+| Removing from the vault, the trash, what left iCloud                | [api/trash.md](api/trash.md)               |
 
 Where the server already has an endpoint (see its OpenAPI description,
 `GET /api/v1/openapi.json`), these documents follow it and mark what they

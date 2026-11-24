@@ -10,10 +10,10 @@ import { api } from './client'
 import { isApiError } from './errors'
 import type {
   ChangePasswordRequest,
+  Confirmation,
   CreateFirstAdminRequest,
   NotificationFilter,
   NotificationList,
-  PasswordConfirmation,
   Preferences,
   Session,
   SignInRequest,
@@ -174,7 +174,11 @@ function useRefreshSession() {
 
 export function useStartTotp() {
   return useMutation({
-    mutationFn: (password?: string) => api.me.startTotp(password ? { password } : undefined),
+    // A password (as typed), a passkey's proof, or nothing when the sign-in is recent.
+    mutationFn: (proof?: string | Confirmation) =>
+      api.me.startTotp(
+        typeof proof === 'string' ? (proof ? { password: proof } : undefined) : proof,
+      ),
   })
 }
 
@@ -189,7 +193,7 @@ export function useEnableTotp() {
 export function useDisableTotp() {
   const refresh = useRefreshSession()
   return useMutation({
-    mutationFn: (body: PasswordConfirmation) => api.me.disableTotp(body),
+    mutationFn: (body: Confirmation) => api.me.disableTotp(body),
     onSuccess: () => refresh(),
   })
 }
@@ -197,7 +201,7 @@ export function useDisableTotp() {
 export function useNewRecoveryCodes() {
   const refresh = useRefreshSession()
   return useMutation({
-    mutationFn: (body: PasswordConfirmation) => api.me.newRecoveryCodes(body),
+    mutationFn: (body: Confirmation) => api.me.newRecoveryCodes(body),
     onSuccess: () => refresh(),
   })
 }

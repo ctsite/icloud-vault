@@ -12,6 +12,7 @@ import * as albums from './albums'
 import * as downloads from './downloads'
 import * as library from './library'
 import * as link from './link'
+import * as passkeys from './passkeys'
 import * as users from './users'
 import * as integrations from './integrations'
 import * as audit from './audit'
@@ -32,6 +33,8 @@ const areas = [
   viewer,
   accounts,
   link,
+  // Before users: its `/users/:id/passkeys` sits beside the users area's paths.
+  passkeys,
   users,
   integrations,
   audit,

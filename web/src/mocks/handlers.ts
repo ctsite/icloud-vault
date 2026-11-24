@@ -6,6 +6,7 @@
 import { http, HttpResponse, sse, type HttpResponseResolver } from 'msw'
 
 import { areaHandlers } from './areas'
+import { confirmPasskey } from './areas/passkeys'
 import { preferencesRefusal } from './areas/personal'
 import { expireTrash, vaultSummary } from './areas/trash'
 
@@ -708,9 +709,12 @@ export function createHandlers(store: MockStore) {
         if (!user) return problem(401, 'auth.unauthenticated')
         if (user.totpEnabled) return problem(409, 'totp.already_enabled')
         // A recent proof of the password: a sign-in or an elevation within 15 minutes, or the password now.
-        const body = await readJson<{ password: string }>(request)
+        const body = await readJson<{ password: string; passkey: unknown }>(request)
         const now = Date.now()
-        if (body.password !== undefined) {
+        if (body.passkey !== undefined) {
+          const refused = await confirmPasskey({ problem, audit }, db, user, body.passkey)
+          if (refused) return refused
+        } else if (body.password !== undefined) {
           if (body.password !== user.password)
             return validation({ password: 'auth.password_incorrect' })
         } else if (db.session.signedInAt < now - 15 * 60_000 && db.session.elevatedUntil <= now) {
@@ -735,8 +739,12 @@ export function createHandlers(store: MockStore) {
         const db = store.get()
         const user = signedIn(db)
         if (!user) return problem(401, 'auth.unauthenticated')
-        const body = await readJson<{ password: string }>(request)
-        if (body.password !== user.password)
+        const body = await readJson<{ password: string; passkey: unknown }>(request)
+        if (body.passkey !== undefined) {
+          // Addition: a passkey instead of the password (docs/api/passkeys.md).
+          const refused = await confirmPasskey({ problem, audit }, db, user, body.passkey)
+          if (refused) return refused
+        } else if (body.password !== user.password)
           return validation({ password: 'auth.password_incorrect' })
         db.session.elevatedUntil = Date.now() + 15 * 60_000
         rotate(db)
@@ -768,8 +776,11 @@ export function createHandlers(store: MockStore) {
         const user = signedIn(store.get())
         if (!user) return problem(401, 'auth.unauthenticated')
         if (!user.totpEnabled) return problem(409, 'totp.not_enabled')
-        const body = await readJson<{ password: string }>(request)
-        if (body.password !== user.password) {
+        const body = await readJson<{ password: string; passkey: unknown }>(request)
+        if (body.passkey !== undefined) {
+          const refused = await confirmPasskey({ problem, audit }, store.get(), user, body.passkey)
+          if (refused) return refused
+        } else if (body.password !== user.password) {
           return validation({ password: 'auth.password_incorrect' })
         }
         user.totpEnabled = false
@@ -784,8 +795,11 @@ export function createHandlers(store: MockStore) {
         const user = signedIn(store.get())
         if (!user) return problem(401, 'auth.unauthenticated')
         if (!user.totpEnabled) return problem(409, 'totp.not_enabled')
-        const body = await readJson<{ password: string }>(request)
-        if (body.password !== user.password) {
+        const body = await readJson<{ password: string; passkey: unknown }>(request)
+        if (body.passkey !== undefined) {
+          const refused = await confirmPasskey({ problem, audit }, store.get(), user, body.passkey)
+          if (refused) return refused
+        } else if (body.password !== user.password) {
           return validation({ password: 'auth.password_incorrect' })
         }
         user.recoveryCodes = mockRecoveryCodes.map((code) => code.split('').reverse().join(''))

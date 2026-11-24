@@ -43,7 +43,9 @@ is marked **server addition**.
 - **The password, every time.** Starting a run needs the user's website
   password in the request, even right after signing in or `POST
 /session/elevate`, and never a two-step verification code, even for users
-  who have it: the third confirmation is the password alone.
+  who have it: the third confirmation is the password alone, or
+  (**addition**) one of the user's passkeys given as `passkey` instead,
+  answering a fresh challenge ([passkeys.md](passkeys.md)).
 - **One run per account** at a time. While a run counts down or moves photos,
   the account cannot switch to mirror mode: `PATCH /accounts/{id}` with
   `policy.mode: 'mirror'` answers `409 account.freeing_space` (see

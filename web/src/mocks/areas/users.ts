@@ -10,6 +10,8 @@ import { http, HttpResponse, type HttpHandler } from 'msw'
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { areaState, type MockKit } from '../kit'
 
+import { confirmPasskey } from './passkeys'
+
 import { userMessages } from '@/api/model/users'
 import type {
   AvatarColor,
@@ -587,11 +589,15 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const caller = kit.signedIn(db)
         if (!caller) return kit.problem(401, 'auth.unauthenticated')
         if (caller.role !== 'super_admin') return kit.problem(403, 'auth.forbidden')
-        const body = await kit.readJson<TransferRequest>(request)
+        const body = await kit.readJson<TransferRequest & { passkey: unknown }>(request)
         if (body.userId === caller.id) {
           return kit.validation({ userId: { code: 'user.same', message: userMessages.sameUser } })
         }
-        if (body.password !== caller.password) {
+        if ('passkey' in body) {
+          // Addition: a passkey instead of the password (docs/api/passkeys.md).
+          const refused = await confirmPasskey(kit, db, caller, body.passkey)
+          if (refused) return refused
+        } else if (body.password !== caller.password) {
           kit.audit(db, {
             actor: null,
             action: 'auth.password_confirm_failed',

@@ -132,6 +132,11 @@ were signed out. Both: `403 user.super_admin_protected`.
 
 ### Handing on the super administrator role
 
+**Addition**: `{ userId, passkey }` confirms with a passkey instead of the
+password ([passkeys.md](passkeys.md)), and `GET`/`DELETE /users/{id}/passkeys`
+show and remove a user's passkeys with the protections of two-step
+verification.
+
 Only the holder (`403 auth.forbidden` for anyone else), with their password.
 The checks, in the server's order: `userId` is the caller → `422` with
 `fields.userId` `user.same`; a wrong password → `422` with `fields.password`
