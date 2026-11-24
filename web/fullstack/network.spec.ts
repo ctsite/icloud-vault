@@ -7,44 +7,75 @@ import type { Page } from '@playwright/test'
 
 import { freePort } from './server'
 
-import { expect, scan, setUpServer, test, zhT } from './fixtures'
+import { expect, scan, serverText, setUpServer, test, zhT } from './fixtures'
 
 function port(page: Page, which: 'HTTP port' | 'HTTPS port') {
   return page.getByRole('textbox', { name: new RegExp(`^${zhT(which)}`) })
 }
 
+/**
+ * How the test's certificate is made with openssl:
+ * - `rsa`: RSA 2048, X.509 version 3 with subjectAltName;
+ * - `ec`: EC P-256 with the curve named (what browsers accept);
+ * - `ec-explicit`: EC P-256 with the curve's parameters spelled out (what
+ *   macOS's LibreSSL makes unless asked for a named curve);
+ * - `v1`: RSA, X.509 version 1 (no extensions).
+ */
+type CertificateKind = 'rsa' | 'ec' | 'ec-explicit' | 'v1'
+
 /** A certificate and key for 127.0.0.1, made for the test with openssl. */
 function makeCertificate(
   dir: string,
-  kind: 'rsa' | 'ec' = 'rsa',
+  kind: CertificateKind = 'rsa',
 ): { certificate: string; key: string } {
   mkdirSync(dir, { recursive: true })
   const certificate = join(dir, 'fullchain.pem')
   const key = join(dir, 'privkey.pem')
-  const keyArgs =
-    kind === 'rsa'
-      ? ['-newkey', 'rsa:2048']
-      : ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1']
-  execFileSync(
-    'openssl',
-    [
+  const subject = ['-subj', '/CN=vault.test']
+  const run = (args: string[]) => execFileSync('openssl', args, { stdio: 'ignore' })
+  if (kind === 'v1') {
+    const request = join(dir, 'request.csr')
+    run([
       'req',
-      '-x509',
-      ...keyArgs,
+      '-new',
+      '-newkey',
+      'rsa:2048',
       '-nodes',
       '-keyout',
       key,
       '-out',
-      certificate,
-      '-days',
-      '20',
-      '-subj',
-      '/CN=vault.test',
-      '-addext',
-      'subjectAltName=DNS:vault.test,IP:127.0.0.1',
-    ],
-    { stdio: 'ignore' },
-  )
+      request,
+      ...subject,
+    ])
+    run(['x509', '-req', '-in', request, '-signkey', key, '-days', '20', '-out', certificate])
+    return { certificate, key }
+  }
+  const keyArgs =
+    kind === 'rsa'
+      ? ['-newkey', 'rsa:2048']
+      : [
+          '-newkey',
+          'ec',
+          '-pkeyopt',
+          'ec_paramgen_curve:prime256v1',
+          '-pkeyopt',
+          `ec_param_enc:${kind === 'ec' ? 'named_curve' : 'explicit'}`,
+        ]
+  run([
+    'req',
+    '-x509',
+    ...keyArgs,
+    '-nodes',
+    '-keyout',
+    key,
+    '-out',
+    certificate,
+    '-days',
+    '20',
+    ...subject,
+    '-addext',
+    'subjectAltName=DNS:vault.test,IP:127.0.0.1',
+  ])
   return { certificate, key }
 }
 
@@ -62,7 +93,11 @@ test.describe(() => {
   test('network and HTTPS: verify a certificate, apply, keep the old settings when a port is taken, and move with the port', async ({
     page,
     server,
+    api,
   }) => {
+    api.expect(
+      '409 PUT /api/v1/settings/network network.apply_failed httpsPort=network.port_in_use',
+    )
     test.setTimeout(120_000)
     await setUpServer(page, server)
     const { certificate, key } = makeCertificate(join(server.dataDir, 'tls'))
@@ -131,18 +166,92 @@ test.describe(() => {
   })
 })
 
-test('an EC P-256 certificate and its key are accepted', async ({ page, server }) => {
-  // The server answers 422 tls.key_mismatch for a matching P-256 pair in PKCS#8
-  // (RSA pairs pass). Remove this line when the server accepts it.
-  test.fail(true, 'the server rejects matching EC keys')
+/** Fills in the two files and presses Verify; returns the server's answer. */
+async function verify(page: Page, files: { certificate: string; key: string }) {
+  await page.goto('/admin/system/network')
+  await page.getByRole('switch', { name: zhT('Turn on HTTPS') }).click()
+  await page.getByRole('textbox', { name: zhT('Certificate file') }).fill(files.certificate)
+  await page.getByRole('textbox', { name: zhT('Private key file') }).fill(files.key)
+  const answer = page.waitForResponse('**/api/v1/settings/network/validate')
+  await page.getByRole('button', { name: zhT('Verify') }).click()
+  const response = await answer
+  return {
+    status: response.status(),
+    body: (await response.json()) as {
+      code?: string
+      fields?: Record<string, { code: string; args: Record<string, unknown> }>
+    },
+  }
+}
+
+test('an EC P-256 certificate with a named curve and its key are accepted', async ({
+  page,
+  server,
+}) => {
   await setUpServer(page, server)
-  const { certificate, key } = makeCertificate(join(server.dataDir, 'tls-ec'), 'ec')
-  const token = (
-    (await (await page.request.get('/api/v1/session')).json()) as { csrfToken: string }
-  ).csrfToken
-  const response = await page.request.post('/api/v1/settings/network/validate', {
-    data: { certificatePath: certificate, privateKeyPath: key },
-    headers: { 'X-CSRF-Token': token },
+  const files = makeCertificate(join(server.dataDir, 'tls-ec'), 'ec')
+  const { status } = await verify(page, files)
+  expect(status).toBe(200)
+  const verified = page.getByRole('status').filter({
+    hasText: zhT('The certificate and private key match and can be read'),
   })
-  expect(response.status()).toBe(200)
+  await expect(verified).toContainText('vault.test')
+  await scan(page)
+})
+
+test('a certificate whose key spells out its elliptic curve is refused, on the certificate file', async ({
+  page,
+  server,
+  api,
+}) => {
+  api.expect(
+    '422 POST /api/v1/settings/network/validate tls.certificate_invalid certificatePath=tls.certificate_explicit_curve',
+  )
+  await setUpServer(page, server)
+  const files = makeCertificate(join(server.dataDir, 'tls-explicit'), 'ec-explicit')
+  const { status, body } = await verify(page, files)
+  expect(status).toBe(422)
+  expect(body.code).toBe('tls.certificate_invalid')
+  expect(body.fields?.certificatePath?.code).toBe('tls.certificate_explicit_curve')
+  await expect(page.getByRole('textbox', { name: zhT('Certificate file') })).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  )
+  await expect(
+    page.getByRole('status').filter({
+      hasText: serverText(
+        "The certificate's key spells out its elliptic curve instead of naming it, which browsers refuse. Make the key with a named curve (with OpenSSL: -pkeyopt ec_param_enc:named_curve).",
+      ),
+    }),
+  ).toBeVisible()
+  await scan(page)
+})
+
+test('an X.509 version 1 certificate is refused, on the certificate file', async ({
+  page,
+  server,
+  api,
+}) => {
+  api.expect(
+    '422 POST /api/v1/settings/network/validate tls.certificate_invalid certificatePath=tls.certificate_version',
+  )
+  await setUpServer(page, server)
+  const files = makeCertificate(join(server.dataDir, 'tls-v1'), 'v1')
+  const { status, body } = await verify(page, files)
+  expect(status).toBe(422)
+  expect(body.code).toBe('tls.certificate_invalid')
+  expect(body.fields?.certificatePath?.code).toBe('tls.certificate_version')
+  expect(body.fields?.certificatePath?.args).toEqual({ version: 1 })
+  await expect(page.getByRole('textbox', { name: zhT('Certificate file') })).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  )
+  await expect(
+    page.getByRole('status').filter({
+      hasText: serverText(
+        'This is an X.509 version {version} certificate, which cannot be used. Issue a version 3 certificate (one with a subjectAltName extension).',
+        { version: 1 },
+      ),
+    }),
+  ).toBeVisible()
 })

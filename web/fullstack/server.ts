@@ -2,9 +2,13 @@
  * Starts the real server (`icloud-vault serve`, built with this website
  * embedded) for the full-stack tests: a temporary data folder, free ports,
  * the log kept for reading the setup code the way an operator would.
+ *
+ * The server never talks to GitHub or Apple: every server gets loopback
+ * stand-ins for both (`ICV_TEST_GITHUB_API`, `ICV_TEST_ICLOUD_BASE`, which
+ * debug builds accept), by default an address where nothing listens.
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -34,11 +38,30 @@ export function freePort(): Promise<number> {
   })
 }
 
+/** Where nothing listens: a stand-in address for services a test does not use. */
+export const nowhere = 'http://127.0.0.1:9'
+
+export interface ServerOptions {
+  /**
+   * More environment for `serve` (and the commands run beside it), e.g. the
+   * address of a stand-in. Every `ICV_` variable of the test run itself is
+   * left out, so only these reach the server.
+   */
+  env?: Record<string, string>
+  /**
+   * Runs before `serve` starts, with the data folder free: commands that
+   * take the data folder's lock, such as `account add`.
+   */
+  prepare?: (server: Pick<RunningServer, 'command' | 'dataDir' | 'photos'>) => void
+}
+
 export interface RunningServer {
   /** `http://127.0.0.1:<port>` */
   url: string
   httpPort: number
   dataDir: string
+  /** The allowed backup root (`ICV_PHOTO_ROOTS`), inside the data folder. */
+  photos: string
   /** Everything the server has logged so far. */
   log: () => string
   /** The first-run setup code, read from the log. */
@@ -65,14 +88,31 @@ function waitFor(child: ChildProcess, output: () => string, pattern: RegExp, ms:
   })
 }
 
-export async function startServer(): Promise<RunningServer> {
+/** The environment of the test run without its own `ICV_` variables. */
+function inherited(): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !key.startsWith('ICV_')) env[key] = value
+  }
+  return env
+}
+
+/** Lines a debug build logs when it ignores a stand-in and would use the real service. */
+const refusedStandIn = /ICV_TEST_ICLOUD_BASE is ignored|ICV_TEST_GITHUB_API must be/
+
+export async function startServer(options: ServerOptions = {}): Promise<RunningServer> {
   const binary = serverBinary()
-  const dataDir = mkdtempSync(join(tmpdir(), 'icv-fullstack-'))
+  // The real path (macOS's temporary folder is behind a symbolic link), so
+  // paths the server reports compare equal to the test's.
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'icv-fullstack-')))
   const photos = join(dataDir, 'photos')
   mkdirSync(photos)
   const httpPort = await freePort()
   const env = {
-    ...process.env,
+    ...inherited(),
+    ICV_TEST_GITHUB_API: nowhere,
+    ICV_TEST_ICLOUD_BASE: nowhere,
+    ...options.env,
     ICV_DATA_DIR: dataDir,
     ICV_CACHE_DIR: join(dataDir, 'cache'),
     ICV_PHOTO_ROOTS: photos,
@@ -86,15 +126,21 @@ export async function startServer(): Promise<RunningServer> {
   // The port goes into the stored settings (not the environment, which would
   // override the settings page), so the network page can change it.
   command('network', 'set', '--http-port', String(httpPort))
+  options.prepare?.({ command, dataDir, photos })
   let output = ''
   const child = spawn(binary, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()))
   child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()))
   await waitFor(child, () => output, /served over HTTP/, 30_000)
+  if (refusedStandIn.test(output)) {
+    child.kill('SIGKILL')
+    throw new Error(`the server refused a stand-in and would use the real service:\n${output}`)
+  }
   return {
     url: `http://127.0.0.1:${httpPort}`,
     httpPort,
     dataDir,
+    photos,
     log: () => output,
     setupCode: () => {
       const match = /first-run setup code: ([A-Z0-9-]+)/.exec(output)

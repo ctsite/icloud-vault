@@ -16,7 +16,10 @@ async function signIn(page: import('@playwright/test').Page, username: string, p
 test('a user an administrator created with a temporary password chooses a new one first', async ({
   page,
   server,
+  api,
 }) => {
+  // The test's own requests, refused on purpose.
+  api.expect('403 GET /api/v1/notifications auth.password_change_required', '403 GET /api/v1/users')
   await setUpServer(page, server)
   await createUserViaApi(page, hua, true)
   await signOutViaApi(page)

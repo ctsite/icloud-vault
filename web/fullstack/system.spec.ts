@@ -1,28 +1,16 @@
-import type { Page, Response } from '@playwright/test'
-
 import { contentSecurityPolicy } from '../csp'
 
 import { expect, scan, setUpServer, test, totpCode, zhT } from './fixtures'
 
-/** Every API answer of 400 or more, as "status METHOD /path", for the report of mismatches. */
-function recordFailures(page: Page): string[] {
-  const failures: string[] = []
-  page.on('response', (response: Response) => {
-    const url = new URL(response.url())
-    if (url.pathname.startsWith('/api/v1/') && response.status() >= 400) {
-      failures.push(`${response.status()} ${response.request().method()} ${url.pathname}`)
-    }
-  })
-  return failures
-}
-
 test('system settings, the required second step, and the audit filters on the real server', async ({
   page,
   server,
-}, testInfo) => {
+  api,
+}) => {
   test.setTimeout(120_000)
+  // Requiring two-step verification restricts this administrator at once.
+  api.expect('403 GET /api/v1/settings/security auth.totp_enrollment_required')
   await setUpServer(page, server)
-  const failures = recordFailures(page)
 
   // General: the server's own settings save.
   await page.goto('/admin/system/general')
@@ -55,14 +43,6 @@ test('system settings, the required second step, and the audit filters on the re
   await page.getByRole('combobox', { name: zhT('When') }).click()
   await page.getByRole('option', { name: zhT('Last 24 hours'), exact: true }).click()
   await expect(page.locator('main')).not.toContainText(zhT("Couldn't load this"))
-
-  // Other sections: their additions are not on the server yet.
-  for (const section of ['network', 'storage', 'notifications']) {
-    await page.goto(`/admin/system/${section}`)
-    await page.waitForLoadState('networkidle')
-  }
-  await testInfo.attach('api-failures', { body: failures.join('\n') })
-  console.log(`API answers of 400 or more:\n${failures.join('\n')}`)
 })
 
 test("the server sends the website's security headers", async ({ page }) => {

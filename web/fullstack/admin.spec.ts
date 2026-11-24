@@ -28,7 +28,11 @@ async function openMenu(page: Page, name: string) {
 test('users and roles: add, first sign-in, role, protections, transfer, and the audit log', async ({
   page,
   server,
+  api,
 }) => {
+  api.expect(
+    '422 POST /api/v1/super-admin/transfer validation.failed password=auth.password_incorrect',
+  )
   test.setTimeout(120_000)
   await setUpServer(page, server)
 

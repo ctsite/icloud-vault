@@ -19,7 +19,9 @@ async function signIn(page: import('@playwright/test').Page, username: string, p
 test('first-run setup with the code from the log creates the super administrator', async ({
   page,
   server,
+  api,
 }) => {
+  api.expect('400 POST /api/v1/setup/code setup.code_invalid')
   await page.goto('/')
   await expect(page).toHaveURL(/\/setup$/)
   await scan(page)
@@ -55,7 +57,12 @@ test('first-run setup with the code from the log creates the super administrator
 test('signing in: a wrong password says how many tries are left, then sign-in locks', async ({
   page,
   server,
+  api,
 }) => {
+  api.expect(
+    '401 POST /api/v1/session auth.invalid_credentials',
+    '429 POST /api/v1/session auth.locked',
+  )
   await setUpServer(page, server)
   await signOutViaApi(page)
   await page.goto('/me')
@@ -106,7 +113,13 @@ test('signing in: a wrong password says how many tries are left, then sign-in lo
 test('two-step verification from Me asks for the password when the sign-in is not recent, then guards sign-in', async ({
   page,
   server,
+  api,
 }) => {
+  api.expect(
+    '403 POST /api/v1/me/totp/setup auth.reauth_required',
+    '422 POST /api/v1/me/totp/setup validation.failed password=auth.password_incorrect',
+    '401 POST /api/v1/session/totp auth.totp_invalid',
+  )
   await setUpServer(page, server)
   ageSessions(server)
   await page.goto('/me')
@@ -146,7 +159,8 @@ test('two-step verification from Me asks for the password when the sign-in is no
   await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
 })
 
-test('changing the password, then signing in with the new one', async ({ page, server }) => {
+test('changing the password, then signing in with the new one', async ({ page, server, api }) => {
+  api.expect('401 POST /api/v1/session auth.invalid_credentials')
   await setUpServer(page, server)
   await page.goto('/me')
   await page.getByRole('button', { name: zhT('Change password') }).click()

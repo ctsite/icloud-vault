@@ -1,19 +1,92 @@
 /**
  * Fixtures for the full-stack tests: a fresh real server per test, the
- * page's base address pointing at it, and helpers to set it up and sign in
+ * page's base address pointing at it, stand-ins for the services it talks
+ * to, a record of the API's refusals, and helpers to set it up and sign in
  * through the API (for tests about something else), to make two-step
  * verification codes, and to age a session.
  */
 import { createHmac } from 'node:crypto'
 
-import type { APIRequestContext, Page } from '@playwright/test'
+import type { APIRequestContext, Page, Response } from '@playwright/test'
 
-import { expect, test as base, zhT } from '../e2e/fixtures'
+import zh from '../src/i18n/locales/zh-TW.json' with { type: 'json' }
+import { enT, expect, test as base, zhT } from '../e2e/fixtures'
 
-import { startServer, type RunningServer } from './server'
+import { startServer, type RunningServer, type ServerOptions } from './server'
+import { startGithub, type GithubStandIn } from './standins/github'
+import { startApple, startNtfy, type AppleStandIn, type NtfyStandIn } from './standins/services'
 
 export { expect, zhT }
 export { enT, scan, type Translate } from '../e2e/fixtures'
+
+/** An answer of 400 or more the page got from the API. */
+export interface ApiProblem {
+  status: number
+  method: string
+  path: string
+  /** The problem's `code`, and the codes of its `fields`. */
+  code: string
+  fields: Record<string, string>
+  /** What the page sent. */
+  sent: string | null
+}
+
+export interface ApiProblems {
+  /**
+   * Declares answers the test causes on purpose, as `"<status> <METHOD>
+   * <path>"` (a string the line starts with, or a pattern). Any other
+   * answer of 400 or more fails the test: it means the website asked for
+   * something the server does not have or sent what it does not accept.
+   */
+  expect: (...answers: (string | RegExp)[]) => void
+  /** Every answer of 400 or more so far. */
+  all: () => Promise<ApiProblem[]>
+}
+
+/**
+ * What the website asks for that the server does not have yet, on pages a
+ * test passes through (the photo timeline after signing in, ...). They do
+ * not fail a test; each run lists them (`npm run test:fullstack` prints
+ * them, and each test attaches them).
+ */
+export const notOnServerYet: RegExp[] = [/^404 GET \/api\/v1\/library\/buckets\?/]
+
+function line(p: ApiProblem): string {
+  const fields = Object.entries(p.fields)
+    .map(([field, code]) => ` ${field}=${code}`)
+    .join('')
+  return `${p.status} ${p.method} ${p.path} ${p.code}${fields}${p.sent ? ` sent ${p.sent}` : ''}`
+}
+
+async function problemOf(response: Response): Promise<ApiProblem> {
+  const url = new URL(response.url())
+  const request = response.request()
+  let code: string
+  const fields: Record<string, string> = {}
+  try {
+    // A body the page never reads (a fetch that only looks at the status)
+    // may never arrive here; do not wait for it long.
+    const body = (await Promise.race([
+      response.json(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('no body')), 2_000)),
+    ])) as {
+      code?: string
+      fields?: Record<string, { code?: string }> | null
+    }
+    code = body.code ?? ''
+    for (const [field, value] of Object.entries(body.fields ?? {})) fields[field] = value.code ?? ''
+  } catch {
+    code = '(no problem document)'
+  }
+  return {
+    status: response.status(),
+    method: request.method(),
+    path: url.pathname + url.search,
+    code,
+    fields,
+    sent: request.postData(),
+  }
+}
 
 export const admin = {
   username: 'ming',
@@ -21,18 +94,85 @@ export const admin = {
   password: 'a long sentence of unrelated words',
 }
 
-export const test = base.extend<{ server: RunningServer }>({
-  // Playwright needs the destructuring pattern to see the fixture's dependencies (none here).
-  // eslint-disable-next-line no-empty-pattern
-  server: async ({}, provide) => {
-    const server = await startServer()
+export const test = base.extend<{
+  serverOptions: ServerOptions
+  server: RunningServer
+  github: GithubStandIn
+  ntfy: NtfyStandIn
+  apple: AppleStandIn
+  api: ApiProblems
+}>({
+  /** How to start the test's server; `test.use` it, also as a function of the stand-ins. */
+  serverOptions: [{}, { option: true }],
+  server: async ({ serverOptions }, provide) => {
+    const server = await startServer(serverOptions)
     await provide(server)
     await server.stop()
   },
   baseURL: async ({ server }, provide) => {
     await provide(server.url)
   },
+  // Playwright needs the destructuring pattern to see the fixture's dependencies (none here).
+  // eslint-disable-next-line no-empty-pattern
+  github: async ({}, provide) => {
+    const github = await startGithub()
+    await provide(github)
+    await github.close()
+  },
+  // eslint-disable-next-line no-empty-pattern
+  ntfy: async ({}, provide) => {
+    const ntfy = await startNtfy()
+    await provide(ntfy)
+    await ntfy.close()
+  },
+  // eslint-disable-next-line no-empty-pattern
+  apple: async ({}, provide) => {
+    const apple = await startApple()
+    await provide(apple)
+    await apple.close()
+  },
+  api: [
+    async ({ page }, provide, testInfo) => {
+      const pending: Promise<ApiProblem>[] = []
+      const expected: (string | RegExp)[] = []
+      page.on('response', (response) => {
+        const url = new URL(response.url())
+        if (url.pathname.startsWith('/api/v1/') && response.status() >= 400) {
+          pending.push(problemOf(response))
+        }
+      })
+      await provide({
+        expect: (...answers) => expected.push(...answers),
+        all: () => Promise.all(pending),
+      })
+      const problems = await Promise.all(pending)
+      const matches = (text: string, e: string | RegExp) =>
+        typeof e === 'string' ? text.startsWith(e) : e.test(text)
+      const missing = problems.map(line).filter((t) => notOnServerYet.some((e) => matches(t, e)))
+      const unexpected = problems.filter((p) => {
+        const text = line(p)
+        return ![...expected, ...notOnServerYet].some((e) => matches(text, e))
+      })
+      if (problems.length > 0) {
+        await testInfo.attach('api-problems', { body: problems.map(line).join('\n') })
+      }
+      for (const text of new Set(missing)) console.log(`not on the server yet: ${text}`)
+      expect(unexpected.map(line), 'answers of 400 or more the test did not expect').toEqual([])
+    },
+    { auto: true },
+  ],
 })
+
+const catalog = zh as Record<string, string>
+
+/**
+ * What the page shows for a server message: its Traditional Chinese, or
+ * the English text itself while the website has no translation (the
+ * website shows the server's English then).
+ */
+export function serverText(english: string, vars: Record<string, string | number> = {}): string {
+  return catalog[english] === undefined ? enT(english, vars) : zhT(english, vars)
+}
 
 async function csrf(request: APIRequestContext): Promise<string> {
   const response = await request.get('/api/v1/session')
