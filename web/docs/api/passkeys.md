@@ -259,8 +259,8 @@ Neither removes anything by itself.
 **A passkey is added**: its user gets the notification
 `security.passkey_added` (severity `warning`, `link: null`):
 
-| Title                  | Body                                                                                                                                           | `args`                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Title                  | Body                                                                                                                                                                    | `args`                                        |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | New passkey for {user} | The passkey {name} can now sign in as {user} at {host}. If you didn't add it, remove it in Settings and administration › Sign-in and security and change your password. | `user` (display name), `name`, `host` (RP ID) |
 
 **A new password while passkeys remain** (the count is of all the user's
@@ -277,10 +277,10 @@ passkeys, every host name):
   the command that removes them (`icloud-vault user remove-passkeys
 <username>`); the user gets `security.password_reset`.
 
-| Code                        | Title                       | Body (`count` 1 / more)                                                                                                                                                                                               |
-| --------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Code                        | Title                       | Body (`count` 1 / more)                                                                                                                                                                                                                                                 |
+| --------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `security.password_changed` | Password changed for {user} | {count} passkey still signs in as {user}. If you don't recognise it, remove it in Settings and administration › Sign-in and security. / {count} passkeys still sign in as {user}. Remove any you don't recognise in Settings and administration › Sign-in and security. |
-| `security.password_reset`   | New password for {user}     | the same                                                                                                                                                                                                              |
+| `security.password_reset`   | New password for {user}     | the same                                                                                                                                                                                                                                                                |
 
 `args`: `user` (display name), `count`. Severity `info`, `link: null`.
 

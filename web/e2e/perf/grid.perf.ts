@@ -182,12 +182,20 @@ const results: Record<string, unknown>[] = []
  * ICV_PERF_RUNS: how many times each (5 to compare two builds).
  */
 const only = process.env.ICV_PERF_PROFILES
+/** ICV_PERF_CSS: CSS added to every chosen profile, to try a change without building it. */
+const extraCss = process.env.ICV_PERF_CSS ?? ''
 const runs = Math.max(1, Number(process.env.ICV_PERF_RUNS ?? 1))
 const chosen = profiles.filter((p) => !only || only.split('|').includes(p.name))
 
-for (const profile of chosen.flatMap((p) =>
-  Array.from({ length: runs }, (_, run) => ({ ...p, run })),
-)) {
+const plan = chosen.flatMap((p) =>
+  Array.from({ length: runs }, (_, run) => ({
+    ...p,
+    run,
+    css: `${p.css ?? ''}${extraCss}` || undefined,
+  })),
+)
+
+for (const profile of plan) {
   test(`${profile.name} #${String(profile.run + 1)}`, async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: profile.width, height: profile.height },

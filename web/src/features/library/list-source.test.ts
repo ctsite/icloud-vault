@@ -35,7 +35,18 @@ describe('list sources', () => {
 
   it('name the viewer in the list', () => {
     expect(viewerHref('a~1~2', listSource())).toBe('/photo/a~1~2')
-    expect(viewerHref('x', listSource({ area: 'trash' }))).toBe('/photo/x?in=area%3Dtrash')
+    const offset = String(-new Date().getTimezoneOffset())
+    expect(viewerHref('x', listSource({ area: 'trash' }))).toBe(
+      `/photo/x?in=area%3Dtrash%26utcOffset%3D${offset}`,
+    )
+  })
+
+  it("give lists by removal or leaving iCloud the browser's offset from UTC", () => {
+    const offset = String(-new Date().getTimezoneOffset())
+    expect(listSource({ area: 'trash' }).params.utcOffset).toBe(offset)
+    expect(listSource({ order: 'left', inIcloud: false }).params.utcOffset).toBe(offset)
+    expect(listSource({ area: 'trash', utcOffset: 60 }).params.utcOffset).toBe('60')
+    expect(listSource({ kind: 'video' }).params.utcOffset).toBeUndefined()
   })
 
   it('group by the day of their order', () => {

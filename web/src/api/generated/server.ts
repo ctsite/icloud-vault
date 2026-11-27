@@ -1528,7 +1528,7 @@ export type PasskeyView = {
 /** What changing the password left as it was. */
 export type PasswordChanged = {
   /** The passkeys that still sign in as this user (a new password does
-   * not remove them; they are removed in Me › Sign-in and security). */
+   * not remove them; they are removed in Settings and administration › Sign-in and security). */
   passkeys: number
 }
 
@@ -1546,7 +1546,8 @@ export type PasswordResetResult = {
   generatedPassword?: string | null
   /** The passkeys that still sign in as the user: a new password does
    * not remove them (`DELETE /users/{id}/passkeys` does, or the user in
-   * Me › Sign-in and security). The user is notified when there are any. */
+   * Settings and administration › Sign-in and security). The user is
+   * notified when there are any. */
   passkeys: number
 }
 

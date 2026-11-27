@@ -67,7 +67,7 @@ Every grid lists through the same two endpoints with the same parameters:
 | `favorite`      | `true` or `false`                                                                                                                            |
 | `inIcloud`      | `true` or `false`                                                                                                                            |
 | `from`, `until` | Local days `YYYY-MM-DD` of the order's date, inclusive and exclusive                                                                         |
-| `utcOffset`     | Minutes east of UTC, -1080 to 1080 (`-new Date().getTimezoneOffset()`): where the days of `removed` and `left` begin. Server addition       |
+| `utcOffset`     | Minutes east of UTC, -1080 to 1080 (`-new Date().getTimezoneOffset()`): where the days of `removed` and `left` begin. Server addition        |
 
 Albums and search add their own parameters to the same endpoints
 ([albums.md](albums.md)): `album` (an album, in its order), `library` (a

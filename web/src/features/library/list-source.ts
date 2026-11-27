@@ -15,7 +15,12 @@ type ParamValue = string | number | boolean | readonly string[] | null | undefin
 
 const paging = new Set(['after', 'before', 'around', 'limit', 'granularity'])
 
-/** A list from parameters: empty values dropped, lists joined with commas. */
+/**
+ * A list from parameters: empty values dropped, lists joined with commas.
+ * Lists by removal or by leaving iCloud carry the browser's offset from UTC
+ * (`utcOffset`, minutes east), so their days are the browser's, not the
+ * server's (docs/api/library.md).
+ */
 export function listSource(params: Record<string, ParamValue> = {}): ListSource {
   const out: Record<string, string> = {}
   for (const [name, value] of Object.entries(params)) {
@@ -23,6 +28,10 @@ export function listSource(params: Record<string, ParamValue> = {}): ListSource 
     if (Array.isArray(value)) {
       if (value.length) out[name] = [...(value as readonly string[])].sort().join(',')
     } else out[name] = String(value)
+  }
+  const order = out.order ?? (out.area === 'trash' ? 'removed' : undefined)
+  if ((order === 'removed' || order === 'left') && out.utcOffset === undefined) {
+    out.utcOffset = String(-new Date().getTimezoneOffset())
   }
   return { params: out }
 }

@@ -318,10 +318,6 @@ test('the audit log names the owner before an owner change as everyone else is n
   page,
   server,
 }) => {
-  test.fail(
-    true,
-    'the server names the owner before by user name ("ming"), the actor and the new owner by display name (icv-catalog grant_access reads u.username for previousOwnerName)',
-  )
   await setUpServer(page, server)
   await createUserViaApi(page, huaUser)
   const id = await accountId(page, hua.name)

@@ -793,6 +793,11 @@ export function listFromRequest(
   if (!areas.includes(area) || !orders.includes(order)) {
     return { error: kit.problem(422, 'validation.failed') }
   }
+  // As the server: whole minutes east of UTC within ±18 hours (the mock's days are the browser's).
+  const offset = params.get('utcOffset')
+  if (offset !== null && !(/^-?\d+$/.test(offset) && Math.abs(Number(offset)) <= 1080)) {
+    return { error: kit.problem(422, 'validation.failed') }
+  }
   if (area === 'hidden' && !elevated(db)) {
     return { error: kit.problem(403, 'auth.reauth_required') }
   }
