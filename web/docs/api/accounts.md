@@ -102,8 +102,7 @@ applies. (`free_space.not_available` is no longer sent: the server frees
 iCloud space, [free-space.md](free-space.md).) The website shows the reason
 under the card's disabled button and as the free-space page's explanation.
 
-`lastVerifiedAt` (on the summary, so on the list and the detail; **server
-addition**, being added): when the account last completed verification with
+`lastVerifiedAt` (on the summary, so on the list and the detail): when the account last completed verification with
 a code from a trusted device, or null when it never did here (a session
 imported from the command line). How long Apple trusts a verification is not
 known and the trust is not renewed by itself, so the website states only

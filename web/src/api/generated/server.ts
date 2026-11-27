@@ -69,7 +69,14 @@ export type AccountSummary = {
   nextRunAt?: string | null
   /** `vault` or `mirror`. */
   mode: string
+  /** An estimate only (30 days after the last code): Apple does not say
+   * how long its trust lasts, and it is not renewed by itself. Do not
+   * rely on it; `lastVerifiedAt` is what is known. */
   trustExpiresAt?: string | null
+  /** When the account last went through the code from a trusted device
+   * (linking, or signing in again with a code); null for an account
+   * whose session was imported, until its first code. */
+  lastVerifiedAt?: string | null
   sync?: null | SyncProgress
   heldCount?: number | null
 }
@@ -155,6 +162,19 @@ export type AlbumSummaryView = {
   lastDay?: string | null
 }
 
+/** What an integration wrote about an item. */
+export type AnnotationItem = {
+  id: string
+  assetId: string
+  namespace: string
+  /** The JSON as written. */
+  body: Record<string, unknown>
+  createdAt: string
+  updatedAt: string
+  /** The name of the token that wrote it (the namespace when unknown). */
+  source: string
+}
+
 /** What an integration wrote about the item. */
 export type AnnotationView = {
   id: string
@@ -164,6 +184,31 @@ export type AnnotationView = {
   updatedAt: string
   /** The name of the token that wrote it (the namespace when unknown). */
   source: string
+}
+
+export type ApiTokenList = {
+  items: ApiTokenView[]
+}
+
+/** An API token, without the token itself. */
+export type ApiTokenView = {
+  id: string
+  name: string
+  /** The first characters of the token (`icv_7Kq2`), to recognise it. */
+  hint?: string | null
+  /** `catalog:read`, `files:read`, `annotations:write`. */
+  scopes: string[]
+  /** The iCloud accounts it may reach (at use, also narrowed to what its
+   * creator may see then). */
+  accounts: string[]
+  /** Where it writes annotations; set with `annotations:write`. */
+  namespace?: string | null
+  /** The administrator who made it. */
+  createdBy?: string | null
+  createdAt: string
+  /** Null: it does not expire. */
+  expiresAt?: string | null
+  lastUsedAt?: string | null
 }
 
 /** An Apple sign-in in progress, as the website sees it. */
@@ -507,11 +552,13 @@ export type ChannelChange = {
 /** A channel, as administrators see it. */
 export type ChannelConfig = {
   id: string
+  /** `ntfy`, `email`, `telegram`, `discord` or `webhook`. */
   kind: string
   name: string
   enabled: boolean
   settings: ChannelSettingsView
-  /** Users who receive it (chose it on Me, or take the shared topic). */
+  /** Enabled users who receive it (at their own address or the shared
+   * one). */
   recipients: number
   lastDelivery?: null | LastDelivery
 }
@@ -520,27 +567,43 @@ export type ChannelConfigList = {
   items: ChannelConfig[]
 }
 
-/** A channel's settings as sent: the kind and its fields, the secret as a
- * plain value. */
+/** A channel's settings as sent: the kind and its fields. A secret given
+ * as a string is set, as null is cleared, and left out is kept.
+ *
+ * * `ntfy`: `serverUrl`, `topic`, `token` (secret);
+ * * `email`: `host`, `port` (587 when new), `security` (`starttls` when
+ *   new, `tls`, `none`), `username` (null clears it), `password` (secret),
+ *   `from`;
+ * * `telegram`: `chatId`, `botToken` (secret);
+ * * `discord`: `webhookUrl` (secret: the address is the key);
+ * * `webhook`: `url`, `secret` (signs the requests as integration
+ *   webhooks are signed; none: unsigned). */
 export type ChannelSettingsInput = {
-  /** `ntfy` (the only kind so far). */
   kind: string
   serverUrl?: string | null
   topic?: string | null
-  /** Left out: kept; null: cleared. */
   token?: string | null
+  host?: string | null
+  port?: number | null
+  security?: string | null
+  username?: string | null
+  password?: string | null
+  from?: string | null
+  chatId?: string | null
+  botToken?: string | null
+  webhookUrl?: string | null
+  url?: string | null
+  secret?: string | null
 }
 
 /** A channel's settings as administrators see them: secrets never, only
  * whether one is set. */
-export type ChannelSettingsView = {
-  /** `ntfy`. */
-  kind: string
-  serverUrl: string
-  /** The topic for everyone who chose none of their own. */
-  topic: string
-  tokenSet: boolean
-}
+export type ChannelSettingsView =
+  | NtfySettingsView
+  | EmailSettingsView
+  | TelegramSettingsView
+  | DiscordSettingsView
+  | WebhookSettingsView
 
 /** What an administrator's test did. */
 export type ChannelTest = {
@@ -574,11 +637,26 @@ export type Count = {
   count: number
 }
 
+/** A token just made: the only time the token itself is shown. */
+export type CreatedToken = {
+  token: ApiTokenView
+  /** The token (`icv_` and 32 letters and digits); send it as
+   * `Authorization: Bearer <secret>`. */
+  secret: string
+}
+
 /** A user just made. */
 export type CreatedUser = {
   user: UserView
   /** The password that was made, when none was given. Shown only now. */
   generatedPassword?: string | null
+}
+
+/** A webhook just made: the only time its signing secret is shown. */
+export type CreatedWebhook = {
+  webhook: WebhookView
+  /** `whsec_` and base64: the key of the requests' signatures. */
+  secret: string
 }
 
 /** The first user. */
@@ -627,19 +705,33 @@ export type CurrentVersion = {
 
 export type DeliveryList = {
   items: DeliveryView[]
+  /** Pass as `before` for older ones; null at the end. */
+  next?: string | null
 }
 
-/** A message sent (or not) through a channel. */
+/** One try at sending an event to a webhook, or the latest of several. */
 export type DeliveryView = {
   id: string
-  notificationId?: string | null
-  userId?: string | null
-  test: boolean
-  /** `sent` or `failed`. */
-  status: string
-  /** Why it failed (technical English). */
-  error?: string | null
+  /** The event's unique id (the `webhook-id` header). */
+  eventId: string
+  /** An event kind, or `webhook.test`. */
+  eventKind: string
+  /** `pending`, `delivering`, `delivered` or `failed`. */
+  state: string
+  /** Tries so far; 0 before the first. */
+  attempts: number
+  /** While pending after a failure: when it is tried again. */
+  nextAttemptAt?: string | null
+  /** The HTTP status of the latest try. */
+  lastStatus?: number | null
+  /** No answer: `timeout`, `connect`, `tls`, `request`; `withheld` when
+   * the account or the photo is no longer the webhook's to receive. */
+  lastError?: string | null
+  /** The first characters of the latest answer. */
+  responseExcerpt?: string | null
+  durationMs?: number | null
   createdAt: string
+  deliveredAt?: string | null
 }
 
 export type DerivativeView = {
@@ -654,6 +746,14 @@ export type DerivativeView = {
   size?: number | null
   contentHash?: string | null
   ready: boolean
+}
+
+/** Discord's settings: only whether its webhook address (its secret) is
+ * set. */
+export type DiscordSettingsView = {
+  /** `discord`. */
+  kind: string
+  webhookUrlSet: boolean
 }
 
 /** The bytes of each kind of archive. */
@@ -712,6 +812,20 @@ export type EffectiveNetwork = {
   trustedProxies: string[]
 }
 
+/** Email's settings as administrators see them. */
+export type EmailSettingsView = {
+  /** `email`. */
+  kind: string
+  host: string
+  port: number
+  /** `starttls`, `tls` or `none`. */
+  security: string
+  username?: string | null
+  passwordSet: boolean
+  /** The sender's address. */
+  from: string
+}
+
 /** Which trash to empty. */
 export type EmptyTrash = {
   /** Only these accounts' trash; without it, every account the user may
@@ -723,6 +837,15 @@ export type EmptyTrash = {
 export type EstimateRequest = {
   /** 1 to 5,000 item ids. */
   ids: string[]
+}
+
+/** A page of events. */
+export type EventPage = {
+  /** Oldest first, in the form webhooks send them. */
+  items: Record<string, unknown>[]
+  /** Pass as `after` next time. When fewer than `limit` came, there is
+   * nothing newer yet. */
+  next: string
 }
 
 /** What the file itself says (EXIF, QuickTime). */
@@ -1067,20 +1190,24 @@ export type MessageView = {
 /** A channel and whether this user receives it. */
 export type MyChannel = {
   id: string
-  /** `ntfy`, later `email`, `telegram`, `discord`, `webhook`. */
+  /** `ntfy`, `email`, `telegram`, `discord` or `webhook`. */
   kind: string
   name: string
-  /** The user's own topic; null when they use the shared one. */
+  /** The user's own address (ntfy topic, email address, Telegram chat);
+   * null when they use the shared one. Discord and webhooks have none. */
   address?: string | null
-  /** The shared topic, if the channel has one. */
+  /** The shared address (ntfy's topic, Telegram's chat), if any. */
   defaultAddress?: string | null
+  /** Whether the user may give an address of their own. */
+  takesAddress: boolean
   enabled: boolean
 }
 
 /** This user's choice about a channel. */
 export type MyChannelChange = {
   enabled?: boolean | null
-  /** The user's own topic; null to use the shared one. */
+  /** The user's own address (ntfy topic, email address, Telegram chat);
+   * null to use the shared one. */
   address?: string | null
 }
 
@@ -1190,6 +1317,21 @@ export type NewRoot = {
   path: string
 }
 
+/** A new API token. */
+export type NewTokenRequest = {
+  /** 1 to 100 characters. */
+  name: string
+  /** At least one of `catalog:read`, `files:read`, `annotations:write`. */
+  scopes: string[]
+  /** At least one; each an iCloud account the administrator can see. */
+  accounts: string[]
+  /** Required with `annotations:write`: 1 to 64 letters, digits, dots,
+   * dashes or underscores. Ignored without it. */
+  namespace?: string | null
+  /** In the future (RFC 3339), or null for a token that does not expire. */
+  expiresAt?: string | null
+}
+
 /** A new user. */
 export type NewUserRequest = {
   /** 2 to 32 characters of `a-z 0-9 . _ -`; stored in lower case. */
@@ -1203,6 +1345,21 @@ export type NewUserRequest = {
   mustChangePassword?: boolean
   /** `zh-TW` or `en`; leave out to follow the browser. */
   language?: string | null
+}
+
+/** A new webhook. */
+export type NewWebhookRequest = {
+  name: string
+  /** `http://` or `https://`; addresses in the local network are fine. */
+  url: string
+  /** The kinds to deliver, at least one. */
+  events: string[]
+  /** At least one; each an iCloud account the administrator can see. */
+  accounts: string[]
+  /** `photo`, `video`; empty: both. */
+  mediaKinds?: string[]
+  /** Only run and account events, not one per photo. */
+  batch?: boolean
 }
 
 /** The account a notification is about. */
@@ -1264,6 +1421,16 @@ export type NotificationView = {
   readAt?: string | null
   account?: null | NotificationAccount
   link?: null | NotificationLink
+}
+
+/** ntfy's settings as administrators see them. */
+export type NtfySettingsView = {
+  /** `ntfy`. */
+  kind: string
+  serverUrl: string
+  /** The topic for everyone who chose none of their own. */
+  topic: string
+  tokenSet: boolean
 }
 
 /** How an upgrade stands. */
@@ -1357,6 +1524,13 @@ export type PasskeyView = {
   rpId: string
 }
 
+/** What changing the password left as it was. */
+export type PasswordChanged = {
+  /** The passkeys that still sign in as this user (a new password does
+   * not remove them; they are removed in Me › Sign-in and security). */
+  passkeys: number
+}
+
 /** A password set by an administrator. */
 export type PasswordReset = {
   /** Leave out to have one made (and shown once). */
@@ -1369,6 +1543,10 @@ export type PasswordReset = {
 export type PasswordResetResult = {
   /** The password that was made, when none was given. Shown only now. */
   generatedPassword?: string | null
+  /** The passkeys that still sign in as the user: a new password does
+   * not remove them (`DELETE /users/{id}/passkeys` does, or the user in
+   * Me › Sign-in and security). The user is notified when there are any. */
+  passkeys: number
 }
 
 export type PausedAccountView = {
@@ -1714,7 +1892,14 @@ export type SignInRequest = {
 export type SignInView = {
   /** `valid` or `expired`. */
   state: string
+  /** An estimate only (30 days after the last code): Apple does not say
+   * how long its trust lasts, and it is not renewed by itself. Do not
+   * rely on it; `lastVerifiedAt` is what is known. */
   trustExpiresAt?: string | null
+  /** When the account last went through the code from a trusted device
+   * (linking, or signing in again with a code); null for an account
+   * whose session was imported, until its first code. */
+  lastVerifiedAt?: string | null
   passwordStored: boolean
   /** `global` or `china`. */
   realm: string
@@ -1890,6 +2075,15 @@ export type SyncRunView = {
   startedBy?: null | UserSummary
   counts: RunCounts
   error?: null | MessageView
+}
+
+/** Telegram's settings as administrators see them. */
+export type TelegramSettingsView = {
+  /** `telegram`. */
+  kind: string
+  /** The chat for everyone who chose none of their own. */
+  chatId: string
+  botTokenSet: boolean
 }
 
 /** What a test did. */
@@ -2140,6 +2334,54 @@ export type ViewerCandidateList = {
   items: UserSummary[]
 }
 
+export type WebhookList = {
+  items: WebhookView[]
+}
+
+/** A generic webhook's settings. */
+export type WebhookSettingsView = {
+  /** `webhook`. */
+  kind: string
+  url: string
+  secretSet: boolean
+}
+
+/** Changes to a webhook; fields left out stay. */
+export type WebhookUpdate = {
+  name?: string | null
+  url?: string | null
+  events?: string[] | null
+  accounts?: string[] | null
+  mediaKinds?: string[] | null
+  batch?: boolean | null
+  /** Turned on again, it starts after the newest event. */
+  enabled?: boolean | null
+}
+
+/** A webhook, without its signing secret. */
+export type WebhookView = {
+  id: string
+  name: string
+  url: string
+  /** The kinds delivered. */
+  events: string[]
+  accounts: string[]
+  /** Only asset events of these media kinds (`photo`, `video`); empty:
+   * both. */
+  mediaKinds: string[]
+  /** Only run and account events, not one per photo. */
+  batch: boolean
+  enabled: boolean
+  /** The administrator whose reach bounds it: who made it, or who last
+   * changed its address or accounts. */
+  createdBy?: string | null
+  createdAt: string
+  /** `disabled` when off; else from the latest delivery that was tried:
+   * `ok` (delivered), `failing` (failed, or waiting to be tried again),
+   * `idle` (nothing tried yet). */
+  status: string
+}
+
 /** Who the caller is. */
 export type WhoAmI = {
   /** `user` (a web session) or `token`. */
@@ -2190,6 +2432,9 @@ export const serverOperations = [
   'POST /api/v1/apple/sessions/{id}/code',
   'POST /api/v1/apple/sessions/{id}/verify',
   'GET /api/v1/assets/{id}',
+  'GET /api/v1/assets/{id}/annotations/{namespace}',
+  'PUT /api/v1/assets/{id}/annotations/{namespace}',
+  'DELETE /api/v1/assets/{id}/annotations/{namespace}',
   'GET /api/v1/assets/{id}/archive',
   'GET /api/v1/assets/{id}/files/{fileId}',
   'GET /api/v1/assets/{id}/live-video',
@@ -2206,6 +2451,7 @@ export const serverOperations = [
   'GET /api/v1/events',
   'GET /api/v1/health',
   'GET /api/v1/instance',
+  'GET /api/v1/integrations/events',
   'GET /api/v1/library/assets',
   'GET /api/v1/library/buckets',
   'GET /api/v1/library/counts',
@@ -2275,6 +2521,9 @@ export const serverOperations = [
   'GET /api/v1/super-admin',
   'POST /api/v1/super-admin/transfer',
   'GET /api/v1/sync/schedule',
+  'GET /api/v1/tokens',
+  'POST /api/v1/tokens',
+  'DELETE /api/v1/tokens/{id}',
   'GET /api/v1/updates',
   'POST /api/v1/updates/check',
   'POST /api/v1/updates/remind-later',
@@ -2294,5 +2543,12 @@ export const serverOperations = [
   'DELETE /api/v1/users/{id}/sessions',
   'DELETE /api/v1/users/{id}/totp',
   'GET /api/v1/vault/summary',
+  'GET /api/v1/webhooks',
+  'POST /api/v1/webhooks',
+  'DELETE /api/v1/webhooks/{id}',
+  'PATCH /api/v1/webhooks/{id}',
+  'GET /api/v1/webhooks/{id}/deliveries',
+  'POST /api/v1/webhooks/{id}/deliveries/{deliveryId}/resend',
+  'POST /api/v1/webhooks/{id}/test',
   'GET /api/v1/whoami',
 ] as const
