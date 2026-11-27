@@ -1295,7 +1295,7 @@ fn derivatives_follow_their_asset() {
         .asset_file_of_kind(&alice, a1, FileKind::Original)
         .unwrap()
         .unwrap();
-    assert_eq!(orig.root, "/photos/alpha");
+    assert_eq!(orig.root, "/icloud/alpha");
     assert_eq!(orig.filename.as_deref(), Some("IMG_A1.HEIC"));
 }
 
@@ -1527,7 +1527,7 @@ fn the_super_administrator_sees_every_account_without_grants() {
         .asset_file_of_kind(&root, b1, FileKind::Original)
         .unwrap()
         .unwrap();
-    assert_eq!(original.root, "/photos/bravo");
+    assert_eq!(original.root, "/icloud/bravo");
     assert!(r.asset_records(&root, b1).unwrap().is_some());
     assert!(r.annotations(&root, b1).unwrap().is_some());
     let album_b = r

@@ -49,14 +49,14 @@ async function sparePort() {
 
 async function startServer() {
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'icv-passkeys-')))
-  mkdirSync(join(dataDir, 'photos'))
+  mkdirSync(join(dataDir, 'icloud'))
   const port = await sparePort()
   const env = {}
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('ICV_')) env[k] = v
   Object.assign(env, {
     ICV_DATA_DIR: dataDir,
     ICV_CACHE_DIR: join(dataDir, 'cache'),
-    ICV_PHOTO_ROOTS: join(dataDir, 'photos'),
+    ICV_BACKUP_ROOTS: join(dataDir, 'icloud'),
     ICV_BIND: '127.0.0.1',
     ICV_LOG: 'info',
     ICV_LOG_FORMAT: 'text',

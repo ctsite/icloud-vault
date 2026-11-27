@@ -19,8 +19,9 @@ use crate::schedule::Schedule;
 pub struct EngineConfig {
     /// Apple's renditions and the derivatives made here (`/cache`).
     pub cache_dir: PathBuf,
-    /// Backup folders must lie inside one of these (the photo mounts) or
-    /// of [`Self::added_roots`]. Empty: any absolute folder.
+    /// Backup folders must lie inside one of these (the backup roots the
+    /// container mounts, `/icloud` in the image) or of
+    /// [`Self::added_roots`]. Empty: any absolute folder.
     pub allowed_roots: Vec<PathBuf>,
     /// Roots an administrator allowed while the program runs (the
     /// server's backup roots), shared with whoever changes them.
@@ -162,7 +163,7 @@ impl EngineConfig {
             Ok(())
         } else {
             Err(EngineError::Config(format!(
-                "the backup folder {} is not inside an allowed photo folder",
+                "the backup folder {} is not inside an allowed backup root",
                 dir.display()
             )))
         }
@@ -377,11 +378,11 @@ mod tests {
     #[test]
     fn backup_folders_stay_inside_the_roots() {
         let mut c = EngineConfig::new("/cache");
-        c.allowed_roots = vec!["/photos".into()];
-        assert!(c.check_backup_dir("/photos/alice".as_ref()).is_ok());
-        assert!(c.check_backup_dir("/photos".as_ref()).is_err());
+        c.allowed_roots = vec!["/icloud".into()];
+        assert!(c.check_backup_dir("/icloud/alice".as_ref()).is_ok());
+        assert!(c.check_backup_dir("/icloud".as_ref()).is_err());
         assert!(c.check_backup_dir("/etc/alice".as_ref()).is_err());
-        assert!(c.check_backup_dir("/photos/../etc".as_ref()).is_err());
+        assert!(c.check_backup_dir("/icloud/../etc".as_ref()).is_err());
         assert!(c.check_backup_dir("photos/alice".as_ref()).is_err());
         // Roots allowed later count too.
         assert!(c.check_backup_dir("/volume2/bob".as_ref()).is_err());

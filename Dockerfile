@@ -55,7 +55,7 @@ COPY --chmod=0755 docker/icloud-vault.sh /usr/local/bin/icloud-vault
 RUN ln -s icloud-vault /usr/local/bin/icv
 ENV ICV_DATA_DIR=/data \
     ICV_CACHE_DIR=/cache \
-    ICV_PHOTO_ROOTS=/photos \
+    ICV_BACKUP_ROOTS=/icloud \
     PUID=1000 \
     PGID=1000
 LABEL org.opencontainers.image.title="Vault for iCloud" \

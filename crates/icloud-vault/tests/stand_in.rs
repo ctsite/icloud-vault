@@ -147,7 +147,8 @@ fn command(data: &Path, photos: &Path, fake: &Fake) -> Command {
     let mut c = Command::new(BIN);
     c.env("ICV_DATA_DIR", data)
         .env("ICV_CACHE_DIR", data.join("cache"))
-        .env("ICV_PHOTO_ROOTS", photos)
+        .env("ICV_BACKUP_ROOTS", photos)
+        .env_remove("ICV_PHOTO_ROOTS")
         .env("ICV_BIND", "127.0.0.1")
         .env("ICV_TEST_ICLOUD_BASE", fake.base())
         .env_remove("ICV_CONFIG")

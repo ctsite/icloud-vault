@@ -1,10 +1,10 @@
 //! Where backups may go: the allowed roots (an administrator's setting,
-//! inside the container's photo mounts) and the checks of a backup folder.
+//! inside the container's backup mounts) and the checks of a backup folder.
 //!
 //! Paths are checked as text first (absolute, no `.` or `..`, strictly
 //! inside a root) and then on disk: every part that exists, from the root
 //! down, must be a real folder, not a symbolic link, so a link placed in a
-//! photo folder cannot lead a backup elsewhere. The engine checks the
+//! backup folder cannot lead a backup elsewhere. The engine checks the
 //! same again when it creates folders.
 
 use std::path::{Component, Path, PathBuf};
@@ -108,7 +108,7 @@ fn no_links_below(root: &Path, path: &Path) -> Result<(), Refusal> {
 }
 
 /// Checks a root an administrator wants to allow: an existing real
-/// folder, and inside one of the photo mounts (`ceiling`) when the
+/// folder, and inside one of the backup mounts (`ceiling`) when the
 /// container names any.
 pub fn check_root(path: &str, ceiling: &[PathBuf]) -> Result<PathBuf, Refusal> {
     let p = lexical(path)?;
@@ -173,7 +173,7 @@ pub fn check_folder(path: &str, roots: &[PathBuf]) -> Result<PathBuf, Refusal> {
     Ok(p)
 }
 
-/// The roots in effect: the setting, or the photo mounts when it was
+/// The roots in effect: the setting, or the backup mounts when it was
 /// never set.
 pub fn effective(stored: Option<Vec<String>>, ceiling: &[PathBuf]) -> Vec<PathBuf> {
     match stored {
@@ -252,17 +252,17 @@ mod tests {
         for bad in [
             "",
             "relative/path",
-            "/photos/../etc",
-            "/photos/./x",
-            "/photos//x",
-            "/photos/\u{7}",
+            "/icloud/../etc",
+            "/icloud/./x",
+            "/icloud//x",
+            "/icloud/\u{7}",
             "C:\\photos",
         ] {
             assert!(lexical(bad).is_err(), "{bad:?}");
         }
         assert_eq!(
-            lexical("/photos/ann/").unwrap(),
-            PathBuf::from("/photos/ann")
+            lexical("/icloud/ann/").unwrap(),
+            PathBuf::from("/icloud/ann")
         );
     }
 

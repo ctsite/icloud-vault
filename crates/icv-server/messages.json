@@ -154,7 +154,7 @@
     "args": [
       "roots"
     ],
-    "message": "Choose a folder inside the photo folders mounted into the container: {roots}."
+    "message": "Choose a folder inside the backup folders mounted into the container: {roots}."
   },
   {
     "args": [],

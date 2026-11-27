@@ -193,9 +193,10 @@ pub struct ServerOptions {
     /// development. Set it with [`ServerOptions::use_stand_in`].
     pub apple_realm: Option<icv_icloud::Realm>,
     pub apple_limits: AppleLimits,
-    /// The folders backup folders must stay inside (the photo mounts of
-    /// the container). Empty: any folder the administrators allow.
-    pub photo_roots: Vec<PathBuf>,
+    /// The folders backup folders must stay inside (the backup roots the
+    /// container mounts, `ICV_BACKUP_ROOTS`). Empty: any folder the
+    /// administrators allow.
+    pub backup_roots: Vec<PathBuf>,
     /// Certificate folders mounted into the container (besides the data
     /// folder), offered by the certificate file chooser.
     pub certificate_dirs: Vec<PathBuf>,
@@ -268,7 +269,7 @@ impl ServerOptions {
             scheduler_recheck: Duration::from_secs(60),
             apple_realm: None,
             apple_limits: AppleLimits::default(),
-            photo_roots: Vec::new(),
+            backup_roots: Vec::new(),
             certificate_dirs: Vec::new(),
             event_buffer: 512,
             notify_interval: Duration::from_secs(1),

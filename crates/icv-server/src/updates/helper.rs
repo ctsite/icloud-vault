@@ -769,7 +769,7 @@ mod tests {
                 "User": ""
             },
             "HostConfig": {
-                "Binds": ["/host/photos:/photos", "/host/vault:/data"],
+                "Binds": ["/host/icloud:/icloud", "/host/vault:/data"],
                 "RestartPolicy": {"Name": "unless-stopped"},
                 "NetworkMode": "photos_default",
                 "NanoCpus": 2000000000u64,
@@ -818,7 +818,7 @@ mod tests {
         );
         assert_eq!(
             b["HostConfig"]["Binds"],
-            json!(["/host/photos:/photos", "/host/vault:/data", "f00d:/cache"])
+            json!(["/host/icloud:/icloud", "/host/vault:/data", "f00d:/cache"])
         );
         assert_eq!(b["HostConfig"]["RestartPolicy"]["Name"], "unless-stopped");
         assert_eq!(b["HostConfig"]["Memory"], 4294967296u64);

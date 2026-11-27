@@ -320,6 +320,6 @@ mod tests {
             "abc:/cache"
         );
         assert!(mount_source(&v, Path::new("/tmp")).is_none());
-        assert!(mount_source(&v, Path::new("/photos")).is_none());
+        assert!(mount_source(&v, Path::new("/icloud")).is_none());
     }
 }

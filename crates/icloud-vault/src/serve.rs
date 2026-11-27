@@ -132,7 +132,7 @@ pub async fn serve(settings: Settings) -> Result<u8> {
             .parse::<IpAddr>()
             .map_err(|_| anyhow!("ICV_BIND={b:?} is not an address"))?;
     }
-    options.photo_roots = settings.photo_roots.clone();
+    options.backup_roots = settings.backup_roots.clone();
     // Certificate folders mounted into the container, for the website's
     // file chooser (`:`-separated, absolute).
     if let Ok(v) = std::env::var("ICV_CERT_DIRS") {

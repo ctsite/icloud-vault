@@ -81,7 +81,7 @@ mod tests {
         let inv = thumbnail_invocation(
             &vips(Version(8, 18, 2)),
             2,
-            Path::new("/photos/2024/IMG [1].HEIC"),
+            Path::new("/icloud/2024/IMG [1].HEIC"),
             Path::new("/cache/d/.thumb-ab.tmp.webp"),
             &StillSpec {
                 size: BoxSize::square(480),
@@ -98,7 +98,7 @@ mod tests {
             [
                 "/usr/bin/vips",
                 "thumbnail",
-                "/photos/2024/IMG [1].HEIC",
+                "/icloud/2024/IMG [1].HEIC",
                 "/cache/d/.thumb-ab.tmp.webp[Q=75,keep=none]",
                 "480",
                 "--height",

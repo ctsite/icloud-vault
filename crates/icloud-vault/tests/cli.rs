@@ -85,6 +85,7 @@ impl Cli {
             .env("ICV_TEST_ICLOUD_BASE", self.h.fake.base())
             .env("ICV_MEDIA", "false")
             .env_remove("ICV_CONFIG")
+            .env_remove("ICV_BACKUP_ROOTS")
             .env_remove("ICV_PHOTO_ROOTS")
             .stdin(Stdio::null());
         c

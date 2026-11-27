@@ -448,7 +448,7 @@ async fn settings_are_checked_and_mirror_mode_needs_confirming() {
         .ann
         .post(
             "/api/v1/accounts/layout-preview",
-            json!({"template": "{yyyy}/{album}/{filename}", "backupFolder": "/photos/ann"}),
+            json!({"template": "{yyyy}/{album}/{filename}", "backupFolder": "/icloud/ann"}),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
@@ -459,7 +459,7 @@ async fn settings_are_checked_and_mirror_mode_needs_confirming() {
         .map(|v| v.as_str().unwrap())
         .collect();
     assert_eq!(ex.len(), 3);
-    assert!(ex[0].starts_with("/photos/ann/2026/"), "{ex:?}");
+    assert!(ex[0].starts_with("/icloud/ann/2026/"), "{ex:?}");
     assert!(ex[1].contains("/Summer/IMG_3301.JPG"), "{ex:?}");
     // {account}: the name being typed, else the account's, else "iCloud".
     let preview = |body: Value| {

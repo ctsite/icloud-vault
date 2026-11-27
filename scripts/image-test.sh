@@ -5,7 +5,7 @@
 #
 # IMAGE is the image to test (e.g. icloud-vault:dev); HOST_DIR an empty or
 # scratch directory on the Docker host where the test containers' /data,
-# /cache and /photos are bind-mounted (it must be on a real disk, as a
+# /cache and /icloud are bind-mounted (it must be on a real disk, as a
 # NAS share would be). The script runs on the Docker host and needs curl.
 #
 # What it checks, each in its own container (removed at the end):
@@ -79,7 +79,7 @@ healthy() {
 }
 
 dirs() {
-    mkdir -p "$host/$1/data" "$host/$1/cache" "$host/$1/photos"
+    mkdir -p "$host/$1/data" "$host/$1/cache" "$host/$1/icloud"
 }
 
 # owned DIR UID:GID: lists what is not owned by UID:GID.
@@ -109,7 +109,7 @@ dirs basic
 rm -rf "${host:?}/basic/data/"* "${host:?}/basic/cache/"*
 run basic -e PUID="$puid" -e PGID="$pgid" -e TZ=Asia/Taipei \
     -p "127.0.0.1:$port:8484" \
-    -v "$host/basic/data:/data" -v "$host/basic/cache:/cache" -v "$host/basic/photos:/photos"
+    -v "$host/basic/data:/data" -v "$host/basic/cache:/cache" -v "$host/basic/icloud:/icloud"
 c=$prefix-basic
 if t=$(healthy "$c" 120); then pass "basic: healthy after ${t}s"; else fail "basic: not healthy"; fi
 

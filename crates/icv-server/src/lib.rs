@@ -377,7 +377,7 @@ fn default_sync(catalog: &Catalog, keys: &Arc<KeyRing>, options: &ServerOptions)
         None,
     ));
     let mut config = icv_engine::EngineConfig::new(options.data_dir.join("cache"));
-    config.allowed_roots = options.photo_roots.clone();
+    config.allowed_roots = options.backup_roots.clone();
     config.realm_override = options.apple_realm.clone();
     let engine = icv_engine::Engine::new(catalog.clone(), config, sessions.clone(), None);
     SyncParts { engine, sessions }

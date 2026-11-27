@@ -79,7 +79,7 @@ async fn world(b: Behaviour) -> World {
         let c = d2.add_running(
             NAME,
             A,
-            &[&format!("/host/vault:{data}"), "/host/photos:/photos"],
+            &[&format!("/host/vault:{data}"), "/host/icloud:/icloud"],
             &["PUID=500", "TZ=Asia/Taipei"],
         );
         *id2.lock().unwrap() = c.clone();
@@ -421,7 +421,7 @@ async fn without_a_usable_socket_the_host_upgrades() {
         "0.1.0",
         Behaviour::Healthy(Duration::ZERO),
     ));
-    let id = docker.add_running(NAME, A, &["/host/photos:/photos"], &[]);
+    let id = docker.add_running(NAME, A, &["/host/icloud:/icloud"], &[]);
     let gh = github();
     let t = TestServer::start_with(|o| tune(o, &gh, &docker, &id, "0.1.0")).await;
     let root = t.setup().await;

@@ -20,6 +20,7 @@ fn command(data: &Path, args: &[&str]) -> Command {
         .env("ICV_BIND", "127.0.0.1")
         .env("ICV_MEDIA", "false")
         .env_remove("ICV_CONFIG")
+        .env_remove("ICV_BACKUP_ROOTS")
         .env_remove("ICV_PHOTO_ROOTS")
         .env_remove("ICV_HTTP_PORT")
         .env_remove("ICV_HTTPS")

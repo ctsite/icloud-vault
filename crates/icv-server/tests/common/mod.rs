@@ -84,9 +84,9 @@ impl TestServer {
         Self::run(dir, catalog, keys, o).await
     }
 
-    /// A server whose Apple is the stand-in `fake`, with a photo folder
-    /// (`<dir>/photos`) as the allowed backup root and an engine that
-    /// does not flush to disk.
+    /// A server whose Apple is the stand-in `fake`, with `<dir>/icloud`
+    /// as the allowed backup root and an engine that does not flush to
+    /// disk.
     pub async fn with_fake(fake: &icv_testkit::Fake, f: impl FnOnce(&mut ServerOptions)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let catalog = Catalog::open(dir.path().join("icloud-vault.db")).unwrap();
@@ -107,9 +107,9 @@ impl TestServer {
         let keys = Arc::new(KeyRing::generate());
         let mut o = options(dir.path());
         o.use_stand_in(&fake.base()).unwrap();
-        let photos = dir.path().join("photos");
-        std::fs::create_dir_all(&photos).unwrap();
-        o.photo_roots = vec![photos];
+        let root = dir.path().join("icloud");
+        std::fs::create_dir_all(&root).unwrap();
+        o.backup_roots = vec![root];
         f(&mut o);
         o.sync = Some(sync_parts(dir.path(), &catalog, &keys, &o));
         Self::run(dir, catalog, keys, o).await
@@ -141,9 +141,9 @@ impl TestServer {
         let keys = Arc::new(KeyRing::generate());
         let mut o = options(dir.path());
         o.use_stand_in(&fake.base()).unwrap();
-        let photos = dir.path().join("photos");
-        std::fs::create_dir_all(&photos).unwrap();
-        o.photo_roots = vec![photos];
+        let root = dir.path().join("icloud");
+        std::fs::create_dir_all(&root).unwrap();
+        o.backup_roots = vec![root];
         o.media_event_interval = Duration::from_millis(200);
         o.media_idle_interval = Duration::from_millis(300);
         f(&mut o);
@@ -170,15 +170,15 @@ impl TestServer {
         let keys = self.keys.clone();
         let mut o = options(dir.path());
         o.use_stand_in(&fake.base()).unwrap();
-        o.photo_roots = vec![dir.path().join("photos")];
+        o.backup_roots = vec![dir.path().join("icloud")];
         f(&mut o);
         o.sync = Some(sync_parts(dir.path(), &catalog, &keys, &o));
         Self::run(dir, catalog, keys, o).await
     }
 
-    /// The photo folder backups go in.
+    /// The backup root (`<dir>/icloud`) backup folders go in.
     pub fn photos(&self) -> std::path::PathBuf {
-        self.dir.path().join("photos")
+        self.dir.path().join("icloud")
     }
 
     pub async fn run(dir: TempDir, catalog: Catalog, keys: Arc<KeyRing>, o: ServerOptions) -> Self {
@@ -287,7 +287,7 @@ impl TestServer {
                     display_name: name,
                     apple_id: &format!("{name}@example.invalid"),
                     realm: icv_catalog::Realm::Global,
-                    backup_dir: &format!("/photos/{name}"),
+                    backup_dir: &format!("/icloud/{name}"),
                     layout_template: "{yyyy}/{mm}/{dd}/{filename}",
                     schedule: json!({}),
                     filters: json!({}),
@@ -301,7 +301,7 @@ impl TestServer {
     }
 }
 
-/// An engine for tests: the stand-in's hosts, the photo folder, no
+/// An engine for tests: the stand-in's hosts, the backup root, no
 /// flushing.
 pub fn sync_parts(
     dir: &std::path::Path,
@@ -316,7 +316,7 @@ pub fn sync_parts(
     ));
     let mut config = icv_engine::EngineConfig::new(dir.join("cache"));
     config.realm_override = o.apple_realm.clone();
-    config.allowed_roots = o.photo_roots.clone();
+    config.allowed_roots = o.backup_roots.clone();
     config.fsync = false;
     config.attempts_per_run = 2;
     config.max_throttle_wait = Duration::from_secs(2);

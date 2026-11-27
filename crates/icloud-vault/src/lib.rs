@@ -205,7 +205,7 @@ enum AccountCommand {
         name: String,
         #[arg(long)]
         apple_id: String,
-        /// Where its files go (inside a photo root, if any are set).
+        /// Where its files go (inside a backup root, if any are set).
         #[arg(long)]
         backup_dir: PathBuf,
         #[arg(long, default_value = icv_engine::DEFAULT_TEMPLATE)]
@@ -479,7 +479,7 @@ fn lock(settings: &Settings) -> Result<DataLock> {
 /// The engine's settings from the program's.
 fn engine_config(settings: &Settings, stop_on_throttle: bool) -> EngineConfig {
     let mut config = EngineConfig::new(&settings.cache_dir);
-    config.allowed_roots = settings.photo_roots.clone();
+    config.allowed_roots = settings.backup_roots.clone();
     config.account_concurrency = settings.account_concurrency;
     config.global_downloads = settings.global_downloads;
     config.media_concurrency = settings.media_concurrency;

@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn jobs_round_trip_as_json() {
         let j = MediaJob::Still {
-            input: "/photos/a.heic".into(),
+            input: "/icloud/a.heic".into(),
             output_dir: "/cache/derivatives/1/001/1".into(),
             purpose: Purpose::Thumb,
             name_hint: None,
@@ -578,7 +578,7 @@ mod tests {
         let s = serde_json::to_string(&j).unwrap();
         assert_eq!(
             s,
-            r#"{"op":"still","input":"/photos/a.heic","output_dir":"/cache/derivatives/1/001/1","purpose":"thumb"}"#
+            r#"{"op":"still","input":"/icloud/a.heic","output_dir":"/cache/derivatives/1/001/1","purpose":"thumb"}"#
         );
         assert_eq!(serde_json::from_str::<MediaJob>(&s).unwrap(), j);
         assert_eq!(j.kind(), "media.still");

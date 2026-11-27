@@ -23,7 +23,7 @@ pub async fn roots(state: &AppState) -> ApiResult<Vec<PathBuf>> {
     let stored = state
         .db(|c| c.reader()?.setting::<Vec<String>>(backup::SETTING))
         .await?;
-    Ok(backup::effective(stored, &state.options().photo_roots))
+    Ok(backup::effective(stored, &state.options().backup_roots))
 }
 
 /// One account's share of the vault.

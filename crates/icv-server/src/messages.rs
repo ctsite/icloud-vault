@@ -201,7 +201,7 @@ messages! {
     BACKUP_SYMLINK = "{path} is a symbolic link. Choose a real folder inside the allowed folders.";
     BACKUP_NOT_A_FOLDER = "{path} is a file, not a folder.";
     BACKUP_UNREADABLE = "{path} cannot be read.";
-    BACKUP_OUTSIDE_MOUNTS = "Choose a folder inside the photo folders mounted into the container: {roots}.";
+    BACKUP_OUTSIDE_MOUNTS = "Choose a folder inside the backup folders mounted into the container: {roots}.";
     BACKUP_ROOT_MISSING = "{path} does not exist or is not a folder.";
     BACKUP_NO_ROOTS = "No backup folder is allowed yet. An administrator chooses them under System settings.";
     BACKUP_OUTSIDE_ROOTS = "Choose a folder inside one of the allowed backup folders: {roots}.";
