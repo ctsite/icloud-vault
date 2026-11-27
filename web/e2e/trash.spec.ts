@@ -225,6 +225,38 @@ test.describe('recently deleted in iCloud', () => {
     await scan(page)
   })
 
+  test("the trash and this list ask for the browser's days, on both of their requests", async ({
+    page,
+  }) => {
+    const asked: URL[] = []
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (/\/api\/v1\/library\/(assets|buckets)$/.test(url.pathname)) asked.push(url)
+    })
+    await open(page, '/trash', 'super-admin')
+    await expect(page.locator('[data-index]').first()).toBeVisible()
+    await open(page, '/left-icloud', 'super-admin')
+    await expect(page.locator('[data-index]').first()).toBeVisible()
+    const browser = await page.evaluate(() => {
+      const now = new Date()
+      const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29)
+      const pad = (n: number) => String(n).padStart(2, '0')
+      return {
+        offset: String(-now.getTimezoneOffset()),
+        from: `${String(from.getFullYear())}-${pad(from.getMonth() + 1)}-${pad(from.getDate())}`,
+      }
+    })
+    const trash = asked.filter((url) => url.searchParams.get('area') === 'trash')
+    const left = asked.filter((url) => url.searchParams.get('order') === 'left')
+    for (const list of [trash, left]) {
+      expect(new Set(list.map((url) => url.pathname.split('/').pop()))).toEqual(
+        new Set(['assets', 'buckets']),
+      )
+      for (const url of list) expect(url.searchParams.get('utcOffset')).toBe(browser.offset)
+    }
+    for (const url of left) expect(url.searchParams.get('from')).toBe(browser.from)
+  })
+
   test('the account page leads here with the account chosen', async ({ page }) => {
     await open(page, '/settings/accounts/a_ming', 'super-admin', 'held-deletions')
     await page.getByRole('link', { name: zhT('View these photos') }).click()
