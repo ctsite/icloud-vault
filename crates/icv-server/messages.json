@@ -675,7 +675,7 @@
       "user",
       "host"
     ],
-    "message": "The passkey {name} can now sign in as {user} at {host}. If you didn't add it, remove it in Me › Sign-in and security and change your password."
+    "message": "The passkey {name} can now sign in as {user} at {host}. If you didn't add it, remove it in Settings and administration › Sign-in and security and change your password."
   },
   {
     "args": [],
@@ -1665,14 +1665,14 @@
       "count",
       "user"
     ],
-    "message": "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Me › Sign-in and security."
+    "message": "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Settings and administration › Sign-in and security."
   },
   {
     "args": [
       "count",
       "user"
     ],
-    "message": "{count} passkeys still sign in as {user}. Remove any you don't recognise in Me › Sign-in and security."
+    "message": "{count} passkeys still sign in as {user}. Remove any you don't recognise in Settings and administration › Sign-in and security."
   },
   {
     "args": [

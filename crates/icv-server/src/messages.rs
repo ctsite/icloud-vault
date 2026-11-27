@@ -303,11 +303,11 @@ messages! {
     ACTIVITY_SYNC_FAILED = "{account} failed to sync";
     ACTIVITY_VIEWER = "{actor} made {target} a viewer of {account}";
     NOTE_PASSKEY_ADDED_TITLE = "New passkey for {user}";
-    NOTE_PASSKEY_ADDED_BODY = "The passkey {name} can now sign in as {user} at {host}. If you didn't add it, remove it in Me › Sign-in and security and change your password.";
+    NOTE_PASSKEY_ADDED_BODY = "The passkey {name} can now sign in as {user} at {host}. If you didn't add it, remove it in Settings and administration › Sign-in and security and change your password.";
     NOTE_PASSWORD_CHANGED_TITLE = "Password changed for {user}";
     NOTE_PASSWORD_RESET_TITLE = "New password for {user}";
-    NOTE_PASSKEYS_KEPT_BODY = "{count} passkeys still sign in as {user}. Remove any you don't recognise in Me › Sign-in and security.";
-    NOTE_PASSKEY_KEPT_BODY = "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Me › Sign-in and security.";
+    NOTE_PASSKEYS_KEPT_BODY = "{count} passkeys still sign in as {user}. Remove any you don't recognise in Settings and administration › Sign-in and security.";
+    NOTE_PASSKEY_KEPT_BODY = "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Settings and administration › Sign-in and security.";
     NOTE_TEST_TITLE = "Test message from {instance}";
     NOTE_TEST_BODY = "Notifications from this service reach you here.";
 

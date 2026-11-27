@@ -459,7 +459,8 @@ pub struct PasswordResetResult {
     pub generated_password: Option<String>,
     /// The passkeys that still sign in as the user: a new password does
     /// not remove them (`DELETE /users/{id}/passkeys` does, or the user in
-    /// Me › Sign-in and security). The user is notified when there are any.
+    /// Settings and administration › Sign-in and security). The user is
+    /// notified when there are any.
     pub passkeys: usize,
 }
 

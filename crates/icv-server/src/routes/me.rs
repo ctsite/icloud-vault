@@ -127,7 +127,7 @@ pub struct ChangePasswordRequest {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PasswordChanged {
     /// The passkeys that still sign in as this user (a new password does
-    /// not remove them; they are removed in Me › Sign-in and security).
+    /// not remove them; they are removed in Settings and administration › Sign-in and security).
     pub passkeys: usize,
 }
 

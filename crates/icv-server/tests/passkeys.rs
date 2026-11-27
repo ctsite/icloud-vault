@@ -1054,7 +1054,12 @@ async fn new_passkeys_are_told_and_new_passwords_say_which_stay() {
         .find(|q| q.path == "/ann-phone")
         .unwrap();
     assert_eq!(got.header("title"), Some("New passkey for ann"));
-    assert!(got.body.contains("Mac (Chrome)") && got.body.contains("Sign-in and security"));
+    assert!(
+        got.body.contains("Mac (Chrome)")
+            && got
+                .body
+                .contains("Settings and administration › Sign-in and security")
+    );
     // Nobody else hears of it.
     let others = root.get("/api/v1/notifications").await;
     assert!(!others.text.contains("security.passkey_added"));
@@ -1080,7 +1085,7 @@ async fn new_passkeys_are_told_and_new_passwords_say_which_stay() {
     assert_eq!(item["title"], "Password changed for {user}");
     assert_eq!(
         item["body"],
-        "{count} passkeys still sign in as {user}. Remove any you don't recognise in Me › Sign-in and security."
+        "{count} passkeys still sign in as {user}. Remove any you don't recognise in Settings and administration › Sign-in and security."
     );
     assert_eq!(item["args"]["count"], 2);
     assert_eq!(
@@ -1137,7 +1142,7 @@ async fn new_passkeys_are_told_and_new_passwords_say_which_stay() {
     assert_eq!(
         kept.body.as_deref(),
         Some(
-            "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Me › Sign-in and security."
+            "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Settings and administration › Sign-in and security."
         )
     );
 }
