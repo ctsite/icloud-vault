@@ -18,14 +18,17 @@ The server, not the browser, asks GitHub for the releases of
 - what it learns is kept in `/data/updates.json`; a failed check only shows
   on About and updates.
 
-Automatic checks and preview releases are settings (System settings).
+Automatic checks and preview releases are settings on About and updates
+(**Check automatically**, **Also check previews**).
 "Skip this version" and "Remind me later" (seven days) count for every
 administrator. Administrators get one notification per new version.
 
 ### Release notes
 
 A release is tagged `v<version>` (SemVer; a pre-release such as
-`v0.3.0-beta.1` is a preview). Its notes are Markdown:
+`v0.3.0-beta.1` is a preview). Its notes are Markdown, written by the
+release workflow from the version's section of the changelog
+([releasing.md](releasing.md)):
 
 ```markdown
 One sentence on what is new.
@@ -120,4 +123,24 @@ docker compose up -d
 With `docker run`, pull the new image, remove the container and run it
 again with the same options. Data in `/data` and the photo folders stays;
 the first start of a new version may update the database's structure
-(back up `/data` first).
+(back up `/data` first, [backup-and-restore.md](backup-and-restore.md)).
+
+Read the release's "Before you upgrade" notes first; before 1.0 a new
+minor version may need something done by hand.
+
+## Going back to an earlier version
+
+An upgrade from the website that fails goes back by itself (above). To go
+back by hand after a successful upgrade:
+
+1. Stop the container.
+2. If the newer version changed the database's structure, an older version
+   refuses to start with it (the log says the schema is newer than it
+   knows). Put back the copy made before the upgrade: in `/data`, move
+   `icloud-vault.db`, `icloud-vault.db-wal` and `icloud-vault.db-shm` aside,
+   and copy `icloud-vault-<previous version>.db` to `icloud-vault.db`.
+   After an upgrade by hand, use your own backup of `/data` instead.
+3. Start the previous image version (`image: ghcr.io/ctsite/icloud-vault:<previous version>`).
+
+What the newer version recorded after the copy was made (photos synced
+since, changed settings) is not in it.

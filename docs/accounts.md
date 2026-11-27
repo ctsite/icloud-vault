@@ -1,0 +1,118 @@
+# iCloud accounts
+
+Each iCloud account (Apple ID) you back up is linked once on the website.
+From then on Vault for iCloud syncs it on a schedule, into its own backup
+folder, and shows its photos to the people allowed to see them.
+
+Syncing only reads iCloud: it never deletes, moves or changes anything
+there.
+
+## Before you link an account
+
+- **Two-factor authentication with a trusted device.** Apple sends the
+  sign-in code to the Apple ID's trusted devices (an iPhone, iPad or Mac
+  signed in to it). Have one at hand.
+  - Apple IDs that get codes **only by text message** cannot be linked yet:
+    sign in to the Apple ID on an iPhone, iPad or Mac first, so that it
+    becomes a trusted device.
+  - Apple IDs that sign in with a **security key** cannot be linked yet.
+- **Advanced Data Protection must be off.** With it on, iCloud Photos cannot
+  be read through iCloud on the web, so Vault for iCloud cannot back the
+  account up. It is not supported.
+- **Access iCloud Data on the Web must be on** (on an iPhone: Settings ›
+  your name › iCloud). It is on unless someone turned it off.
+- **Apple's terms.** If icloud.com asks the account to accept new terms or
+  to check something, sign in there first.
+- **The region.** Apple IDs whose iCloud is run in China mainland choose
+  **China mainland** when linking; everyone else **Global**.
+
+## Linking
+
+Open **iCloud accounts** in the settings and choose **Link an iCloud
+account** (or do it at the end of the first-run setup).
+
+1. **Sign in to Apple.** Enter the Apple ID and its password. They go only
+   to Apple. **Keep the password** (on by default) stores it encrypted on
+   this host, so later sign-ins need only the code; turned off, you type the
+   password each time Apple asks for a new sign-in.
+2. **The code.** Apple shows a six-digit code on the trusted devices; tap
+   **Allow** there and enter the code. If it does not come, ask for another
+   one (after half a minute).
+3. **Sync settings.** Choose the backup folder (inside an allowed backup
+   root), the sync mode (vault or mirror, [below](#when-photos-are-deleted-in-icloud)),
+   the schedule, the versions to download (originals, edited versions,
+   Live Photo videos, RAW + JPEG), optional filters and the file layout.
+   The defaults are a good start: vault mode, every version, once a day
+   between 02:00 and 06:00.
+4. **The first sync** starts within minutes. A large library takes hours or
+   days; the website shows how far it is, and it continues after a restart.
+
+Administrators can link an account for someone else (the code then goes to
+that person's devices). Other users can link their own accounts unless an
+administrator turned off **Users may link their own iCloud accounts**
+(**System settings › Sign-in and security**).
+
+## Signing in again
+
+Apple ends a sign-in from time to time; then the account shows **Sign in
+to Apple again**, its owner and the administrators are notified, and
+syncing it is paused until someone does. Open the account and follow the
+same steps as when linking: with the password kept, only the code from a
+trusted device is needed.
+
+To protect the Apple ID from being locked by Apple, the service limits its
+own sign-ins: at most 5 an hour per Apple ID (20 in all); none for a day
+after Apple refused the password twice or said the Apple ID is locked; a
+quarter of an hour's wait when Apple asks to slow down. When a password is
+refused, check it by signing in at icloud.com before you try again.
+
+## Who sees an account
+
+- Its **owner** (who linked it, or whom an administrator made the owner)
+  sees its photos and manages it.
+- The owner can add **viewers**, who see its photos but cannot change it.
+- **Administrators** manage every account, but see its photos only after
+  adding themselves as a viewer, which is written to the audit log.
+- The **super administrator** sees every account's photos.
+
+See [security.md](security.md#who-sees-what).
+
+## When photos are deleted in iCloud
+
+The backup is a **vault**: a photo deleted in iCloud stays in its backup
+folder and on the website, in its albums, as before. This is what lets you
+free up iCloud storage without losing anything.
+
+- **Recently deleted in iCloud** lists the photos that left iCloud lately,
+  so you can decide about them.
+- **Remove from the vault** (in the viewer, or for a selection) moves photos
+  to the vault's **Trash**, where they stay for 30 days and can be
+  restored. Then their files are deleted from this host. iCloud is not
+  touched.
+- **Mirror mode** (when linking, or later on the account's page) follows
+  iCloud instead: photos
+  that leave iCloud after it was turned on go to the vault's trash, at once
+  or after the number of days you choose. When unusually many leave at once
+  (50 or more and over a tenth of the library, or 1,000 or more), it waits
+  for someone to confirm. Mirror mode is not a backup: a photo deleted by
+  mistake in iCloud is deleted here too.
+
+## Hidden photos
+
+Photos hidden in iCloud are backed up like the others. On the website they
+appear only after you enter your password again, and API tokens never see
+them. In the backup folder they are ordinary files: anyone who can read that
+folder can see them ([security.md](security.md#hidden-photos)).
+
+## Removing an account
+
+**Remove** on the account's page takes it and its photos off the website.
+The files in its backup folder stay; delete them there if you no longer want
+them.
+
+## Not supported yet
+
+- Advanced Data Protection, codes only by text message, security keys
+  (above).
+- An iCloud Shared Library that several linked accounts take part in has
+  not been tested yet.

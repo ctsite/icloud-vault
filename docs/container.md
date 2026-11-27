@@ -10,14 +10,18 @@ changelog.
 ## Image
 
 - `ghcr.io/ctsite/icloud-vault:<version>` (for example `0.2.0`), for
-  `linux/amd64` and `linux/arm64`. Every release names its image by digest
-  in its release notes (`Image: ghcr.io/ctsite/icloud-vault@sha256:...`);
-  upgrades from the website install only that digest.
+  `linux/amd64` and `linux/arm64`; also `docker.io/ctsite/icloud-vault`
+  when a release says so. Besides the version, a release moves the tags
+  `<major>.<minor>` (`0.2`) and `latest`; a preview (`0.3.0-beta.1`) has
+  only its own. Every release names its image by digest in its release
+  notes (`Image: ghcr.io/ctsite/icloud-vault@sha256:...`); upgrades from the
+  website install only that digest.
 - Based on Alpine Linux 3.24, with libvips (HEIF, and camera RAW through
   ImageMagick), FFmpeg, CA certificates, time zones, `tini` as the init and
   `setpriv` to drop root. The program itself is one static binary.
 - Labels: the OCI `org.opencontainers.image.*` set (`version`, `revision`,
-  `created`, `source`, `licenses`, ...).
+  `created`, `source`, `licenses`, ...); a release's image also carries
+  SBOM and provenance attestations.
 
 ## Folders
 
