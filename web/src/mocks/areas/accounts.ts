@@ -38,7 +38,8 @@ import type {
 import { parseTemplate } from '@/features/link/template'
 
 const minute = 60_000
-const day = 24 * 60 * minute
+const hour = 60 * minute
+const day = 24 * hour
 /** The service's limit on requests to iCloud at a time per account (the engine's default). */
 const concurrencyLimit = 4
 
@@ -737,6 +738,8 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (account.status === 'disabled') {
           return conflict(kit, 'account.disabled', accountMessages.disabled)
         }
+        const refused = tooSoon(kit, account, Date.now())
+        if (refused) return refused
         const body = await kit.readJson<RetryFailuresRequest>(request)
         const ids = Array.isArray(body.ids) ? body.ids : null
         const chosen = account.detail.failures.filter(
@@ -749,6 +752,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
           account.status = 'syncing'
           account.statusSince = now
           account.detail.statusDetail = null
+          account.detail.syncWait = null
         }
         changed(account)
         return HttpResponse.json<RetryFailuresResult>({ queued: chosen.length })
@@ -772,10 +776,13 @@ export function handlers(kit: MockKit): HttpHandler[] {
           return conflict(kit, 'account.disabled', accountMessages.disabled)
         }
         const now = Date.now()
+        const refused = tooSoon(kit, account, now)
+        if (refused) return refused
         account.detail.run = newRun(db, user, now, 'manual', 50)
         account.status = 'syncing'
         account.statusSince = now
         account.detail.statusDetail = null
+        account.detail.syncWait = null
         changed(account)
         return HttpResponse.json(progressBody(db, account, now), { status: 202 })
       }),
@@ -947,6 +954,21 @@ export function handlers(kit: MockKit): HttpHandler[] {
   ]
 }
 
+/**
+ * As the server: while Apple's request to slow down lasts after a run it
+ * stopped, a manual sync (or retrying failures) is refused with the time left.
+ */
+function tooSoon(kit: MockKit, account: MockAccount, now: number) {
+  const wait = account.detail.syncWait
+  if (account.status !== 'error' || !wait || wait.until <= now) return null
+  const seconds = Math.max(1, Math.ceil((wait.until - now) / 1000))
+  const minutes = Math.ceil(seconds / 60)
+  return kit.problem(429, 'sync.too_soon', {
+    message: minutes === 1 ? accountMessages.tooSoonMinute : accountMessages.tooSoon,
+    args: { minutes, retryAfterSeconds: seconds, retryAt: new Date(wait.until).toISOString() },
+  })
+}
+
 function ming(db: MockDb): MockAccount | undefined {
   return db.accounts.find((a) => a.id === 'a_ming')
 }
@@ -1067,6 +1089,100 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
   'ming-no-owner': (db) => {
     const account = ming(db)
     if (account) account.ownerId = ''
+  },
+  /**
+   * The sync status with Apple slowing down (board SyncMenuRunning): Ming's
+   * manual sync has its photos done and is on the files; Hua's first sync was
+   * stopped by Apple, which asked for 15 minutes.
+   */
+  'sync-throttled': (db) => {
+    mingSyncing(db)
+    const run = ming(db)?.detail.run
+    if (run) {
+      run.forced = {
+        stage: 'files',
+        done: 12,
+        total: 12,
+        secondsLeft: 360,
+        files: { done: 120, total: 860, bytesDone: 1_200_000_000, bytesTotal: 8_600_000_000 },
+      }
+    }
+    const hua = db.accounts.find((a) => a.id === 'a_hua')
+    if (!hua) return
+    const now = Date.now()
+    hua.detail.run = null
+    hua.status = 'error'
+    hua.statusSince = now - 2 * minute
+    hua.detail.statusDetail = {
+      code: 'sync.throttled',
+      message: accountMessages.throttled,
+      args: { retryAfterSeconds: 900 },
+    }
+    hua.detail.syncWait = { until: now + 13 * minute, fromApple: true }
+    // The schedule tries again tomorrow at 03:00.
+    const tomorrow = new Date(now)
+    hua.nextRunAt = new Date(
+      tomorrow.getFullYear(),
+      tomorrow.getMonth(),
+      tomorrow.getDate() + 1,
+      3,
+      0,
+    ).getTime()
+  },
+  /** Someone else just started Ming's sync, and the list read before does not show it yet. */
+  'sync-started-elsewhere': (db) => {
+    mingSyncing(db)
+    const run = ming(db)?.detail.run
+    if (run) run.unlisted = true
+  },
+  /** The same, but Apple named no time (the service waits 15 minutes). */
+  'sync-throttled-no-time': (db) => {
+    const hua = db.accounts.find((a) => a.id === 'a_hua')
+    if (!hua) return
+    const now = Date.now()
+    hua.detail.run = null
+    hua.status = 'error'
+    hua.statusSince = now - minute
+    hua.detail.statusDetail = {
+      code: 'sync.throttled',
+      message: accountMessages.throttled,
+      args: { retryAfterSeconds: null },
+    }
+    hua.detail.syncWait = { until: now + 14 * minute, fromApple: false }
+  },
+  /** Dad's iCloud was stopped by Apple too, but the list does not say so yet: only "Retry" finds out. */
+  'sync-throttled-unlisted': (db) => {
+    const dad = db.accounts.find((a) => a.id === 'a_dad')
+    if (dad)
+      dad.detail.syncWait = { until: Date.now() + 9 * minute, fromApple: true, unlisted: true }
+  },
+  /** Ming's manual sync waits: Apple asked to slow down for two minutes. */
+  'sync-waiting': (db) => {
+    mingSyncing(db)
+    const run = ming(db)?.detail.run
+    if (run) run.waitingUntil = Date.now() + 2 * minute
+  },
+  /** Every account Ming sees is fine (none syncing, none needing anyone). */
+  'sync-all-fine': (db) => {
+    const now = Date.now()
+    for (const account of db.accounts) {
+      if (account.status === 'disabled') continue
+      account.detail.run = null
+      account.status = 'ok'
+      account.statusSince = now - 9 * hour
+      account.lastSuccessAt = now - 9 * hour
+      account.detail.statusDetail = null
+      account.nextRunAt = now + 6 * hour
+    }
+  },
+  /** Hua sees two accounts as a viewer and owns none (board SyncMenuViewer). */
+  'sync-viewer': (db) => {
+    db.accounts = db.accounts.filter((a) => a.id !== 'a_hua')
+    for (const account of db.accounts) {
+      if (account.id === 'a_ming' || account.id === 'a_meiling') {
+        if (!account.viewerIds.includes('u_hua')) account.viewerIds.push('u_hua')
+      }
+    }
   },
   /** No iCloud account at all. */
   'no-accounts': (db) => {

@@ -62,11 +62,19 @@ test('the top bar is three groups of glass, 52 px high, with 44 px controls', as
 
 test('a lone glass button keeps its tint (never only the blur)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await open(page, '/', 'admin')
+  // Without an iCloud account the avatar is alone; with one it shares a capsule
+  // with the sync status, and the capsule is the glass.
+  await open(page, '/?tweak=no-accounts', 'admin')
   for (const button of [
     avatarButton(page, zhT).first(),
     page.getByRole('link', { name: zhT('Search'), exact: true }),
   ]) {
+    const background = await button.evaluate((el) => getComputedStyle(el).backgroundColor)
+    expect(background).not.toBe('rgba(0, 0, 0, 0)')
+    expect(await button.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain('blur')
+  }
+  await open(page, '/', 'admin')
+  for (const button of [page.locator('header [data-glass-capsule]').first()]) {
     const background = await button.evaluate((el) => getComputedStyle(el).backgroundColor)
     expect(background).not.toBe('rgba(0, 0, 0, 0)')
     expect(await button.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain('blur')

@@ -201,7 +201,10 @@ function canSee(user: MockUser, account: MockAccount): boolean {
 function accountSummary(db: MockDb, user: MockUser, account: MockAccount): AccountSummary {
   // The server allows an account without an owner (its user was deleted).
   const owner = db.users.find((u) => u.id === account.ownerId)
-  const sync = progressBody(db, account, Date.now())
+  const now = Date.now()
+  const unlisted = account.detail.run?.unlisted === true
+  const sync = unlisted ? null : progressBody(db, account, now)
+  const files = sync ? filesProgress(db, user, account, sync) : null
   return {
     id: account.id,
     name: account.name,
@@ -219,14 +222,29 @@ function accountSummary(db: MockDb, user: MockUser, account: MockAccount): Accou
           : user.role === 'super_admin'
             ? 'all'
             : 'none',
-    status: account.status,
+    status: unlisted ? 'ok' : account.status,
     statusSince: iso(account.statusSince),
+    statusDetail:
+      account.status === 'needs_reauth' || account.status === 'error'
+        ? account.detail.statusDetail
+        : null,
+    syncWait:
+      account.status === 'error' &&
+      account.detail.syncWait &&
+      !account.detail.syncWait.unlisted &&
+      account.detail.syncWait.until > now
+        ? {
+            until: new Date(account.detail.syncWait.until).toISOString(),
+            fromApple: account.detail.syncWait.fromApple,
+          }
+        : null,
     itemCount: account.itemCount,
     lastSuccessAt: iso(account.lastSuccessAt),
     nextRunAt: iso(account.nextRunAt),
     mode: account.detail.policy.mode,
     lastVerifiedAt: iso(account.detail.lastVerifiedAt),
-    sync: sync ? { ...sync, files: filesProgress(db, user, account, sync) } : null,
+    // Figures held still for a picture win, for those who see the files.
+    sync: sync ? { ...sync, files: files === null ? null : (sync.files ?? files) } : null,
     heldCount: account.detail.held?.count ?? null,
     ...accountFiles(db, user, account),
   }

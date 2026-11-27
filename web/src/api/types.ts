@@ -7,7 +7,7 @@
  * ids are opaque strings; sizes are bytes as numbers.
  */
 
-import type { SyncMode, SyncProgress } from './model/accounts'
+import type { Message, SyncMode, SyncProgress, SyncWait } from './model/accounts'
 import type { AccountFiles, VaultFiles } from './model/files'
 
 export * from './model/accounts'
@@ -258,6 +258,10 @@ export interface AccountSummary {
   status: AccountStatus
   /** When the account entered its current status. */
   statusSince: string | null
+  /** Why it needs someone (`needs_reauth`, `error`); null in any other state. */
+  statusDetail: Message | null
+  /** Apple asked to slow down and the last run stopped: manual syncs wait until then. */
+  syncWait: SyncWait | null
   itemCount: number
   lastSuccessAt: string | null
   nextRunAt: string | null

@@ -150,7 +150,7 @@ src/
   app/                    router, route guards, preferences (theme and language)
   components/icons/       line icons, navigation icons with moving parts, the product mark
   components/ui/          the component library
-  components/shell/       top bar, tab bar, avatar menu, the settings' side list, page header, notification centre
+  components/shell/       top bar, tab bar, avatar menu, sync status, the settings' side list, page header, notification centre
   dev/                    development-only extras: the mock API start-up and the design-system page
   features/               pages: auth, setup, photos, files, settings, admin, system, and their parts
   i18n/                   i18next set-up and the locale files
@@ -183,7 +183,10 @@ separately.
   classes or the CSSOM. See "Security headers" in `docs/api.md`.
 - **Layout**: the photo and file pages have a top bar from 768 px up and a
   bottom tab bar below; the settings and administration have the only side
-  list (a list page of its own on phones).
+  list (a list page of its own on phones). The top bar's right capsule holds
+  the sync status, the bell and the avatar (phones: the sync status and the
+  avatar at the top right); the sync status lists the iCloud accounts the
+  person sees, with "Sync now" and "Sync all" for owners and administrators.
 
 ## Text and translations
 

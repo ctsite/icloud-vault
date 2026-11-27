@@ -47,6 +47,8 @@ function account(partial: Partial<AccountSummary>): AccountSummary {
     access: 'owner',
     status: 'ok',
     statusSince: null,
+    statusDetail: null,
+    syncWait: null,
     itemCount: 10,
     lastSuccessAt: null,
     nextRunAt: null,
@@ -74,6 +76,7 @@ const progress: SyncProgress = {
   secondsLeft: 70,
   currentFile: null,
   files: null,
+  waitingUntil: null,
 }
 
 describe('the accounts filter', () => {

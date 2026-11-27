@@ -28,7 +28,6 @@ export type AccountChange = {
 
 /** An account in full. */
 export type AccountDetail = AccountSummary & {
-  statusDetail?: null | MessageView
   createdAt: string
   enabled: boolean
   policy: PolicyView
@@ -81,6 +80,8 @@ export type AccountSummary = {
   /** `new`, `ok`, `syncing`, `needs_reauth`, `error`, `disabled`. */
   status: string
   statusSince?: string | null
+  statusDetail?: null | MessageView
+  syncWait?: null | SyncWaitView
   itemCount: number
   lastSuccessAt?: string | null
   nextRunAt?: string | null
@@ -2529,6 +2530,9 @@ export type SyncProgress = {
   /** Files that failed in this run so far. */
   failed: number
   files?: null | FilesProgress
+  /** Apple asked to slow down: no request goes out before then, and the
+   * run goes on by itself. Null otherwise, also once the time passed. */
+  waitingUntil?: string | null
 }
 
 /** One run, with what a dry run found. */
@@ -2558,6 +2562,16 @@ export type SyncRunView = {
   startedBy?: null | UserSummary
   counts: RunCounts
   error?: null | MessageView
+}
+
+/** How long manual syncs of an account wait after a run stopped because
+ * Apple asked to slow down. */
+export type SyncWaitView = {
+  /** Manual syncs (and retrying failures) are refused until then. */
+  until: string
+  /** Apple said how long; false: it did not, and the service waits its
+   * own time (15 minutes). */
+  fromApple: boolean
 }
 
 /** Telegram's settings as administrators see them. */

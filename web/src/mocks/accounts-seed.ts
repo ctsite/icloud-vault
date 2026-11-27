@@ -13,6 +13,7 @@ import type {
   RunKind,
   RunStatus,
   Schedule,
+  SyncProgress,
   SyncStage,
   VaultPolicy,
   Versions,
@@ -48,6 +49,12 @@ export interface MockRun {
   pausedMs: number
   /** File names, for "the current file". */
   fileStem: string
+  /** Apple asked to slow down: nothing moves until then (ms). */
+  waitingUntil?: number | null
+  /** Figures that win over the simulation (a stage and its numbers held still, for pictures). */
+  forced?: Partial<SyncProgress>
+  /** The list leaves the run out (as a list read just before it started would). */
+  unlisted?: boolean
 }
 
 export interface MockRunRecord {
@@ -90,6 +97,12 @@ export interface MockAccountDetail {
   freedBytes: number
   onlyInVaultCount: number
   statusDetail: Message | null
+  /**
+   * After a run Apple stopped: manual syncs wait until then (ms); `fromApple`:
+   * Apple said how long; `unlisted`: the list leaves it out (as a list read
+   * before the run stopped would), so only the refusal tells.
+   */
+  syncWait?: { until: number; fromApple: boolean; unlisted?: boolean } | null
   createdAt: number
   run: MockRun | null
   /** Newest first. */

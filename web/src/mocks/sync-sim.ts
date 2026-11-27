@@ -41,6 +41,9 @@ export function progressBody(db: MockDb, account: MockAccount, now: number): Syn
       : null,
     // The files' part is added per user (areas/files.ts), as only some see it.
     files: null,
+    waitingUntil:
+      run.waitingUntil && run.waitingUntil > now ? new Date(run.waitingUntil).toISOString() : null,
+    ...run.forced,
   }
 }
 

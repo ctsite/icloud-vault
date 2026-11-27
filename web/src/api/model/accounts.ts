@@ -25,6 +25,18 @@ export interface Message {
   args: MessageArgs
 }
 
+/**
+ * How long manual syncs wait after a run stopped because Apple asked to slow
+ * down (`statusDetail` `sync.throttled`). While it lasts, starting a sync and
+ * retrying failures answer `429 sync.too_soon`; scheduled runs go on.
+ */
+export interface SyncWait {
+  /** Manual syncs are refused until then. */
+  until: string
+  /** Apple said how long; false: it did not, and the service waits 15 minutes. */
+  fromApple: boolean
+}
+
 /** What the sync mode does with iCloud deletions (the catalog's `VaultPolicy`). */
 export interface VaultPolicy {
   mode: SyncMode
@@ -104,6 +116,12 @@ export interface SyncProgress {
   currentFile: string | null
   /** The backup of files in this run; null for those who do not see the account's files. */
   files: FilesProgress | null
+  /**
+   * Apple asked to slow down: no request goes out before then, and the run
+   * goes on by itself (it stays `running`). Null otherwise; a time that has
+   * passed counts as null too (no event says the wait is over).
+   */
+  waitingUntil: string | null
 }
 
 /** The catalog's `RunKind` and `RunCause`. */
@@ -207,6 +225,8 @@ export interface AccountDetail {
   lastVerifiedAt: string | null
   /** What went wrong, for `error` and `needs_reauth`. */
   statusDetail: Message | null
+  /** Apple asked to slow down and the last run stopped: manual syncs wait until then. */
+  syncWait: SyncWait | null
   itemCount: number
   lastSuccessAt: string | null
   nextRunAt: string | null
@@ -355,6 +375,13 @@ export const accountMessages = {
     'This account is freeing up iCloud storage. Turn on mirror mode once that has finished.',
   ),
   nothingHeld: msg('Nothing is waiting for a decision on this account.'),
+  throttled: msg('Apple asked to slow down, so this sync stopped. The next one tries again.'),
+  tooSoon: msg(
+    'Apple asked to slow down. Wait {minutes} minutes before syncing this account again; trying sooner only makes the wait longer.',
+  ),
+  tooSoonMinute: msg(
+    'Apple asked to slow down. Wait {minutes} minute before syncing this account again; trying sooner only makes the wait longer.',
+  ),
 } as const
 
 /** Messages for fields of `PATCH /accounts/{id}` (`422 validation.failed`). */

@@ -51,9 +51,16 @@ import { useAccounts, useCurrentUser } from '@/api/queries'
 import { canRemove } from '@/api/trash'
 import type { FileItem, FileSort, SortOrder } from '@/api/types'
 import { paths } from '@/app/paths'
-import { CheckCircleIcon, DownloadIcon, FolderIcon, TrashIcon } from '@/components/icons/icons'
+import {
+  CheckCircleIcon,
+  DownloadIcon,
+  FolderIcon,
+  SyncIcon,
+  TrashIcon,
+} from '@/components/icons/icons'
 import { PageBody } from '@/components/shell/page'
 import { usePageTitle } from '@/components/shell/page-title'
+import { SyncStatusSheet, useSyncOverview } from '@/components/shell/sync-status'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
@@ -158,6 +165,9 @@ export function Component() {
   const [currentId, setCurrentId] = useState<string | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [removing, setRemoving] = useState<FileItem[] | null>(null)
+  // Phones: the sync status is the first row of "More actions" (the top right is the page's).
+  const [syncOpen, setSyncOpen] = useState(false)
+  const sync = useSyncOverview()
   const selection = useFileSelection<FileItem>()
   const { exit: leaveSelection } = selection
 
@@ -399,6 +409,7 @@ export function Component() {
 
   return (
     <>
+      {desktop ? null : <SyncStatusSheet open={syncOpen} onOpenChange={setSyncOpen} />}
       <FilesToolbar
         place={{ kind: 'drive', accountId: accountId ?? '' }}
         crumbs={crumbs}
@@ -444,6 +455,19 @@ export function Component() {
               <>
                 <SortMenu sort={sort} order={order} onChange={setOrder} variant="phone" />
                 <PhoneMore>
+                  {sync?.visible ? (
+                    <DropdownMenuItem onSelect={() => setSyncOpen(true)}>
+                      <SyncIcon />
+                      <span className="flex-1">{t('Sync status')}</span>
+                      {sync.alert ? (
+                        <span
+                          aria-label={t('Needs attention', { context: 'filter' })}
+                          role="img"
+                          className="size-2.5 rounded-full bg-st-warn-dot"
+                        />
+                      ) : null}
+                    </DropdownMenuItem>
+                  ) : null}
                   <DropdownMenuItem onSelect={selection.start}>
                     <CheckCircleIcon />
                     {t('Select')}

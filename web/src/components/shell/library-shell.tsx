@@ -17,6 +17,7 @@ import { ConnectionBanner } from './connection-banner'
 import { isNavCurrent, libraryNav, type NavKey } from './nav-config'
 import { NotificationBell } from './notification-center'
 import { SkipLink } from './skip-link'
+import { SyncStatus, useSyncOverview } from './sync-status'
 
 import { useSeesFiles } from '@/api/files'
 import { paths } from '@/app/paths'
@@ -173,7 +174,7 @@ function SearchField() {
 /**
  * The top of the photo pages on desktops: three groups of glass floating
  * over the content (no bar, no line): the navigation with the product's
- * mark, the search field, and the bell with the avatar. The content scrolls
+ * mark, the search field, and the sync status, the bell and the avatar. The content scrolls
  * under them; a short fade, not a blur, keeps their edges readable.
  */
 function TopZone({
@@ -224,7 +225,7 @@ function TopZone({
             </nav>
           </GlassCapsule>
         </div>
-        <GlassCapsule className="pointer-events-auto relative z-20 min-w-[200px] flex-[0_1_480px] p-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+        <GlassCapsule className="pointer-events-auto relative z-20 min-w-[176px] flex-[0_1_480px] min-[800px]:min-w-[200px] p-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
           {onSearchPage ? (
             <div ref={setSearchSlot} className="flex min-w-0 flex-1 items-center" />
           ) : (
@@ -232,7 +233,8 @@ function TopZone({
           )}
         </GlassCapsule>
         <div className="pointer-events-none flex flex-[1_0_auto] justify-end">
-          <GlassCapsule className="pointer-events-auto">
+          <GlassCapsule className="pointer-events-auto" data-glass-capsule="">
+            <SyncStatus />
             <NotificationBell />
             <AvatarMenu />
           </GlassCapsule>
@@ -331,6 +333,21 @@ function Dock() {
 }
 
 /**
+ * The phone's top right: the sync status and the avatar in one capsule, or
+ * the avatar alone for someone who sees no iCloud account.
+ */
+function PhoneCorner() {
+  const sync = useSyncOverview()
+  if (!sync?.visible) return <AvatarMenu className="pointer-events-auto size-12" />
+  return (
+    <GlassCapsule className="pointer-events-auto h-12 p-0.5" data-glass-capsule="">
+      <SyncStatus />
+      <AvatarMenu bare />
+    </GlassCapsule>
+  )
+}
+
+/**
  * The layout of the photo pages (timeline, albums, search, the vault's
  * lists). Desktops: the floating top bar. Phones: the avatar at the top
  * right (a page may put its own control at the top left) and the floating
@@ -368,9 +385,7 @@ export function LibraryShell() {
                 ref={setPhoneRight}
                 className="pointer-events-auto flex shrink-0 items-center gap-2 empty:hidden"
               />
-              {searching || rightTaken > 0 ? null : (
-                <AvatarMenu className="pointer-events-auto size-12" />
-              )}
+              {searching || rightTaken > 0 ? null : <PhoneCorner />}
             </div>
             <BelowSlot setSlot={setBelow} />
           </header>

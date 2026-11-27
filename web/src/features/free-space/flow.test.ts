@@ -55,6 +55,8 @@ function account(partial: Partial<AccountSummary> & { id: string }): AccountSumm
     access: 'owner',
     status: 'ok',
     statusSince: null,
+    statusDetail: null,
+    syncWait: null,
     itemCount: 0,
     lastSuccessAt: null,
     nextRunAt: null,

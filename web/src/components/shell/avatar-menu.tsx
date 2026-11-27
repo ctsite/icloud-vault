@@ -198,7 +198,7 @@ function ItemBody({
  * out. A popover of thick glass on desktops; a sheet from the bottom on
  * phones, with notifications too.
  */
-export function AvatarMenu({ className }: { className?: string }) {
+export function AvatarMenu({ className, bare = false }: { className?: string; bare?: boolean }) {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
   const navigate = useNavigate()
@@ -301,7 +301,7 @@ export function AvatarMenu({ className }: { className?: string }) {
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
         <AvatarButton
-          glass
+          glass={!bare}
           className={cn('relative', className)}
           aria-label={
             bell > 0

@@ -3,7 +3,10 @@
  * program cannot be told from outside: holding each `records/modify`
  * (so a run of several batches can be stopped in the middle), and
  * answering it busy with a wait longer than the server takes (so a run
- * ends with what it could not send). Everything else goes through as it
+ * ends with what it could not send); answering any request Apple's way of
+ * asking to slow down (503 `THROTTLED`, with or without `Retry-After`);
+ * holding the downloads (so a run's progress can be watched). Everything
+ * else goes through as it
  * is; the stand-in's own address in JSON answers (the CloudKit and
  * download URLs it hands out) is rewritten to this one, so those come
  * here too.
@@ -21,6 +24,13 @@ export interface ICloudProxy {
   busyFrom: (n: number | null) => void
   /** How many `records/modify` requests came, and how many of them were passed on. */
   modifyRequests: () => { received: number; passed: number }
+  /**
+   * The next `times` requests whose path holds `part` are answered 503
+   * `THROTTLED`, with `Retry-After: <seconds>` (none when null).
+   */
+  throttle: (part: string, times: number, seconds: number | null) => void
+  /** Holds each request whose path holds `part` this long (0: not at all). */
+  delay: (part: string, ms: number) => void
   stop: () => Promise<void>
 }
 
@@ -41,10 +51,27 @@ export async function startICloudProxy(target: string): Promise<ICloudProxy> {
   let busyAt: number | null = null
   let received = 0
   let passed = 0
+  const throttles: { part: string; left: number; seconds: number | null }[] = []
+  const delays = new Map<string, number>()
   const server = createServer((req, res) => {
     void (async () => {
       const sent = await body(req)
       const path = req.url ?? '/'
+      const throttle = throttles.find((t) => t.left > 0 && path.includes(t.part))
+      if (throttle) {
+        throttle.left -= 1
+        res.writeHead(503, {
+          'content-type': 'application/json',
+          ...(throttle.seconds === null ? {} : { 'retry-after': String(throttle.seconds) }),
+        })
+        res.end(
+          JSON.stringify({ serverErrorCode: 'THROTTLED', reason: 'stand-in proxy: slow down' }),
+        )
+        return
+      }
+      for (const [part, ms] of delays) {
+        if (ms > 0 && path.includes(part)) await new Promise((resolve) => setTimeout(resolve, ms))
+      }
       if (path.includes('/records/modify')) {
         received += 1
         if (busyAt !== null && received >= busyAt) {
@@ -99,6 +126,12 @@ export async function startICloudProxy(target: string): Promise<ICloudProxy> {
       busyAt = n
     },
     modifyRequests: () => ({ received, passed }),
+    throttle: (part, times, seconds) => {
+      throttles.push({ part, left: times, seconds })
+    },
+    delay: (part, ms) => {
+      delays.set(part, ms)
+    },
     stop: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections()
