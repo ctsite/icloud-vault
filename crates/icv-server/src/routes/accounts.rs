@@ -189,6 +189,8 @@ pub struct AccountFilesView {
     pub file_count: i64,
     pub bytes: i64,
     pub only_in_vault_count: i64,
+    /// Mirror mode: files waiting for a decision since then (null when none).
+    pub held_at: Option<String>,
 }
 
 /// Apple's sign-in for the account.
@@ -449,6 +451,7 @@ fn summary_of(
                 file_count: f.files,
                 bytes: f.bytes,
                 only_in_vault_count: f.only_in_vault,
+                held_at: rfc3339_opt(cfg.held_at),
             }),
         file_viewers: l
             .grants

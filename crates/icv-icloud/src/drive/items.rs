@@ -167,6 +167,9 @@ pub struct DriveItem {
     pub share_id: Option<Value>,
     /// Set on items in Recently Deleted (where they came from).
     pub restore_path: Option<Value>,
+    /// Items in Recently Deleted: when iCloud empties them from it (seen on
+    /// a real account: the time they were deleted plus 30 days).
+    pub expires: Option<i64>,
     /// `OK`, or for example `ID_INVALID` for a folder that is not there.
     pub status: Option<String>,
     pub raw: Value,
@@ -215,6 +218,7 @@ impl DriveItem {
             asset_quota: n("assetQuota"),
             share_id: raw.get("shareID").filter(|v| !v.is_null()).cloned(),
             restore_path: raw.get("restorePath").filter(|v| !v.is_null()).cloned(),
+            expires: t("dateExpiration"),
             status: s("status"),
             raw,
         }

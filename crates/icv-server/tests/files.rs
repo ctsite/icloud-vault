@@ -545,6 +545,30 @@ async fn nobody_without_the_files_reaches_them() {
             assert!(acc.body["files"].is_null(), "{who}: {}", acc.text);
         }
     }
+    // Ada manages the account: the estimate's totals, not its folders'
+    // names; choosing folders needs the files.
+    let mine_est = w
+        .ann
+        .get(&format!("/api/v1/accounts/{a}/files/estimate"))
+        .await;
+    let ada_est = w
+        .ada
+        .get(&format!("/api/v1/accounts/{a}/files/estimate"))
+        .await;
+    assert_eq!(ada_est.status, 200, "{}", ada_est.text);
+    assert_eq!(ada_est.body["foldersHidden"], true);
+    assert_eq!(ada_est.body["folders"], json!([]));
+    assert_eq!(ada_est.body["total"], mine_est.body["total"]);
+    assert_eq!(mine_est.body["foldersHidden"], false);
+    let r = w
+        .ada
+        .put(
+            &format!("/api/v1/accounts/{a}/files"),
+            json!({"enabled": true, "selection": {"folders": [], "newFolders": true,
+                   "exclude": [], "maxFileBytes": null}}),
+        )
+        .await;
+    assert_eq!((r.status, r.code()), (403, "auth.forbidden"), "{}", r.text);
     // Bob sees the account (its photos) but not its files' settings.
     assert_eq!(
         w.bob
@@ -719,6 +743,7 @@ async fn icloud_changes_follow_and_the_vault_keeps_and_clears() {
     let tid = trips_row["id"].as_str().unwrap().to_owned();
     let d = ann.get(&format!("/api/v1/files/items/{tid}")).await;
     assert_eq!(d.body["icloudState"], "recently_deleted");
+    assert!(d.body["icloudExpiresAt"].is_string(), "{}", d.text);
 
     // Back from Recently Deleted: in iCloud again.
     f.drive_put_back(trips);
@@ -790,6 +815,21 @@ async fn icloud_changes_follow_and_the_vault_keeps_and_clears() {
     sync_and_settle(ann, a).await;
     assert!(!folder(ann, &root).await.contains_key("Documents"));
     assert!(!w.files_dir.join("Documents").exists());
+    // Only what was cleared stays out: a file iCloud adds to the folder is
+    // backed up, the folder made again for it.
+    f.drive_file(documents, "Later", Some("txt"), b"later\n".to_vec());
+    sync_and_settle(ann, a).await;
+    let top = folder(ann, &root).await;
+    let docs2 = top["Documents"]["id"].as_str().unwrap().to_owned();
+    let inside = folder(ann, &docs2).await;
+    let names: Vec<&String> = inside.keys().collect();
+    assert_eq!(names, ["Later.txt"], "the cleared ones stay out");
+    assert_eq!(inside["Later.txt"]["state"], "verified");
+    assert_eq!(
+        std::fs::read(w.files_dir.join("Documents/Later.txt")).unwrap(),
+        b"later\n"
+    );
+    assert!(!w.files_dir.join("Documents/Notes.txt").exists());
     let audit = w.root.get("/api/v1/audit?limit=500").await;
     let actions: Vec<&str> = audit.body["items"]
         .as_array()

@@ -10,6 +10,15 @@
 //! empty file's URL answers HTTP 400; `drivews` lists the top level (app
 //! folders as `APP_LIBRARY`) and Recently Deleted (`TRASH_ROOT`).
 //!
+//! Recently Deleted (seen): moving an item there does not delete its
+//! records. Its `documentStructure` (or `directory`) record changes:
+//! `parent` points to the zone's hidden `.Trash` folder (in an app's zone a
+//! folder inside `documents`), and `restoreParent` and `restorePath` say
+//! where it was; its content record stays. `drivews` lists it in
+//! `TRASH_ROOT` under its own id with `dateExpiration` (deleted + 30 days).
+//! The catalog keeps such an item where it was and marks it as in iCloud's
+//! Recently Deleted; the `documents` folder's counts include `.Trash`.
+//!
 //! To be checked:
 //! * **Renames and moves within a zone keep the document id** (only the
 //!   `documentStructure` record changes). The engine relies on it to
@@ -18,12 +27,11 @@
 //!   other zone (the old one is deleted there). [`ADOPT_MOVED_CONTENT`]
 //!   lets the new item take over the old one's file when name, size and
 //!   checksum agree, so it is renamed on disk, not downloaded again.
-//! * **Recently Deleted in CloudKit**: unknown. Here an item moved there
-//!   is assumed to leave its zone (deletion records) and to be listed by
-//!   `drivews` in `TRASH_ROOT` under its own id; [`RECENTLY_DELETED_FROM_DRIVEWS`]
-//!   reads that listing so such items are marked "in iCloud's Recently
-//!   Deleted" rather than gone. Putting one back is assumed to bring its
-//!   records back under the same id.
+//! * **Putting back from Recently Deleted**: assumed to change the
+//!   structure record again, to the folder it came from (not seen yet).
+//! * **A folder moved to Recently Deleted**: assumed to change its own
+//!   record only; what is inside is taken to be there with it (its state
+//!   is inherited in the layout).
 //! * **Folder tags** change with what is below them (`countMetrics` are
 //!   recursive). Not relied on: walks never skip folders by tag.
 //! * **Packages** (folders the Finder shows as one file) are not modelled:
@@ -41,9 +49,10 @@ use icv_icloud::photos::Record;
 /// folder).
 pub const ADOPT_MOVED_CONTENT: bool = true;
 
-/// Read `drivews`'s Recently Deleted on each sync to tell items in iCloud's
-/// Recently Deleted from those deleted for good.
-pub const RECENTLY_DELETED_FROM_DRIVEWS: bool = true;
+/// Read `drivews`'s Recently Deleted on each sync for when iCloud empties
+/// each item from it (`dateExpiration`). Which items are there comes from
+/// CloudKit.
+pub const TRASH_EXPIRY_FROM_DRIVEWS: bool = true;
 
 /// The zones of the private database the backup reads: the user's drive
 /// and the app libraries the folder service shows at the top level. The
@@ -74,6 +83,7 @@ pub fn change_of(record: &Record) -> Option<DriveChange> {
     Some(match r.kind {
         RecordKind::Directory => DriveChange::Folder {
             parent: r.parent.clone(),
+            restore_parent: r.restore_parent.clone(),
             name: r.name.clone(),
             birth_ms: ms(r.birth_time),
             tag: r.change_tag.clone(),
@@ -83,6 +93,7 @@ pub fn change_of(record: &Record) -> Option<DriveChange> {
         },
         RecordKind::Structure => DriveChange::Structure {
             parent: r.parent.clone(),
+            restore_parent: r.restore_parent.clone(),
             name: r.name.clone(),
             extension: r.extension.clone(),
             birth_ms: ms(r.birth_time),

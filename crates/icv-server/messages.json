@@ -1834,6 +1834,12 @@
   },
   {
     "args": [
+      "count"
+    ],
+    "message": "{count} files were deleted in iCloud at once, so mirror mode paused until you decide."
+  },
+  {
+    "args": [
       "count",
       "path"
     ],

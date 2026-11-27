@@ -75,6 +75,7 @@
   "{added} added, {updated} updated.": "新增{added}項、更新{updated}項。",
   "{count} file of {account} was deleted from the NAS after {days} days in the trash.": "{account}的{count}個檔案在垃圾桶放滿{days}天，已從 NAS 上刪除。",
   "{count} files of {account} were deleted from the NAS after {days} days in the trash.": "{account}的{count}個檔案在垃圾桶放滿{days}天，已從 NAS 上刪除。",
+  "{count} files were deleted in iCloud at once, so mirror mode paused until you decide.": "iCloud 上一次刪除了{count}個檔案，鏡像模式先暫停，等你確認。",
   "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Settings and administration › Sign-in and security.": "還有{count}把 Passkey 可以用{user}的身分登入。如果認不得它，請到「設定與管理 › 登入與安全」移除。",
   "{count} passkeys still sign in as {user}. Remove any you don't recognise in Settings and administration › Sign-in and security.": "還有{count}把 Passkey 可以用{user}的身分登入。認不得的請到「設定與管理 › 登入與安全」移除。",
   "{count} photo is in Recently Deleted in iCloud, which clears it after {days} days. The vault keeps it.": "{count}張照片在 iCloud 的「最近刪除」，iCloud 會在{days}天後清除。保管庫會保留它。",

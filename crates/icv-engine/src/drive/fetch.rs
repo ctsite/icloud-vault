@@ -374,6 +374,15 @@ impl Fetcher<'_> {
                     Some(u) => u,
                     None => return Err(Fail::UrlExpired),
                 };
+                // Downloads at a time over all accounts, photos and files.
+                let _global = tokio::select! {
+                    p = self.inner.global_downloads.clone().acquire_owned() => {
+                        p.map_err(|_| Fail::Fatal(EngineError::Cancelled))?
+                    }
+                    () = self.api.cancel.cancelled() => {
+                        return Err(Fail::Fatal(EngineError::Cancelled));
+                    }
+                };
                 let permit = self.api.permit().await.map_err(Fail::Fatal)?;
                 let range = (written > 0).then(|| ByteRange::from(written));
                 let records = self

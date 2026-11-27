@@ -645,6 +645,8 @@ pub struct FileDetailView {
     /// `present`, `recently_deleted`, `gone`.
     pub icloud_state: String,
     pub left_icloud_at: Option<String>,
+    /// In iCloud's Recently Deleted: when iCloud empties it from there.
+    pub icloud_expires_at: Option<String>,
     /// `matched` or `unchecked`; null while not on the NAS.
     pub checksum: Option<String>,
     pub sha256: Option<String>,
@@ -730,6 +732,7 @@ pub async fn files_item(
         },
         icloud_state: icloud_word(e.icloud_state).into(),
         left_icloud_at: rfc3339_opt(e.left_icloud_at),
+        icloud_expires_at: rfc3339_opt(e.icloud_expires_at),
         checksum: e.content.as_ref().map(|c| {
             if c.checksum_ok == Some(true) {
                 "matched".into()
@@ -2000,6 +2003,16 @@ pub struct FilesSettingsView {
     pub last_sync_at: Option<String>,
     pub first_sync_at: Option<String>,
     pub can_manage: bool,
+    /// Mirror mode: unusually many files wait for a decision.
+    pub held: Option<FilesHeldView>,
+}
+
+/// Files mirror mode holds back until someone decides.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesHeldView {
+    pub count: i64,
+    pub held_at: String,
 }
 
 fn figures_view(f: &DriveFigures) -> FilesFiguresView {
@@ -2022,13 +2035,19 @@ async fn settings_view(
     account: AccountId,
     can_manage: bool,
 ) -> ApiResult<FilesSettingsView> {
-    let (a, config, figures) = state
+    let (a, config, figures, due) = state
         .db(move |c| {
             let r = c.reader()?;
+            let a = r.account(account)?;
+            let before = a
+                .as_ref()
+                .and_then(|a| a.policy.mirror_before(now_ms()))
+                .unwrap_or(0);
             Ok((
-                r.account(account)?,
+                a,
                 r.files_config(account)?,
                 r.drive_figures(account)?,
+                r.drive_mirror_summary(account, before)?.due,
             ))
         })
         .await?;
@@ -2051,6 +2070,10 @@ async fn settings_view(
         last_sync_at: rfc3339_opt(config.synced_at),
         first_sync_at: rfc3339_opt(config.first_sync_at),
         can_manage,
+        held: config.held_at.map(|at| FilesHeldView {
+            count: due,
+            held_at: rfc3339(at),
+        }),
     })
 }
 
@@ -2108,6 +2131,16 @@ pub async fn put_files_settings(
 ) -> ApiResult<Json<FilesSettingsView>> {
     let l = crate::routes::accounts::load_managed(&state, &s, &id).await?;
     let account = l.account.id;
+    // Choosing folders by name is for those who see the account's files
+    // (an administrator grants themself first, as for photos).
+    if req
+        .selection
+        .as_ref()
+        .is_some_and(|sel| sel.folders.is_some())
+        && !l.standing.sees_files()
+    {
+        return Err(ApiError::forbidden().detail("see the account's files first"));
+    }
     let current = state
         .db(move |c| c.reader()?.files_config(account))
         .await?
@@ -2219,7 +2252,11 @@ pub struct TotalView {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FilesEstimateView {
+    /// Empty for those who do not see the account's files (`foldersHidden`).
     pub folders: Vec<EstimateFolderView>,
+    /// The caller manages the account without seeing its files: only the
+    /// totals are given.
+    pub folders_hidden: bool,
     pub loose_files: LooseFilesView,
     pub total: TotalView,
     pub approximate: bool,
@@ -2268,18 +2305,24 @@ pub async fn files_estimate(
     .ok()
     .flatten();
     let (items, bytes) = e.totals();
+    // Names are the account's files: only for those who see them.
+    let sees = l.standing.sees_files();
     Ok(Json(FilesEstimateView {
-        folders: e
-            .folders
-            .into_iter()
-            .map(|f| EstimateFolderView {
-                key: f.key,
-                name: f.name,
-                app_folder: f.app_folder,
-                items: f.items,
-                bytes: f.bytes,
-            })
-            .collect(),
+        folders_hidden: !sees,
+        folders: if sees {
+            e.folders
+                .into_iter()
+                .map(|f| EstimateFolderView {
+                    key: f.key,
+                    name: f.name,
+                    app_folder: f.app_folder,
+                    items: f.items,
+                    bytes: f.bytes,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         loose_files: LooseFilesView {
             count: e.loose_files,
             bytes: e.loose_bytes,
@@ -2313,4 +2356,61 @@ mod tests {
         assert!(!confirm_required(1000, 2 << 30));
         assert_eq!(default_folder("/icloud/ming/"), "/icloud/ming-files");
     }
+}
+
+/// Mirror mode: lets the files held back go to the files' trash now.
+#[utoipa::path(post, path = "/api/v1/accounts/{id}/files/held/confirm", tag = "files",
+    params(("id" = String, Path)),
+    responses((status = 200, body = FilesSettingsView), (status = 403, body = Problem), (status = 404, body = Problem),
+        (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn confirm_held_files(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<FilesSettingsView>> {
+    resolve_held(&state, &s, &id, false).await
+}
+
+/// Mirror mode: keeps the files held back, for good.
+#[utoipa::path(post, path = "/api/v1/accounts/{id}/files/held/keep", tag = "files",
+    params(("id" = String, Path)),
+    responses((status = 200, body = FilesSettingsView), (status = 403, body = Problem), (status = 404, body = Problem),
+        (status = 409, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn keep_held_files(
+    State(state): State<AppState>,
+    SignedIn(s): SignedIn,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<FilesSettingsView>> {
+    resolve_held(&state, &s, &id, true).await
+}
+
+async fn resolve_held(
+    state: &AppState,
+    s: &crate::auth::SessionAuth,
+    id: &str,
+    keep: bool,
+) -> ApiResult<Json<FilesSettingsView>> {
+    let l = crate::routes::accounts::load_managed(state, s, id).await?;
+    let account = l.account.id;
+    if !l.files.as_ref().is_some_and(|(c, _)| c.held_at.is_some()) {
+        return Err(ApiError::new(StatusCode::CONFLICT, "account.nothing_held"));
+    }
+    let actor = s.actor();
+    if keep {
+        state
+            .engine()
+            .dismiss_file_deletions(&actor, account)
+            .await
+            .map_err(engine_error)?;
+    } else {
+        state
+            .engine()
+            .confirm_file_deletions(&actor, account)
+            .await
+            .map_err(engine_error)?;
+    }
+    state.account_updated(account);
+    Ok(Json(settings_view(state, account, true).await?))
 }

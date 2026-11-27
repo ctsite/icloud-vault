@@ -223,6 +223,7 @@ fn the_servers_translations_are_complete_and_agree_with_the_website() {
         messages::NOTE_REAUTH_BODY,
         messages::NOTE_HELD_TITLE,
         messages::NOTE_HELD_BODY,
+        messages::NOTE_FILES_HELD_BODY,
         messages::NOTE_TLS_EXPIRING_TITLE,
         messages::NOTE_TLS_EXPIRING_ONE_TITLE,
         messages::NOTE_TLS_EXPIRING_TODAY_TITLE,

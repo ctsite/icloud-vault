@@ -264,6 +264,8 @@ pub fn api() -> OpenApiRouter<AppState> {
             files::put_files_settings
         ))
         .routes(routes!(files::files_estimate))
+        .routes(routes!(files::confirm_held_files))
+        .routes(routes!(files::keep_held_files))
         .routes(routes!(albums::list_albums))
         .routes(routes!(albums::get_album))
         .routes(routes!(albums::search_suggestions))

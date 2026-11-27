@@ -366,6 +366,7 @@ fn needs_action(code: &str) -> bool {
         code,
         "account.needs_reauth"
             | "account.deletions_held"
+            | "files.deletions_held"
             | "sync.failed"
             | "tls.expiring"
             | "tls.reload_failed"
@@ -454,6 +455,11 @@ fn notice(code: &str, payload: &Value, account: Option<&Named>) -> Notice {
             "count",
             payload.get("due").cloned().unwrap_or(Value::from(0)),
         ),
+        "files.deletions_held" => Notice::new(m::NOTE_HELD_TITLE, Some(m::NOTE_FILES_HELD_BODY))
+            .arg(
+                "count",
+                payload.get("due").cloned().unwrap_or(Value::from(0)),
+            ),
         _ => Notice::new(m::NOTE_OTHER_TITLE, None),
     });
     if let Some(a) = account {
@@ -614,19 +620,28 @@ pub async fn get_attention(
 ) -> ApiResult<Json<Attention>> {
     let admin = s.user.role.is_admin();
     let user = s.user.id;
-    let accounts = state
+    let (accounts, files_held) = state
         .db(move |c| {
             let r = c.reader()?;
-            if admin {
-                return r.accounts();
-            }
-            let mut out = Vec::new();
-            for id in r.owned_accounts(user)? {
-                if let Some(a) = r.account(id)? {
-                    out.push(a);
+            let list = if admin {
+                r.accounts()?
+            } else {
+                let mut out = Vec::new();
+                for id in r.owned_accounts(user)? {
+                    if let Some(a) = r.account(id)? {
+                        out.push(a);
+                    }
+                }
+                out
+            };
+            // Mirror mode's holds of files count as holds too.
+            let mut held = std::collections::HashSet::new();
+            for a in &list {
+                if r.files_config(a.id)?.is_some_and(|f| f.held_at.is_some()) {
+                    held.insert(a.id);
                 }
             }
-            Ok(out)
+            Ok((list, held))
         })
         .await?;
     let system_warnings = if admin {
@@ -649,7 +664,7 @@ pub async fn get_attention(
     };
     let held = accounts
         .iter()
-        .filter(|a| a.deletions_held_at.is_some())
+        .filter(|a| a.deletions_held_at.is_some() || files_held.contains(&a.id))
         .map(|a| HeldAccount {
             id: a.id.to_string(),
             name: a.display_name.clone(),

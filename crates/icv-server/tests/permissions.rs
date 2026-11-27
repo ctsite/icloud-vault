@@ -640,6 +640,18 @@ fn table() -> Vec<Route> {
             User,
             None,
         ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/files/held/confirm",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/files/held/keep",
+            User,
+            None,
+        ),
         // Integrations.
         route(Method::GET, "/api/v1/tokens", Admin, None),
         route(

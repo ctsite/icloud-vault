@@ -89,6 +89,8 @@ pub struct FilesConfig {
     pub state: Option<String>,
     pub synced_at: Option<i64>,
     pub first_sync_at: Option<i64>,
+    /// Mirror mode: unusually many files wait for a decision since then.
+    pub held_at: Option<i64>,
 }
 
 /// A zone of the drive's container.
@@ -121,6 +123,8 @@ pub enum DriveChange {
     Folder {
         doc: String,
         parent: Option<String>,
+        /// Set while it is in iCloud's Recently Deleted: the folder it was in.
+        restore_parent: Option<String>,
         name: Option<String>,
         birth_ms: Option<i64>,
         tag: Option<String>,
@@ -131,6 +135,8 @@ pub enum DriveChange {
     Structure {
         doc: String,
         parent: Option<String>,
+        /// Set while it is in iCloud's Recently Deleted: the folder it was in.
+        restore_parent: Option<String>,
         name: Option<String>,
         extension: Option<String>,
         birth_ms: Option<i64>,
@@ -211,6 +217,11 @@ pub struct DriveTreeRow {
     pub content_tag: Option<String>,
     /// When iCloud says it was created.
     pub birth_ms: Option<i64>,
+    /// The zone's hidden `.Trash` folder (never shown).
+    pub trash_dir: bool,
+    /// `icloud_state` comes from a folder above.
+    pub icloud_inherited: bool,
+    pub left_icloud_at: Option<i64>,
 }
 
 impl DriveTreeRow {
@@ -232,6 +243,9 @@ pub struct DriveLayout {
     /// It was renamed or moved itself (not only a folder above it): the
     /// path before, for `file.moved`.
     pub moved_from: Option<String>,
+    /// A state in iCloud taken from (or no longer taken from) a folder
+    /// above: the state, whether it is inherited, and since when.
+    pub icloud: Option<(IcloudState, bool, Option<i64>)>,
 }
 
 /// A file to download.
@@ -424,42 +438,101 @@ fn insert_item(
     Ok(DriveItemId::new(conn.last_insert_rowid()))
 }
 
-/// Marks an item as left iCloud (it stays in the vault); writes
-/// `file.deleted_in_icloud` for an announced one. Returns whether it changed.
+/// Marks an item as no longer in iCloud's drive (in its Recently Deleted,
+/// or gone): it stays in the vault. Writes `file.deleted_in_icloud` for an
+/// announced item that was in iCloud. Returns whether it changed.
 fn leave_icloud(
+    conn: &Connection,
+    item: DriveItemId,
+    state: IcloudState,
+    now: i64,
+) -> Result<bool> {
+    let n = conn
+        .prepare_cached(
+            "UPDATE drive_items SET icloud_state = ?2, icloud_inherited = 0,
+                 left_icloud_at = CASE WHEN icloud_state = 0 OR icloud_inherited = 1
+                                       THEN ?3 ELSE left_icloud_at END,
+                 updated_at = ?3
+             WHERE id = ?1 AND (icloud_state <> ?2 OR icloud_inherited = 1)",
+        )?
+        .execute(params![item, state.code(), now])?;
+    Ok(n > 0)
+}
+
+/// Writes `file.deleted_in_icloud` for an announced item.
+fn announce_left(
     conn: &Connection,
     account: AccountId,
     item: DriveItemId,
-    state: IcloudState,
     run: Option<SyncRunId>,
     now: i64,
-) -> Result<bool> {
-    let announced: Option<bool> = conn
-        .prepare_cached(
-            "UPDATE drive_items SET icloud_state = ?2,
-                 left_icloud_at = CASE WHEN icloud_state = 0 THEN ?3 ELSE left_icloud_at END,
-                 updated_at = ?3
-             WHERE id = ?1 AND icloud_state <> ?2 RETURNING announced",
-        )?
-        .query_row(params![item, state.code(), now], |r| r.get(0))
-        .optional()?;
-    match announced {
-        Some(a) => {
-            if a {
-                emit_file(
-                    conn,
-                    FILE_DELETED_IN_ICLOUD,
-                    account,
-                    item,
-                    json!({}),
-                    run,
-                    now,
-                )?;
-            }
-            Ok(true)
-        }
-        None => Ok(false),
+) -> Result<()> {
+    let announced: bool = conn
+        .prepare_cached("SELECT announced FROM drive_items WHERE id = ?1")?
+        .query_row([item], |r| r.get(0))?;
+    if announced {
+        emit_file(
+            conn,
+            FILE_DELETED_IN_ICLOUD,
+            account,
+            item,
+            json!({}),
+            run,
+            now,
+        )?;
     }
+    Ok(())
+}
+
+/// Whether `doc` is the zone's hidden `.Trash` folder.
+fn is_trash_dir(conn: &Connection, zone: DriveZoneId, doc: &str) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT trash_dir FROM drive_items WHERE zone_id = ?1 AND doc = ?2")?
+        .query_row(params![zone, doc], |r| r.get::<_, bool>(0))
+        .optional()?
+        .unwrap_or(false))
+}
+
+/// Brings back cleared folders above a new or changed item (from their
+/// tombstones), so it has a place: what iCloud adds to a folder the vault
+/// cleared is backed up again.
+fn revive_ancestors(
+    conn: &Connection,
+    account: AccountId,
+    zone: DriveZoneId,
+    mut parent: Option<String>,
+    now: i64,
+) -> Result<()> {
+    let mut guard = 0;
+    while let Some(p) = parent {
+        guard += 1;
+        if guard > 256 {
+            break;
+        }
+        let row: Option<(Option<String>, Option<String>, Option<String>)> = conn
+            .prepare_cached(
+                "SELECT kind, name, parent_doc FROM drive_purged WHERE zone_id = ?1 AND doc = ?2",
+            )?
+            .query_row(params![zone, p], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
+        let Some((Some(kind), name, grand)) = row else {
+            break;
+        };
+        if kind != "folder" {
+            break;
+        }
+        conn.prepare_cached("DELETE FROM drive_purged WHERE zone_id = ?1 AND doc = ?2")?
+            .execute(params![zone, p])?;
+        if find_item(conn, zone, &p)?.is_none() {
+            let id = insert_item(conn, account, zone, &p, DriveKind::Folder, now)?;
+            conn.prepare_cached(
+                "UPDATE drive_items SET name = coalesce(?2, ''), parent_doc = ?3 WHERE id = ?1",
+            )?
+            .execute(params![id, name, grand])?;
+        }
+        parent = grand;
+    }
+    Ok(())
 }
 
 impl Writer<'_> {
@@ -546,6 +619,13 @@ impl Writer<'_> {
     /// Takes in a page of a zone's changes and the token after it, in one
     /// transaction. A full listing's last page marks what it did not return
     /// as no longer in iCloud (the zone's top folder aside).
+    ///
+    /// Recently Deleted (seen on a real account): an item moved there keeps
+    /// its records; its structure points to the zone's hidden `.Trash`
+    /// folder and names the folder it came from (`restoreParent`). Such an
+    /// item stays where it was here, marked as in iCloud's Recently
+    /// Deleted; put back, its structure points to a real folder again. An
+    /// item first seen there is not taken in.
     pub fn apply_drive_changes(
         &mut self,
         zone: DriveZoneId,
@@ -562,6 +642,7 @@ impl Writer<'_> {
             )
             .optional()?
             .ok_or(Error::NotFound("drive zone"))?;
+        let top = top_doc(&zone_name);
         let mut stats = DriveApplyStats::default();
         let seen = batch.enumeration.unwrap_or(0);
         for change in batch.changes {
@@ -580,6 +661,30 @@ impl Writer<'_> {
                 continue;
             }
             let existing = find_item(&tx, zone, doc)?;
+            // In iCloud's Recently Deleted: where it was, if iCloud says.
+            let trashed = match change {
+                DriveChange::Folder {
+                    parent,
+                    restore_parent,
+                    ..
+                }
+                | DriveChange::Structure {
+                    parent,
+                    restore_parent,
+                    ..
+                } => {
+                    if restore_parent.is_some() {
+                        Some(restore_parent.clone())
+                    } else if let Some(p) = parent
+                        && is_trash_dir(&tx, zone, p)?
+                    {
+                        Some(None)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
             match change {
                 DriveChange::Deleted { record, .. } => {
                     // A content record alone going says nothing of the item.
@@ -587,11 +692,64 @@ impl Writer<'_> {
                         continue;
                     }
                     if let Some((item, state, ..)) = existing
-                        && state == IcloudState::Present
-                        && doc != top_doc(&zone_name)
-                        && leave_icloud(&tx, account, item, IcloudState::Gone, run, now)?
+                        && doc != top
+                        && leave_icloud(&tx, item, IcloudState::Gone, now)?
                     {
+                        if state == IcloudState::Present {
+                            announce_left(&tx, account, item, run, now)?;
+                        }
                         stats.left_icloud += 1;
+                    }
+                }
+                DriveChange::Folder { .. } | DriveChange::Structure { .. } if trashed.is_some() => {
+                    let Some((item, state, ..)) = existing else {
+                        // First seen in Recently Deleted: not taken in.
+                        continue;
+                    };
+                    let restore = trashed.flatten();
+                    let (name, ext, birth, mtime, tag) = match change {
+                        DriveChange::Folder {
+                            name,
+                            birth_ms,
+                            tag,
+                            ..
+                        } => (name.clone(), None, *birth_ms, None, tag.clone()),
+                        DriveChange::Structure {
+                            name,
+                            extension,
+                            birth_ms,
+                            mtime_ms,
+                            tag,
+                            ..
+                        } => (
+                            name.clone(),
+                            extension.clone(),
+                            *birth_ms,
+                            *mtime_ms,
+                            tag.clone(),
+                        ),
+                        _ => unreachable!("folders and structures only"),
+                    };
+                    tx.prepare_cached(
+                        "UPDATE drive_items SET parent_doc = coalesce(?2, parent_doc),
+                             name = CASE WHEN ?3 IS NULL THEN name ELSE ?3 END,
+                             extension = CASE WHEN ?3 IS NULL OR kind = 'folder' THEN extension
+                                              ELSE ?4 END,
+                             birth_ms = coalesce(?5, birth_ms), mtime_ms = coalesce(?6, mtime_ms),
+                             structure_tag = ?7, seen_enumeration = max(seen_enumeration, ?8),
+                             updated_at = ?9
+                         WHERE id = ?1",
+                    )?
+                    .execute(params![
+                        item, restore, name, ext, birth, mtime, tag, seen, now
+                    ])?;
+                    if leave_icloud(&tx, item, IcloudState::RecentlyDeleted, now)? {
+                        if state == IcloudState::Present {
+                            announce_left(&tx, account, item, run, now)?;
+                        }
+                        stats.left_icloud += 1;
+                    } else {
+                        stats.changed += 1;
                     }
                 }
                 DriveChange::Folder {
@@ -603,6 +761,7 @@ impl Writer<'_> {
                     count_files,
                     ..
                 } => {
+                    revive_ancestors(&tx, account, zone, parent.clone(), now)?;
                     let (item, fresh) = match existing {
                         Some((i, state, ..)) => {
                             if state != IcloudState::Present {
@@ -615,12 +774,17 @@ impl Writer<'_> {
                             true,
                         ),
                     };
+                    // The zone's hidden `.Trash` folder (seen on a real
+                    // account) is kept, never shown.
+                    let trash_dir =
+                        name.as_deref() == Some(".Trash") && parent.as_deref() == Some(top);
                     tx.prepare_cached(
                         "UPDATE drive_items SET kind = 'folder', parent_doc = ?2,
                              name = CASE WHEN ?3 IS NULL THEN name ELSE ?3 END,
                              birth_ms = coalesce(?4, birth_ms), structure_tag = ?5,
                              count_bytes = ?6, count_files = ?7, icloud_state = 0,
-                             left_icloud_at = NULL, mirror_keep = 0,
+                             icloud_inherited = 0, left_icloud_at = NULL, icloud_expires_at = NULL,
+                             mirror_keep = 0, trash_dir = ?10,
                              seen_enumeration = max(seen_enumeration, ?8), updated_at = ?9
                          WHERE id = ?1",
                     )?
@@ -633,7 +797,8 @@ impl Writer<'_> {
                         count_bytes,
                         count_files,
                         seen,
-                        now
+                        now,
+                        trash_dir
                     ])?;
                     if fresh {
                         stats.added += 1;
@@ -651,6 +816,7 @@ impl Writer<'_> {
                     tag,
                     ..
                 } => {
+                    revive_ancestors(&tx, account, zone, parent.clone(), now)?;
                     let (item, fresh) = match existing {
                         Some((i, state, ..)) => {
                             if state != IcloudState::Present {
@@ -669,7 +835,8 @@ impl Writer<'_> {
                              extension = CASE WHEN ?3 IS NULL THEN extension ELSE ?4 END,
                              birth_ms = coalesce(?5, birth_ms), mtime_ms = coalesce(?6, mtime_ms),
                              opened_ms = coalesce(?7, opened_ms), structure_tag = ?8,
-                             icloud_state = 0, left_icloud_at = NULL, mirror_keep = 0,
+                             icloud_state = 0, icloud_inherited = 0, left_icloud_at = NULL,
+                             icloud_expires_at = NULL, mirror_keep = 0,
                              seen_enumeration = max(seen_enumeration, ?9), updated_at = ?10
                          WHERE id = ?1",
                     )?
@@ -733,12 +900,21 @@ impl Writer<'_> {
             let missing: Vec<DriveItemId> = tx
                 .prepare_cached(
                     "SELECT id FROM drive_items WHERE zone_id = ?1 AND seen_enumeration < ?2
-                       AND icloud_state = 0 AND doc <> ?3",
+                       AND (icloud_state <> 2 OR icloud_inherited = 1) AND doc <> ?3",
                 )?
-                .query_map(params![zone, generation, top_doc(&zone_name)], |r| r.get(0))?
+                .query_map(params![zone, generation, top], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
             for item in missing {
-                if leave_icloud(&tx, account, item, IcloudState::Gone, run, now)? {
+                let was: i64 = tx.query_row(
+                    "SELECT CASE WHEN icloud_inherited = 1 THEN 1 ELSE icloud_state END
+                     FROM drive_items WHERE id = ?1",
+                    [item],
+                    |r| r.get(0),
+                )?;
+                if leave_icloud(&tx, item, IcloudState::Gone, now)? {
+                    if was == 0 {
+                        announce_left(&tx, account, item, run, now)?;
+                    }
                     stats.left_icloud += 1;
                 }
             }
@@ -752,46 +928,27 @@ impl Writer<'_> {
         Ok(stats)
     }
 
-    /// Items iCloud lists in its Recently Deleted: in iCloud's trash
-    /// (`icloud_state` 1) rather than gone. Items marked so before and not
-    /// in `docs` any more, and not back in the drive, are gone (2).
-    /// `docs` are (zone, document id) pairs. Inferred, see the engine.
-    pub fn set_drive_recently_deleted(
+    /// When iCloud empties items from its Recently Deleted, as its folder
+    /// service lists them: (zone, document id, time). Items not listed have
+    /// none.
+    pub fn set_drive_icloud_expiry(
         &mut self,
         account: AccountId,
-        docs: &[(DriveZoneId, String)],
-        run: Option<SyncRunId>,
+        items: &[(DriveZoneId, String, Option<i64>)],
         now: i64,
     ) -> Result<()> {
         let tx = self.tx()?;
-        let mut marked = std::collections::HashSet::new();
-        for (zone, doc) in docs {
-            let Some((item, state, ..)) = find_item(&tx, *zone, doc)? else {
-                continue;
-            };
-            marked.insert(item);
-            if state == IcloudState::Present {
-                leave_icloud(&tx, account, item, IcloudState::RecentlyDeleted, run, now)?;
-            } else if state == IcloudState::Gone {
-                tx.execute(
-                    "UPDATE drive_items SET icloud_state = 1, updated_at = ?2 WHERE id = ?1",
-                    params![item, now],
-                )?;
-            }
-        }
-        let before: Vec<DriveItemId> = tx
-            .prepare_cached(
-                "SELECT id FROM drive_items WHERE account_id = ?1 AND icloud_state = 1",
+        tx.execute(
+            "UPDATE drive_items SET icloud_expires_at = NULL
+             WHERE account_id = ?1 AND icloud_expires_at IS NOT NULL",
+            [account],
+        )?;
+        for (zone, doc, at) in items {
+            tx.prepare_cached(
+                "UPDATE drive_items SET icloud_expires_at = ?3, updated_at = ?4
+                 WHERE zone_id = ?1 AND doc = ?2 AND account_id = ?5",
             )?
-            .query_map([account], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for item in before {
-            if !marked.contains(&item) {
-                tx.execute(
-                    "UPDATE drive_items SET icloud_state = 2, updated_at = ?2 WHERE id = ?1",
-                    params![item, now],
-                )?;
-            }
+            .execute(params![zone, doc, at, now, account])?;
         }
         tx.commit()?;
         Ok(())
@@ -907,6 +1064,14 @@ impl Writer<'_> {
             let Some((_, _, ext, announced, name, _)) = row else {
                 continue;
             };
+            // A state in iCloud from a folder above (or no longer).
+            if let Some((state, inherited, left)) = c.icloud {
+                tx.prepare_cached(
+                    "UPDATE drive_items SET icloud_state = ?2, icloud_inherited = ?3,
+                         left_icloud_at = ?4 WHERE id = ?1",
+                )?
+                .execute(params![c.item, state.code(), inherited, left])?;
+            }
             // The content on the NAS moved with it.
             if let Some(p) = &c.local_path {
                 tx.prepare_cached(
@@ -1266,7 +1431,7 @@ impl Reader<'_> {
         self.snapshot(|c| {
             Ok(c.prepare_cached(
                 "SELECT id, files_enabled, files_dir, files_options, files_state, files_synced_at,
-                        files_first_sync_at FROM accounts WHERE id = ?1",
+                        files_first_sync_at, files_held_at FROM accounts WHERE id = ?1",
             )?
             .query_row([account], |r| {
                 let options: Option<String> = r.get(3)?;
@@ -1278,6 +1443,7 @@ impl Reader<'_> {
                     state: r.get(4)?,
                     synced_at: r.get(5)?,
                     first_sync_at: r.get(6)?,
+                    held_at: r.get(7)?,
                 })
             })
             .optional()?)
@@ -1318,7 +1484,8 @@ impl Reader<'_> {
                 "SELECT i.id, i.zone_id, z.zone_name, z.app_name, i.doc, i.parent_doc, i.kind,
                         i.name, i.extension, i.size, i.local_path, i.area, i.icloud_state,
                         i.in_tree, i.selected, i.announced, i.first_seen_at, i.checksum,
-                        i.content_tag, i.birth_ms
+                        i.content_tag, i.birth_ms, i.trash_dir, i.icloud_inherited,
+                        i.left_icloud_at
                  FROM drive_items i JOIN drive_zones z ON z.id = i.zone_id
                  WHERE i.account_id = ?1 ORDER BY i.first_seen_at, i.id",
             )?;
@@ -1346,6 +1513,9 @@ impl Reader<'_> {
                         checksum: r.get(17)?,
                         content_tag: r.get(18)?,
                         birth_ms: r.get(19)?,
+                        trash_dir: r.get(20)?,
+                        icloud_inherited: r.get(21)?,
+                        left_icloud_at: r.get(22)?,
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?)

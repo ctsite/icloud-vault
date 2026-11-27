@@ -212,6 +212,7 @@ impl Writer<'_> {
                                      THEN CASE WHEN vault_mode = 'mirror' THEN mirror_since
                                                ELSE ?5 END END,
                  deletions_held_at = CASE WHEN ?2 = 'mirror' THEN deletions_held_at END,
+                 files_held_at = CASE WHEN ?2 = 'mirror' THEN files_held_at END,
                  updated_at = ?5
              WHERE id = ?1",
             params![

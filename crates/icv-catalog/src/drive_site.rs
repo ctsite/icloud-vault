@@ -72,6 +72,8 @@ pub struct DriveEntry {
     pub wanted: Option<FileState>,
     /// Apple's preview image of the content (its checksum).
     pub thumb_checksum: Option<String>,
+    /// In iCloud's Recently Deleted: when iCloud empties it from there.
+    pub icloud_expires_at: Option<i64>,
 }
 
 impl DriveEntry {
@@ -209,7 +211,8 @@ const ENTRY_COLUMNS: &str = "i.id, i.account_id, i.zone_id, z.zone_name, i.doc, 
      i.local_path, i.selected, i.in_tree, i.thumb_checksum,
      h.id, h.state, h.local_size, h.sha256, h.checksum_ok, h.local_path, h.content_tag,
      (SELECT w.state FROM drive_files w WHERE w.item_id = i.id AND w.superseded_at IS NULL
-        AND w.state NOT IN ('verified', 'downloaded') ORDER BY w.id DESC LIMIT 1)";
+        AND w.state NOT IN ('verified', 'downloaded') ORDER BY w.id DESC LIMIT 1),
+     i.icloud_expires_at";
 
 const ENTRY_FROM: &str = "drive_items i JOIN drive_zones z ON z.id = i.zone_id
      LEFT JOIN drive_files h ON h.id = (
@@ -277,6 +280,7 @@ fn entry_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DriveEntry> {
         selected: r.get(21)?,
         in_tree: r.get(22)?,
         thumb_checksum: r.get(23)?,
+        icloud_expires_at: r.get(32)?,
         content,
         wanted: wanted
             .as_deref()
@@ -582,7 +586,7 @@ fn files_config(conn: &Connection, account: AccountId) -> Result<Option<FilesCon
     Ok(conn
         .prepare_cached(
             "SELECT id, files_enabled, files_dir, files_options, files_state, files_synced_at,
-                    files_first_sync_at FROM accounts WHERE id = ?1",
+                    files_first_sync_at, files_held_at FROM accounts WHERE id = ?1",
         )?
         .query_row([account], |r| {
             let options: Option<String> = r.get(3)?;
@@ -594,6 +598,7 @@ fn files_config(conn: &Connection, account: AccountId) -> Result<Option<FilesCon
                 state: r.get(4)?,
                 synced_at: r.get(5)?,
                 first_sync_at: r.get(6)?,
+                held_at: r.get(7)?,
             })
         })
         .optional()?)
@@ -1479,15 +1484,38 @@ impl Writer<'_> {
                 },
                 now,
             )?;
-            let members: Vec<(DriveItemId, DriveZoneId, String)> = tx
-                .prepare_cached("SELECT id, zone_id, doc FROM drive_items WHERE trash_root = ?1")?
-                .query_map([root], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            for (id, zone, doc) in members {
-                tx.prepare_cached(
-                    "INSERT OR REPLACE INTO drive_purged (zone_id, doc, purged_at) VALUES (?1, ?2, ?3)",
+            let members: Vec<(
+                DriveItemId,
+                DriveZoneId,
+                String,
+                String,
+                String,
+                Option<String>,
+            )> = tx
+                .prepare_cached(
+                    "SELECT id, zone_id, doc, kind, name, parent_doc FROM drive_items
+                     WHERE trash_root = ?1",
                 )?
-                .execute(params![zone, doc, now])?;
+                .query_map([root], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            for (id, zone, doc, kind, name, parent) in members {
+                // Only what was cleared stays out: a folder keeps its name
+                // and place, to come back when iCloud adds something to it.
+                tx.prepare_cached(
+                    "INSERT OR REPLACE INTO drive_purged (zone_id, doc, purged_at, kind, name,
+                                                         parent_doc)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )?
+                .execute(params![zone, doc, now, kind, name, parent])?;
                 tx.prepare_cached("DELETE FROM drive_items WHERE id = ?1")?
                     .execute([id])?;
             }
@@ -1529,6 +1557,156 @@ pub fn by_account(entries: Vec<DriveEntry>) -> HashMap<AccountId, Vec<DriveEntry
 /// bytes), for the removal preview.
 pub fn subtree_live_figures(r: &Reader<'_>, e: &DriveEntry) -> Result<(i64, i64)> {
     r.snapshot(|c| subtree_figures(c, e, true))
+}
+
+/// The notification of a hold of files in mirror mode (its event is
+/// `account.deletions_held`, with `what: "files"`).
+pub const FILES_DELETIONS_HELD: &str = "files.deletions_held";
+
+impl Reader<'_> {
+    /// Mirror mode for files: how many files are due to go to the trash
+    /// (they left iCloud before `left_before`, after mirror mode was turned
+    /// on, and were not kept), against the files in the vault.
+    pub fn drive_mirror_summary(
+        &self,
+        account: AccountId,
+        left_before: i64,
+    ) -> Result<crate::vault::MirrorSummary> {
+        self.snapshot(|c| {
+            let due: i64 = c.query_row(
+                "SELECT count(*) FROM drive_items WHERE account_id = ?1 AND kind = 'file'
+                   AND icloud_state <> 0 AND area <> 2 AND mirror_keep = 0 AND in_tree = 1
+                   AND left_icloud_at <= ?2
+                   AND left_icloud_at >= (SELECT coalesce(mirror_since, 0) FROM accounts
+                                          WHERE id = ?1)",
+                params![account, left_before],
+                |r| r.get(0),
+            )?;
+            let library_items: i64 = c.query_row(
+                "SELECT count(*) FROM drive_items WHERE account_id = ?1 AND kind = 'file'
+                   AND area <> 2 AND in_tree = 1",
+                [account],
+                |r| r.get(0),
+            )?;
+            let held_at: Option<i64> = c
+                .query_row(
+                    "SELECT files_held_at FROM accounts WHERE id = ?1",
+                    [account],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or(Error::NotFound("account"))?;
+            Ok(crate::vault::MirrorSummary {
+                due,
+                library_items,
+                held_at,
+            })
+        })
+    }
+}
+
+impl Writer<'_> {
+    /// Mirror mode for files: the account waits for someone to confirm the
+    /// files due to go to the trash. Writes `account.deletions_held` (with
+    /// `what: "files"`) and notifies the owner and the administrators.
+    /// `false` when it was waiting already.
+    pub fn hold_drive_deletions(
+        &mut self,
+        account: AccountId,
+        summary: &crate::vault::MirrorSummary,
+        run: Option<crate::ids::SyncRunId>,
+        now: i64,
+    ) -> Result<bool> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "UPDATE accounts SET files_held_at = ?2, updated_at = ?2
+             WHERE id = ?1 AND files_held_at IS NULL",
+            params![account, now],
+        )?;
+        if n == 0 {
+            return Ok(false);
+        }
+        let payload = json!({
+            "account": account,
+            "due": summary.due,
+            "library_items": summary.library_items,
+            "what": "files",
+        });
+        crate::events::emit(
+            &tx,
+            &crate::events::EventDraft {
+                kind: crate::vault::ACCOUNT_DELETIONS_HELD,
+                account: Some(account),
+                asset: None,
+                run,
+                hidden: false,
+                payload: payload.clone(),
+            },
+            now,
+        )?;
+        crate::notifications::notify_account(
+            &tx,
+            account,
+            FILES_DELETIONS_HELD,
+            "warning",
+            &payload,
+            now,
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Ends a hold of files with nothing left to wait for.
+    pub fn clear_empty_drive_hold(&mut self, account: AccountId, now: i64) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE accounts SET files_held_at = NULL, updated_at = ?2
+             WHERE id = ?1 AND files_held_at IS NOT NULL",
+            params![account, now],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Ends a hold of files: with `keep` the files stay for good (until
+    /// they are back in iCloud and leave it again), otherwise they may go
+    /// (the engine moves them). Administrators or the owner; audited.
+    pub fn resolve_held_drive_deletions(
+        &mut self,
+        actor: &Actor,
+        account: AccountId,
+        keep: bool,
+        now: i64,
+    ) -> Result<usize> {
+        let tx = self.tx()?;
+        require_admin_or_owner(&tx, actor, account)?;
+        let kept = if keep {
+            tx.execute(
+                "UPDATE drive_items SET mirror_keep = 1, updated_at = ?2
+                 WHERE account_id = ?1 AND icloud_state <> 0 AND area <> 2 AND mirror_keep = 0",
+                params![account, now],
+            )?
+        } else {
+            0
+        };
+        tx.execute(
+            "UPDATE accounts SET files_held_at = NULL, updated_at = ?2 WHERE id = ?1",
+            params![account, now],
+        )?;
+        audit::record(
+            &tx,
+            actor,
+            &AuditEntry::new(if keep {
+                "deletions.dismiss"
+            } else {
+                "deletions.confirm"
+            })
+            .target("account", account.get())
+            .account(account)
+            .detail(json!({ "kept": kept, "what": "files" })),
+            now,
+        )?;
+        tx.commit()?;
+        Ok(kept)
+    }
 }
 
 #[cfg(test)]

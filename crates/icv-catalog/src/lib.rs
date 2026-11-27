@@ -80,8 +80,8 @@ pub use drive::{
 };
 pub use drive_site::{
     Crumb, DriveContent, DriveDetail, DriveEntry, DriveFigures, DriveFolderPage, DriveLocation,
-    DriveRow, DriveRowPage, DriveSelection, DriveSort, DriveVersion, FilesChanged, FilesUpdate,
-    by_account as drive_by_account, natural_cmp, subtree_live_figures,
+    DriveRow, DriveRowPage, DriveSelection, DriveSort, DriveVersion, FILES_DELETIONS_HELD,
+    FilesChanged, FilesUpdate, by_account as drive_by_account, natural_cmp, subtree_live_figures,
 };
 pub use error::{Error, Result};
 pub use events::{

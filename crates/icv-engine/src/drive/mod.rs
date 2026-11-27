@@ -363,8 +363,15 @@ impl Engine {
 
         // 3. Each zone's changes.
         let urls = DriveUrls::default();
-        let reconcile =
-            i64::try_from(inner.config.reconcile_interval.as_millis()).unwrap_or(i64::MAX);
+        // Full listings as often as the account's photos (its
+        // `reconcile_days`, else the engine's interval).
+        let reconcile = crate::config::AccountSettings::of(acct)
+            .ok()
+            .and_then(|s| s.options.reconcile_days)
+            .map(|d| i64::from(d) * 86_400_000)
+            .unwrap_or_else(|| {
+                i64::try_from(inner.config.reconcile_interval.as_millis()).unwrap_or(i64::MAX)
+            });
         let mut zone_ids: HashMap<DriveZoneId, ZoneId> = HashMap::new();
         let mut first_complete = true;
         for z in &zones {
@@ -407,8 +414,9 @@ impl Engine {
             })
             .await?;
 
-        // 4. Recently Deleted, and moves to another app's folder.
-        if inference::RECENTLY_DELETED_FROM_DRIVEWS {
+        // 4. When iCloud empties its Recently Deleted, and moves to another
+        // app's folder.
+        if inference::TRASH_EXPIRY_FROM_DRIVEWS {
             let listing = api
                 .call_drive(|c| {
                     Box::pin(async move { c.folders(&[FolderRequest::new(TRASH_ID)]).await })
@@ -418,18 +426,18 @@ impl Engine {
                 Ok(l) => {
                     let by_name: HashMap<String, DriveZoneId> =
                         zones.iter().map(|z| (z.zone_name.clone(), z.id)).collect();
-                    let docs: Vec<(DriveZoneId, String)> = l
+                    let docs: Vec<(DriveZoneId, String, Option<i64>)> = l
                         .into_iter()
                         .flat_map(|l| l.children)
-                        .filter_map(|i| inference::recently_deleted_doc(&i))
-                        .filter_map(|(zone, doc)| by_name.get(&zone).map(|z| (*z, doc)))
+                        .filter_map(|i| {
+                            let at = i.expires;
+                            inference::recently_deleted_doc(&i).map(|(z, d)| (z, d, at))
+                        })
+                        .filter_map(|(zone, doc, at)| by_name.get(&zone).map(|z| (*z, doc, at)))
                         .collect();
                     let now = icv_catalog::time::now_ms();
                     inner
-                        .db(move |c| {
-                            c.writer()?
-                                .set_drive_recently_deleted(account, &docs, Some(run), now)
-                        })
+                        .db(move |c| c.writer()?.set_drive_icloud_expiry(account, &docs, now))
                         .await?;
                 }
                 Err(

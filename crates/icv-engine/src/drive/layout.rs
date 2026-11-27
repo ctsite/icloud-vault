@@ -15,7 +15,7 @@ use std::path::Path;
 
 use icv_catalog::{
     APP_DOCUMENTS_DOC, Area, CLOUD_DOCS_ZONE, DRIVE_ROOT_DOC, DriveItemId, DriveKind, DriveLayout,
-    DriveTreeRow,
+    DriveTreeRow, IcloudState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -171,6 +171,17 @@ pub fn plan(rows: &[DriveTreeRow], options: &FilesOptions, root: &Path) -> Resul
     let mut search: Vec<String> = vec![String::new(); nodes.len()];
     let mut selected = vec![false; nodes.len()];
     let mut top_selected = vec![true; nodes.len()];
+    // The state in iCloud each item has in effect: its own, or that of a
+    // folder above that is in Recently Deleted or gone.
+    let own = |r: &DriveTreeRow| {
+        if r.icloud_inherited {
+            IcloudState::Present
+        } else {
+            r.icloud_state
+        }
+    };
+    let mut effective: Vec<(IcloudState, Option<i64>)> =
+        rows.iter().map(|r| (own(r), r.left_icloud_at)).collect();
     let mut order = Vec::new();
     if let Some(r) = drive_root {
         in_tree[r] = true;
@@ -184,7 +195,12 @@ pub fn plan(rows: &[DriveTreeRow], options: &FilesOptions, root: &Path) -> Resul
             order.push(i);
             if let Some(cs) = children.get(&i) {
                 // Older items first: they keep their names in a collision.
-                let mut cs = cs.clone();
+                // The zone's hidden `.Trash` folder is never shown.
+                let mut cs: Vec<usize> = cs
+                    .iter()
+                    .copied()
+                    .filter(|&c| !nodes[c].row.trash_dir)
+                    .collect();
                 cs.sort_by_key(|&c| (nodes[c].row.first_seen_at, nodes[c].row.id));
                 // Names already on disk keep theirs.
                 let mut taken: HashMap<String, DriveItemId> = HashMap::new();
@@ -228,6 +244,11 @@ pub fn plan(rows: &[DriveTreeRow], options: &FilesOptions, root: &Path) -> Resul
                 for &c in &cs {
                     in_tree[c] = true;
                     path[c] = placed.remove(&c);
+                    if own(nodes[c].row) == IcloudState::Present
+                        && effective[i].0 != IcloudState::Present
+                    {
+                        effective[c] = effective[i];
+                    }
                     let parent_name = if Some(i) == drive_root {
                         String::new()
                     } else {
@@ -317,7 +338,19 @@ pub fn plan(rows: &[DriveTreeRow], options: &FilesOptions, root: &Path) -> Resul
         }
         let path_changed = new_path != row.local_path;
         let flags_changed = in_tree[i] != row.in_tree || selected[i] != row.selected;
-        if !path_changed && !flags_changed {
+        // Inherited from a folder above, or no longer.
+        let icloud = if !in_tree[i] {
+            None
+        } else if own(row) == IcloudState::Present && effective[i].0 != IcloudState::Present {
+            let want = (effective[i].0, true, effective[i].1);
+            (row.icloud_state != want.0 || !row.icloud_inherited || row.left_icloud_at != want.2)
+                .then_some(want)
+        } else if row.icloud_inherited {
+            Some((IcloudState::Present, false, None))
+        } else {
+            None
+        };
+        if !path_changed && !flags_changed && icloud.is_none() {
             continue;
         }
         // Moved itself: its own name changed, or its parent's path did not.
@@ -338,6 +371,7 @@ pub fn plan(rows: &[DriveTreeRow], options: &FilesOptions, root: &Path) -> Resul
             selected: selected[i],
             search_path: search[i].clone(),
             moved_from: moved_from.filter(|_| row.area != Area::Trash),
+            icloud,
         });
     }
     Ok(Plan { changes, moved })

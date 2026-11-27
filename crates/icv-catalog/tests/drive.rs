@@ -12,6 +12,7 @@ fn folder(doc: &str, parent: &str, name: &str) -> DriveChange {
     DriveChange::Folder {
         doc: doc.into(),
         parent: Some(parent.into()),
+        restore_parent: None,
         name: Some(name.into()),
         birth_ms: Some(T0),
         tag: Some("t1".into()),
@@ -25,6 +26,7 @@ fn file(doc: &str, parent: &str, name: &str, ext: &str, tag: &str, size: i64) ->
         DriveChange::Structure {
             doc: doc.into(),
             parent: Some(parent.into()),
+            restore_parent: None,
             name: Some(name.into()),
             extension: Some(ext.into()),
             birth_ms: Some(T0),
@@ -86,6 +88,7 @@ fn drive() -> Drive {
         DriveChange::Folder {
             doc: "root".into(),
             parent: None,
+            restore_parent: None,
             name: Some(String::new()),
             birth_ms: None,
             tag: Some("r".into()),
@@ -178,6 +181,7 @@ fn lay_out(cat: &Catalog, account: AccountId) {
                 in_tree: true,
                 selected: true,
                 search_path: String::new(),
+                icloud: None,
             }
         })
         .collect();

@@ -22,6 +22,8 @@ pub struct FilesVaultReport {
     pub files_removed: u64,
     /// Earlier contents past their 30 days.
     pub versions_removed: u64,
+    /// Mirror mode waits for a decision on this many files.
+    pub held: u64,
 }
 
 /// Which rows of the files' trash to clear.
@@ -106,6 +108,75 @@ async fn purge_rows(
     Ok((n as u64, removed))
 }
 
+/// Mirror mode: moves the files that left iCloud long enough ago to the
+/// trash, unless unusually many go at once (the photos' guard): then the
+/// account waits for a decision. Returns how many rows moved.
+async fn mirror(engine: &Engine, acct: &Account, before: i64, held: &mut u64) -> Result<u64> {
+    let inner = &engine.inner;
+    let account = acct.id;
+    let summary = inner
+        .db(move |c| c.reader()?.drive_mirror_summary(account, before))
+        .await?;
+    if summary.held_at.is_some() {
+        if summary.due > 0 {
+            *held = u64::try_from(summary.due).unwrap_or(0);
+            return Ok(0);
+        }
+        let now = icv_catalog::time::now_ms();
+        inner
+            .db(move |c| c.writer()?.clear_empty_drive_hold(account, now))
+            .await?;
+    }
+    if summary.due == 0 {
+        return Ok(0);
+    }
+    let guard = crate::config::AccountSettings::of(acct)
+        .map(|s| s.options.mass_deletion)
+        .unwrap_or_default();
+    let due = u64::try_from(summary.due).unwrap_or(0);
+    let library = u64::try_from(summary.library_items).unwrap_or(0);
+    if guard.trips(due, library) {
+        let now = icv_catalog::time::now_ms();
+        let s = summary.clone();
+        inner
+            .db(move |c| c.writer()?.hold_drive_deletions(account, &s, None, now))
+            .await?;
+        tracing::warn!(
+            account = account.get(),
+            due,
+            library,
+            "mirror deletions of files held for confirmation"
+        );
+        engine.emit(EngineEvent::DeletionsHeld {
+            account,
+            held: summary.due,
+        });
+        *held = due;
+        return Ok(0);
+    }
+    mirror_now(engine, account, before).await
+}
+
+/// Moves every file due for the mirror's trash there.
+async fn mirror_now(engine: &Engine, account: AccountId, before: i64) -> Result<u64> {
+    let due = engine
+        .inner
+        .db(move |c| c.writer()?.drive_mirror_due(account, before))
+        .await?;
+    if due.is_empty() {
+        return Ok(0);
+    }
+    let now = icv_catalog::time::now_ms();
+    let n = engine
+        .inner
+        .db(move |c| {
+            c.writer()?
+                .trash_drive_items(&Actor::system(), account, &due, TrashReason::Mirror, now)
+        })
+        .await?;
+    Ok(n as u64)
+}
+
 /// After a sync (or every hour for accounts that do not sync): mirror
 /// mode, the end of the trash period, earlier contents past their days.
 pub(crate) async fn after_sync(engine: &Engine, acct: &Account) -> Result<FilesVaultReport> {
@@ -116,23 +187,7 @@ pub(crate) async fn after_sync(engine: &Engine, acct: &Account) -> Result<FilesV
     if acct.policy.mode == VaultMode::Mirror
         && let Some(before) = acct.policy.mirror_before(now)
     {
-        let due = inner
-            .db(move |c| c.writer()?.drive_mirror_due(account, before))
-            .await?;
-        if !due.is_empty() {
-            let n = inner
-                .db(move |c| {
-                    c.writer()?.trash_drive_items(
-                        &Actor::system(),
-                        account,
-                        &due,
-                        TrashReason::Mirror,
-                        now,
-                    )
-                })
-                .await?;
-            report.mirrored = n as u64;
-        }
+        report.mirrored = mirror(engine, acct, before, &mut report.held).await?;
     }
     let before = acct.policy.purge_before(now);
     let due = inner
@@ -245,6 +300,48 @@ impl Engine {
             });
         }
         Ok(n)
+    }
+
+    /// Mirror mode: lets the held files go to the trash now.
+    pub async fn confirm_file_deletions(&self, actor: &Actor, account: AccountId) -> Result<u64> {
+        let _active = self.activate(account, Default::default())?;
+        let a = actor.clone();
+        let now = icv_catalog::time::now_ms();
+        self.inner
+            .db(move |c| {
+                c.writer()?
+                    .resolve_held_drive_deletions(&a, account, false, now)
+            })
+            .await?;
+        let acct = self
+            .inner
+            .db(move |c| c.reader()?.account(account))
+            .await?
+            .ok_or_else(|| EngineError::Invalid("no such account".into()))?;
+        let mut moved = 0;
+        if let Some(before) = acct.policy.mirror_before(now) {
+            moved = mirror_now(self, account, before).await?;
+        }
+        if moved > 0 {
+            self.emit(EngineEvent::FilesChanged {
+                account,
+                reason: FilesChange::Removed,
+            });
+        }
+        Ok(moved)
+    }
+
+    /// Mirror mode: keeps the held files for good instead.
+    pub async fn dismiss_file_deletions(&self, actor: &Actor, account: AccountId) -> Result<usize> {
+        let _active = self.activate(account, Default::default())?;
+        let a = actor.clone();
+        let now = icv_catalog::time::now_ms();
+        self.inner
+            .db(move |c| {
+                c.writer()?
+                    .resolve_held_drive_deletions(&a, account, true, now)
+            })
+            .await
     }
 
     /// The end of the files' trash period and of kept versions, outside a

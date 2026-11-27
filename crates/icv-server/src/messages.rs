@@ -300,6 +300,7 @@ messages! {
     NOTE_REAUTH_BODY = "Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.";
     NOTE_HELD_TITLE = "{account} is on hold";
     NOTE_HELD_BODY = "{count} photos were deleted in iCloud at once, so mirror mode paused until you decide.";
+    NOTE_FILES_HELD_BODY = "{count} files were deleted in iCloud at once, so mirror mode paused until you decide.";
     NOTE_TLS_EXPIRING_TITLE = "HTTPS certificate expires in {days} days";
     NOTE_TLS_EXPIRING_ONE_TITLE = "HTTPS certificate expires in {days} day";
     NOTE_TLS_EXPIRING_TODAY_TITLE = "HTTPS certificate expires today";

@@ -159,7 +159,16 @@ fn later_syncs_follow_iclouds_changes_and_keep_what_left() {
     let state_of = |n: &str| states.iter().find(|(x, _)| x == n).map(|(_, s)| *s);
     assert_eq!(state_of("Archive.zip"), Some(IcloudState::Gone));
     assert_eq!(state_of("Trips"), Some(IcloudState::RecentlyDeleted));
-    assert_eq!(state_of("Itinerary.csv"), Some(IcloudState::Gone));
+    // What the folder holds went along (its own records did not change).
+    assert_eq!(
+        state_of("Itinerary.csv"),
+        Some(IcloudState::RecentlyDeleted)
+    );
+    // The zone's hidden `.Trash` folder is never shown nor laid out.
+    let rows = cat.reader().unwrap().drive_tree(h.account).unwrap();
+    let trash_dir = rows.iter().find(|r| r.display_name() == ".Trash").unwrap();
+    assert!(trash_dir.trash_dir && !trash_dir.in_tree && trash_dir.local_path.is_none());
+    assert!(!dir.join(".Trash").exists());
 
     // Put back from Recently Deleted: in iCloud again, nothing downloaded.
     h.fake.drive_put_back(trips);
@@ -180,7 +189,21 @@ fn later_syncs_follow_iclouds_changes_and_keep_what_left() {
             .all(|(_, s)| *s == IcloudState::Present),
         "{states:?}"
     );
-    let _ = itinerary;
+    // Emptied from Recently Deleted for good: gone, still in the vault.
+    h.fake.drive_trash(itinerary);
+    h.sync(SyncMode::Auto);
+    h.fake.drive_empty_trash_item(itinerary);
+    h.sync(SyncMode::Auto);
+    let gone = cat
+        .reader()
+        .unwrap()
+        .drive_tree(h.account)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.display_name() == "Itinerary.csv")
+        .unwrap();
+    assert_eq!(gone.icloud_state, IcloudState::Gone);
+    assert!(dir.join("Documents/Trips/Itinerary.csv").is_file());
 }
 
 #[test]
@@ -329,4 +352,187 @@ fn the_files_trash_still_expires_once_the_backup_is_turned_off() {
         "cleared on time"
     );
     assert!(dir.join("Documents/Notes.txt").is_file(), "the rest stays");
+}
+
+fn mirror_mode(h: &Harness, guard: serde_json::Value) {
+    let cat = h.catalog();
+    cat.writer()
+        .unwrap()
+        .update_account(
+            &Actor::system(),
+            h.account,
+            &icv_catalog::AccountUpdate {
+                display_name: None,
+                backup_dir: None,
+                layout_template: None,
+                schedule: None,
+                filters: None,
+                options: Some(serde_json::json!({ "mass_deletion": guard })),
+                save_password: None,
+                enabled: None,
+            },
+            0,
+        )
+        .unwrap();
+    cat.writer()
+        .unwrap()
+        .set_vault_policy(
+            &Actor::system(),
+            h.account,
+            &icv_catalog::VaultPolicy {
+                mode: icv_catalog::VaultMode::Mirror,
+                mirror_after_days: 0,
+                trash_days: 30,
+            },
+            icv_catalog::time::now_ms(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn mirror_mode_follows_icloud_and_holds_unusually_many() {
+    let h = Harness::new();
+    let s = h.fake.drive_sample();
+    let dir = enable(&h);
+    h.sync(SyncMode::Auto);
+    let cat = h.catalog();
+    // A few files at a time go to the trash at once.
+    mirror_mode(&h, serde_json::json!({"min_items": 3, "fraction": 0.1}));
+    h.fake.drive_delete(&s.files[7]);
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!(f.vault.mirrored, 1, "{f:?}");
+    assert_eq!(f.vault.held, 0);
+    assert_eq!(
+        cat.writer()
+            .unwrap()
+            .drive_trash_due(h.account, None)
+            .unwrap()
+            .len(),
+        1
+    );
+    // Unusually many: held, nothing moved, a notification for a decision.
+    for i in [0, 1, 3] {
+        h.fake.drive_delete(&s.files[i]);
+    }
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!(f.vault.mirrored, 0, "{f:?}");
+    assert_eq!(f.vault.held, 3, "{f:?}");
+    let cfg = cat
+        .reader()
+        .unwrap()
+        .files_config(h.account)
+        .unwrap()
+        .unwrap();
+    assert!(cfg.held_at.is_some());
+    assert_eq!(
+        cat.writer()
+            .unwrap()
+            .drive_trash_due(h.account, None)
+            .unwrap()
+            .len(),
+        1
+    );
+    // Another sync keeps waiting.
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!((f.vault.mirrored, f.vault.held), (0, 3));
+    // Confirmed: they go.
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let moved = rt
+        .block_on(engine.confirm_file_deletions(&Actor::system(), h.account))
+        .unwrap();
+    assert_eq!(moved, 3);
+    assert!(
+        cat.reader()
+            .unwrap()
+            .files_config(h.account)
+            .unwrap()
+            .unwrap()
+            .held_at
+            .is_none()
+    );
+    assert_eq!(
+        cat.writer()
+            .unwrap()
+            .drive_trash_due(h.account, None)
+            .unwrap()
+            .len(),
+        4
+    );
+    assert!(
+        dir.join("Documents/Report.pdf").is_file(),
+        "in the trash, still on disk"
+    );
+}
+
+#[test]
+fn kept_versions_go_after_their_days() {
+    let h = Harness::new();
+    let s = h.fake.drive_sample();
+    let dir = enable(&h);
+    h.sync(SyncMode::Auto);
+    h.fake.drive_edit(&s.files[1], b"changed\n".to_vec());
+    h.sync(SyncMode::Auto);
+    assert_eq!(walk(&dir.join(".icloud-vault/versions")).len(), 1);
+    // Thirty days on (as far as the catalog knows).
+    let db = rusqlite::Connection::open(&h.catalog_path).unwrap();
+    db.execute(
+        "UPDATE drive_files SET purge_after = 1 WHERE superseded_at IS NOT NULL",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!(f.vault.versions_removed, 1, "{f:?}");
+    assert!(walk(&dir.join(".icloud-vault/versions")).is_empty());
+    assert_eq!(
+        std::fs::read(dir.join("Documents/Notes.txt")).unwrap(),
+        b"changed\n"
+    );
+}
+
+#[test]
+fn a_download_cut_short_resumes_in_a_later_sync() {
+    let h = Harness::new();
+    let documents = h
+        .fake
+        .drive_folder("FOLDER::com.apple.CloudDocs::root", "Big");
+    let content: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let big = h
+        .fake
+        .drive_file(&documents, "big", Some("bin"), content.clone());
+    let key = h.fake.drive_node(&big).unwrap().file.unwrap();
+    h.fake.fail_file(&key, Fault::Truncate(100_000));
+    let dir = enable(&h);
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!(f.downloads.failed, 1, "{f:?}");
+    assert!(!dir.join("Big/big.bin").exists());
+    let partial = walk(&dir.join(".icloud-vault/partial"));
+    assert_eq!(partial.len(), 1, "kept for later");
+    // The next run (after the retry waits are lifted) goes on from there.
+    h.fake.clear_file_faults();
+    h.catalog()
+        .writer()
+        .unwrap()
+        .retry_failed_drive_files(h.account)
+        .unwrap();
+    let before = h
+        .fake
+        .counters
+        .bytes
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    let sent = h
+        .fake
+        .counters
+        .bytes
+        .load(std::sync::atomic::Ordering::Relaxed)
+        - before;
+    assert_eq!(
+        (f.downloads.downloaded, f.downloads.resumed),
+        (1, 1),
+        "{f:?}"
+    );
+    assert!(sent < 300_000, "only the rest was sent: {sent}");
+    assert_eq!(std::fs::read(dir.join("Big/big.bin")).unwrap(), content);
 }

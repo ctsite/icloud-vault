@@ -7,7 +7,7 @@
 
 use icv_catalog::AccountId;
 use icv_icloud::AuthClient;
-use icv_icloud::drive::{DriveError, FolderRequest, ItemKind, ROOT_ID, RecordKind};
+use icv_icloud::drive::{DriveError, FolderRequest, ItemKind, ROOT_ID, RecordKind, TRASH_ID};
 use icv_icloud::photos::{Database, ZoneId};
 use serde::Serialize;
 
@@ -141,6 +141,23 @@ async fn estimate_with(auth: &mut AuthClient) -> std::result::Result<FilesEstima
         .list_zones(Database::Private)
         .await
         .map_err(drive_error)?;
+    // An app folder's counts include its hidden `.Trash` (seen on a real
+    // account): what is in Recently Deleted is taken off, per zone.
+    let mut trashed: std::collections::HashMap<String, (i64, i64)> =
+        std::collections::HashMap::new();
+    if let Ok(t) = drive.folders(&[FolderRequest::new(TRASH_ID)]).await {
+        for i in t.into_iter().flat_map(|l| l.children) {
+            let Some(zone) = i.zone_name() else { continue };
+            let n = |v: Option<u64>| v.and_then(|v| i64::try_from(v).ok()).unwrap_or(0);
+            let (files, bytes) = match i.kind {
+                ItemKind::File => (1, n(i.size)),
+                _ => (n(i.file_count), n(i.asset_quota)),
+            };
+            let e = trashed.entry(zone).or_default();
+            e.0 += files;
+            e.1 += bytes;
+        }
+    }
     for item in top.children {
         match item.kind {
             ItemKind::File => {
@@ -170,8 +187,9 @@ async fn estimate_with(auth: &mut AuthClient) -> std::result::Result<FilesEstima
                     if let Ok(rs) = records.lookup(Database::Private, &zid, &[&name]).await
                         && let Some(r) = rs.iter().find_map(icv_icloud::drive::DriveRecord::parse)
                     {
-                        items = r.total_files();
-                        bytes = r.total_bytes();
+                        let (tf, tb) = trashed.get(&zone).copied().unwrap_or((0, 0));
+                        items = r.total_files().map(|n| (n - tf).max(0));
+                        bytes = r.total_bytes().map(|n| (n - tb).max(0));
                     }
                 }
                 out.folders.push(EstimateFolder {

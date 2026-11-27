@@ -70,6 +70,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drive",
         sql: include_str!("../migrations/0008_drive.sql"),
     },
+    Migration {
+        version: 9,
+        name: "drive_round2",
+        sql: include_str!("../migrations/0009_drive_round2.sql"),
+    },
 ];
 
 /// The schema version this build writes.

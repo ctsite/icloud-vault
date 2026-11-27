@@ -18,6 +18,12 @@
 //! `<documentStructure tag>::<documentContent tag>`, of a folder its
 //! `directory` record's tag. A deletion keeps the record type:
 //! `{recordName, recordType, deleted: true}`.
+//!
+//! Recently Deleted (seen on a real account): an item moved there is not
+//! deleted. Its structure record is changed: `parent` points to the zone's
+//! hidden `.Trash` folder (in an app's zone, a folder inside `documents`),
+//! and `restoreParent` (a reference to the folder it was in) and
+//! `restorePath` (its path there) are added; its content record stays.
 
 use serde_json::Value;
 
@@ -113,8 +119,14 @@ pub struct DriveRecord {
     /// The name without the extension.
     pub name: Option<String>,
     pub extension: Option<String>,
-    /// The document id of the parent folder (`directory/<id>`).
+    /// The document id of the parent folder (`directory/<id>`). For an
+    /// item in Recently Deleted, the zone's hidden `.Trash` folder.
     pub parent: Option<String>,
+    /// Items in Recently Deleted (seen on a real account): the document id
+    /// of the folder they were in, and their path there (relative to the
+    /// zone's visible folder, with the extension).
+    pub restore_parent: Option<String>,
+    pub restore_path: Option<String>,
     /// Seconds since the Unix epoch.
     pub birth_time: Option<i64>,
     pub modified_time: Option<i64>,
@@ -151,11 +163,17 @@ impl DriveRecord {
             .reference("parent")
             .and_then(RecordKind::split)
             .map(|(_, id)| id.to_owned());
+        let restore_parent = record
+            .reference("restoreParent")
+            .and_then(RecordKind::split)
+            .map(|(_, id)| id.to_owned());
         Some(Self {
             kind,
             doc: doc.to_owned(),
             deleted: record.deleted,
             change_tag: record.record_change_tag.clone(),
+            restore_parent,
+            restore_path: enc::text(record, "restorePath"),
             name: enc::text(record, "encryptedBasename"),
             extension: record
                 .string("extension")
