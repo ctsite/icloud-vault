@@ -154,9 +154,17 @@ class TreeBuilder {
     })
   }
 
-  /** A removed row: in the trash since `daysAgo`, kept for `trashDays`. */
+  /**
+   * A removed row: in the trash since `daysAgo` local days back (0 is earlier
+   * today, whatever the time now), kept for `trashDays`.
+   */
   trashed(daysAgo: number, byId: string | null, trashDays = 30): Partial<MockFileNode> {
-    const at = this.now - daysAgo * day - 3 * 3_600_000
+    const midnight = new Date(this.now)
+    midnight.setHours(0, 0, 0, 0)
+    // Three hours ago, or midnight when that was yesterday; then the days back.
+    const removed = new Date(Math.max(this.now - 3 * 3_600_000, midnight.getTime()))
+    removed.setDate(removed.getDate() - daysAgo)
+    const at = removed.getTime()
     return { trash: { at, byId, purgeAt: at + trashDays * day, path: [] } }
   }
 
