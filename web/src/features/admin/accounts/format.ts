@@ -118,4 +118,4 @@ export function runMinutes(startedAt: string, finishedAt: string | null): number
   return Math.max(1, Math.round(ms / 60_000))
 }
 
-export const syncStages = ['listing', 'downloading', 'organizing', 'previews'] as const
+export const syncStages = ['listing', 'downloading', 'organizing', 'previews', 'files'] as const

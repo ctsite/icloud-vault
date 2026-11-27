@@ -23,23 +23,30 @@ import { toast } from '@/components/ui/toast'
 import { formatBytes, formatNumber, formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-function Stages({ sync }: { sync: SyncProgress }) {
+/** The stages of a run: the files' one only for an account that backs them up. */
+function Stages({ sync, withFiles }: { sync: SyncProgress; withFiles: boolean }) {
   const { t } = useTranslation()
-  const current = syncStages.indexOf(sync.stage)
+  const stages = syncStages.filter((s) => s !== 'files' || withFiles || sync.stage === 'files')
+  const current = stages.indexOf(sync.stage)
+  const files = sync.files
   return (
     <ol
       aria-label={t('Stages')}
       className="grid grid-cols-[repeat(auto-fit,minmax(min(120px,100%),1fr))] gap-2"
     >
-      {syncStages.map((stage, index) => {
+      {stages.map((stage, index) => {
         const done = index < current
         const now = index === current
         const value =
-          done || (now && sync.stage !== 'downloading')
+          done || (now && sync.stage !== 'downloading' && sync.stage !== 'files')
             ? 100
-            : now && sync.total
-              ? (sync.done / sync.total) * 100
-              : 0
+            : now && sync.stage === 'files'
+              ? files?.total
+                ? (files.done / files.total) * 100
+                : 0
+              : now && sync.total
+                ? (sync.done / sync.total) * 100
+                : 0
         const label = stageLabel(t, stage)
         return (
           <li key={stage} aria-current={now ? 'step' : undefined} className="flex flex-col gap-1.5">
@@ -137,9 +144,22 @@ function Running({ account, sync }: { account: AccountDetail; sync: SyncProgress
       : '—'
   return (
     <>
-      <Stages sync={sync} />
+      <Stages sync={sync} withFiles={account.files?.enabled === true} />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(150px,100%),1fr))] gap-4">
         <Stat label={t('Downloaded')} value={downloaded} />
+        {sync.files ? (
+          <Stat
+            label={t('Files of iCloud Drive')}
+            value={
+              sync.files.total === null
+                ? t('Counting')
+                : t('{done} / {total}', {
+                    done: formatNumber(sync.files.done),
+                    total: formatNumber(sync.files.total),
+                  })
+            }
+          />
+        ) : null}
         <Stat label={t('Speed')} value={speed} />
         <Stat label={t('Time left')} value={left} />
       </div>

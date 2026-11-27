@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { isNavCurrent, libraryNav, settingsNav } from './nav-config'
 
 const current = (path: string) =>
-  libraryNav.filter((entry) => isNavCurrent(entry, path)).map((entry) => entry.key)
+  libraryNav(true)
+    .filter((entry) => isNavCurrent(entry, path))
+    .map((entry) => entry.key)
 
 describe('the current navigation entry', () => {
   it('is the page itself, and Photos only on the timeline', () => {
@@ -17,8 +19,15 @@ describe('the current navigation entry', () => {
       expect(current(path)).toEqual(['albums'])
   })
 
-  it('keeps Files out of the navigation while it is not built', () => {
-    expect(libraryNav.map((entry) => entry.key)).toEqual(['photos', 'albums'])
+  it('is Files for its pages and the preview', () => {
+    expect(current('/files')).toEqual(['files'])
+    expect(current('/files/trash')).toEqual(['files'])
+    expect(current('/file/fi_1')).toEqual(['files'])
+  })
+
+  it('has Files only for those who see files', () => {
+    expect(libraryNav(false).map((entry) => entry.key)).toEqual(['photos', 'albums'])
+    expect(libraryNav(true).map((entry) => entry.key)).toEqual(['photos', 'albums', 'files'])
   })
 })
 

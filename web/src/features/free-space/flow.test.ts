@@ -62,6 +62,8 @@ function account(partial: Partial<AccountSummary> & { id: string }): AccountSumm
     lastVerifiedAt: null,
     sync: null,
     heldCount: null,
+    files: null,
+    fileViewers: [],
     ...partial,
   }
 }

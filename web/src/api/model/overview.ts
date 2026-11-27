@@ -11,14 +11,27 @@ export interface StorageRoot {
   path: string
   totalBytes: number
   freeBytes: number
-  /** The accounts whose backup folder is under it, largest first. */
-  accounts: { id: string; name: string; usedBytes: number; disabled: boolean }[]
+  /**
+   * The accounts whose backup folders are under it, largest first:
+   * `usedBytes` is `photosBytes` (the photos folder) plus `filesBytes` (the
+   * files folder, docs/api/files.md), each counted under the root it lies in.
+   */
+  accounts: {
+    id: string
+    name: string
+    usedBytes: number
+    photosBytes: number
+    filesBytes: number
+    disabled: boolean
+  }[]
 }
 
 export interface StorageSummary {
   roots: StorageRoot[]
   /** Thumbnails and previews. */
   cache: { path: string; usedBytes: number }
+  /** Everything in three, for the overview's bar (addition). */
+  totals: { photosBytes: number; filesBytes: number; cacheBytes: number }
 }
 
 /** How an activity reads at a glance: the dot beside it. */

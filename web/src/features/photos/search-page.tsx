@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import { useSuggestions } from '@/api/albums'
+import { useFileSearch, useSeesFiles } from '@/api/files'
 import { useBuckets } from '@/api/library'
 import { useAccounts, useCurrentUser } from '@/api/queries'
-import type { AccountSummary } from '@/api/types'
+import type { AccountSummary, FileSearchRow } from '@/api/types'
 import { paths } from '@/app/paths'
 import {
   AlbumIcon,
@@ -35,13 +36,17 @@ import { SelectButton } from './list-chrome'
 import { forgetSearches, recentSearches, rememberSearch } from './recent-searches'
 import { SearchBox } from './search-box'
 import { applyOption, recentLabel, suggestionGroups } from './search-options'
+import { FileResultList, PhotoStrip, ResultsPart, ScopeChoice } from './search-files'
 import { SearchPhoneToolbar } from './search-sheet'
 import {
   emptySearch,
   filterCount,
   isSearching,
+  nextDay,
+  photoFilters,
   readSearch,
   searchSource,
+  withoutPhotoFilters,
   writeSearch,
   type SearchState,
 } from './search-state'
@@ -62,7 +67,16 @@ export function Component() {
   const user = useCurrentUser()
   const accounts = useAccounts().data?.items.filter((a) => a.status !== 'disabled') ?? []
   const [params, setParams] = useSearchParams()
-  const state = useMemo(() => readSearch(params), [params])
+  const asked = useMemo(() => readSearch(params), [params])
+  // Those who see no files search photos only, with no choice to make.
+  const seesFiles = useSeesFiles()
+  const state = useMemo(
+    () => (seesFiles ? asked : { ...asked, scope: 'photos' as const }),
+    [asked, seesFiles],
+  )
+  const searching = isSearching(state)
+  const photosTotal = useBuckets(searchSource(state), 'none').data?.total
+  const files = useFoundFiles(state, seesFiles && searching)
   const [recent, setRecent] = useState(() => recentSearches(user.id))
   const selection = useGridSelection()
   usePageTitle(t('Search'))
@@ -74,9 +88,21 @@ export function Component() {
     selection.exit()
   }
 
+  /**
+   * A filter only photos have searches photos only; choosing all or files
+   * again drops those filters (docs/api/library.md, "Search scope").
+   */
+  const normal = (next: SearchState): SearchState => {
+    // Nothing to search for: the start, whatever the tab was.
+    if (!seesFiles || !isSearching(next)) return { ...next, scope: 'all' }
+    if (next.scope !== state.scope && next.scope !== 'photos') return withoutPhotoFilters(next)
+    if (photoFilters(next) && next.scope !== 'photos') return { ...next, scope: 'photos' }
+    return next
+  }
   /** Filters change the search in place; a new search is a new step in the history. */
-  const update = (next: SearchState) => setParams(writeSearch(next), { replace: true })
+  const update = (next: SearchState) => setParams(writeSearch(normal(next)), { replace: true })
   const search = (next: SearchState) => {
+    next = normal(next)
     setParams(writeSearch(next))
     rememberSearch(user.id, next)
     setRecent(recentSearches(user.id))
@@ -112,9 +138,35 @@ export function Component() {
       )}
       <BelowTopBar>
         {desktop ? (
-          <SearchToolbar state={state} accounts={accounts} onChange={update} />
+          <SearchToolbar
+            state={state}
+            accounts={accounts}
+            onChange={update}
+            leading={
+              seesFiles ? (
+                <ScopeChoice
+                  scope={state.scope}
+                  photos={searching ? photosTotal : undefined}
+                  files={searching ? files.total : undefined}
+                  onChange={(scope) => update({ ...state, scope })}
+                />
+              ) : undefined
+            }
+          />
         ) : (
-          <SearchPhoneToolbar state={state} accounts={accounts} onChange={update} />
+          <div className="flex flex-col gap-2">
+            {seesFiles ? (
+              <div className="glass pointer-events-auto flex justify-center rounded-[26px] p-1">
+                <ScopeChoice
+                  scope={state.scope}
+                  photos={searching ? photosTotal : undefined}
+                  files={searching ? files.total : undefined}
+                  onChange={(scope) => update({ ...state, scope })}
+                />
+              </div>
+            ) : null}
+            <SearchPhoneToolbar state={state} accounts={accounts} onChange={update} />
+          </div>
         )}
       </BelowTopBar>
       <div
@@ -123,7 +175,17 @@ export function Component() {
           selection.active && 'max-md:pb-[132px]',
         )}
       >
-        {isSearching(state) ? (
+        {searching && state.scope === 'files' ? (
+          <FileResults state={state} files={files} />
+        ) : searching && state.scope === 'all' && files.total > 0 ? (
+          <AllResults
+            state={state}
+            photos={photosTotal ?? 0}
+            files={files}
+            onChange={update}
+            onSearch={search}
+          />
+        ) : searching ? (
           <Results
             state={state}
             accounts={accounts}
@@ -146,6 +208,140 @@ export function Component() {
         )}
       </div>
     </>
+  )
+}
+
+interface FoundFiles {
+  rows: FileSearchRow[]
+  total: number
+  more: boolean
+  loadMore: () => void
+  pending: boolean
+}
+
+/**
+ * The files and folders that match the words (files need words; the
+ * filters of photos do not apply). The date range applies to them by
+ * their modified time, on the website's side.
+ */
+function useFoundFiles(state: SearchState, enabled: boolean): FoundFiles {
+  const found = useFileSearch(state.q.trim(), state.accounts, enabled && state.q.trim() !== '')
+  const all = found.data?.pages.flatMap((page) => page.items) ?? []
+  const until = state.to ? nextDay(state.to) : ''
+  const dated = state.from || state.to
+  const rows = dated
+    ? all.filter((row) => {
+        const day = row.modifiedAt?.slice(0, 10) ?? ''
+        return (!state.from || day >= state.from) && (!until || day < until)
+      })
+    : all
+  return {
+    rows,
+    total: dated ? rows.length : (found.data?.pages[0]?.total ?? 0),
+    more: found.hasNextPage,
+    loadMore: () => void found.fetchNextPage(),
+    pending: enabled && state.q.trim() !== '' && found.isPending,
+  }
+}
+
+/** The files tab: every file and folder that matches. */
+function FileResults({ state, files }: { state: SearchState; files: FoundFiles }) {
+  const { t } = useTranslation()
+  const heading = state.q ? t('“{q}”', { q: state.q }) : t('Files')
+  return (
+    <section aria-labelledby="search-results" className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h2 id="search-results" className="text-xl break-words">
+          {heading}
+        </h2>
+        <p className="text-cap text-muted-foreground" aria-live="polite">
+          {state.q
+            ? t(
+                '{n} files and folders match. Compares their names and the names of the folders they are in.',
+                {
+                  n: formatNumber(files.total),
+                },
+              )
+            : t('Type words to find files and folders by name.')}
+        </p>
+      </div>
+      {files.rows.length > 0 ? (
+        <>
+          <FileResultList rows={files.rows} label={t('Files and folders')} />
+          {files.more ? (
+            <Button className="self-center" onClick={files.loadMore}>
+              {t('Show more')}
+            </Button>
+          ) : null}
+        </>
+      ) : state.q && !files.pending ? (
+        <EmptyState
+          icon={<SearchIcon />}
+          title={t('No files or folders match “{q}”', { q: state.q })}
+          as="h3"
+        >
+          {t(
+            'Only the drives you can see are searched, and items in the trash are not in the results.',
+          )}
+        </EmptyState>
+      ) : null}
+    </section>
+  )
+}
+
+/** The "All" tab: the photos that match, then the files, each with a way to all of them. */
+function AllResults({
+  state,
+  photos,
+  files,
+  onChange,
+  onSearch,
+}: {
+  state: SearchState
+  photos: number
+  files: FoundFiles
+  onChange: (next: SearchState) => void
+  onSearch: (next: SearchState) => void
+}) {
+  const { t } = useTranslation()
+  const source = searchSource(state)
+  const total = photos + files.total
+  return (
+    <section aria-labelledby="search-results" className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <h2 id="search-results" className="text-xl break-words">
+          {t('“{q}”', { q: state.q })}
+        </h2>
+        <p className="text-cap text-muted-foreground" aria-live="polite">
+          {t('{n} items match: {photos} photos and videos, {files} files and folders.', {
+            n: formatNumber(total),
+            photos: formatNumber(photos),
+            files: formatNumber(files.total),
+          })}
+        </p>
+      </div>
+      <AlsoMatches state={state} onSearch={onSearch} />
+      {photos > 0 ? (
+        <section aria-labelledby="search-photos" className="flex flex-col gap-2">
+          <ResultsPart
+            id="search-photos"
+            title={t('Photos and videos')}
+            count={photos}
+            onAll={() => onChange({ ...state, scope: 'photos' })}
+          />
+          <PhotoStrip source={source} label={t('Photos and videos')} />
+        </section>
+      ) : null}
+      <section aria-labelledby="search-files" className="flex flex-col gap-2">
+        <ResultsPart
+          id="search-files"
+          title={t('Files')}
+          count={files.total}
+          onAll={files.total > 5 ? () => onChange({ ...state, scope: 'files' }) : undefined}
+        />
+        <FileResultList rows={files.rows.slice(0, 5)} label={t('Files and folders')} />
+      </section>
+    </section>
   )
 }
 

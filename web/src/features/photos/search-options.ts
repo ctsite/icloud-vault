@@ -24,8 +24,17 @@ export type SearchOption =
   | { kind: 'camera'; model: string; count: number }
   | { kind: 'label'; name: string; source: string; count: number }
   | { kind: 'recent'; query: string }
+  | {
+      kind: 'file'
+      id: string
+      name: string
+      /** A folder opens in Files, a file its preview. */
+      item: 'folder' | 'file'
+      /** The folders from the drive's top level (its first part is the account's name). */
+      path: string[]
+    }
 
-export type Group = 'albums' | 'keywords' | 'places' | 'cameras' | 'labels' | 'recent'
+export type Group = 'albums' | 'keywords' | 'places' | 'cameras' | 'labels' | 'files' | 'recent'
 
 /** The suggestions in the order they are shown and moved through. */
 export function suggestionGroups(
@@ -58,6 +67,17 @@ export function suggestionGroups(
         count: l.count,
       })),
     },
+    {
+      group: 'files',
+      // Older servers send no files.
+      options: (suggestions.files ?? []).map((f) => ({
+        kind: 'file' as const,
+        id: f.id,
+        name: f.name,
+        item: f.kind,
+        path: f.path,
+      })),
+    },
   ]
   return groups.filter((g) => g.options.length > 0)
 }
@@ -82,6 +102,9 @@ export function applyOption(state: SearchState, option: SearchOption): SearchSta
       return { ...state, q: '', camera: option.model }
     case 'recent':
       return readSearch(new URLSearchParams(option.query))
+    case 'file':
+      // A file or folder opens; the search stays as it is.
+      return state
   }
 }
 

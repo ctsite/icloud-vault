@@ -18,6 +18,8 @@ import { publish } from '../events'
 import type { AuditInput, MockKit } from '../kit'
 import { dayNumber, localEpoch, parseAssetId, type GeneratedItem } from '../library/generate'
 
+import { vaultFiles } from './files'
+
 import {
   cachedDay,
   findItem,
@@ -102,6 +104,7 @@ export function vaultSummary(db: MockDb, user: MockUser): VaultSummary {
     onlyInVaultCount: owned.reduce((sum, a) => sum + a.detail.onlyInVaultCount, 0),
     trashCount: owned.reduce((sum, a) => sum + (trash.get(a.id) ?? 0), 0),
     trashDays: instanceTrashDays,
+    files: vaultFiles(db, user),
   }
 }
 

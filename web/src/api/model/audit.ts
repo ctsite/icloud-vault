@@ -58,7 +58,7 @@ export const auditKinds = {
   sign_in: 'auth.*',
   users: 'user.*,setup.*',
   access: 'access.*',
-  accounts: 'account.*',
+  accounts: 'account.*,files.*',
   settings: 'settings.*,network.*,channel.*',
   integrations: 'token.*,integration.*',
 } as const

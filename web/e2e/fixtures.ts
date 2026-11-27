@@ -8,14 +8,20 @@ import { fillPlaceholders, valueEnd, valueStart } from '../src/i18n/spacing'
  * Every test fails on a console error or warning, an uncaught exception, or
  * a Content-Security-Policy violation.
  */
-export const test = base.extend<{ problems: string[]; serverMayGoAway: boolean }>({
+export const test = base.extend<{
+  problems: string[]
+  serverMayGoAway: boolean
+  serverMayBeBusy: boolean
+}>({
   /**
    * Set for tests where the mock server is unreachable on purpose (an upgrade
    * restarting it): failed API requests and the stream's reconnects are then expected.
    */
   serverMayGoAway: [false, { option: true }],
+  /** Set for tests where the API answers 503 on purpose (iCloud throttling, passed on). */
+  serverMayBeBusy: [false, { option: true }],
   problems: [
-    async ({ page, serverMayGoAway }, use) => {
+    async ({ page, serverMayGoAway, serverMayBeBusy }, use) => {
       const problems: string[] = []
       page.on('console', (message) => {
         if (message.type() !== 'error' && message.type() !== 'warning') return
@@ -26,6 +32,15 @@ export const test = base.extend<{ problems: string[]; serverMayGoAway: boolean }
           /^Failed to load resource: the server responded with a status of 4\d\d/.test(
             message.text(),
           ) &&
+          message.location().url.includes('/api/v1/')
+        ) {
+          return
+        }
+        if (
+          serverMayBeBusy &&
+          message
+            .text()
+            .startsWith('Failed to load resource: the server responded with a status of 503') &&
           message.location().url.includes('/api/v1/')
         ) {
           return

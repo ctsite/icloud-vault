@@ -20,6 +20,8 @@ export function scopeDescription(t: TFunction, scope: TokenScope): string {
       return t('Search and read the catalog and its events')
     case 'files:read':
       return t('Download originals and smaller copies')
+    case 'drive:read':
+      return t('Browse and download the backup of iCloud Drive')
     case 'annotations:write':
       return t('Write results back as annotations')
   }

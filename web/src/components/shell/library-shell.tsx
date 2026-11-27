@@ -18,6 +18,7 @@ import { isNavCurrent, libraryNav, type NavKey } from './nav-config'
 import { NotificationBell } from './notification-center'
 import { SkipLink } from './skip-link'
 
+import { useSeesFiles } from '@/api/files'
 import { paths } from '@/app/paths'
 import { SearchIcon } from '@/components/icons/icons'
 import { NavSearchIcon } from '@/components/icons/nav-icons'
@@ -107,8 +108,15 @@ const capTabClass = cn(
 )
 
 /** The plain search field of the top bar: searching opens the search page with the words. */
+/** From the files pages, a search starts on files (docs/api/library.md, "Search scope"). */
+function fromFiles(pathname: string): boolean {
+  return pathname === paths.files || pathname.startsWith(`${paths.files}/`)
+}
+
 function SearchField() {
   const { t } = useTranslation()
+  const files = useSeesFiles()
+  const { pathname } = useLocation()
   const navigate = useNavigate()
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -130,7 +138,10 @@ function SearchField() {
       onSubmit={(e) => {
         e.preventDefault()
         const q = input.current?.value.trim() ?? ''
-        void navigate(q ? `${paths.search}?${new URLSearchParams({ q }).toString()}` : paths.search)
+        const query = new URLSearchParams(q ? { q } : {})
+        if (files && fromFiles(pathname)) query.set('scope', 'files')
+        const text = query.toString()
+        void navigate(text ? `${paths.search}?${text}` : paths.search)
       }}
     >
       <label htmlFor="top-search" className="sr-only">
@@ -142,7 +153,11 @@ function SearchField() {
         id="top-search"
         name="q"
         type="search"
-        placeholder={t('Search photos, albums, places, cameras')}
+        placeholder={
+          files
+            ? t('Search photos, albums, places and files')
+            : t('Search photos, albums, places, cameras')
+        }
         className="h-11 min-w-0 flex-1 border-0 bg-transparent p-0 text-[15px] text-glass-foreground outline-none placeholder:text-glass-muted-foreground"
       />
       <kbd
@@ -171,6 +186,7 @@ function TopZone({
   const { t } = useTranslation()
   const { pathname } = useLocation()
   const narrow = useMediaQuery('(max-width: 1099.98px)')
+  const nav = libraryNav(useSeesFiles())
   const onSearchPage = pathname === paths.search
   return (
     <header className="pointer-events-none sticky top-0 z-30 flex flex-col gap-2.5 px-5 py-3">
@@ -191,7 +207,7 @@ function TopZone({
             </Link>
             <span aria-hidden="true" className="mx-1.5 h-6 w-px shrink-0 bg-glass-stroke" />
             <nav aria-label={t('Main')} className="flex gap-0.5">
-              {libraryNav.map((entry) => {
+              {nav.map((entry) => {
                 const Icon = entry.icon
                 return (
                   <Link
@@ -239,6 +255,7 @@ function Dock() {
   const reduced = usePrefersReducedMotion()
   const [tapped, setTapped] = useState<NavKey | null>(null)
   const fallback = useRef<number | undefined>(undefined)
+  const nav = libraryNav(useSeesFiles())
 
   function tap(key: NavKey) {
     if (reduced) return
@@ -272,7 +289,7 @@ function Dock() {
       >
         <div className="flex-1">
           <GlassCapsule className="flex h-16 w-full p-1">
-            {libraryNav.map((entry) => {
+            {nav.map((entry) => {
               const Icon = entry.icon
               return (
                 <Link
@@ -295,7 +312,7 @@ function Dock() {
           </GlassCapsule>
         </div>
         <Link
-          to={paths.search}
+          to={fromFiles(pathname) && nav.length > 2 ? `${paths.search}?scope=files` : paths.search}
           aria-label={t('Search')}
           aria-current={search ? 'page' : undefined}
           onClick={() => tap('search')}

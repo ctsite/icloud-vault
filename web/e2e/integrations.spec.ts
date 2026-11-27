@@ -242,7 +242,7 @@ test.describe('integrations', () => {
     await page.keyboard.type('https://keys.example.com/in')
     // On through the events to the first account.
     const account = dialog.getByRole('checkbox', { name: "Ming's iCloud", exact: true })
-    for (let i = 0; i < 12; i += 1) {
+    for (let i = 0; i < 24; i += 1) {
       if (await account.evaluate((el) => el === document.activeElement)) break
       await page.keyboard.press('Tab')
     }

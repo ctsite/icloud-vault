@@ -7,11 +7,15 @@
 import type { TFunction } from 'i18next'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router'
 
 import { useSuggestions } from '@/api/albums'
+import { paths } from '@/app/paths'
 import {
   ClockIcon,
   CloseIcon,
+  FileIcon,
+  FolderIcon,
   MapPinIcon,
   PhotoIcon,
   SearchIcon,
@@ -44,6 +48,8 @@ function groupName(t: TFunction, group: Group): string {
       return t('Cameras')
     case 'labels':
       return t('Labels from integrations')
+    case 'files':
+      return t('Files and folders')
     case 'recent':
       return t('Recent searches')
   }
@@ -72,6 +78,7 @@ export function SearchBox({
   capsule?: boolean
 }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const id = useId()
   const listId = `${id}-list`
   const input = useRef<HTMLInputElement>(null)
@@ -103,6 +110,10 @@ export function SearchBox({
   function choose(option: SearchOption) {
     setOpen(false)
     setActive(-1)
+    if (option.kind === 'file') {
+      void navigate(option.item === 'folder' ? paths.folder(option.id) : paths.file(option.id))
+      return
+    }
     onSearch(applyOption(state, option))
   }
 
@@ -296,5 +307,15 @@ function OptionContent({ option }: { option: SearchOption }) {
       const { text, detail } = recentLabel(t, option.query)
       return row(<ClockIcon size={18} className={muted} />, text, detail)
     }
+    case 'file':
+      return row(
+        option.item === 'folder' ? (
+          <FolderIcon size={18} className={muted} />
+        ) : (
+          <FileIcon size={18} className={muted} />
+        ),
+        option.name,
+        option.path.join(' › '),
+      )
   }
 }

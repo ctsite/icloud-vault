@@ -54,6 +54,8 @@ function account(partial: Partial<AccountSummary>): AccountSummary {
     lastVerifiedAt: null,
     sync: null,
     heldCount: null,
+    files: null,
+    fileViewers: [],
     ...partial,
   }
 }
@@ -71,6 +73,7 @@ const progress: SyncProgress = {
   bytesPerSecond: 6_800_000,
   secondsLeft: 70,
   currentFile: null,
+  files: null,
 }
 
 describe('the accounts filter', () => {
@@ -170,7 +173,7 @@ describe('the sync in words', () => {
       startedAt: '',
       finishedAt: null,
       startedBy: null,
-      counts: { added: 41, updated: 2, leftIcloud: 0, failed: 2 },
+      counts: { added: 41, updated: 2, leftIcloud: 0, failed: 2, files: null },
       error: null,
     }
     expect(runResult(en, run)).toEqual({ tone: 'warn', label: 'Partly failed' })

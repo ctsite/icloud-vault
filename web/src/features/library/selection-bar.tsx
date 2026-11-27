@@ -94,25 +94,49 @@ function useSelectingMark() {
 }
 
 export function SelectionBar({ selection, actions }: SelectionBarProps) {
+  const { t } = useTranslation()
+  const count = selection.count
+  return (
+    <SelectionBarView
+      count={count}
+      detail={count > 0 ? kindsText(t, selection.items.values()) : t('Choose photos and videos')}
+      onExit={selection.exit}
+      onClear={selection.clear}
+      actions={actions}
+    />
+  )
+}
+
+export interface SelectionBarViewProps {
+  count: number
+  /** The line under the count: what is chosen, or what to do. */
+  detail: string
+  onExit: () => void
+  onClear: () => void
+  actions?: ReactNode
+}
+
+/** The selection bar itself, for any list: photos, files. */
+export function SelectionBarView({
+  count,
+  detail,
+  onExit,
+  onClear,
+  actions,
+}: SelectionBarViewProps) {
   useSelectingMark()
   const { t } = useTranslation()
   const desktop = useIsDesktop()
-  const count = selection.count
   const title = t('{n} selected', { n: formatNumber(count) })
-  const kinds = count > 0 ? kindsText(t, selection.items.values()) : t('Choose photos and videos')
+  const kinds = detail
   const leave = (
-    <Button
-      variant="on-glass"
-      size="icon-glass"
-      aria-label={t('Leave selection')}
-      onClick={selection.exit}
-    >
+    <Button variant="on-glass" size="icon-glass" aria-label={t('Leave selection')} onClick={onExit}>
       <CloseIcon />
     </Button>
   )
   const deselect =
     count > 0 ? (
-      <Button variant="on-glass" className="h-11 px-3" onClick={selection.clear}>
+      <Button variant="on-glass" className="h-11 px-3" onClick={onClear}>
         {t('Deselect all')}
       </Button>
     ) : null

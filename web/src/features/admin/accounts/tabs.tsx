@@ -9,7 +9,7 @@ import { CardSection } from './parts'
 import { useDialogs } from './hooks'
 import { RemoveAccountDialog, TurnOffDialog } from './shared'
 
-import { useUpdateAccount } from '@/api/accounts'
+import { useUpdateAccount, useViewerChange } from '@/api/accounts'
 import { errorMessage, fieldMessage } from '@/api/errors'
 import { useCurrentUser, useSuperAdministrator } from '@/api/queries'
 import type { AccountDetail, UserSummary, Versions } from '@/api/types'
@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, hintClass } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
 import { formatDate, formatNumber } from '@/lib/format'
@@ -27,6 +28,51 @@ import { cn } from '@/lib/utils'
 
 function isAdministrator(role: string): boolean {
   return role === 'admin' || role === 'super_admin'
+}
+
+/**
+ * What a viewer sees: the photos, or the photos and the files. Given on
+ * its own, so a viewer of the photos does not start seeing the files when
+ * the backup of files is turned on.
+ */
+function ViewerScope({ account, viewer }: { account: AccountDetail; viewer: UserSummary }) {
+  const { t } = useTranslation()
+  const change = useViewerChange(account.id)
+  const files = account.fileViewers.includes(viewer.id)
+  const label = t('What {name} sees', { name: viewer.displayName })
+  if (!account.canManage) {
+    return (
+      <span className="text-sm text-muted-foreground">
+        {files ? t('Photos and files') : t('Photos', { context: 'scope' })}
+      </span>
+    )
+  }
+  return (
+    <Select
+      aria-label={label}
+      className="w-[170px] max-md:w-[150px]"
+      value={files ? 'files' : 'photos'}
+      disabled={change.isPending}
+      onValueChange={(value) =>
+        change.mutate(
+          { userId: viewer.id, add: true, files: value === 'files' },
+          {
+            onSuccess: () =>
+              toast({
+                title:
+                  value === 'files'
+                    ? t('{name} sees the photos and files now.', { name: viewer.displayName })
+                    : t('{name} sees the photos only now.', { name: viewer.displayName }),
+              }),
+          },
+        )
+      }
+      options={[
+        { value: 'photos', label: t('Photos', { context: 'scope' }) },
+        { value: 'files', label: t('Photos and files') },
+      ]}
+    />
+  )
 }
 
 export function ViewersTab({
@@ -85,6 +131,9 @@ export function ViewersTab({
                 : t('No owner')}
             </span>
             {account.owner ? <Badge variant="brand">{t('Owner')}</Badge> : null}
+            {account.owner ? (
+              <span className="text-sm text-muted-foreground">{t('Photos and files')}</span>
+            ) : null}
             {onChangeOwner ? (
               <Button variant="ghost" size="sm" onClick={onChangeOwner}>
                 {account.owner ? t('Change owner…') : t('Choose an owner…')}
@@ -94,7 +143,7 @@ export function ViewersTab({
           {account.viewers.map((viewer) => (
             <li
               key={viewer.id}
-              className="flex min-h-14 items-center gap-3 border-b border-border py-2 last:border-b-0"
+              className="flex min-h-14 flex-wrap items-center gap-3 border-b border-border py-2 last:border-b-0"
             >
               <Avatar name={viewer.displayName} colorIndex={viewer.avatarColor} />
               <span className="flex-1 text-sm">
@@ -103,6 +152,7 @@ export function ViewersTab({
                   : viewer.displayName}
               </span>
               <Badge>{t('Viewer')}</Badge>
+              <ViewerScope account={account} viewer={viewer} />
               {account.canManage ? (
                 <Button
                   variant="ghost"
@@ -122,6 +172,11 @@ export function ViewersTab({
         <p className="text-cap text-muted-foreground">
           {t(
             "Viewers see this account's photos and videos in Photos, Albums and Search. They can't change its settings, sync it or free up iCloud storage.",
+          )}
+        </p>
+        <p className="text-cap text-muted-foreground">
+          {t(
+            'Each viewer sees the photos, or the photos and the files: they are given apart, so a viewer of the photos does not start seeing the files when their backup is turned on.',
           )}
         </p>
         {superAdmin ? (
@@ -224,7 +279,7 @@ export function VersionsCard({ account }: { account: AccountDetail }) {
           return (
             <li
               key={key}
-              className="flex min-h-14 items-center gap-3 border-b border-border py-2 last:border-b-0"
+              className="flex min-h-14 flex-wrap items-center gap-3 border-b border-border py-2 last:border-b-0"
             >
               <span id={labelId} className="flex flex-1 flex-col">
                 <span className="text-sm">{label}</span>

@@ -5,26 +5,46 @@ import type { MockDb } from '../db'
 import type { MockKit } from '../kit'
 
 import { auditEntries } from './audit'
+import { filesBytes, filesFolderOf } from './files'
 
 import { activityMessages } from '@/api/model/overview'
 import type { ActivityItem, StorageSummary } from '@/api/types'
 
 function storage(db: MockDb): StorageSummary {
-  return {
-    roots: db.roots.map((root) => ({
-      path: root.path,
-      totalBytes: root.totalBytes,
-      freeBytes: root.freeBytes,
-      accounts: db.accounts
-        .filter((a) => a.detail.backupPath.startsWith(`${root.path}/`))
-        .map((a) => ({
+  const under = (root: string, folder: string | null) => folder?.startsWith(`${root}/`) === true
+  const roots = db.roots.map((root) => ({
+    path: root.path,
+    totalBytes: root.totalBytes,
+    freeBytes: root.freeBytes,
+    accounts: db.accounts
+      .map((a) => {
+        // Each folder counts under the root it lies in.
+        const photosBytes = under(root.path, a.detail.backupPath) ? a.detail.usedBytes : 0
+        const files = under(root.path, filesFolderOf(db, a)) ? filesBytes(db, a) : 0
+        return {
           id: a.id,
           name: a.name,
-          usedBytes: a.detail.usedBytes,
+          usedBytes: photosBytes + files,
+          photosBytes,
+          filesBytes: files,
           disabled: a.status === 'disabled',
-        })),
-    })),
+          here: photosBytes > 0 || under(root.path, a.detail.backupPath) || files > 0,
+        }
+      })
+      .filter((a) => a.here)
+      .map(({ here: _here, ...a }) => a)
+      .sort((a, b) => b.usedBytes - a.usedBytes),
+  }))
+  const sum = (key: 'photosBytes' | 'filesBytes') =>
+    roots.reduce((s, r) => s + r.accounts.reduce((t, a) => t + a[key], 0), 0)
+  return {
+    roots,
     cache: db.cache,
+    totals: {
+      photosBytes: sum('photosBytes'),
+      filesBytes: sum('filesBytes'),
+      cacheBytes: db.cache.usedBytes,
+    },
   }
 }
 

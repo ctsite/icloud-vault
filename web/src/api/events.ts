@@ -8,6 +8,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
 import { applyProgress, invalidateAccounts } from './accounts'
+import { filesKeys, invalidateFiles } from './files'
 import { queryKeys } from './queries'
 import { subscribe, type SseSubscription } from './sse'
 import { updateKeys } from './updates'
@@ -67,7 +68,16 @@ function coreHandlers(client: QueryClient): [string, Handler][] {
         applyProgress(client, id, progress)
       },
     ],
-    ['sync.finished', (data) => invalidateAccounts(client, accountId(data))],
+    [
+      'sync.finished',
+      (data) => {
+        invalidateAccounts(client, accountId(data))
+        // A first sync of files ends with the run.
+        void client.invalidateQueries({ queryKey: filesKeys.all })
+      },
+    ],
+    // Someone removed, restored or cleared files, or a sync changed a drive: the files pages reload.
+    ['files.changed', () => invalidateFiles(client)],
     ['account.updated', (data) => invalidateAccounts(client, accountId(data))],
     // Administrators: a check, a skip, "remind me later", an upgrade starting or ending.
     // The update status, the upgrade and the navigation's dot reload wherever they show.

@@ -469,6 +469,7 @@ export function AddViewerDialog({ account, open, onOpenChange }: DialogProps) {
   const candidates = useViewerCandidates(account.id, open)
   const change = useViewerChange(account.id)
   const [chosen, setChosen] = useState<string | null>(null)
+  const [scope, setScope] = useState<'photos' | 'files'>('photos')
   const name = useId()
   const people = candidates.data?.items ?? []
   const person = people.find((p) => p.id === chosen) ?? null
@@ -476,6 +477,7 @@ export function AddViewerDialog({ account, open, onOpenChange }: DialogProps) {
   const close = (next: boolean) => {
     if (!next) {
       setChosen(null)
+      setScope('photos')
       change.reset()
     }
     onOpenChange(next)
@@ -499,7 +501,7 @@ export function AddViewerDialog({ account, open, onOpenChange }: DialogProps) {
             onClick={() =>
               person &&
               change.mutate(
-                { userId: person.id, add: true },
+                { userId: person.id, add: true, files: scope === 'files' },
                 {
                   onSuccess: () => {
                     close(false)
@@ -551,6 +553,23 @@ export function AddViewerDialog({ account, open, onOpenChange }: DialogProps) {
           ))}
         </fieldset>
       )}
+      {people.length > 0 ? (
+        <div className="flex flex-col gap-1.5">
+          <span id={`${name}-scope`} className={labelClass}>
+            {t('What they see')}
+          </span>
+          <SegmentedControl<'photos' | 'files'>
+            aria-labelledby={`${name}-scope`}
+            value={scope}
+            onValueChange={setScope}
+            options={[
+              { value: 'photos', label: t('Photos', { context: 'scope' }) },
+              { value: 'files', label: t('Photos and files') },
+            ]}
+          />
+          <p className={hintClass}>{t('This can be changed later in the list.')}</p>
+        </div>
+      ) : null}
       {consequence ? <p className="text-sm">{consequence}</p> : null}
       {change.isError ? (
         <Alert tone="err" role="alert">

@@ -193,11 +193,24 @@ export function MyAccounts() {
   )
 }
 
+/** Whether any account the user owns backs its files up. */
+function useSeesFilesBackedUp(): boolean {
+  const user = useCurrentUser()
+  return (
+    useAccounts().data?.items.some((a) => a.owner?.id === user.id && a.files?.enabled === true) ??
+    false
+  )
+}
+
 export function Vault({ always = false }: { always?: boolean }) {
   const { t } = useTranslation()
   const vault = useVaultSummary().data
   const user = useCurrentUser()
   const owns = useAccounts().data?.items.some((a) => a.owner?.id === user.id) ?? false
+  // Files kept only here, for those who back files up (or still keep some).
+  const backsUpFiles = useSeesFilesBackedUp()
+  const files = vault?.files
+  const showFiles = !!files && (files.onlyInVaultCount > 0 || files.trashCount > 0 || backsUpFiles)
   // Without accounts of one's own and nothing kept, there is no vault to show (except on its own page).
   if (!always && !owns && !(vault && (vault.trashCount > 0 || vault.onlyInVaultCount > 0))) {
     return null
@@ -206,7 +219,12 @@ export function Vault({ always = false }: { always?: boolean }) {
     <Section id="me-vault" title={t('Vault')} titleHidden={always}>
       {listCard(
         <>
-          <div className="grid grid-cols-2 gap-3 p-4">
+          <div
+            className={cn(
+              'grid gap-3 p-4',
+              showFiles ? 'grid-cols-2 md:grid-cols-3' : 'grid-cols-2',
+            )}
+          >
             <div>
               <p className="text-[24px] leading-[30px] font-semibold text-primary tabular-nums">
                 {vault ? formatBytes(vault.freedBytes) : '—'}
@@ -225,6 +243,18 @@ export function Vault({ always = false }: { always?: boolean }) {
               </p>
               <p className="text-cap text-muted-foreground">{t('Kept only here')}</p>
             </div>
+            {showFiles ? (
+              <div>
+                <p className="text-[24px] leading-[30px] font-semibold tabular-nums">
+                  {t('{n} files', {
+                    defaultValue_one: '{n} file',
+                    count: files.onlyInVaultCount,
+                    n: formatNumber(files.onlyInVaultCount),
+                  })}
+                </p>
+                <p className="text-cap text-muted-foreground">{t('Files only in the vault')}</p>
+              </div>
+            ) : null}
           </div>
           <RowLink to="/free-space" className="border-t border-border">
             <FreeSpaceIcon className="text-primary" />
@@ -251,6 +281,31 @@ export function Vault({ always = false }: { always?: boolean }) {
             <TrashIcon className="text-muted-foreground" />
             <span className="flex-1">{t('Trash')}</span>
           </RowLink>
+          {showFiles ? (
+            <>
+              <RowLink to={paths.filesLeft}>
+                <HistoryIcon className="text-muted-foreground" />
+                <span className="flex-1">{t('Files recently deleted in iCloud')}</span>
+              </RowLink>
+              <RowLink
+                to={paths.filesTrash}
+                trailing={
+                  files.trashCount > 0 ? (
+                    <span className="text-cap text-muted-foreground tabular-nums">
+                      {t('{n} items', {
+                        defaultValue_one: '{n} item',
+                        count: files.trashCount,
+                        n: formatNumber(files.trashCount),
+                      })}
+                    </span>
+                  ) : undefined
+                }
+              >
+                <TrashIcon className="text-muted-foreground" />
+                <span className="flex-1">{t('Files in the trash')}</span>
+              </RowLink>
+            </>
+          ) : null}
         </>,
       )}
     </Section>

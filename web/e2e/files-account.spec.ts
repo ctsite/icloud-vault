@@ -1,0 +1,156 @@
+import { expect, open, scan, test, zhT } from './fixtures'
+
+function toast(page: import('@playwright/test').Page, text: string) {
+  return page.getByText(text, { exact: true }).first()
+}
+
+test.describe('an account’s files', () => {
+  test('turns the backup on in four steps; nothing is downloaded before the last', async ({
+    page,
+  }) => {
+    await open(page, '/settings/accounts/a_dad/files', 'super-admin')
+    await page.getByRole('button', { name: zhT('Turn on the backup of files') }).click()
+    const flow = page.getByRole('region', { name: zhT('Turn on the backup of files') })
+    await expect(flow.getByRole('list', { name: zhT('Steps') })).toBeVisible()
+    await expect(flow).toContainText(
+      zhT('Accounts with Advanced Data Protection are not supported'),
+    )
+    await scan(page)
+    await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+    // Where: the default beside the photos folder.
+    await expect(flow.getByLabel(zhT('Files folder'))).toHaveValue('/icloud-2/dad-files')
+    await scan(page)
+    await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+    // Which folders: as iCloud has them now, all chosen.
+    const downloads = flow.getByRole('checkbox', { name: 'Downloads' })
+    await expect(downloads).toBeChecked()
+    await downloads.uncheck()
+    await scan(page)
+    await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+    await expect(flow).toContainText(zhT('Not backed up: {names}', { names: 'Downloads' }))
+    await expect(flow).toContainText(zhT('The first sync runs in the background.'))
+    await scan(page)
+    await flow.getByRole('button', { name: zhT('Start the first sync') }).click()
+    await expect(
+      toast(page, zhT('The backup of files is on; the first sync started.')),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('switch', { name: zhT('Back up iCloud Drive files') }),
+    ).toBeChecked()
+    await expect(page.getByText(zhT('First sync in progress'))).toBeVisible()
+  })
+
+  test('a folder that overlaps another backup is refused at its step', async ({ page }) => {
+    await open(page, '/settings/accounts/a_dad/files', 'super-admin')
+    await page.getByRole('button', { name: zhT('Turn on the backup of files') }).click()
+    const flow = page.getByRole('region', { name: zhT('Turn on the backup of files') })
+    await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+    await flow.getByLabel(zhT('Files folder')).fill('/icloud/ming')
+    await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+    await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+    await flow.getByRole('button', { name: zhT('Start the first sync') }).click()
+    await expect(flow.getByLabel(zhT('Files folder'))).toBeVisible()
+    await expect(flow).toContainText(
+      zhT("This folder overlaps another iCloud account's backup folder. Choose another."),
+    )
+  })
+
+  test.describe('while iCloud is busy', () => {
+    test.use({ serverMayBeBusy: true })
+    test('the folders can’t be listed yet, and say when to try', async ({ page }) => {
+      await open(page, '/settings/accounts/a_dad/files', 'super-admin', 'files-estimate-busy')
+      await page.getByRole('button', { name: zhT('Turn on the backup of files') }).click()
+      const flow = page.getByRole('region', { name: zhT('Turn on the backup of files') })
+      await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+      await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+      await expect(flow.getByRole('alert')).toContainText(
+        zhT('iCloud is busy. Try again in {n} minutes.', { n: 2 }),
+      )
+      await expect(flow.getByRole('button', { name: zhT('Next', {}, 'step') })).toBeDisabled()
+    })
+  })
+
+  test('the settings: a viewer given the files through the bar of changes', async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming/files', 'super-admin')
+    await expect(page.getByLabel(zhT('Files folder'))).toHaveValue('/icloud/ming-files')
+    await expect(page.getByRole('checkbox', { name: 'Scans' })).toBeChecked()
+    await scan(page)
+    await page.getByRole('switch', { name: zhT('Sees the files too') }).click()
+    const bar = page.getByRole('region', { name: zhT('Changes not applied') })
+    await expect(bar).toContainText(zhT('let {name} see the files', { name: 'Meiling Chen' }))
+    await bar.getByRole('button', { name: zhT('Apply') }).click()
+    await expect(toast(page, zhT('The files settings are saved.'))).toBeVisible()
+    await expect(bar).toHaveCount(0)
+    await expect(page.getByText(zhT('Viewer, sees the photos and files'))).toBeVisible()
+    // Who can see it says the same.
+    await page.getByRole('tab', { name: zhT('Who can see it') }).click()
+    await expect(
+      page.getByRole('combobox', { name: zhT('What {name} sees', { name: 'Meiling Chen' }) }),
+    ).toHaveText(zhT('Photos and files'))
+  })
+
+  test('folders left out and turned off, then on again', async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming/files', 'super-admin')
+    await page.getByRole('checkbox', { name: 'Downloads' }).uncheck()
+    const bar = page.getByRole('region', { name: zhT('Changes not applied') })
+    await expect(bar).toContainText(zhT('the folders to back up'))
+    await bar.getByRole('button', { name: zhT('Apply') }).click()
+    await expect(toast(page, zhT('The files settings are saved.'))).toBeVisible()
+    await expect(page.getByRole('checkbox', { name: 'Downloads' })).not.toBeChecked()
+    await page.getByRole('switch', { name: zhT('Back up iCloud Drive files') }).click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: zhT('Turn off the backup') })
+      .click()
+    await expect(toast(page, zhT('The backup of files is off.'))).toBeVisible()
+    await page.getByRole('button', { name: zhT('Turn it on again') }).click()
+    await expect(toast(page, zhT('The backup of files is on again.'))).toBeVisible()
+  })
+
+  test('an administrator without the files may still set the backup up', async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming/files', 'admin')
+    await expect(page.getByRole('tab', { name: zhT('Files') })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await expect(page.getByLabel(zhT('Files folder'))).toHaveValue('/icloud/ming-files')
+  })
+
+  test('the account’s overview counts its files', async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming', 'super-admin')
+    const figures = page.getByRole('region', {
+      name: zhT('{account} in figures', { account: "Ming's iCloud" }),
+    })
+    await expect(figures).toContainText(zhT('Files'))
+  })
+})
+
+test.describe('who can see an account', () => {
+  test('each viewer sees the photos, or the photos and the files', async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming/access', 'super-admin')
+    const scope = page.getByRole('combobox', {
+      name: zhT('What {name} sees', { name: 'Meiling Chen' }),
+    })
+    await expect(scope).toHaveText(zhT('Photos', {}, 'scope'))
+    await scan(page)
+    await scope.click()
+    await page.getByRole('option', { name: zhT('Photos and files') }).click()
+    await expect(
+      toast(page, zhT('{name} sees the photos and files now.', { name: 'Meiling Chen' })),
+    ).toBeVisible()
+    await expect(scope).toHaveText(zhT('Photos and files'))
+  })
+
+  test('a new viewer is given the photos, or the photos and the files', async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming/access', 'super-admin')
+    await page.getByRole('button', { name: zhT('Add viewer') }).click()
+    const dialog = page.getByRole('dialog', { name: zhT('Add a viewer') })
+    await dialog.getByRole('radio', { name: 'Hua Wang' }).check()
+    await dialog.getByRole('radio', { name: zhT('Photos and files') }).click()
+    await scan(page)
+    await dialog.getByRole('button', { name: zhT('Give access') }).click()
+    await expect(
+      page.getByRole('combobox', { name: zhT('What {name} sees', { name: 'Hua Wang' }) }),
+    ).toHaveText(zhT('Photos and files'))
+  })
+})

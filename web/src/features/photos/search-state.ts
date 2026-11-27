@@ -3,13 +3,15 @@
  * filters. The address uses an inclusive "to" day, as people read a date
  * range; the list it becomes uses the list's exclusive `until`.
  */
-import type { MediaType } from '@/api/types'
+import type { MediaType, SearchScope } from '@/api/types'
 import { listSource, type ListSource } from '@/features/library/list-source'
 
 export type LocationFilter = 'any' | 'with' | 'without'
 export type StorageFilter = 'all' | 'vault' | 'icloud'
 
 export interface SearchState {
+  /** What is searched: photos and files (default), photos or files (docs/api/library.md, "Search scope"). */
+  scope: SearchScope
   q: string
   /** Capture days, `YYYY-MM-DD`, both inclusive; empty when open. */
   from: string
@@ -26,6 +28,7 @@ export interface SearchState {
 }
 
 export const emptySearch: SearchState = {
+  scope: 'all',
   q: '',
   from: '',
   to: '',
@@ -51,7 +54,9 @@ export function readSearch(params: URLSearchParams): SearchState {
   const to = params.get('to') ?? ''
   const location = params.get('hasLocation')
   const storage = params.get('inIcloud')
+  const scope = params.get('scope')
   return {
+    scope: scope === 'photos' || scope === 'files' ? scope : 'all',
     q: params.get('q') ?? '',
     from: day.test(from) ? from : '',
     to: day.test(to) ? to : '',
@@ -85,7 +90,37 @@ export function writeSearch(state: SearchState): URLSearchParams {
   set('camera', state.camera)
   set('album', state.album)
   set('annotationSource', state.source)
+  if (state.scope !== 'all') params.set('scope', state.scope)
   return params
+}
+
+/** The filters that only photos have: choosing one searches photos only. */
+export function photoFilters(state: SearchState): boolean {
+  return (
+    state.media.length > 0 ||
+    state.favorite ||
+    state.location !== 'any' ||
+    !!state.place ||
+    state.storage !== 'all' ||
+    !!state.camera ||
+    !!state.album ||
+    !!state.source
+  )
+}
+
+/** The same search without the filters only photos have (for all, or files). */
+export function withoutPhotoFilters(state: SearchState): SearchState {
+  return {
+    ...state,
+    media: [],
+    favorite: false,
+    location: 'any',
+    place: '',
+    storage: 'all',
+    camera: '',
+    album: '',
+    source: '',
+  }
 }
 
 /** The day after a `YYYY-MM-DD` day. */
@@ -97,12 +132,13 @@ export function nextDay(text: string): string {
 
 /** Whether there is anything to search for: words or a filter. */
 export function isSearching(state: SearchState): boolean {
-  return writeSearch(state).toString() !== ''
+  return writeSearch({ ...state, scope: 'all' }).toString() !== ''
 }
 
 /** How many filters are set (the words are not a filter). */
 export function filterCount(state: SearchState): number {
-  return [...writeSearch({ ...state, q: '' }).keys()].filter((name) => name !== 'to').length
+  return [...writeSearch({ ...state, q: '', scope: 'all' }).keys()].filter((name) => name !== 'to')
+    .length
 }
 
 /**

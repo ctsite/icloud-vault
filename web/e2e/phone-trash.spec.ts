@@ -49,7 +49,7 @@ test.describe('the trash on a phone', () => {
   test('the review of what left iCloud opens from the vault', async ({ page }) => {
     await page.clock.install({ time: morning })
     await open(page, '/settings/vault', 'super-admin')
-    const row = page.getByRole('link', { name: zhT('Recently deleted in iCloud') })
+    const row = page.getByRole('link', { name: zhT('Recently deleted in iCloud'), exact: true })
     await expect(row).toHaveText(zhT('Recently deleted in iCloud'))
     await row.tap()
     await expect(

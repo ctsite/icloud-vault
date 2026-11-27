@@ -178,11 +178,14 @@ export function SearchToolbar({
   state,
   accounts,
   onChange,
+  leading,
 }: {
   state: SearchState
   /** The accounts the user sees. */
   accounts: readonly AccountSummary[]
   onChange: (next: SearchState) => void
+  /** Before the filters: what is searched (all, photos, files), for those who see files. */
+  leading?: ReactNode
 }) {
   const { t, i18n } = useTranslation()
   const language = i18n.language
@@ -198,6 +201,12 @@ export function SearchToolbar({
       aria-label={t('Filters')}
       className="glass pointer-events-auto flex min-h-[52px] flex-wrap items-center gap-1 rounded-[26px] p-1.5"
     >
+      {leading ? (
+        <>
+          {leading}
+          <span aria-hidden="true" className="mx-1 h-6 w-px shrink-0 bg-glass-stroke" />
+        </>
+      ) : null}
       <FilterButton
         label={t('Date')}
         value={dateText(t, state, language)}

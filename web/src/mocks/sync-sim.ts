@@ -39,6 +39,8 @@ export function progressBody(db: MockDb, account: MockAccount, now: number): Syn
     currentFile: downloading
       ? `${new Date(now).getFullYear()}/${String(new Date(now).getMonth() + 1).padStart(2, '0')}/${String(new Date(now).getDate()).padStart(2, '0')}/${run.fileStem}${String(4000 + state.done).padStart(4, '0')}.HEIC`
       : null,
+    // The files' part is added per user (areas/files.ts), as only some see it.
+    files: null,
   }
 }
 

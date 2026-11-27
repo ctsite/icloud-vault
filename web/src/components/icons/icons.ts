@@ -290,3 +290,57 @@ export const MutedIcon = createIcon(
 )
 /** Full screen. */
 export const FullScreenIcon = createIcon('FullScreen', 'M4,9V4h5M20 9V4h-5M4,15v5h5M20 15v5h-5')
+/** A text document (PDF, plain text, Pages). */
+export const FileTextIcon = createIcon(
+  'FileText',
+  'M13.5 3.5h-6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-10zM13.5 3.5v5h5M9 13h6M9 16.5h4',
+)
+/** A spreadsheet (Numbers, Excel). */
+export const SheetIcon = createIcon(
+  'Sheet',
+  'M4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-11A1.5 1.5 0 0 1 4.5 5zM3 10h18M3 14.5h18M9 5v14',
+)
+/** A presentation (Keynote, PowerPoint). */
+export const SlidesIcon = createIcon(
+  'Slides',
+  'M3,4.5h18M4.5 4.5v10h15v-10M12 14.5v3.5M8.5 20.5L12 18l3.5 2.5',
+)
+/** An archive (ZIP and the like). */
+export const ArchiveIcon = createIcon(
+  'Archive',
+  'M4,7.5h16v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM3 4h18v3.5H3zM10 12h4',
+)
+/** Sound. */
+export const AudioIcon = createIcon(
+  'Audio',
+  'M9 18V5.5l11-2V16M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM20 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
+)
+/** A list (the list view). */
+export const ListIcon = createIcon(
+  'List',
+  'M8.5 6.5h11M8.5 12h11M8.5 17.5h11M4.5 6.5h.2M4.5 12h.2M4.5 17.5h.2',
+)
+/** Sort order. */
+export const SortIcon = createIcon(
+  'Sort',
+  'M7.5 4.5v15M4 16l3.5 3.5L11 16M16.5 19.5v-15M13 8l3.5-3.5L20 8',
+)
+/** A side panel (the info panel). */
+export const SidebarIcon = createIcon(
+  'Sidebar',
+  'M4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-11A1.5 1.5 0 0 1 4.5 5zM14.5 5v14',
+)
+/** Restore, put back. */
+export const UndoIcon = createIcon('Undo', 'M8.5 6.5L4 11l4.5 4.5M4 11h10a5 5 0 0 1 0 10h-2')
+/** A computer's desktop. */
+export const DesktopIcon = createIcon(
+  'Desktop',
+  'M4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5zM9 20.5h6M12 17v3.5',
+)
+/** The web. */
+export const GlobeIcon = createIcon(
+  'Globe',
+  'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5S9.4 5.9 12 3.5z',
+)
+/** Smaller (zoom out). */
+export const MinusIcon = createIcon('Minus', 'M5,12h14')

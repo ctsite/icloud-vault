@@ -12,6 +12,7 @@ const suggestions: SearchSuggestions = {
   places: [{ name: 'Shibuya, Tokyo', count: 40 }],
   cameras: [{ model: 'EOS R6', count: 12 }],
   labels: [{ name: 'coast', source: { namespace: 'scene-tags', name: 'Scene tags' }, count: 9 }],
+  files: [],
 }
 
 describe('search suggestions', () => {

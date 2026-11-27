@@ -10,6 +10,7 @@ import type { MockKit } from '../kit'
 import * as accounts from './accounts'
 import * as albums from './albums'
 import * as downloads from './downloads'
+import * as files from './files'
 import * as library from './library'
 import * as link from './link'
 import * as passkeys from './passkeys'
@@ -25,6 +26,8 @@ import * as overview from './overview'
 import * as personal from './personal'
 
 const areas = [
+  // Before accounts: its `/accounts/:id/files` sits beside the accounts area's paths.
+  files,
   // Before the library: its list handlers answer albums and searches, and pass the rest on.
   albums,
   library,

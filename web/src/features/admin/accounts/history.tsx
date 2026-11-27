@@ -25,6 +25,26 @@ import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 /** The items of one run that still fail, with retry for each and for all. */
+/** A run's count of photos, and under it the files' part when the run read the drive. */
+function RunCount({ photos, files }: { photos: number; files: number | undefined }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      {formatNumber(photos)}
+      {files !== undefined ? (
+        <span className="block text-cap text-muted-foreground">
+          {t('Files: {n}', { n: formatNumber(files) })}
+        </span>
+      ) : null}
+    </>
+  )
+}
+
+/** A failure of the backup of files: the stage `files`, or the server's `files_phase` (reading the drive). */
+function isFilesStage(stage: string): boolean {
+  return stage === 'files' || stage === 'files_phase'
+}
+
 function Failures({
   account,
   failures,
@@ -77,8 +97,15 @@ function Failures({
             className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-3.5 py-2.5 last:border-b-0"
           >
             {failure.fileName ? (
-              <span className="mono min-w-0 flex-[1_1_220px] text-sm break-all">
-                {failure.fileName}
+              <span className="flex min-w-0 flex-[1_1_220px] flex-col">
+                <span className="mono text-sm break-all">{failure.fileName}</span>
+                {isFilesStage(failure.stage) ? (
+                  <span className="text-cap text-muted-foreground">{t('iCloud Drive')}</span>
+                ) : null}
+              </span>
+            ) : isFilesStage(failure.stage) ? (
+              <span className="min-w-0 flex-[1_1_220px] text-sm text-muted-foreground">
+                {t('iCloud Drive')}
               </span>
             ) : (
               <span className="min-w-0 flex-[1_1_220px] text-sm text-muted-foreground">
@@ -130,9 +157,15 @@ function RunCells({ run }: { run: SyncRun }) {
       <Td>
         <Pill tone={result.tone}>{result.label}</Pill>
       </Td>
-      <Td numeric>{formatNumber(run.counts.added)}</Td>
-      <Td numeric>{formatNumber(run.counts.updated)}</Td>
-      <Td numeric>{formatNumber(run.counts.leftIcloud)}</Td>
+      <Td numeric>
+        <RunCount photos={run.counts.added} files={run.counts.files?.added} />
+      </Td>
+      <Td numeric>
+        <RunCount photos={run.counts.updated} files={run.counts.files?.updated} />
+      </Td>
+      <Td numeric>
+        <RunCount photos={run.counts.leftIcloud} files={run.counts.files?.leftIcloud} />
+      </Td>
       <Td numeric className={cn(run.counts.failed > 0 && 'font-semibold text-st-err')}>
         {formatNumber(run.counts.failed)}
       </Td>
@@ -159,11 +192,17 @@ function RunCard({ run }: { run: SyncRun }) {
         <dt className="text-muted-foreground">{t('Type', { context: 'run' })}</dt>
         <dd className="m-0">{causeLabel(t, run.cause, run.kind)}</dd>
         <dt className="text-muted-foreground">{t('Added')}</dt>
-        <dd className="m-0 tabular-nums">{formatNumber(run.counts.added)}</dd>
+        <dd className="m-0 tabular-nums">
+          <RunCount photos={run.counts.added} files={run.counts.files?.added} />
+        </dd>
         <dt className="text-muted-foreground">{t('Updated')}</dt>
-        <dd className="m-0 tabular-nums">{formatNumber(run.counts.updated)}</dd>
+        <dd className="m-0 tabular-nums">
+          <RunCount photos={run.counts.updated} files={run.counts.files?.updated} />
+        </dd>
         <dt className="text-muted-foreground">{t('Now only in the vault')}</dt>
-        <dd className="m-0 tabular-nums">{formatNumber(run.counts.leftIcloud)}</dd>
+        <dd className="m-0 tabular-nums">
+          <RunCount photos={run.counts.leftIcloud} files={run.counts.files?.leftIcloud} />
+        </dd>
         <dt className="text-muted-foreground">{t('Failed', { context: 'count' })}</dt>
         <dd
           className={cn('m-0 tabular-nums', run.counts.failed > 0 && 'font-semibold text-st-err')}

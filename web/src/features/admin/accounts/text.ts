@@ -41,6 +41,8 @@ export function stageLabel(t: TFunction, stage: SyncStage): string {
       return t('Organizing', { context: 'stage' })
     case 'previews':
       return t('Making previews', { context: 'stage' })
+    case 'files':
+      return t('iCloud Drive files', { context: 'stage' })
   }
 }
 

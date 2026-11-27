@@ -8,6 +8,8 @@
  */
 import type { AccountAccess, MessageArgs, UserSummary } from '../types'
 
+import type { AccountFiles, FileCounts, FilesProgress } from './files'
+
 import { msg } from '@/i18n/server-messages'
 
 /** `vault`: iCloud deletions stay here (default). `mirror`: they follow iCloud. */
@@ -75,9 +77,10 @@ export interface Filters {
 /**
  * The run in progress. Stages as people see them: `listing` (the engine's
  * `connecting` and `listing`), `downloading`, `organizing` (`deletions`),
- * `previews` (`media`).
+ * `previews` (`media`); `files`: reading and downloading iCloud Drive,
+ * after the photos (docs/api/files.md).
  */
-export type SyncStage = 'listing' | 'downloading' | 'organizing' | 'previews'
+export type SyncStage = 'listing' | 'downloading' | 'organizing' | 'previews' | 'files'
 
 export interface SyncProgress {
   runId: string
@@ -97,8 +100,10 @@ export interface SyncProgress {
   bytesPerSecond: number | null
   /** Seconds left, when known. Server addition. */
   secondsLeft: number | null
-  /** The file being written, relative to the backup folder. Server addition. */
+  /** The file being written, relative to the backup folder; photos only. Server addition. */
   currentFile: string | null
+  /** The backup of files in this run; null for those who do not see the account's files. */
+  files: FilesProgress | null
 }
 
 /** The catalog's `RunKind` and `RunCause`. */
@@ -125,6 +130,8 @@ export interface SyncRun {
     /** Photos found gone from iCloud; they stay in the vault ("now only in the vault"). */
     leftIcloud: number
     failed: number
+    /** The backup of files' part; null when the run did not read the drive or the caller does not see its files. */
+    files: FileCounts | null
   }
   /** Why it failed, when it did. */
   error: Message | null
@@ -221,6 +228,10 @@ export interface AccountDetail {
   held: HeldDeletions | null
   /** What the signed-in user may change: administrators everything; the owner the schedule, mode and viewers. */
   canManage: boolean
+  /** The backup of iCloud Drive; null for those who do not see its files (docs/api/files.md). */
+  files: AccountFiles | null
+  /** Ids of the viewers who see the files too. */
+  fileViewers: string[]
 }
 
 export interface SyncRunList {
@@ -286,6 +297,11 @@ export interface RemovalPreview {
   /** Files this service wrote into the backup folder. */
   files: number
   backupBytes: number
+  /** The files folder of the account's iCloud Drive; null when it was never turned on. */
+  filesFolder: string | null
+  /** Files this service wrote into the files folder, and their bytes. */
+  driveFiles: number
+  driveBytes: number
 }
 
 /** `POST /accounts/{id}/failures/retry`: which failures (null: every retryable one). */

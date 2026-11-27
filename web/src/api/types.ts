@@ -8,6 +8,7 @@
  */
 
 import type { SyncMode, SyncProgress } from './model/accounts'
+import type { AccountFiles, VaultFiles } from './model/files'
 
 export * from './model/accounts'
 export * from './model/link'
@@ -24,6 +25,7 @@ export * from './model/viewer'
 export * from './model/trash'
 export * from './model/albums'
 export * from './model/passkeys'
+export * from './model/files'
 
 /** A user's role on the website (the catalog's `role` column). */
 export type Role = 'super_admin' | 'admin' | 'user'
@@ -270,6 +272,10 @@ export interface AccountSummary {
   sync: SyncProgress | null
   /** Mirror mode: deletions waiting for a decision. */
   heldCount: number | null
+  /** The backup of iCloud Drive; null for those who do not see its files (docs/api/files.md). */
+  files: AccountFiles | null
+  /** Ids of the viewers who see the files too (a part of `viewers`). */
+  fileViewers: string[]
 }
 
 export interface AccountList {
@@ -289,6 +295,8 @@ export interface VaultSummary {
    * NAS: the instance's trash period (addition).
    */
   trashDays: number
+  /** The files of the user's own accounts (addition, docs/api/files.md). */
+  files: VaultFiles
 }
 
 /** What needs the signed-in user's attention, for badges in the navigation. */

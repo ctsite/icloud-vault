@@ -2,7 +2,9 @@
  * Dates and durations as the grid shows them, with the formatters cached:
  * a fling renders hundreds of tiles and headings a second.
  */
-import type { Language } from '@/api/types'
+import type { TFunction } from 'i18next'
+
+import type { AssetSummary, Language } from '@/api/types'
 
 const cache = new Map<string, Intl.DateTimeFormat>()
 
@@ -105,4 +107,25 @@ export function duration(ms: number): string {
   const s = total % 60
   const ss = String(s).padStart(2, '0')
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
+}
+
+/** A tile's accessible name: its kind, length for videos, when it was taken, and whether a favourite. */
+export function tileLabel(t: TFunction, item: AssetSummary, language: Language): string {
+  const when = takenAt(item.localTime, language)
+  if (item.kind === 'video') {
+    // The length is on the tile, so it is in the name too.
+    const length = duration(item.durationMs ?? 0)
+    return item.favorite
+      ? t('Video, {duration}, {when}, favorite', { duration: length, when })
+      : t('Video, {duration}, {when}', { duration: length, when })
+  }
+  if (item.flags.includes('live')) {
+    return item.favorite
+      ? t('Live Photo, {when}, favorite', { when })
+      : t('Live Photo, {when}', { when })
+  }
+  if (item.flags.includes('burst')) {
+    return item.favorite ? t('Burst, {when}, favorite', { when }) : t('Burst, {when}', { when })
+  }
+  return item.favorite ? t('Photo, {when}, favorite', { when }) : t('Photo, {when}', { when })
 }

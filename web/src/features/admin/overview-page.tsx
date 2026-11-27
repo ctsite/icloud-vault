@@ -316,10 +316,20 @@ function BackupRow({ account }: { account: AccountSummary }) {
         defaultValue_one: '{n} item',
       })
   const label = 'text-cap text-muted-foreground'
+  // The backup of files, for those who see the account's files.
+  const files = account.files
+    ? account.files.enabled || account.files.fileCount > 0
+      ? formatNumber(account.files.fileCount)
+      : t('Not on')
+    : null
   return (
     <Link
       to={paths.account(account.id)}
-      className="grid min-h-[60px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-muted md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(110px,auto)_minmax(0,0.8fr)]"
+      className={cn(
+        'grid min-h-[60px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-muted md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(110px,auto)_minmax(0,0.8fr)]',
+        files !== null &&
+          'md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.7fr)_minmax(0,0.6fr)_minmax(110px,auto)_minmax(0,0.8fr)]',
+      )}
     >
       <span className="flex min-w-0 items-center gap-3">
         <PersonAvatar person={account.owner} />
@@ -337,6 +347,12 @@ function BackupRow({ account }: { account: AccountSummary }) {
         <span className={label}>{t('Photos')}</span>
         <span className="text-sm tabular-nums">{photos}</span>
       </span>
+      {files !== null ? (
+        <span className="flex min-w-0 flex-col max-md:hidden">
+          <span className={label}>{t('Files')}</span>
+          <span className="text-sm tabular-nums">{files}</span>
+        </span>
+      ) : null}
       <span className="flex justify-end md:justify-start">
         <StatusPill status={account.status} />
       </span>
@@ -460,6 +476,10 @@ function StorageCard({ accounts }: { accounts: AccountSummary[] }) {
     const owner = accounts.find((a) => a.id === id)?.owner?.avatarColor ?? 0
     return avatarBar[owner]
   }
+  // Files apart from photos once any account backs them up (or a server that splits them).
+  const split =
+    !!storage.data?.totals &&
+    (storage.data.totals.filesBytes > 0 || accounts.some((a) => a.files?.enabled))
   return (
     <Card className="flex flex-col gap-4 p-5">
       <h2 className="text-lg font-semibold">{t('Storage')}</h2>
@@ -469,11 +489,25 @@ function StorageCard({ accounts }: { accounts: AccountSummary[] }) {
         <p className="text-sm text-muted-foreground">{errorMessage(t, storage.error)}</p>
       ) : (
         <>
-          {storage.data.roots.map((root, index) => (
-            <StorageRootView key={root.path} root={root} first={index === 0} colour={colour} />
-          ))}
+          {storage.data.roots.map((root, index) =>
+            split && !(root.totalBytes > 0 && root.freeBytes < root.totalBytes * lowShare) ? (
+              <StorageSplitView
+                key={root.path}
+                root={root}
+                first={index === 0}
+                accounts={accounts}
+              />
+            ) : (
+              <StorageRootView key={root.path} root={root} first={index === 0} colour={colour} />
+            ),
+          )}
           <p className="flex items-center justify-between gap-3 border-t border-border pt-4 text-cap text-muted-foreground">
-            <span>{t('Thumbnails and previews ({path})', { path: storage.data.cache.path })}</span>
+            <span className="flex items-center gap-2.5">
+              {split ? (
+                <span aria-hidden="true" className="size-2 rounded-full bg-c-cache" />
+              ) : null}
+              {t('Thumbnails and previews ({path})', { path: storage.data.cache.path })}
+            </span>
             <span className="tabular-nums">{formatBytes(storage.data.cache.usedBytes)}</span>
           </p>
         </>
@@ -484,6 +518,122 @@ function StorageCard({ accounts }: { accounts: AccountSummary[] }) {
 
 /** A disk is short of space when less than this share is free. */
 const lowShare = 0.05
+
+/**
+ * A disk with photos and files apart: one bar in two parts (photos, files),
+ * and each account's photos and files (docs/api/overview.md).
+ */
+function StorageSplitView({
+  root,
+  first,
+  accounts,
+}: {
+  root: StorageRoot
+  first: boolean
+  accounts: AccountSummary[]
+}) {
+  const { t } = useTranslation()
+  const photos = root.accounts.reduce((sum, a) => sum + a.photosBytes, 0)
+  const files = root.accounts.reduce((sum, a) => sum + a.filesBytes, 0)
+  const used = photos + files
+  const unknown = root.totalBytes <= 0
+  const low = !unknown && root.freeBytes < root.totalBytes * lowShare
+  const width = (bytes: number) => (el: HTMLSpanElement | null) => {
+    if (el) el.style.width = `${(bytes / root.totalBytes) * 100}%`
+  }
+  const filesOf = (id: string, bytes: number) => {
+    if (bytes > 0) return formatBytes(bytes)
+    const account = accounts.find((a) => a.id === id)
+    return account?.files && !account.files.enabled ? t('Not on') : '—'
+  }
+  return (
+    <div className={cn('flex flex-col gap-3', !first && 'border-t border-border pt-4')}>
+      <p className="flex items-baseline justify-between gap-3">
+        {unknown ? (
+          <Trans
+            i18nKey="<big>{used}</big> used; the disk's free space can't be read"
+            values={{ used: formatBytes(used) }}
+            components={{
+              big: <span className="text-lg font-semibold text-foreground tabular-nums" />,
+            }}
+            parent="span"
+            className="text-sm text-muted-foreground"
+          />
+        ) : (
+          <Trans
+            i18nKey="<big>{used}</big> used, {free} left"
+            values={{ used: formatBytes(used), free: formatBytes(root.freeBytes) }}
+            components={{
+              big: <span className="text-lg font-semibold text-foreground tabular-nums" />,
+            }}
+            parent="span"
+            className={cn('text-sm text-muted-foreground', low && 'text-st-err')}
+          />
+        )}
+        <span className="mono text-cap text-muted-foreground">{root.path}</span>
+      </p>
+      {unknown ? null : (
+        <div
+          role="img"
+          aria-label={t('{path}: {photos} of photos and {files} of files used, {free} left', {
+            path: root.path,
+            photos: formatBytes(photos),
+            files: formatBytes(files),
+            free: formatBytes(root.freeBytes),
+          })}
+          className="flex h-2 gap-px overflow-hidden rounded-full bg-muted-2"
+        >
+          <span ref={width(photos)} className="h-full bg-c-photos" />
+          <span ref={width(files)} className="h-full bg-c-files" />
+        </div>
+      )}
+      <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-sm">
+        <li className="flex items-center gap-2.5">
+          <span aria-hidden="true" className="size-2 rounded-full bg-c-photos" />
+          <span className="flex-1">{t('Photos and videos')}</span>
+          <span className="text-muted-foreground tabular-nums">{formatBytes(photos)}</span>
+        </li>
+        <li className="flex items-center gap-2.5">
+          <span aria-hidden="true" className="size-2 rounded-full bg-c-files" />
+          <span className="flex-1">{t('Files (iCloud Drive)')}</span>
+          <span className="text-muted-foreground tabular-nums">{formatBytes(files)}</span>
+        </li>
+      </ul>
+      {root.accounts.length > 0 ? (
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr className="text-left text-cap text-muted-foreground">
+              <th scope="col" className="border-b border-border py-1.5 font-semibold">
+                {t('iCloud account')}
+              </th>
+              <th scope="col" className="border-b border-border py-1.5 text-right font-semibold">
+                {t('Photos')}
+              </th>
+              <th scope="col" className="border-b border-border py-1.5 text-right font-semibold">
+                {t('Files')}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {root.accounts.map((a) => (
+              <tr key={a.id}>
+                <td className="border-b border-border py-2 [tr:last-child>&]:border-b-0">
+                  {a.disabled ? t('{account} (disabled)', { account: a.name }) : a.name}
+                </td>
+                <td className="border-b border-border py-2 text-right text-muted-foreground tabular-nums [tr:last-child>&]:border-b-0">
+                  {formatBytes(a.photosBytes)}
+                </td>
+                <td className="border-b border-border py-2 text-right text-muted-foreground tabular-nums [tr:last-child>&]:border-b-0">
+                  {filesOf(a.id, a.filesBytes)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </div>
+  )
+}
 
 function StorageRootView({
   root,

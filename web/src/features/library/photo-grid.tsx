@@ -41,7 +41,7 @@ import { useIsDesktop } from '@/lib/hooks'
 
 import { blockQuery, cachedBlock, useBlockData, useListBuckets } from './grid/data'
 import { GridEngine } from './grid/engine'
-import { duration, takenAt } from './grid/format'
+import { tileLabel } from './grid/format'
 import {
   memoryOf,
   savedScroll,
@@ -148,30 +148,6 @@ function metricsFor(
 export function PhotoGrid(props: PhotoGridProps) {
   const list = sourceKey(props.source)
   return <GridView key={list} list={list} {...props} />
-}
-
-function tileLabel(
-  t: ReturnType<typeof useTranslation>['t'],
-  item: AssetSummary,
-  language: Language,
-): string {
-  const when = takenAt(item.localTime, language)
-  if (item.kind === 'video') {
-    // The length is on the tile, so it is in the name too.
-    const length = duration(item.durationMs ?? 0)
-    return item.favorite
-      ? t('Video, {duration}, {when}, favorite', { duration: length, when })
-      : t('Video, {duration}, {when}', { duration: length, when })
-  }
-  if (item.flags.includes('live')) {
-    return item.favorite
-      ? t('Live Photo, {when}, favorite', { when })
-      : t('Live Photo, {when}', { when })
-  }
-  if (item.flags.includes('burst')) {
-    return item.favorite ? t('Burst, {when}, favorite', { when }) : t('Burst, {when}', { when })
-  }
-  return item.favorite ? t('Photo, {when}, favorite', { when }) : t('Photo, {when}', { when })
 }
 
 interface Drag {

@@ -18,7 +18,6 @@ import {
   NavUsersIcon,
   NavVaultIcon,
 } from '@/components/icons/nav-icons'
-import { features } from '@/lib/features'
 
 export type NavKey =
   | 'photos'
@@ -54,22 +53,25 @@ export function isNavCurrent(entry: NavEntry, path: string): boolean {
   return entry.also?.some(under) ?? false
 }
 
+const photosEntry: NavEntry = { key: 'photos', to: paths.timeline, end: true, icon: NavPhotosIcon }
+const albumsEntry: NavEntry = {
+  key: 'albums',
+  to: paths.albums,
+  also: ['/hidden', '/trash', '/left-icloud'],
+  icon: NavAlbumsIcon,
+}
+const filesEntry: NavEntry = { key: 'files', to: paths.files, also: ['/file'], icon: NavFilesIcon }
+
 /**
  * The photo pages' navigation: the top bar on desktops, the tab bar on
  * phones. The hidden photos, the trash and what left iCloud are reached
- * from Albums › Other, so they belong to Albums. Files keeps its place but
- * is shown only with its feature flag.
+ * from Albums › Other, so they belong to Albums. Files is there for those
+ * who see any account's files (owners always do); for others it stays out
+ * and the rest keeps its place.
  */
-export const libraryNav: readonly NavEntry[] = [
-  { key: 'photos', to: paths.timeline, end: true, icon: NavPhotosIcon },
-  {
-    key: 'albums',
-    to: paths.albums,
-    also: ['/hidden', '/trash', '/left-icloud'],
-    icon: NavAlbumsIcon,
-  },
-  ...(features.files ? [{ key: 'files' as const, to: paths.files, icon: NavFilesIcon }] : []),
-]
+export function libraryNav(files: boolean): readonly NavEntry[] {
+  return files ? [photosEntry, albumsEntry, filesEntry] : [photosEntry, albumsEntry]
+}
 
 export interface NavGroup {
   /** The group's heading; null for the first group. */

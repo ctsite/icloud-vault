@@ -9,7 +9,9 @@ test.describe('phone layout', () => {
     await expect(page.getByRole('complementary')).toHaveCount(0)
     const tabs = page.getByRole('navigation', { name: zhT('Tabs') })
     await expect(tabs).toBeVisible()
-    await expect(tabs.getByRole('link')).toHaveCount(3)
+    // Photos, Albums and Files (the administrator owns an account, so sees files), and Search.
+    await expect(tabs.getByRole('link')).toHaveCount(4)
+    await expect(tabs.getByRole('link', { name: zhT('Files') })).toBeVisible()
     const albums = tabs.getByRole('link', { name: zhT('Albums') })
     await albums.tap()
     await expect(albums).toHaveClass(/is-tapped/)

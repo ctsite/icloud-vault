@@ -9,6 +9,7 @@ import { areaHandlers } from './areas'
 import { confirmPasskey, passkeyCount } from './areas/passkeys'
 import { preferencesRefusal } from './areas/personal'
 import { validChat, validEmail } from './areas/system'
+import { accountFiles, filesProgress } from './areas/files'
 import { expireTrash, vaultSummary } from './areas/trash'
 
 import {
@@ -200,6 +201,7 @@ function canSee(user: MockUser, account: MockAccount): boolean {
 function accountSummary(db: MockDb, user: MockUser, account: MockAccount): AccountSummary {
   // The server allows an account without an owner (its user was deleted).
   const owner = db.users.find((u) => u.id === account.ownerId)
+  const sync = progressBody(db, account, Date.now())
   return {
     id: account.id,
     name: account.name,
@@ -224,8 +226,9 @@ function accountSummary(db: MockDb, user: MockUser, account: MockAccount): Accou
     nextRunAt: iso(account.nextRunAt),
     mode: account.detail.policy.mode,
     lastVerifiedAt: iso(account.detail.lastVerifiedAt),
-    sync: progressBody(db, account, Date.now()),
+    sync: sync ? { ...sync, files: filesProgress(db, user, account, sync) } : null,
     heldCount: account.detail.held?.count ?? null,
+    ...accountFiles(db, user, account),
   }
 }
 

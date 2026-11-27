@@ -7,11 +7,13 @@
 import { msg } from '@/i18n/server-messages'
 
 /** What a token may do (the catalog's `TokenScope`). */
-export type TokenScope = 'catalog:read' | 'files:read' | 'annotations:write'
+export type TokenScope = 'catalog:read' | 'files:read' | 'drive:read' | 'annotations:write'
 
+/** In this order; `drive:read` reaches the backup of iCloud Drive (docs/api/files.md), no photo. */
 export const tokenScopes: readonly TokenScope[] = [
   'catalog:read',
   'files:read',
+  'drive:read',
   'annotations:write',
 ]
 
@@ -64,6 +66,13 @@ export type WebhookEventKind =
   | 'asset.restored'
   | 'asset.purged'
   | 'annotation.changed'
+  | 'file.added'
+  | 'file.updated'
+  | 'file.moved'
+  | 'file.deleted_in_icloud'
+  | 'file.trashed'
+  | 'file.restored'
+  | 'file.purged'
   | 'sync.completed'
   | 'sync.failed'
   | 'account.needs_reauth'
@@ -78,6 +87,13 @@ export const webhookEventKinds: readonly WebhookEventKind[] = [
   'asset.restored',
   'asset.purged',
   'annotation.changed',
+  'file.added',
+  'file.updated',
+  'file.moved',
+  'file.deleted_in_icloud',
+  'file.trashed',
+  'file.restored',
+  'file.purged',
   'sync.completed',
   'sync.failed',
   'account.needs_reauth',

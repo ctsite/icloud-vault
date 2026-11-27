@@ -148,12 +148,16 @@ export function useAccessChange() {
       accountId,
       userId,
       add,
+      files,
     }: {
       accountId: string
       userId: string
       add: boolean
+      files?: boolean
     }) =>
-      add ? accountsApi.addViewer(accountId, userId) : accountsApi.removeViewer(accountId, userId),
+      add
+        ? accountsApi.addViewer(accountId, userId, files)
+        : accountsApi.removeViewer(accountId, userId),
     onSuccess: (detail, { accountId }) => {
       client.setQueryData(accountKeys.detail(accountId), detail)
       invalidateAccounts(client, accountId)

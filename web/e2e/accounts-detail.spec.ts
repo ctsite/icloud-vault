@@ -547,7 +547,8 @@ test.describe('who can see an iCloud account', () => {
       .getByRole('button', { name: zhT('Add viewer') })
       .click()
     const dialog = page.getByRole('dialog', { name: zhT('Add a viewer') })
-    await expect(dialog.getByRole('radio')).toHaveCount(2)
+    // The people to choose from (the segmented choice below is what they see).
+    await expect(dialog.getByRole('group', { name: zhT('Who') }).getByRole('radio')).toHaveCount(2)
     await dialog.getByRole('radio', { name: 'Qiang Wang' }).check()
     await expect(
       dialog.getByText(

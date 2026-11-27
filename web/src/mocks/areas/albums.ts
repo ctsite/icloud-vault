@@ -34,6 +34,7 @@ import {
 } from '../library/generate'
 import { annotationsOf, metadataOf } from '../library/metadata'
 
+import { fileSuggestions } from './files'
 import {
   answerBuckets,
   answerPage,
@@ -1062,9 +1063,12 @@ function suggestions(db: MockDb, state: LibraryState, accounts: MockAccount[], q
       }))
       .sort(byCount)
       .slice(0, 5),
+    files: [],
   }
   return out
 }
+
+const noPhotoSuggestions = { albums: [], keywords: [], places: [], cameras: [], labels: [] }
 
 function sourceRef(namespace: string) {
   return { namespace, name: sourceNames.get(namespace) ?? namespace }
@@ -1175,10 +1179,23 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const session = signedIn()
         if (!session) return kit.problem(401, 'auth.unauthenticated')
         const { db, user, state } = session
-        const q = new URL(request.url).searchParams.get('q') ?? ''
-        return HttpResponse.json(
-          suggestions(db, state, askedAccounts(kit, db, user, request), q.slice(0, 200)),
-        )
+        const params = new URL(request.url).searchParams
+        const q = (params.get('q') ?? '').slice(0, 200)
+        // `scope` (addition): `files` leaves out the photo suggestions, `photos` the files.
+        const scope = params.get('scope') ?? 'all'
+        const accounts = askedAccounts(kit, db, user, request)
+        const photos =
+          scope === 'files'
+            ? { ...noPhotoSuggestions, files: [] }
+            : suggestions(db, state, accounts, q)
+        const asked = params.get('accounts')
+        return HttpResponse.json({
+          ...photos,
+          files:
+            scope === 'photos'
+              ? []
+              : fileSuggestions(db, user, q, asked ? asked.split(',').filter(Boolean) : null),
+        })
       }),
     ),
 

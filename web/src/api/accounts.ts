@@ -68,10 +68,16 @@ export const accountsApi = {
       'POST',
       `/accounts/${encodeURIComponent(id)}/sync/${action}`,
     ),
-  addViewer: (id: string, userId: string) =>
+  /**
+   * Adds a viewer, or changes what one sees: `files` true for the photos and
+   * the files, false for the photos only; left out, a new viewer sees the
+   * photos only and an existing one keeps what they had.
+   */
+  addViewer: (id: string, userId: string, files?: boolean) =>
     apiRequest<AccountDetail>(
       'PUT',
       `/accounts/${encodeURIComponent(id)}/viewers/${encodeURIComponent(userId)}`,
+      files === undefined ? undefined : { files },
     ),
   removeViewer: (id: string, userId: string) =>
     apiRequest<AccountDetail>(
@@ -259,8 +265,8 @@ export function useRetryFailures(id: string) {
 export function useViewerChange(id: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ userId, add }: { userId: string; add: boolean }) =>
-      add ? accountsApi.addViewer(id, userId) : accountsApi.removeViewer(id, userId),
+    mutationFn: ({ userId, add, files }: { userId: string; add: boolean; files?: boolean }) =>
+      add ? accountsApi.addViewer(id, userId, files) : accountsApi.removeViewer(id, userId),
     onSuccess: (detail) => {
       client.setQueryData(accountKeys.detail(id), detail)
       invalidateAccounts(client, id)

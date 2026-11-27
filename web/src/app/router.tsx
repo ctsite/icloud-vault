@@ -62,6 +62,8 @@ const routes: RouteObject[] = [
           { path: 'free-space', lazy: () => import('@/features/free-space/free-space-page') },
           // The viewer: full screen, always dark; `?in=` names the list it came from.
           { path: 'photo/:id', lazy: () => import('@/features/viewer/viewer-page') },
+          // A file's preview: full screen and dark, as the viewer; `?in=` names its folder.
+          { path: 'file/:id', lazy: () => import('@/features/files/preview-page') },
           {
             path: 'upgrade',
             element: <RequireAdmin />,
@@ -84,6 +86,12 @@ const routes: RouteObject[] = [
           { path: 'albums/trash', element: <Navigate to="/trash" replace /> },
           { path: 'albums/from-icloud', element: <Navigate to="/left-icloud" replace /> },
           { path: 'search', lazy: () => import('@/features/photos/search-page') },
+          // Files: the backup of iCloud Drive.
+          { path: 'files', lazy: () => import('@/features/files/files-page') },
+          { path: 'files/drives/:accountId', lazy: () => import('@/features/files/folder-page') },
+          { path: 'files/folders/:id', lazy: () => import('@/features/files/folder-page') },
+          { path: 'files/trash', lazy: () => import('@/features/files/trash-page') },
+          { path: 'files/left-icloud', lazy: () => import('@/features/files/left-page') },
           {
             path: 'notifications',
             lazy: () => import('@/features/notifications/center-page'),

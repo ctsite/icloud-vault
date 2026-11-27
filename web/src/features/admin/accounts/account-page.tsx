@@ -19,6 +19,8 @@ import { RemoveAccountDialog, TurnOffDialog } from './shared'
 import { CurrentSyncCard } from './sync-card'
 import { FiltersCard, NameCard, TurnOffAndRemove, VersionsCard, ViewersTab } from './tabs'
 
+import { FilesTab } from '@/features/files/account-tab'
+
 import { useAccountDetail, useSyncControl, useUpdateAccount } from '@/api/accounts'
 import { errorMessage, hasCode } from '@/api/errors'
 import { useCurrentUser } from '@/api/queries'
@@ -48,15 +50,20 @@ import { StatusPill } from '@/components/ui/status'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { formatBytes, formatNumber } from '@/lib/format'
-import { features } from '@/lib/features'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
-/** The account's tabs, each at its own address (paths.account); Files waits for its feature. */
-const tabs: readonly AccountTab[] = features.files
-  ? ['overview', 'photos', 'files', 'access', 'sign-in']
-  : ['overview', 'photos', 'access', 'sign-in']
+/** The account's tabs, each at its own address (paths.account). */
+const allTabs: readonly AccountTab[] = ['overview', 'photos', 'files', 'access', 'sign-in']
 type Tab = AccountTab
+
+/**
+ * Files is there for those who see the account's files and for those who
+ * may set them up (the owner and administrators, who may turn the backup on).
+ */
+function hasFilesTab(account: AccountDetail): boolean {
+  return account.files != null || account.canManage
+}
 
 /** The tabs before this layout, by their old `#hash`. */
 const oldHashes: Record<string, Tab> = {
@@ -258,8 +265,20 @@ function Figures({ account }: { account: AccountDetail }) {
             defaultValue_one: '{n} item',
           }),
           t('Photos and videos'),
-          'col-span-2 border-b',
+          account.files ? 'border-r border-b' : 'col-span-2 border-b',
         )}
+        {account.files
+          ? // The backup of iCloud Drive, for those who see its files.
+            figure(
+              account.files.enabled || account.files.fileCount > 0
+                ? formatNumber(account.files.fileCount)
+                : '—',
+              account.files.enabled || account.files.fileCount > 0
+                ? t('Files')
+                : t('Files: not backed up'),
+              'border-b',
+            )
+          : null}
         {figure(formatNumber(account.vault.onlyInVaultCount), t('Kept only here'), 'border-r')}
         {figure(formatBytes(account.vault.freedBytes), t('Freed in iCloud'), undefined, 'primary')}
       </dl>
@@ -307,6 +326,7 @@ function Loaded({ account }: { account: AccountDetail }) {
   const [removing, setRemoving] = useState<UserSummary | null>(null)
   const [allHistory, setAllHistory] = useState(false)
   const params = useParams()
+  const tabs = allTabs.filter((tab) => tab !== 'files' || hasFilesTab(account))
   const tab: Tab = tabs.includes(params.tab as Tab) ? (params.tab as Tab) : 'overview'
   const setTab = (next: string) =>
     void navigate({ pathname: paths.account(account.id, next as Tab) }, { replace: true })
@@ -320,7 +340,7 @@ function Loaded({ account }: { account: AccountDetail }) {
         <TabsList aria-label={t('Account details')}>
           <TabsTrigger value="overview">{t('Overview', { context: 'account' })}</TabsTrigger>
           <TabsTrigger value="photos">{t('Photos', { context: 'account' })}</TabsTrigger>
-          {features.files ? <TabsTrigger value="files">{t('Files')}</TabsTrigger> : null}
+          {hasFilesTab(account) ? <TabsTrigger value="files">{t('Files')}</TabsTrigger> : null}
           <TabsTrigger value="access">{t('Who can see it')}</TabsTrigger>
           <TabsTrigger value="sign-in">{t('Sign-in and schedule')}</TabsTrigger>
         </TabsList>
@@ -347,6 +367,11 @@ function Loaded({ account }: { account: AccountDetail }) {
             <SpaceCard account={account} />
           </div>
         </TabsContent>
+        {hasFilesTab(account) ? (
+          <TabsContent value="files" className="pt-5">
+            <FilesTab account={account} />
+          </TabsContent>
+        ) : null}
         <TabsContent value="access" className="pt-5">
           <ViewersTab
             account={account}
@@ -407,7 +432,9 @@ export function Component() {
   usePageTitle(detail.data?.name ?? t('iCloud account'))
   const old = oldHashes[location.hash.slice(1)]
   if (old) return <Navigate to={paths.account(id, old)} replace />
-  if (tab !== undefined && !tabs.includes(tab as Tab)) {
+  const known =
+    allTabs.includes(tab as Tab) && (tab !== 'files' || !detail.data || hasFilesTab(detail.data))
+  if (tab !== undefined && !known) {
     return <Navigate to={paths.account(id)} replace />
   }
   return (

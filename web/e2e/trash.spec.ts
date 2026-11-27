@@ -31,16 +31,16 @@ test.describe('the trash', () => {
   test('shows removals as they happen, with the figures in the vault', async ({ page }) => {
     await page.clock.install({ time: morning })
     await open(page, '/settings/vault', 'user')
-    const row = page.getByRole('link', { name: zhT('Trash') })
+    const row = page.getByRole('link', { name: zhT('Trash'), exact: true })
     await expect(row).toBeVisible()
     const ids = await itemIds(page, 'limit=2')
     const removed = await callApi(page, 'POST', '/library/remove', { ids })
     expect(removed.status).toBe(200)
     await page.reload()
-    await expect(page.getByRole('link', { name: new RegExp(zhT('Trash')) })).toContainText(
+    await expect(page.getByRole('link', { name: new RegExp(`^${zhT('Trash')}`) })).toContainText(
       zhT('{n} items', { n: 2 }),
     )
-    await page.getByRole('link', { name: new RegExp(zhT('Trash')) }).click()
+    await page.getByRole('link', { name: new RegExp(`^${zhT('Trash')}`) }).click()
     await expect(dayHeading(page, zhT('Removed today'))).toBeVisible()
     await expect(
       page.getByText(zhT('{people}, {accounts}', { people: 'Hua Wang', accounts: "Hua's iCloud" })),
@@ -277,7 +277,7 @@ test.describe('recently deleted in iCloud', () => {
         ),
     )
     await open(page, '/settings/vault', 'super-admin')
-    const me = page.getByRole('link', { name: zhT('Recently deleted in iCloud') })
+    const me = page.getByRole('link', { name: zhT('Recently deleted in iCloud'), exact: true })
     await expect(me).toHaveText(zhT('Recently deleted in iCloud'))
     await expect(page.getByRole('navigation').first()).not.toContainText(
       zhT('Recently deleted in iCloud'),

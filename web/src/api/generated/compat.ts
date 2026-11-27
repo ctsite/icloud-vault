@@ -39,6 +39,23 @@ type Widen<T> = T extends string
 /** Fails to compile unless `From` can be used where `To` is expected. */
 type Fits<From, To> = [Present<From>] extends [Widen<To>] ? true : false
 
+/**
+ * The additions of the backup of files (docs/api/files.md) that the server
+ * does not send yet: checked without them until it does, then these go.
+ */
+type NoFiles<T> = T extends readonly (infer U)[]
+  ? NoFiles<U>[]
+  : T extends object
+    ? { [K in Exclude<keyof T, 'files' | 'fileViewers'>]: NoFiles<T[K]> }
+    : T
+type AccountListBefore = NoFiles<Web.AccountList>
+type AccountDetailBefore = NoFiles<Web.AccountDetail>
+type SyncRunListBefore = NoFiles<Web.SyncRunList>
+type RemovalPreviewBefore = Omit<Web.RemovalPreview, 'filesFolder' | 'driveFiles' | 'driveBytes'>
+type UserDetailBefore = Omit<Web.UserDetail, 'grants'> & {
+  grants: Omit<Web.GrantView, 'files'>[]
+}
+
 // What the server sends, as the website reads it.
 export const responses: {
   session: Fits<Server.SessionView, Web.Session>
@@ -56,15 +73,15 @@ export const responses: {
   // until that lands this stays as it is.
   userList: Fits<{ items: Server.UserListItem[] }, Web.UserList>
   viewerCandidates: Fits<Server.UserList, Web.ViewerCandidates>
-  accountList: Fits<Server.AccountList, Web.AccountList>
-  accountDetail: Fits<Server.AccountDetail, Web.AccountDetail>
-  syncRunList: Fits<Server.SyncRunList, Web.SyncRunList>
+  accountList: Fits<Server.AccountList, AccountListBefore>
+  accountDetail: Fits<Server.AccountDetail, AccountDetailBefore>
+  syncRunList: Fits<Server.SyncRunList, SyncRunListBefore>
   syncFailureList: Fits<Server.SyncFailureList, Web.SyncFailureList>
-  removalPreview: Fits<Server.RemovalPreview, Web.RemovalPreview>
+  removalPreview: Fits<Server.RemovalPreview, RemovalPreviewBefore>
   removalResult: Fits<Server.RemovalResult, Web.RemovalResult>
   // The vault summary's trashDays is an addition the server does not send yet.
-  vaultSummary: Fits<Server.VaultSummary, Omit<Web.VaultSummary, 'trashDays'>>
-  userDetail: Fits<Server.UserDetail, Web.UserDetail>
+  vaultSummary: Fits<Server.VaultSummary, Omit<Web.VaultSummary, 'trashDays' | 'files'>>
+  userDetail: Fits<Server.UserDetail, UserDetailBefore>
   userView: Fits<Server.UserView, Web.UserView>
   createdUser: Fits<Server.CreatedUser, Web.CreatedUser>
   passwordResetResult: Fits<Server.PasswordResetResult, Web.PasswordResetResult>
@@ -93,7 +110,7 @@ export const responses: {
   // `smart` is described as a free object (its values are counts by name).
   libraryCounts: Fits<Omit<Server.LibraryCounts, 'smart'>, Omit<Albums.LibraryCounts, 'smart'>>
   listFacets: Fits<Server.ListFacets, Albums.ListFacets>
-  searchSuggestions: Fits<Server.SearchSuggestions, Albums.SearchSuggestions>
+  searchSuggestions: Fits<Server.SearchSuggestions, Omit<Albums.SearchSuggestions, 'files'>>
   searchOptions: Fits<Server.SearchOptions, Albums.SearchOptions>
   downloadEstimate: Fits<Server.DownloadEstimate, Library.DownloadEstimate>
   downloadTicket: Fits<Server.DownloadTicket, Library.DownloadTicket>

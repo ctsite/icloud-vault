@@ -120,7 +120,24 @@ export interface SearchSuggestions {
   places: { name: string; count: number }[]
   cameras: { model: string; count: number }[]
   labels: { name: string; source: AnnotationSource; count: number }[]
+  /**
+   * Files and folders whose name (or a folder above them) matches every word
+   * (addition, docs/api/files.md): `path` names the folders from the
+   * drive's top level, its first part the account's name. Empty for those
+   * who see no files, and with `scope=photos`; left out by a server without files.
+   */
+  files?: {
+    id: string
+    accountId: string
+    name: string
+    kind: 'folder' | 'file'
+    path: string[]
+    size: number | null
+  }[]
 }
+
+/** What a search covers: `?scope=` of the search page and of the suggestions. */
+export type SearchScope = 'all' | 'photos' | 'files'
 
 /** `GET /search/options`: the values the filters offer. */
 export interface SearchOptions {

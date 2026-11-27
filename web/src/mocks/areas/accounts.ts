@@ -11,6 +11,7 @@ import type { MockAccount, MockDb, MockUser } from '../db'
 import { nextScheduled, progressBody } from '../sync-sim'
 import type { MockKit } from '../kit'
 
+import { filesBytes, filesFolderOf, runFileCounts, setFileViewer } from './files'
 import { activeRunFor } from './free-space'
 import { trashHeld } from './trash'
 
@@ -119,7 +120,12 @@ export function detailBody(
   }
 }
 
-function runBody(kit: MockKit, db: MockDb, run: MockAccount['detail']['runs'][number]): SyncRun {
+function runBody(
+  kit: MockKit,
+  db: MockDb,
+  run: MockAccount['detail']['runs'][number],
+  files: SyncRun['counts']['files'] = null,
+): SyncRun {
   const starter = run.startedById ? db.users.find((u) => u.id === run.startedById) : undefined
   return {
     id: run.id,
@@ -134,6 +140,7 @@ function runBody(kit: MockKit, db: MockDb, run: MockAccount['detail']['runs'][nu
       updated: run.updated,
       leftIcloud: run.leftIcloud,
       failed: run.failed,
+      files,
     },
     error: run.error,
   }
@@ -195,7 +202,7 @@ function newRun(
 }
 
 /** What removing an account would take away: its items, and the files written for them. */
-function removalPreview(account: MockAccount): RemovalPreview {
+function removalPreview(db: MockDb, account: MockAccount): RemovalPreview {
   return {
     name: account.name,
     backupFolder: account.detail.backupPath,
@@ -203,6 +210,9 @@ function removalPreview(account: MockAccount): RemovalPreview {
     // Originals, edited versions and Live Photo videos: a little more than one per item.
     files: Math.round(account.itemCount * 1.15),
     backupBytes: account.detail.usedBytes,
+    filesFolder: filesFolderOf(db, account),
+    driveFiles: filesFolderOf(db, account) ? Math.round(filesBytes(db, account) / 3_000_000) : 0,
+    driveBytes: filesBytes(db, account),
   }
 }
 
@@ -575,7 +585,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (admin) return admin
         const found = load(params)
         if ('error' in found) return found.error
-        return HttpResponse.json<RemovalPreview>(removalPreview(found.account))
+        return HttpResponse.json<RemovalPreview>(removalPreview(found.db, found.account))
       }),
     ),
 
@@ -606,7 +616,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
             },
           })
         }
-        const total = removalPreview(account).files
+        const total = removalPreview(db, account).files
         db.accounts = db.accounts.filter((a) => a.id !== account.id)
         db.notifications = db.notifications.filter((n) => n.accountId !== account.id)
         audited(db, user, account, 'account.delete', '{actor} removed an iCloud account.', {
@@ -643,6 +653,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
           if (previous && !account.viewerIds.includes(previous.id)) {
             account.viewerIds.push(previous.id)
           }
+          // The owner before keeps the files too.
+          if (previous) setFileViewer(db, account, previous.id, true)
+          setFileViewer(db, account, owner.id, false)
           account.ownerId = owner.id
           db.vault[owner.id] ??= { freedBytes: 0, onlyInVaultCount: 0, trashCount: 0 }
           // As the server: an action of its own, naming the owner before when there was one.
@@ -680,7 +693,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const start = before ? runs.findIndex((r) => r.id === before) + 1 : 0
         const page = runs.slice(start, start + limit)
         const body: SyncRunList = {
-          items: page.map((run) => runBody(kit, found.db, run)),
+          items: page.map((run) =>
+            runBody(kit, found.db, run, runFileCounts(found.db, found.user, found.account, run.id)),
+          ),
           next: start + limit < runs.length ? (page.at(-1)?.id ?? null) : null,
         }
         return HttpResponse.json(body)
@@ -852,10 +867,13 @@ export function handlers(kit: MockKit): HttpHandler[] {
     // Who can see the account: add or remove a viewer.
     http.put(
       `${base}/accounts/:id/viewers/:userId`,
-      route(({ params }) => {
+      route(async ({ params, request }) => {
         const found = loadToManage(params)
         if ('error' in found) return found.error
         const { db, user, account } = found
+        // Photos, or photos and files: a new viewer sees the photos only unless `files` says so.
+        const body = await kit.readJson<{ files: boolean }>(request)
+        const files = typeof body.files === 'boolean' ? body.files : undefined
         // A disabled user cannot be given access (404, as the server).
         const viewer = db.users.find((u) => u.id === params.userId && !u.disabled)
         if (!viewer) return kit.problem(404, 'not_found')
@@ -864,6 +882,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         }
         if (!account.viewerIds.includes(viewer.id)) {
           account.viewerIds.push(viewer.id)
+          setFileViewer(db, account, viewer.id, files ?? false)
           const self = viewer.id === user.id
           kit.audit(db, {
             actor: user,
@@ -875,8 +894,26 @@ export function handlers(kit: MockKit): HttpHandler[] {
             accountId: account.id,
             targetType: 'user',
             targetId: viewer.id,
+            detail: { files: files ?? false },
           })
           changed(account)
+        } else {
+          const change = setFileViewer(db, account, viewer.id, files)
+          if (change) {
+            kit.audit(db, {
+              actor: user,
+              action: change === 'granted' ? 'access.files_grant' : 'access.files_revoke',
+              message:
+                change === 'granted'
+                  ? '{actor} let {target} see the files of an iCloud account.'
+                  : '{actor} stopped {target} seeing the files of an iCloud account.',
+              args: { actor: user.displayName, target: viewer.displayName },
+              accountId: account.id,
+              targetType: 'user',
+              targetId: viewer.id,
+            })
+            changed(account)
+          }
         }
         return HttpResponse.json(detailBody(kit, db, user, account))
       }),
@@ -893,6 +930,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
           return kit.problem(404, 'not_found')
         }
         account.viewerIds = account.viewerIds.filter((id) => id !== viewer.id)
+        setFileViewer(db, account, viewer.id, false)
         kit.audit(db, {
           actor: user,
           action: 'access.revoke',

@@ -14,6 +14,14 @@ export const paths = {
   search: '/search',
   hidden: '/hidden',
   files: '/files',
+  /** A drive's top level. */
+  drive: (accountId: string) => `/files/drives/${encodeURIComponent(accountId)}`,
+  folder: (id: string) => `/files/folders/${encodeURIComponent(id)}`,
+  filesTrash: '/files/trash',
+  filesLeft: '/files/left-icloud',
+  /** A file's preview; `from` names the folder whose files it steps through. */
+  file: (id: string, from?: string) =>
+    `/file/${encodeURIComponent(id)}${from ? `?${new URLSearchParams({ in: from }).toString()}` : ''}`,
   notifications: '/notifications',
   settings: '/settings',
   overview: '/settings/overview',
