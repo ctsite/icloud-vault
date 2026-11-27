@@ -453,7 +453,19 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
     // Bob is an administrator: an account's notice reaches its owner and
     // every administrator, written together (one round of the dispatcher).
     let (bob, _) = t.user(&root, "bob", "admin").await;
+    let root_id: i64 = my_id(&root).await.parse().unwrap();
     let family = t.account(ann_id, "family");
+    // Off, so that no sync of it (and no notice of its own) gets in the way.
+    t.catalog
+        .writer()
+        .unwrap()
+        .set_account_enabled(
+            &icv_catalog::Actor::system(),
+            icv_catalog::AccountId::new(family),
+            false,
+            0,
+        )
+        .unwrap();
     let discord_url = format!("{}/api/webhooks/42/discord-secret-part", discord.base());
     let secret = "whsec_c2VjcmV0LWtleS1mb3ItdGhlLXdlYmhvb2stdGVzdA==";
 
@@ -521,7 +533,8 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
     .await;
     assert_eq!(r.body["settings"]["secretSet"], true);
     assert!(!r.text.contains(secret));
-    // Everyone receives the shared ones unless they turn them off.
+    // Nobody receives a shared place before turning it on, administrators
+    // neither.
     let list = root.get("/api/v1/settings/notification-channels").await;
     assert!(!list.text.contains(BOT_TOKEN) && !list.text.contains("discord-secret-part"));
     assert!(
@@ -529,10 +542,61 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|c| c["recipients"] == 3)
+            .all(|c| c["recipients"] == 0)
     );
-    // Ann has a chat of her own; Bob turns Discord off; no address for
-    // Discord.
+    let mine = root.get("/api/v1/me/notification-channels").await;
+    assert!(
+        mine.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["enabled"] == false)
+    );
+    let early =
+        Notice::new(m::NOTE_TEST_TITLE, Some(m::NOTE_TEST_BODY)).arg("instance", "Too early");
+    t.catalog
+        .writer()
+        .unwrap()
+        .notify_account(
+            icv_catalog::AccountId::new(family),
+            "sync.failed",
+            "warning",
+            &early.to_value(),
+            0,
+        )
+        .unwrap();
+    // The dispatcher has gone past it before anyone turns a channel on.
+    let last = t
+        .catalog
+        .reader()
+        .unwrap()
+        .latest_notification_id()
+        .unwrap();
+    assert!(
+        eventually(PATIENCE, || async {
+            t.catalog
+                .reader()
+                .unwrap()
+                .server_state::<i64>("notify.cursor")
+                .unwrap()
+                .is_some_and(|c| c >= last.get())
+        })
+        .await
+    );
+    // Root and Bob turn the three on; Ann gives a chat of her own (which
+    // turns Telegram on) and turns Discord and the webhook on; Bob turns
+    // Discord off again. Discord takes no address.
+    for c in [&root, &bob] {
+        for id in [&tg, &dc, &wh] {
+            let r = c
+                .patch(
+                    &format!("/api/v1/me/notification-channels/{id}"),
+                    json!({"enabled": true}),
+                )
+                .await;
+            assert_eq!(r.body["enabled"], true, "{}", r.text);
+        }
+    }
     let r = ann
         .patch(
             &format!("/api/v1/me/notification-channels/{tg}"),
@@ -540,6 +604,22 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["enabled"], true);
+    for id in [&dc, &wh] {
+        ann.patch(
+            &format!("/api/v1/me/notification-channels/{id}"),
+            json!({"enabled": true}),
+        )
+        .await;
+    }
+    let list = root.get("/api/v1/settings/notification-channels").await;
+    assert!(
+        list.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["recipients"] == 3)
+    );
     let r = ann
         .patch(
             &format!("/api/v1/me/notification-channels/{dc}"),
@@ -586,7 +666,11 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
         .unwrap();
     assert_eq!(told, 3);
     // Telegram: Ann at her chat, Root and Bob at the shared one (once).
-    assert!(eventually(PATIENCE, || async { telegram.requests().len() == 2 }).await);
+    assert!(
+        eventually(PATIENCE, || async { telegram.requests().len() == 2 }).await,
+        "{:?}",
+        telegram.requests()
+    );
     tokio::time::sleep(Duration::from_millis(300)).await;
     let tg_reqs = telegram.requests();
     assert_eq!(tg_reqs.len(), 2, "{tg_reqs:?}");
@@ -649,6 +733,90 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
     let log = deliveries(&root, &wh).await;
     assert_eq!(log.len(), 3);
     assert!(log.iter().all(|d| d["status"] == "sent"));
+    // Nothing of what came before they turned the channels on.
+    for c in [&telegram, &discord, &hook] {
+        assert!(c.requests().iter().all(|q| !q.body.contains("Too early")));
+    }
+
+    // A notice about one's own sign-in goes only to one's own address:
+    // Ann's chat, not the shared chat, Discord or the webhook.
+    let security = Notice::new(
+        m::NOTE_PASSKEY_ADDED_TITLE,
+        Some(m::NOTE_PASSKEY_ADDED_BODY),
+    )
+    .arg("user", "someone")
+    .arg("name", "Unknown key")
+    .arg("host", "photos.example.com");
+    let (before_dc, before_wh) = (discord.requests().len(), hook.requests().len());
+    {
+        let mut w = t.catalog.writer().unwrap();
+        for u in [ann_id, root_id] {
+            w.notify_user(
+                icv_catalog::UserId::new(u),
+                "security.passkey_added",
+                "warning",
+                &security.to_value(),
+                0,
+            )
+            .unwrap();
+        }
+    }
+    assert!(
+        eventually(PATIENCE, || async {
+            telegram
+                .requests()
+                .iter()
+                .any(|q| q.body.contains("Unknown key"))
+        })
+        .await
+    );
+    // A round later nothing else came.
+    let marker = Notice::new(m::NOTE_TEST_TITLE, Some(m::NOTE_TEST_BODY)).arg("instance", "Later");
+    t.catalog
+        .writer()
+        .unwrap()
+        .notify_account(
+            icv_catalog::AccountId::new(family),
+            "sync.failed",
+            "warning",
+            &marker.to_value(),
+            0,
+        )
+        .unwrap();
+    assert!(
+        eventually(PATIENCE, || async {
+            hook.requests()
+                .iter()
+                .filter(|q| q.body.contains("Later"))
+                .count()
+                == 3
+        })
+        .await
+    );
+    let personal: Vec<Value> = telegram
+        .requests()
+        .iter()
+        .filter(|q| q.body.contains("Unknown key"))
+        .map(|q| serde_json::from_str(&q.body).unwrap())
+        .collect();
+    assert_eq!(personal.len(), 1, "{personal:?}");
+    assert_eq!(personal[0]["chat_id"], "424242");
+    assert!(
+        personal[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("New passkey for someone")
+    );
+    assert!(
+        discord.requests()[before_dc..]
+            .iter()
+            .all(|q| !q.body.contains("Unknown key"))
+    );
+    assert!(
+        hook.requests()[before_wh..]
+            .iter()
+            .all(|q| !q.body.contains("Unknown key"))
+    );
 
     // Failures are recorded without the secrets in the address.
     telegram.answer(401);

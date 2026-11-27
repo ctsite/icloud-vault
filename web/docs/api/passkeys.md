@@ -286,8 +286,10 @@ passkeys, every host name):
 
 These **security notices** belong to none of the notification choices
 (account problems, sync reports, system) and cannot be turned off: they
-always go to the notification centre, and to every outside channel the user
-receives ([system.md](system.md)), in their language. The website words
+always go to the notification centre, and, in the user's language, to the
+user's own addresses (their ntfy topic, Telegram chat or email address) on
+channels they turned on ([system.md](system.md)). They never go to a shared
+address (a shared topic or chat, Discord, a webhook), where others read. The website words
 them from the keys like any notification; it has no translation for them
 yet.
 

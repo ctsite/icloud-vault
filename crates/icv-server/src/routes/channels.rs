@@ -688,7 +688,8 @@ pub async fn list_deliveries(
     }))
 }
 
-/// A channel and whether this user receives it.
+/// A channel and whether this user receives it (nobody does before turning
+/// it on).
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MyChannel {
@@ -823,9 +824,11 @@ pub async fn update_my_channel(
         Some(_) => None,
         None => sub.as_ref().and_then(|s| s.address.clone()),
     };
+    // Left out: as it was, or on when an address of one's own is given.
+    let gave_address = address.is_some() && address != sub.as_ref().and_then(|s| s.address.clone());
     let enabled = req
         .enabled
-        .unwrap_or_else(|| channels::address_for(&cfg, sub.as_ref()).is_some());
+        .unwrap_or(sub.as_ref().is_some_and(|s| s.enabled) || gave_address);
     if enabled && address.is_none() && cfg.default_address().is_none() {
         return Err(no_address(&cfg));
     }

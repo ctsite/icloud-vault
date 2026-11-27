@@ -2,11 +2,12 @@
 //! and a generic webhook.
 //!
 //! An administrator sets a channel up; each person chooses whether to
-//! receive it and, where the kind allows, at an address of their own (an
-//! ntfy topic, an email address, a Telegram chat). ntfy and Telegram also
-//! have a shared address everyone gets unless they chose another; Discord
-//! and the webhook post to one place for everyone; email goes only to
-//! people who gave their address. The settings are sealed with the master
+//! receive it (nobody does before turning it on, administrators neither)
+//! and, where the kind allows, at an address of their own (an ntfy topic,
+//! an email address, a Telegram chat). ntfy and Telegram also have a shared
+//! address for those who chose none of their own; Discord and the webhook
+//! post to one place; email goes only to people who gave their address.
+//! Notices about a person's own sign-in go only to their own addresses. The settings are sealed with the master
 //! key (they hold secrets: tokens, passwords, the Discord address); the
 //! API never returns a secret, only whether one is set.
 //!
@@ -241,13 +242,22 @@ pub fn seal(keys: &KeyRing, ctx: &str, cfg: &Config) -> (Vec<u8>, String) {
 }
 
 /// The address a person gets a channel at: their own, or the shared one,
-/// unless they turned the channel off. `None`: they do not get it.
+/// once they turned the channel on. Nobody gets a channel before choosing
+/// to (administrators neither). `None`: they do not get it.
 pub fn address_for(cfg: &Config, sub: Option<&Subscription>) -> Option<String> {
-    match sub {
-        Some(s) if !s.enabled => None,
-        Some(s) => s.address.clone().or_else(|| cfg.default_address()),
-        None => cfg.default_address(),
+    let s = sub.filter(|s| s.enabled)?;
+    s.address.clone().or_else(|| cfg.default_address())
+}
+
+/// Where a person gets notices about their own sign-in: only an address
+/// of their own (an ntfy topic, a Telegram chat, an email address) on a
+/// channel they turned on; never a shared one, so never Discord or a
+/// webhook.
+pub fn own_address(cfg: &Config, sub: Option<&Subscription>) -> Option<String> {
+    if !cfg.takes_addresses() {
+        return None;
     }
+    sub.filter(|s| s.enabled)?.address.clone()
 }
 
 /// Checks a server or webhook address: `http(s)://host[:port][/path]`
@@ -614,9 +624,38 @@ mod tests {
             address_for(&email, Some(&sub(true, Some("ann@example.com")))).as_deref(),
             Some("ann@example.com")
         );
+        assert_eq!(
+            own_address(&email, Some(&sub(true, Some("ann@example.com")))).as_deref(),
+            Some("ann@example.com")
+        );
+        // Nobody gets a shared place before turning it on.
         let discord = Config::empty("discord").unwrap();
-        assert_eq!(address_for(&discord, None).as_deref(), Some(""));
+        assert_eq!(address_for(&discord, None), None);
         assert_eq!(address_for(&discord, Some(&sub(false, None))), None);
+        assert_eq!(
+            address_for(&discord, Some(&sub(true, None))).as_deref(),
+            Some("")
+        );
+        assert_eq!(own_address(&discord, Some(&sub(true, None))), None);
+        let ntfy = Config::Ntfy(NtfyConfig {
+            server: "https://ntfy.sh".into(),
+            topic: Some("family".into()),
+            token: None,
+        });
+        assert_eq!(address_for(&ntfy, None), None);
+        assert_eq!(
+            address_for(&ntfy, Some(&sub(true, None))).as_deref(),
+            Some("family")
+        );
+        assert_eq!(own_address(&ntfy, Some(&sub(true, None))), None);
+        assert_eq!(
+            own_address(&ntfy, Some(&sub(true, Some("ann-phone")))).as_deref(),
+            Some("ann-phone")
+        );
+        assert_eq!(
+            own_address(&ntfy, Some(&sub(false, Some("ann-phone")))),
+            None
+        );
         assert!(!discord.takes_addresses() && email.takes_addresses());
         assert_eq!(discord_escape("a*b_c"), "a\\*b\\_c");
     }

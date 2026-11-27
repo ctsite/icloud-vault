@@ -97,7 +97,7 @@ pub enum Category {
     SyncReports,
     System,
     /// About the person's own sign-in (a passkey added, a password
-    /// changed): always sent to the channels they receive.
+    /// changed): always sent, to their own addresses only.
     Security,
 }
 
@@ -338,12 +338,19 @@ async fn deliver(
     let notification = view.id.parse::<i64>().ok().map(NotificationId::new);
     let cx = send_context(state).await;
     let message_id = format!("ntf_{}", view.id);
+    // Notices about the person's own sign-in go only where only they read.
+    let personal = category(&view.code) == Category::Security;
     for ch in channels.into_iter().filter(|c| c.enabled) {
         let Ok(cfg) = channels::open(state.keys(), &ch) else {
             continue;
         };
         let sub = subs.iter().find(|s| s.channel == ch.id);
-        let Some(address) = channels::address_for(&cfg, sub) else {
+        let address = if personal {
+            channels::own_address(&cfg, sub)
+        } else {
+            channels::address_for(&cfg, sub)
+        };
+        let Some(address) = address else {
             continue;
         };
         // The webhook gets each person's copy (it says whose it is).

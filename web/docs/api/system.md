@@ -252,22 +252,30 @@ switched-on channels they receive, and where (`GET
 switched off here disappears from Me and its users' choices are kept for
 when it comes back.
 
-Where each kind sends a person's messages:
+Where each kind sends a person's messages. **Nobody receives a channel
+before turning it on on Me** (administrators neither, also the one who set
+it up): a person who never chose gets nothing from it. Turned on, they get
+it at their own address, or else at the shared one:
 
-| Kind       | Shared address             | A person's own address                 | Without a choice of their own      |
-| ---------- | -------------------------- | -------------------------------------- | ---------------------------------- |
-| `ntfy`     | the topic                  | a topic                                | the shared topic                   |
-| `email`    | none                       | their email address                    | nothing: email needs their address |
-| `telegram` | the chat                   | a chat (`123456789`, `-100…`, `@name`) | the shared chat                    |
-| `discord`  | the channel of its webhook | none                                   | the channel                        |
-| `webhook`  | its address                | none                                   | the address                        |
+| Kind       | Shared address             | A person's own address                 | Turned on without an address of their own |
+| ---------- | -------------------------- | -------------------------------------- | ----------------------------------------- |
+| `ntfy`     | the topic                  | a topic                                | the shared topic                          |
+| `email`    | none                       | their email address                    | not possible: email needs their address   |
+| `telegram` | the chat                   | a chat (`123456789`, `-100…`, `@name`) | the shared chat                           |
+| `discord`  | the channel of its webhook | none                                   | the channel                               |
+| `webhook`  | its address                | none                                   | the address                               |
+
+**Security notices** about a person's own sign-in (a passkey added, a new
+password while passkeys remain; [passkeys.md](passkeys.md)) never go to a
+shared address: only to the notification centre and to the person's own
+addresses (an ntfy topic, a Telegram chat, an email address) on channels
+they turned on. Discord and webhooks have no address of one's own, so they
+never carry them.
 
 The same message for several people at one shared place (a topic, a chat,
 the Discord channel) goes there once when the notifications are written
 together (as an account's notice for its owner and the administrators); the
-webhook gets each person's copy, which says whose it is. By default everyone
-receives a channel's shared address, security notices included, until they
-turn it off on Me.
+webhook gets each person's copy, which says whose it is.
 
 `GET /settings/notification-channels` → `200 { items: ChannelConfig[] }`
 
@@ -278,7 +286,7 @@ ChannelConfig = {
   name,
   enabled: boolean,
   settings: ChannelSettings, // secrets are never sent back, only whether one is set
-  recipients: number, // enabled users who receive it (at their own address or the shared one)
+  recipients: number, // enabled users who turned it on (at their own address or the shared one)
   lastDelivery: { at, ok: boolean, error: Message | null } | null, // error: channel.send_failed
 }
 
@@ -377,12 +385,14 @@ MyChannel = {
   address: string | null, // the user's own address; null: the shared one
   defaultAddress: string | null, // the shared address (ntfy's topic, Telegram's chat)
   takesAddress: boolean, // ntfy, email, Telegram: the user may give one
-  enabled: boolean, // they receive it
+  enabled: boolean, // they turned it on (false until they do)
 }
 ```
 
 `PATCH /me/notification-channels/{id}` `{ enabled?, address? }` → `200
-MyChannel` (`address: null` goes back to the shared one). An address is
+MyChannel` (`address: null` goes back to the shared one). `enabled` left out
+stays as it was, except that giving a new address of one's own turns the
+channel on. An address is
 checked for the kind: `422` with `fields.address.code`
 `channel.topic_invalid`, `channel.email_invalid`, `channel.chat_invalid`, or
 `value.invalid` for Discord and webhooks, which take none. Turning a channel
@@ -401,8 +411,13 @@ Which notifications go out is the user's choice by kind
 ([../api.md](../api.md), "Notification choices"), except **security notices**
 about their own sign-in (a passkey added, a password changed or set while
 passkeys remain; [passkeys.md](passkeys.md)): those always go to the
-notification centre and to every channel the user receives, whatever the
-choices say.
+notification centre and to the user's own addresses on the channels they
+turned on, whatever the choices say, never to a shared address.
+
+Before this, a person who never chose received the shared address (ntfy's
+topic). Nothing is converted: a choice is stored only when the person makes
+it on Me, so those who never chose now get nothing, and those who turned a
+channel on (or gave an address of their own) keep it.
 
 ## Events
 

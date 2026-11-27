@@ -99,6 +99,18 @@ async fn account_problems_reach_their_people_in_their_language() {
             .windows(TOKEN.len())
             .any(|w| w == TOKEN.as_bytes())
     );
+    // Nobody receives it before turning it on, administrators neither.
+    let r = root.get("/api/v1/settings/notification-channels").await;
+    assert_eq!(r.body["items"][0]["recipients"], 0);
+    let r = root.get("/api/v1/me/notification-channels").await;
+    assert_eq!(r.body["items"][0]["enabled"], false);
+    let r = root
+        .patch(
+            &format!("/api/v1/me/notification-channels/{channel}"),
+            json!({"enabled": true}),
+        )
+        .await;
+    assert_eq!(r.body["enabled"], true, "{}", r.text);
     // Ann reads Chinese and has a topic of her own.
     ann.patch("/api/v1/me/preferences", json!({"language": "zh-TW"}))
         .await;
@@ -316,6 +328,12 @@ async fn finished_syncs_are_told_only_to_those_who_want_them() {
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.text);
+    let channel = r.body["id"].as_str().unwrap().to_owned();
+    ann.patch(
+        &format!("/api/v1/me/notification-channels/{channel}"),
+        json!({"enabled": true}),
+    )
+    .await;
     ann.patch(
         "/api/v1/me/preferences",
         json!({"notifications": {"accountProblems": true, "syncReports": true, "system": false}}),
@@ -342,4 +360,92 @@ async fn finished_syncs_are_told_only_to_those_who_want_them() {
         Some("ann's iCloud finished syncing")
     );
     assert_eq!(got[0].body, "2 added, 0 updated.");
+}
+
+/// Choices made before nobody-until-turned-on: a person who turned a
+/// channel on keeps it, one who turned it off or never chose gets nothing
+/// (the shared topic used to reach those who never chose).
+#[tokio::test]
+async fn shared_topics_reach_only_those_who_turned_them_on() {
+    let ntfy = Capture::start();
+    let t = TestServer::start().await;
+    let root = t.setup().await;
+    let (_, ann_id) = t.user(&root, "ann", "user").await;
+    let (bob, bob_id) = t.user(&root, "bob", "user").await;
+    let (cat, cat_id) = t.user(&root, "cat", "user").await;
+    let r = root
+        .post(
+            "/api/v1/settings/notification-channels",
+            json!({"name": "Phones", "settings": {"kind": "ntfy", "serverUrl": ntfy.base(), "topic": "family"}}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let channel: i64 = r.body["id"].as_str().unwrap().parse().unwrap();
+    // As stored by an earlier version: Ann turned it on, Bob off, Cat and
+    // Root never chose.
+    {
+        let mut w = t.catalog.writer().unwrap();
+        let id = icv_catalog::ChannelId::new(channel);
+        w.set_channel_subscription(id, icv_catalog::UserId::new(ann_id), true, None, 0)
+            .unwrap();
+        w.set_channel_subscription(id, icv_catalog::UserId::new(bob_id), false, None, 0)
+            .unwrap();
+    }
+    let root_id: i64 = my_id(&root).await.parse().unwrap();
+    {
+        let mut w = t.catalog.writer().unwrap();
+        for (u, who) in [
+            (ann_id, "ann"),
+            (bob_id, "bob"),
+            (cat_id, "cat"),
+            (root_id, "root"),
+        ] {
+            let n = icv_server::messages::Notice::new(
+                icv_server::messages::NOTE_TEST_TITLE,
+                Some(icv_server::messages::NOTE_TEST_BODY),
+            )
+            .arg("instance", who);
+            w.notify_user(
+                icv_catalog::UserId::new(u),
+                "sync.failed",
+                "warning",
+                &n.to_value(),
+                0,
+            )
+            .unwrap();
+        }
+    }
+    let got = wait_for(&ntfy, 1).await;
+    // A round later still only Ann's.
+    let last = t
+        .catalog
+        .reader()
+        .unwrap()
+        .latest_notification_id()
+        .unwrap();
+    assert!(
+        eventually(PATIENCE, || async {
+            t.catalog
+                .reader()
+                .unwrap()
+                .server_state::<i64>("notify.cursor")
+                .unwrap()
+                .is_some_and(|c| c >= last.get())
+        })
+        .await
+    );
+    let got = if ntfy.requests().len() > got.len() {
+        ntfy.requests()
+    } else {
+        got
+    };
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].path, "/family");
+    assert_eq!(got[0].header("title"), Some("Test message from ann"));
+    let list = root.get("/api/v1/settings/notification-channels").await;
+    assert_eq!(list.body["items"][0]["recipients"], 1);
+    for (c, on) in [(&bob, false), (&cat, false), (&root, false)] {
+        let mine = c.get("/api/v1/me/notification-channels").await;
+        assert_eq!(mine.body["items"][0]["enabled"], on, "{}", mine.text);
+    }
 }
