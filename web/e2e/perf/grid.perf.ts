@@ -27,6 +27,8 @@ interface Profile {
   tweaks: string[]
   /** "Reduce transparency": the bars solid instead of glass. */
   solid?: boolean
+  /** CSS added to the page, to try one change at a time (a layer without its blur, say). */
+  css?: string
 }
 
 const profiles: Profile[] = [
@@ -66,6 +68,26 @@ const profiles: Profile[] = [
     throttle: 4,
     tweaks: ['library-raster-thumbs'],
     solid: true,
+  },
+  {
+    // Glass everywhere but the tab bar (its capsule and the search button).
+    name: 'phone ×4, JPEG thumbnails, solid tab bar',
+    width: 390,
+    height: 844,
+    phone: true,
+    throttle: 4,
+    tweaks: ['library-raster-thumbs'],
+    css: '.dock-part .glass, .dock-part.glass { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--glass-solid) !important; }',
+  },
+  {
+    // Glass everywhere but the top (the date and filter, the avatar).
+    name: 'phone ×4, JPEG thumbnails, solid top',
+    width: 390,
+    height: 844,
+    phone: true,
+    throttle: 4,
+    tweaks: ['library-raster-thumbs'],
+    css: 'header .glass { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--glass-solid) !important; }',
   },
   {
     name: 'phone ×4, no thumbnails',
@@ -155,13 +177,25 @@ async function gesture(cdp: CDPSession, profile: Profile, distance: number, spee
 
 const results: Record<string, unknown>[] = []
 
-for (const profile of profiles) {
-  test(profile.name, async ({ browser }) => {
+/**
+ * ICV_PERF_PROFILES: the names of the profiles to run, separated by `|`;
+ * ICV_PERF_RUNS: how many times each (5 to compare two builds).
+ */
+const only = process.env.ICV_PERF_PROFILES
+const runs = Math.max(1, Number(process.env.ICV_PERF_RUNS ?? 1))
+const chosen = profiles.filter((p) => !only || only.split('|').includes(p.name))
+
+for (const profile of chosen.flatMap((p) =>
+  Array.from({ length: runs }, (_, run) => ({ ...p, run })),
+)) {
+  test(`${profile.name} #${String(profile.run + 1)}`, async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: profile.width, height: profile.height },
       ...(profile.phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 3 } : {}),
       locale: 'zh-TW',
       timezoneId: 'Asia/Taipei',
+      // The added CSS is an inline style the site's policy would refuse.
+      bypassCSP: !!profile.css,
     })
     const page = await context.newPage()
     const cdp = await context.newCDPSession(page)
@@ -169,6 +203,15 @@ for (const profile of profiles) {
       await page.addInitScript(() =>
         window.localStorage.setItem('icloud-vault.transparency', 'reduce'),
       )
+    }
+    if (profile.css) {
+      await page.addInitScript((css) => {
+        document.addEventListener('DOMContentLoaded', () => {
+          const style = document.createElement('style')
+          style.textContent = css
+          document.head.append(style)
+        })
+      }, profile.css)
     }
     const tweaks = ['library-150k', ...profile.tweaks].map((t) => `&tweak=${t}`).join('')
     await page.goto(`/?mock=super-admin${tweaks}`)
@@ -203,6 +246,7 @@ for (const profile of profiles) {
     const frame = 1000 / 60
     const result = {
       profile: profile.name,
+      run: profile.run + 1,
       frames: recording.frames.length,
       p50: +percentile(sorted, 50).toFixed(1),
       p95: +percentile(sorted, 95).toFixed(1),
@@ -217,6 +261,11 @@ for (const profile of profiles) {
         (sum, d) => sum + Math.max(0, Math.round(d / frame) - 1),
         0,
       ),
+      // Comparable across runs of different lengths: dropped frames per display frame of the run.
+      droppedShare: +(
+        recording.frames.reduce((sum, d) => sum + Math.max(0, Math.round(d / frame) - 1), 0) /
+        (recording.duration / frame)
+      ).toFixed(4),
       maxElements: recording.maxElements,
       elementsAtEnd: elementsNow,
       domNodes: counters.nodes,

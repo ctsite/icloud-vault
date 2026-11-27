@@ -30,8 +30,16 @@ const languages = [
   { prefix: 'en-', locale: 'en-US', tr: enT, english: true },
 ] as const
 
+/**
+ * ICV_SHOTS_ONLY: a comma-separated list of screens to take, each at 1440
+ * and 390 px, light and dark, in Chinese and in English (whatever its list
+ * says), for an overview of chosen screens.
+ */
+const only = process.env.ICV_SHOTS_ONLY?.split(',').filter(Boolean)
+
 for (const language of languages) {
   for (const size of sizes) {
+    if (only && !size.all) continue
     if (language.english && !size.all) continue
     for (const scheme of ['light', 'dark'] as const) {
       test.describe(`${language.prefix}${size.name} ${scheme}`, () => {
@@ -40,11 +48,17 @@ for (const language of languages) {
           colorScheme: scheme,
           locale: language.locale,
         })
+        const taken = new Set<string>()
         for (const list of shotLists) {
           const shots = list
             .shots(language.tr)
-            .filter(([name]) => !language.english || list.english?.includes(name))
-            .filter(([name]) => size.all || list.main?.includes(name))
+            .filter(([name]) =>
+              only
+                ? only.includes(name) && !taken.has(name)
+                : !language.english || list.english?.includes(name),
+            )
+            .filter(([name]) => !!only || size.all || (list.main?.includes(name) ?? false))
+          for (const [name] of shots) taken.add(name)
           for (const [name, path, scenario, step] of shots) {
             const shot = list.serverMayGoAway?.includes(name) ? testAway : test
             shot(name, async ({ page }) => {
