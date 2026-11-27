@@ -868,6 +868,43 @@ impl Writer<'_> {
             .is_some())
     }
 
+    /// Written files of an account's backup folder last confirmed before
+    /// `verified_before` (or never), least recently confirmed first: what
+    /// a sync checks again.
+    pub fn stale_backup_files(
+        &mut self,
+        account: AccountId,
+        verified_before: i64,
+        limit: usize,
+    ) -> Result<Vec<LocalFile>> {
+        let conn = self.conn();
+        let ids: Vec<FileId> = conn
+            .prepare_cached(
+                "SELECT id FROM asset_files
+                 WHERE account_id = ?1 AND destination = 'backup' AND local_path IS NOT NULL
+                   AND state IN ('downloaded', 'verified')
+                   AND coalesce(verified_at, 0) < ?2
+                 ORDER BY coalesce(verified_at, 0), id LIMIT ?3",
+            )?
+            .query_map(
+                params![account, verified_before, crate::audit::limit(limit)],
+                |r| r.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let before = FileId::new(id.get() - 1);
+            if let Some(f) = self
+                .local_files(Some(account), Some(Destination::Backup), Some(before), 1)?
+                .into_iter()
+                .find(|f| f.file == id)
+            {
+                out.push(f);
+            }
+        }
+        Ok(out)
+    }
+
     /// Written files of an account (or of all accounts), in id order after
     /// `after`, for checking them again or moving them.
     pub fn local_files(

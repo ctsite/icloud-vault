@@ -60,6 +60,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "account_verified",
         sql: include_str!("../migrations/0006_account_verified.sql"),
     },
+    Migration {
+        version: 7,
+        name: "free_space",
+        sql: include_str!("../migrations/0007_free_space.sql"),
+    },
 ];
 
 /// The schema version this build writes.

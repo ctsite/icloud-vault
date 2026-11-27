@@ -88,4 +88,6 @@ id_type! {
     ChannelId;
     /// An entry of the audit log.
     AuditId;
+    /// A run that frees iCloud space.
+    FreeSpaceRunId;
 }

@@ -28,7 +28,9 @@ use crate::events::{self, EventDraft};
 use crate::files;
 use crate::ids::{AccountId, AssetId, FileId, LibraryId, SyncRunId, UserId};
 use crate::ingest::{area_word, tombstone};
-use crate::model::{Area, Destination, IcloudState, Role, TrashReason, VaultPolicy, parse_word};
+use crate::model::{
+    Area, Destination, IcloudState, Role, TrashReason, VaultMode, VaultPolicy, parse_word,
+};
 use crate::notifications;
 use crate::query::{AssetSummary, Page, SUMMARY_COLUMNS, summary_from_row};
 use crate::scope::Viewer;
@@ -187,6 +189,23 @@ impl Writer<'_> {
         }
         let tx = self.tx()?;
         crate::accounts::require_admin_or_owner(&tx, actor, account)?;
+        // Photos taken out of iCloud would leave the vault too.
+        if policy.mode == VaultMode::Mirror
+            && crate::free_space::active_run(&tx, account)?.is_some()
+        {
+            let current: Option<String> = tx
+                .query_row(
+                    "SELECT vault_mode FROM accounts WHERE id = ?1",
+                    [account],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if current.as_deref() != Some(VaultMode::Mirror.as_str()) {
+                return Err(Error::Conflict(
+                    "the account is freeing iCloud space".into(),
+                ));
+            }
+        }
         let n = tx.execute(
             "UPDATE accounts SET vault_mode = ?2, mirror_after_days = ?3, trash_days = ?4,
                  mirror_since = CASE WHEN ?2 = 'mirror'

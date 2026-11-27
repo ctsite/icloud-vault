@@ -43,6 +43,7 @@ mod db;
 mod error;
 mod events;
 mod files;
+mod free_space;
 mod fts;
 pub mod ids;
 mod ingest;
@@ -78,6 +79,11 @@ pub use events::{
 pub use files::{
     DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif, LocalFile, MediaFile,
     MediaInputs,
+};
+pub use free_space::{
+    AUDIT_FREE_SPACE_CANCEL, AUDIT_FREE_SPACE_RUN, FreeSpaceFilter, FreeSpaceItem, FreeSpaceRules,
+    FreeSpaceRun, KeptFile, NewFreeSpaceRun, NewRunItem, Readiness, RunItem, StateCount,
+    UNSUPPORTED_FLAGS, item_state, run_state,
 };
 pub use ids::*;
 pub use ingest::{
