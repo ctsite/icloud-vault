@@ -24,7 +24,9 @@ The vault works for files as it does for photos ([trash.md](trash.md)):
   and keeps the one before for 30 days (`versions` in the details).
 - An account in mirror mode ([accounts.md](accounts.md), `policy.mode`)
   follows iCloud for files as for photos: what left iCloud after mirror mode
-  was turned on goes to the trash `mirrorAfterDays` later.
+  was turned on goes to the trash `mirrorAfterDays` later. When unusually
+  many files would go at once (the photos' rule), it waits for a decision
+  instead ("Mirror mode: held files", below).
 - Freeing iCloud space ([free-space.md](free-space.md)) is for photos only.
 
 Files have a trash and a review of what left iCloud of their own, separate
@@ -70,6 +72,12 @@ sessions (`403 auth.token_not_accepted` for tokens).
 Ids are opaque strings. An item's id stays the same while iCloud keeps the
 item (renamed or moved within the same app's folder or the user's own
 drive); an item moved to another app's folder may come back with a new id.
+
+An item in iCloud Drive's Recently Deleted stays where it was here, with
+`inIcloud: false` (`icloudState: 'recently_deleted'` in its details); what a
+folder in Recently Deleted holds is taken to be there with it. Put back in
+iCloud, it is in iCloud again; deleted from Recently Deleted for good, it
+is `gone` and still in the vault.
 
 ```ts
 FileItem = {
@@ -202,6 +210,7 @@ FileDetail = FileItem & {
   backupPath: string | null,        // where it is on the NAS: the files folder and the path in it
   icloudState: 'present' | 'recently_deleted' | 'gone',
   leftIcloudAt: string | null,
+  icloudExpiresAt: string | null,   // in iCloud's Recently Deleted: when iCloud empties it from there
   checksum: 'matched' | 'unchecked' | null,   // files on the NAS: whether iCloud's checksum matched
   sha256: string | null,            // hex, of the file on the NAS
   trashedAt: string | null,         // in the trash (also when a folder above it was removed)
@@ -365,7 +374,10 @@ label).
 - `403 files.trash_forbidden` (only the account's owner and the super
   administrator), `404 not_found`, `422 validation.failed`.
 - Items whose `purgeAt` passed are deleted by the service (the last step of
-  a sync, or within the hour).
+  a sync, or within the hour), also while the backup of files is turned off.
+- What was cleared stays out of the vault, also while it is still in
+  iCloud. A folder cleared while still in iCloud comes back when iCloud
+  adds something to it, holding only what is new (made again on the NAS).
 
 Events: `files.changed` `{ reason: 'restored' | 'purged' }`. Audit:
 `files.restore`, `files.purge` (`detail.reason`: `now`, `empty`,
@@ -428,12 +440,13 @@ FilesSettings = {
   },
   lastSyncAt: string | null,      // the last sync that read the drive
   firstSyncAt: string | null,     // when the first sync finished
-  canManage: boolean
+  canManage: boolean,
+  held: { count: number, heldAt: string } | null   // mirror mode: files waiting for a decision
 }
 
 FilesSelection = {
   folders: string[] | null,       // keys of the top-level folders to back up; null: every one
-  newFolders: boolean,            // top-level folders added later are backed up too
+  newFolders: boolean,            // top-level folders iCloud makes after this choice are backed up too
   exclude: string[],              // name patterns (`*` any text), case aside; matching items are skipped
   maxFileBytes: number | null     // files larger are skipped; null: no limit
 }
@@ -460,6 +473,9 @@ FilesUpdate = {
   `fields.folder.code` `files.folder_fixed`).
 - Turning it off stops reading the drive; what the vault holds stays,
   browsable, and is still cleared from the trash on time.
+- Choosing folders (`selection.folders` other than null) is for those who
+  see the account's files: an administrator without a grant gets `403
+auth.forbidden` (grant yourself the files first, as for photos).
 - Errors: `422 validation.failed` with `folder`: a `backup.*` code of the
   folder check, as for the photos folder ([link.md](link.md); `backup.in_use`
   when it overlaps another backup), or `files.folder_fixed`;
@@ -475,6 +491,7 @@ the figures of the last step. It asks iCloud, so it takes a few seconds.
 
 ```ts
 FilesEstimate = {
+  foldersHidden: boolean,         // true for an administrator who does not see the account's files: `folders` is empty, the totals stay
   folders: {
     key: string,                  // what FilesSelection.folders takes
     name: string,
@@ -489,11 +506,38 @@ FilesEstimate = {
 }
 ```
 
+The names of the top-level folders are the account's files: an
+administrator who manages the account without seeing its files gets the
+totals only (`foldersHidden: true`). An app's folder's figures leave out
+what is in iCloud's Recently Deleted.
+
 Errors: `409 sync.already_running` (a sync of the account is using its
 Apple session; try once it ends), `409 account.needs_reauth`, `409
 files.unavailable` (iCloud Drive cannot be read on the web: Advanced Data
 Protection), `503 files.icloud_busy` with `args.retryAfterSeconds` (iCloud
 throttled the request), `403 auth.forbidden` (viewers), `404 not_found`.
+
+### Mirror mode: held files
+
+When a sync in mirror mode finds unusually many files due to go to the
+trash at once (the photos' rule, the account's `options.mass_deletion`),
+nothing goes. `held` says how many and since when; the owner and the
+administrators get the notification `files.deletions_held` ("{account} is
+on hold", "{count} files were deleted in iCloud at once, so mirror mode
+paused until you decide."); the event `account.deletions_held` carries
+`what: 'files'` ([integrations.md](integrations.md)); `GET /attention`
+lists the account among the held ones.
+
+| Request                                  | Answer                                                                        |
+| ---------------------------------------- | ----------------------------------------------------------------------------- |
+| `POST /accounts/{id}/files/held/confirm` | `200 FilesSettings`: the held files go to the files' trash                    |
+| `POST /accounts/{id}/files/held/keep`    | `200 FilesSettings`: they stay for good (until back in iCloud and gone again) |
+
+Administrators and the owner. Errors: `409 account.nothing_held`, `403
+auth.forbidden` (viewers), `404 not_found`. Audited as `deletions.confirm`
+or `deletions.dismiss` with `detail.what: 'files'`. The hold also ends by
+itself when nothing is due any more, and when the account goes back to
+vault mode.
 
 ## What other pages carry
 

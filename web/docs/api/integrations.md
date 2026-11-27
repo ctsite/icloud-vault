@@ -248,7 +248,7 @@ EventAsset = {
 | `annotation.changed`              | An annotation was written or deleted                                                | `{ assetId, namespace, deleted: boolean, url }` (url: the annotation)                       |
 | `sync.completed`, `sync.failed`   | A sync ended                                                                        | `{ runId, status, counts, error, addedAssets: string[] }` (counts: the engine's, camelCase) |
 | `account.needs_reauth`            | The account must sign in to Apple again                                             | `{ code }`                                                                                  |
-| `account.deletions_held`          | Mirror mode held an unusually large deletion for a decision                         | `{ due, libraryItems }`                                                                     |
+| `account.deletions_held`          | Mirror mode held an unusually large deletion for a decision                         | `{ due, libraryItems, what? }` (`what: 'files'` for files; left out for photos)             |
 | `webhook.test`                    | `POST /webhooks/{id}/test` (this webhook only, never pulled)                        | `{ webhookId, message }`                                                                    |
 | `file.added`                      | A new file of iCloud Drive is on the NAS and checked (addition)                     | `{ file: EventFile }`                                                                       |
 | `file.updated`                    | A file's content changed in iCloud and the new content is on the NAS                | `{ file, previousSha256 }`                                                                  |

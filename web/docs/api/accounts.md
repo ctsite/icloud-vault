@@ -200,7 +200,7 @@ SyncFailure = {
   id,
   runId: string | null,
   fileName: string, // empty for an administrator who may not see the photos
-  stage: 'download' | 'verify' | 'write' | 'media' | 'files' | string,
+  stage: 'download' | 'verify' | 'write' | 'media' | 'files' | 'files_phase' | string,
   reason: Message,
   retryable: boolean,
   createdAt,
@@ -210,7 +210,9 @@ SyncFailure = {
 
 A failure of the backup of files (`stage` `files`) names the file only for
 those who see the account's files: anyone else gets an empty `fileName`
-and a null `detail`, as for photos they may not see.
+and a null `detail`, as for photos they may not see. `files_phase`: the
+backup of files as a whole failed in that run (the photos' part went on);
+its `fileName` is empty and its `detail` is for those who see the files.
 
 Failure reasons: `sync.download_timeout` (args `attempts`),
 `sync.download_failed` (args `attempts`), `sync.size_mismatch`,
@@ -244,6 +246,7 @@ files: {
   fileCount: number,           // in the vault, not in the trash
   bytes: number,
   onlyInVaultCount: number,
+  heldAt: string | null,       // mirror mode: files waiting for a decision since then (files.md)
 } | null,                      // null for those who do not see the account's files
 fileViewers: string[],         // the user ids of viewers who see the files too (a part of `viewers`)
 ```

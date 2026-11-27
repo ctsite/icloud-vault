@@ -401,6 +401,7 @@ in English):
 | ------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------- |
 | `account.needs_reauth`    | {account} needs sign-in                   | Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.      | `account`, `owner`                 |
 | `account.deletions_held`  | {account} is on hold                      | {count} photos were deleted in iCloud at once, so mirror mode paused until you decide.             | `account`, `count`                 |
+| `files.deletions_held`    | {account} is on hold                      | {count} files were deleted in iCloud at once, so mirror mode paused until you decide.              | `account`, `count`                 |
 | `sync.failed`             | {account} stopped after repeated failures | Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry. | `account`, `failures`              |
 | `sync.failed` (disk full) | {account} stopped after repeated failures | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.           | `account`, `freeBytes`, `failures` |
 | `sync.completed`          | {account} finished syncing                | {added} added, {updated} updated.                                                                  | `account`, `added`, `updated`      |
