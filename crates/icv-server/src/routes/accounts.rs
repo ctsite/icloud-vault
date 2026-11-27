@@ -589,6 +589,19 @@ pub(crate) fn throttle_wait(a: &Account, now: i64, fallback: Duration) -> Option
     (until > now).then_some((until, asked.is_some()))
 }
 
+/// Whether runs started by people wait now (Apple asked to slow down and
+/// a run stopped for it): those that only come along with another change
+/// (turning the files on, letting held deletions go) are then left to the
+/// schedule instead of being refused.
+pub(crate) fn manual_runs_wait(state: &AppState, a: &Account) -> bool {
+    throttle_wait(
+        a,
+        state.now_ms(),
+        state.options().apple_limits.after_throttled,
+    )
+    .is_some()
+}
+
 /// The message of a code with its stored arguments, and what they leave
 /// out filled from the account: its owner's name, when (`expiredAt`, an
 /// RFC 3339 time: the stored one, else `at`), the free space of its backup
@@ -1913,8 +1926,9 @@ async fn resolve_held(
                 .resolve_held_deletions(&actor, account, keep, now)
         })
         .await?;
-    if !keep {
-        // The next sync moves them.
+    // The next sync moves them: one now, unless Apple asked to slow down
+    // (then the scheduled one).
+    if !keep && !manual_runs_wait(state, &l.account) {
         state.scheduler().sync_now(account);
     }
     state.account_updated(account);

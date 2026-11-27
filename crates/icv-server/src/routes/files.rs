@@ -2231,7 +2231,12 @@ pub async fn put_files_settings(
             _ => e,
         })?;
     state.account_updated(account);
-    if req.enabled && req.start_sync == Some(true) && !state.engine().is_running(account) {
+    // A run now, unless Apple asked to slow down (then the scheduled one).
+    if req.enabled
+        && req.start_sync == Some(true)
+        && !state.engine().is_running(account)
+        && !crate::routes::accounts::manual_runs_wait(&state, &l.account)
+    {
         let _ = state
             .start_sync(
                 account,

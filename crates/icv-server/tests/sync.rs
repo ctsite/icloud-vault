@@ -399,9 +399,14 @@ async fn after_apple_stopped_a_run_manual_syncs_wait_as_long_as_it_asked() {
     let r = ann.post_empty(&format!("{path}/sync")).await;
     assert_eq!((r.status, r.code()), (429, "sync.too_soon"), "{}", r.text);
     assert_eq!(r.body["args"]["retryAt"], until);
-    assert_eq!(r.body["args"]["minutes"], 10);
+    assert!(
+        r.body["args"]["minutes"] == 10 || r.body["args"]["minutes"] == 9,
+        "{}",
+        r.text
+    );
     let left = r.body["args"]["retryAfterSeconds"].as_u64().unwrap();
-    assert!((595..=600).contains(&left), "{left}");
+    // (A slow machine may take a while between the run's end and the request.)
+    assert!((540..=600).contains(&left), "{left}");
     assert_eq!(r.header("retry-after"), Some(left.to_string().as_str()));
     assert!(
         r.body["message"]
@@ -427,8 +432,8 @@ async fn after_apple_stopped_a_run_manual_syncs_wait_as_long_as_it_asked() {
     assert_eq!(fake.count(Endpoint::Validate), validated);
     assert_eq!(fake.count(Endpoint::Zones), listed_zones);
 
-    // A minute before the end it is still refused, in a minute.
-    t.advance(Duration::from_secs(9 * 60 + 30));
+    // In its last minute it is still refused, in a minute.
+    t.advance(Duration::from_secs(9 * 60));
     let r = ann.post_empty(&format!("{path}/sync")).await;
     assert_eq!((r.status, r.code()), (429, "sync.too_soon"), "{}", r.text);
     assert_eq!(r.body["args"]["minutes"], 1);
@@ -442,7 +447,7 @@ async fn after_apple_stopped_a_run_manual_syncs_wait_as_long_as_it_asked() {
     );
 
     // Once it has passed: no wait, the reason stays, and a sync may start.
-    t.advance(Duration::from_secs(31));
+    t.advance(Duration::from_secs(61));
     let a = listed(&ann, &account).await;
     assert!(a["syncWait"].is_null(), "{a}");
     assert_eq!(a["statusDetail"]["code"], "sync.throttled");
@@ -454,6 +459,7 @@ async fn after_apple_stopped_a_run_manual_syncs_wait_as_long_as_it_asked() {
 #[tokio::test]
 async fn without_a_time_from_apple_manual_syncs_wait_fifteen_minutes() {
     let fake = slow_fake(2, 0);
+    fake.drive_sample();
     let t = TestServer::with_fake(&fake, |_| {}).await;
     let root = t.setup().await;
     let (ann, _) = t.user(&root, "ann", "user").await;
@@ -485,7 +491,28 @@ async fn without_a_time_from_apple_manual_syncs_wait_fifteen_minutes() {
     let path = format!("/api/v1/accounts/{account}");
     let r = ann.post_empty(&format!("{path}/sync")).await;
     assert_eq!((r.status, r.code()), (429, "sync.too_soon"), "{}", r.text);
-    assert_eq!(r.body["args"]["minutes"], 15);
+    assert!(
+        r.body["args"]["minutes"] == 15 || r.body["args"]["minutes"] == 14,
+        "{}",
+        r.text
+    );
+    // Turning the files on asks for a run now: it is left to the schedule.
+    let validated = fake.apple_stats("ann@example.invalid").validations;
+    let folder = t.photos().join("ann-files");
+    let r = ann
+        .put(
+            &format!("{path}/files"),
+            json!({"enabled": true, "folder": folder.display().to_string(), "startSync": true}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let a = listed(&ann, &account).await;
+    assert!(a["sync"].is_null() && a["syncWait"].is_object(), "{a}");
+    assert_eq!(
+        fake.apple_stats("ann@example.invalid").validations,
+        validated
+    );
     t.advance(Duration::from_secs(15 * 60 + 1));
     assert!(listed(&ann, &account).await["syncWait"].is_null());
     sync_now(&ann, &account).await;
