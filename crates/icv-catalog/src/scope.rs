@@ -97,6 +97,12 @@ pub(crate) struct Scope {
     pub files_read: bool,
     pub annotations_write: bool,
     pub namespace: Option<String>,
+    /// Sorted: the accounts whose iCloud Drive backup the viewer sees
+    /// (owner, super administrator, viewer with files; for a token, those
+    /// of its accounts its creator sees the files of, with `drive:read`).
+    pub drive_accounts: Vec<AccountId>,
+    /// Users always; tokens with `drive:read`.
+    pub drive_read: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -149,6 +155,29 @@ impl Scope {
         }
     }
 
+    pub fn has_drive_account(&self, account: AccountId) -> bool {
+        self.drive_accounts.binary_search(&account).is_ok()
+    }
+
+    /// The drive accounts to read, after the caller's narrowing.
+    pub fn drive_accounts(&self, narrow: Option<&[AccountId]>) -> Vec<AccountId> {
+        self.drive_accounts
+            .iter()
+            .filter(|a| narrow.is_none_or(|n| n.contains(a)))
+            .copied()
+            .collect()
+    }
+
+    /// Reads of the backup of iCloud Drive need `drive:read` (users always
+    /// have it).
+    pub fn require_drive(&self) -> Result<()> {
+        if self.drive_read {
+            Ok(())
+        } else {
+            Err(Error::Forbidden("the token lacks drive:read"))
+        }
+    }
+
     /// Whether an area may be listed at all.
     pub fn area_allowed(&self, area: Area) -> Result<()> {
         if area == Area::Hidden && !self.hidden {
@@ -161,7 +190,7 @@ impl Scope {
 
 /// Resolves the scope of a viewer at `now`.
 pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Scope> {
-    let (accounts, hidden, perms, namespace) = match viewer.principal {
+    let (accounts, hidden, perms, namespace, drive_accounts) = match viewer.principal {
         Principal::User(user) => {
             let Some(role) = active_role(conn, user)? else {
                 return Err(Error::Unauthenticated);
@@ -177,7 +206,8 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
                 }
             };
             let accounts = accounts_of(conn, user, role)?;
-            (accounts, hidden, (true, true, false), None)
+            let drive = drive_accounts_of(conn, user, role)?;
+            (accounts, hidden, (true, true, false, true), None, drive)
         }
         Principal::ApiToken(token) => {
             let row: Option<(Option<i64>, Option<i64>, Option<i64>, Option<String>)> = conn
@@ -210,6 +240,16 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
                 .query_map([token], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
             let has = |s: TokenScope| scopes.iter().any(|x| x == s.as_str());
+            let drive = if has(TokenScope::DriveRead) {
+                let seen = drive_accounts_of(conn, creator, creator_role)?;
+                accounts
+                    .iter()
+                    .filter(|a| seen.binary_search(a).is_ok())
+                    .copied()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             (
                 accounts,
                 false,
@@ -217,8 +257,10 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
                     has(TokenScope::CatalogRead),
                     has(TokenScope::FilesRead),
                     has(TokenScope::AnnotationsWrite),
+                    has(TokenScope::DriveRead),
                 ),
                 namespace,
+                drive,
             )
         }
     };
@@ -248,6 +290,8 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
         files_read: perms.1,
         annotations_write: perms.2,
         namespace,
+        drive_accounts,
+        drive_read: perms.3,
     })
 }
 
@@ -268,6 +312,29 @@ pub(crate) fn accounts_of(conn: &Connection, user: UserId, role: Role) -> Result
     } else {
         (
             "SELECT account_id FROM account_access WHERE user_id = ?1 ORDER BY account_id",
+            vec![user.get()],
+        )
+    };
+    Ok(conn
+        .prepare_cached(sql)?
+        .query_map(params_from_iter(args), |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The accounts a user sees the files of, sorted: every account for the
+/// super administrator, otherwise those they own and those they view with
+/// files.
+pub(crate) fn drive_accounts_of(
+    conn: &Connection,
+    user: UserId,
+    role: Role,
+) -> Result<Vec<AccountId>> {
+    let (sql, args): (&str, Vec<i64>) = if role == Role::SuperAdmin {
+        ("SELECT id FROM accounts ORDER BY id", vec![])
+    } else {
+        (
+            "SELECT account_id FROM account_access
+             WHERE user_id = ?1 AND (role = 'owner' OR files = 1) ORDER BY account_id",
             vec![user.get()],
         )
     };
@@ -367,6 +434,12 @@ impl Reader<'_> {
     /// The accounts the viewer may see right now.
     pub fn visible_accounts(&self, viewer: &Viewer) -> Result<Vec<AccountId>> {
         self.snapshot(|c| Ok(resolve(c, viewer, self.clock.now_ms())?.accounts))
+    }
+
+    /// The accounts whose files (the backup of iCloud Drive) the viewer may
+    /// see right now.
+    pub fn visible_drive_accounts(&self, viewer: &Viewer) -> Result<Vec<AccountId>> {
+        self.snapshot(|c| Ok(resolve(c, viewer, self.clock.now_ms())?.drive_accounts))
     }
 
     /// Whether the viewer may open the hidden area right now.

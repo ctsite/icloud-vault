@@ -47,6 +47,13 @@ pub const EVENT_KINDS: &[&str] = &[
     SYNC_FAILED,
     ACCOUNT_NEEDS_REAUTH,
     crate::vault::ACCOUNT_DELETIONS_HELD,
+    crate::drive::FILE_ADDED,
+    crate::drive::FILE_UPDATED,
+    crate::drive::FILE_MOVED,
+    crate::drive::FILE_DELETED_IN_ICLOUD,
+    crate::drive::FILE_TRASHED,
+    crate::drive::FILE_RESTORED,
+    crate::drive::FILE_PURGED,
 ];
 
 /// Drops events about assets that were hidden when the event was written,
@@ -238,6 +245,25 @@ fn integration_accounts(conn: &Connection, id: IntegrationId) -> Result<Vec<Acco
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// The accounts of a webhook whose files its creator sees now: `file.*`
+/// events go only there.
+fn integration_drive_accounts(conn: &Connection, id: IntegrationId) -> Result<Vec<AccountId>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT ia.account_id FROM integration_accounts ia
+         JOIN integrations i ON i.id = ia.integration_id
+         JOIN users u ON u.id = i.created_by AND u.disabled_at IS NULL
+         WHERE ia.integration_id = ?1
+           AND (u.role = 'super_admin'
+                OR EXISTS (SELECT 1 FROM account_access g
+                           WHERE g.account_id = ia.account_id AND g.user_id = i.created_by
+                             AND (g.role = 'owner' OR g.files = 1)))
+         ORDER BY ia.account_id",
+    )?;
+    Ok(stmt
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Checks that every account is visible to `actor` (the system and the
 /// super administrator may use any). Tokens and webhooks pass photos to
 /// third parties, so an administrator cannot give one access they do not
@@ -283,7 +309,9 @@ pub(crate) fn require_accounts_visible(
 impl Reader<'_> {
     /// Events after a cursor, oldest first, narrowed to the viewer's
     /// accounts (and without hidden assets unless the viewer may see
-    /// them). Tokens need `catalog:read`.
+    /// them). Tokens need `catalog:read` (photos, runs, accounts) or
+    /// `drive:read` (`file.*`, of the accounts whose files the viewer
+    /// sees); each brings only its own kinds.
     pub fn events(
         &self,
         viewer: &Viewer,
@@ -291,19 +319,43 @@ impl Reader<'_> {
         limit: usize,
     ) -> Result<Vec<Event>> {
         self.scoped(viewer, |c, scope| {
-            scope.require_catalog()?;
-            if scope.accounts.is_empty() {
+            if !scope.catalog_read && !scope.drive_read {
+                scope.require_catalog()?;
+            }
+            let photo_accounts: &[AccountId] = if scope.catalog_read {
+                &scope.accounts
+            } else {
+                &[]
+            };
+            let drive_accounts: &[AccountId] = if scope.drive_read {
+                &scope.drive_accounts
+            } else {
+                &[]
+            };
+            if photo_accounts.is_empty() && drive_accounts.is_empty() {
                 return Ok(Vec::new());
             }
             let sql = format!(
                 "SELECT {EVENT_COLUMNS} FROM events e
-                 WHERE e.id > ? AND e.account_id IN ({}) {}
+                 WHERE e.id > ?
+                   AND ((e.account_id IN ({}) AND {}) OR (e.account_id IN ({}) AND NOT {}))
+                   {}
                  ORDER BY e.id LIMIT ?",
-                placeholders(scope.accounts.len()),
+                placeholders(photo_accounts.len().max(1)),
+                crate::drive::NOT_FILE_EVENT,
+                placeholders(drive_accounts.len().max(1)),
+                crate::drive::NOT_FILE_EVENT,
                 if scope.hidden { "" } else { HIDDEN_FILTER }
             );
             let mut args: Vec<i64> = vec![after.map_or(0, EventId::get)];
-            args.extend(scope.accounts.iter().map(|a| a.get()));
+            if photo_accounts.is_empty() {
+                args.push(0);
+            }
+            args.extend(photo_accounts.iter().map(|a| a.get()));
+            if drive_accounts.is_empty() {
+                args.push(0);
+            }
+            args.extend(drive_accounts.iter().map(|a| a.get()));
             args.push(audit::limit(limit));
             let mut stmt = c.prepare_cached(&sql)?;
             Ok(stmt
@@ -449,7 +501,12 @@ fn still_deliverable(conn: &Connection, integration: IntegrationId, event: &Even
     let Some(account) = event.account else {
         return Ok(false);
     };
-    if !integration_accounts(conn, integration)?.contains(&account) {
+    let reach = if crate::drive::is_file_kind(&event.kind) {
+        integration_drive_accounts(conn, integration)?
+    } else {
+        integration_accounts(conn, integration)?
+    };
+    if !reach.contains(&account) {
         return Ok(false);
     }
     let hidden: bool = conn
@@ -774,6 +831,7 @@ impl Writer<'_> {
                 .get("media_kinds")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
             let accounts = integration_accounts(&tx, id)?;
+            let drive_accounts = integration_drive_accounts(&tx, id)?;
             let events: Vec<(EventId, String, Option<AccountId>, bool, Option<String>)> = tx
                 .prepare_cached(
                     "SELECT e.id, e.kind, e.account_id,
@@ -790,9 +848,18 @@ impl Writer<'_> {
                 continue;
             };
             for (event, kind, account, hidden, payload) in events {
+                // `file.*` only when chosen by name, and only where the
+                // creator sees the files: a webhook made for photos never
+                // starts receiving files.
+                let file = crate::drive::is_file_kind(&kind);
+                let reach = if file { &drive_accounts } else { &accounts };
                 let wanted = !hidden
-                    && account.is_some_and(|a| accounts.contains(&a))
-                    && (kinds.is_empty() || kinds.contains(&kind))
+                    && account.is_some_and(|a| reach.contains(&a))
+                    && (if file {
+                        kinds.contains(&kind) && !batch
+                    } else {
+                        kinds.is_empty() || kinds.contains(&kind)
+                    })
                     && !(batch && ASSET_KINDS.contains(&kind.as_str()))
                     && media.as_ref().is_none_or(|m| {
                         let p = parse_json(payload.as_deref());

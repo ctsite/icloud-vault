@@ -90,4 +90,10 @@ id_type! {
     AuditId;
     /// A run that frees iCloud space.
     FreeSpaceRunId;
+    /// A CloudKit zone of iCloud Drive (the user's own drive or an app's).
+    DriveZoneId;
+    /// A folder or a file of iCloud Drive in the vault.
+    DriveItemId;
+    /// A content of a file of iCloud Drive (the current one or an earlier one).
+    DriveFileId;
 }

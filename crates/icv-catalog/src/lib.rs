@@ -40,6 +40,8 @@
 mod accounts;
 mod audit;
 mod db;
+mod drive;
+mod drive_site;
 mod error;
 mod events;
 mod files;
@@ -70,6 +72,17 @@ pub use accounts::{
 };
 pub use audit::{Actor, AuditEntry, AuditFilter, AuditRecord};
 pub use db::{Catalog, CatalogOptions, Reader, Writer, latest_schema_version, schema_version_of};
+pub use drive::{
+    APP_DOCUMENTS_DOC, CLOUD_DOCS_ZONE, DRIVE_ROOT_DOC, DeletedRecord, DriveApplyStats, DriveBatch,
+    DriveChange, DriveDownloadTask, DriveDownloaded, DriveLayout, DriveTreeRow, DriveZone,
+    FILE_ADDED, FILE_DELETED_IN_ICLOUD, FILE_KINDS, FILE_MOVED, FILE_PURGED, FILE_RESTORED,
+    FILE_TRASHED, FILE_UPDATED, FilesConfig, is_file_kind, top_doc,
+};
+pub use drive_site::{
+    Crumb, DriveContent, DriveDetail, DriveEntry, DriveFigures, DriveFolderPage, DriveLocation,
+    DriveRow, DriveRowPage, DriveSelection, DriveSort, DriveVersion, FilesChanged, FilesUpdate,
+    by_account as drive_by_account, natural_cmp, subtree_live_figures,
+};
 pub use error::{Error, Result};
 pub use events::{
     ACCOUNT_NEEDS_REAUTH, ANNOTATION_CHANGED, ASSET_ADDED, ASSET_DELETED_IN_ICLOUD, ASSET_KINDS,
@@ -97,8 +110,8 @@ pub use list::{
 };
 pub use model::{
     AccessRole, AccountStatus, Area, CkDatabase, DerivativeSource, DerivativeState, Destination,
-    FileKind, FileState, IcloudState, LibraryKind, MediaFlags, MediaKind, Purpose, Realm,
-    RetryPolicy, Role, SmartAlbum, TokenScope, TrashReason, VaultMode, VaultPolicy,
+    DriveKind, FileKind, FileState, IcloudState, LibraryKind, MediaFlags, MediaKind, Purpose,
+    Realm, RetryPolicy, Role, SmartAlbum, TokenScope, TrashReason, VaultMode, VaultPolicy,
 };
 pub use notifications::{Channel, Notification};
 pub use passkeys::{AddRefused, NewPasskey, Passkey, PasskeySummary};

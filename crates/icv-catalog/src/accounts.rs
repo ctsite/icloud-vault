@@ -117,6 +117,8 @@ pub struct Grant {
     pub account: AccountId,
     pub user: UserId,
     pub role: AccessRole,
+    /// Sees the account's files too (the owner always does).
+    pub files: bool,
     pub granted_by: Option<UserId>,
     pub granted_at: i64,
 }
@@ -157,7 +159,11 @@ pub const SETTING_USERS_MAY_LINK: &str = "users_may_link_accounts";
 
 /// Lexical check that no backup folder equals, contains or lies inside
 /// another. Symbolic links are the server's to resolve before.
-fn check_backup_dir(conn: &Connection, dir: &str, except: Option<AccountId>) -> Result<()> {
+pub(crate) fn check_backup_dir(
+    conn: &Connection,
+    dir: &str,
+    except: Option<AccountId>,
+) -> Result<()> {
     let new = Path::new(dir);
     if !new.is_absolute()
         || new
@@ -168,13 +174,23 @@ fn check_backup_dir(conn: &Connection, dir: &str, except: Option<AccountId>) -> 
             "the backup folder must be an absolute path without . or ..".into(),
         ));
     }
-    let mut stmt = conn.prepare_cached("SELECT id, backup_dir FROM accounts")?;
+    // Every photos folder and every files folder (of any account, the
+    // account's own files folder included: photos and files never share
+    // or nest folders).
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, backup_dir, 0 FROM accounts
+         UNION ALL SELECT id, files_dir, 1 FROM accounts WHERE files_dir IS NOT NULL",
+    )?;
     let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, AccountId>(0)?, r.get::<_, String>(1)?))
+        Ok((
+            r.get::<_, AccountId>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+        ))
     })?;
     for row in rows {
-        let (id, other) = row?;
-        if Some(id) == except {
+        let (id, other, is_files) = row?;
+        if Some(id) == except && !is_files {
             continue;
         }
         let other = Path::new(&other);
@@ -743,17 +759,28 @@ impl Writer<'_> {
             None
         };
         if role == AccessRole::Owner {
+            // The owner before stays a viewer of both the photos and the
+            // files, so nobody loses sight of anything unasked.
             tx.execute(
-                "UPDATE account_access SET role = 'viewer' WHERE account_id = ?1 AND role = 'owner'",
+                "UPDATE account_access SET role = 'viewer', files = 1
+                 WHERE account_id = ?1 AND role = 'owner'",
                 [account],
             )?;
         }
         tx.execute(
-            "INSERT INTO account_access (account_id, user_id, role, granted_by, granted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO account_access (account_id, user_id, role, granted_by, granted_at, files)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (account_id, user_id) DO UPDATE SET role = excluded.role,
-                 granted_by = excluded.granted_by, granted_at = excluded.granted_at",
-            params![account, user, role, actor.user, now],
+                 granted_by = excluded.granted_by, granted_at = excluded.granted_at,
+                 files = CASE WHEN excluded.role = 'owner' THEN 1 ELSE files END",
+            params![
+                account,
+                user,
+                role,
+                actor.user,
+                now,
+                role == AccessRole::Owner
+            ],
         )?;
         let self_grant = actor.user == Some(user);
         let entry = if role == AccessRole::Owner {
@@ -1024,7 +1051,7 @@ impl Reader<'_> {
     fn grants(&self, column: &str, id: i64) -> Result<Vec<Grant>> {
         self.snapshot(|c| {
             let mut stmt = c.prepare_cached(&format!(
-                "SELECT account_id, user_id, role, granted_by, granted_at FROM account_access
+                "SELECT account_id, user_id, role, granted_by, granted_at, files FROM account_access
                  WHERE {column} = ?1 ORDER BY account_id, user_id"
             ))?;
             Ok(stmt
@@ -1036,6 +1063,7 @@ impl Reader<'_> {
                         role: parse_word(&role, AccessRole::parse)?,
                         granted_by: r.get(3)?,
                         granted_at: r.get(4)?,
+                        files: role == "owner" || r.get::<_, bool>(5)?,
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?)

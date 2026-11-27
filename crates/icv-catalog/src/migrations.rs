@@ -65,6 +65,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "free_space",
         sql: include_str!("../migrations/0007_free_space.sql"),
     },
+    Migration {
+        version: 8,
+        name: "drive",
+        sql: include_str!("../migrations/0008_drive.sql"),
+    },
 ];
 
 /// The schema version this build writes.

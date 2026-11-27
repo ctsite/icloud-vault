@@ -217,8 +217,19 @@ word_enum! {
         CatalogRead = "catalog:read",
         /// Download originals and derivatives.
         FilesRead = "files:read",
+        /// Read the backup of iCloud Drive: folders, items, contents,
+        /// search and the `file.*` events.
+        DriveRead = "drive:read",
         /// Write annotations in the token's namespace.
         AnnotationsWrite = "annotations:write",
+    }
+}
+
+word_enum! {
+    /// What an item of iCloud Drive is.
+    DriveKind {
+        Folder = "folder",
+        File = "file",
     }
 }
 

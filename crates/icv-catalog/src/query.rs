@@ -1633,6 +1633,8 @@ mod tests {
             files_read: true,
             annotations_write: false,
             namespace: None,
+            drive_accounts: Vec::new(),
+            drive_read: true,
         };
         let libraries = [LibraryId::new(1), LibraryId::new(2)];
         let filters = [
