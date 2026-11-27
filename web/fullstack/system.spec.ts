@@ -7,16 +7,39 @@ import type { Page } from '@playwright/test'
 import { contentSecurityPolicy } from '../csp'
 
 import {
+  admin,
   callApi,
   expect,
   scan,
   seedAccounts,
   serverText,
   setUpServer,
+  signOutViaApi,
   test,
   totpCode,
   zhT,
 } from './fixtures'
+
+/**
+ * Does what makes the audit page ask the server for a new list, and waits
+ * for the answer whose query `matches`: it must succeed. Returns its
+ * entries' actions.
+ */
+async function auditActions(
+  page: Page,
+  matches: (query: URLSearchParams) => boolean,
+  act: () => Promise<void>,
+): Promise<string[]> {
+  const answer = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/v1/audit' && matches(url.searchParams)
+  })
+  await act()
+  const response = await answer
+  expect(response.status(), `${response.url()}: ${await response.text()}`).toBe(200)
+  const body = (await response.json()) as { items: { action: string }[] }
+  return body.items.map((entry) => entry.action)
+}
 
 test('system settings, the required second step, and the audit filters on the real server', async ({
   page,
@@ -27,6 +50,13 @@ test('system settings, the required second step, and the audit filters on the re
   // Requiring two-step verification restricts this administrator at once.
   api.expect('403 GET /api/v1/settings/security auth.totp_enrollment_required')
   await setUpServer(page, server)
+  // A sign-in of its own for the audit log (the setup signs in without writing one).
+  await signOutViaApi(page)
+  const signedIn = await callApi(page, 'POST', '/session', {
+    username: admin.username,
+    password: admin.password,
+  })
+  expect(signedIn.status).toBe(200)
 
   // General: the server's own settings save.
   await page.goto('/settings/system/general')
@@ -52,13 +82,58 @@ test('system settings, the required second step, and the audit filters on the re
   await page.keyboard.type(totpCode(secret))
   await expect(page.getByRole('heading', { name: zhT('Save your recovery codes') })).toBeVisible()
 
-  // The audit log's filters, which are partly additions to the server's query.
+  // The audit log's filters: each kind and time as the server answers it.
   await page.goto('/settings/audit')
   await expect(page.getByRole('heading', { level: 1, name: zhT('Audit log') })).toBeVisible()
-  await page.getByRole('button', { name: zhT('Sign-ins'), exact: true }).click()
-  await page.getByRole('combobox', { name: zhT('When') }).click()
-  await page.getByRole('option', { name: zhT('Last 24 hours'), exact: true }).click()
-  await expect(page.locator('main')).not.toContainText(zhT("Couldn't load this"))
+  const kinds = page.getByRole('group', { name: zhT('Kind of action') })
+  const signIn = page
+    .getByRole('main')
+    .getByText(serverText('{actor} signed in.', { actor: admin.displayName }), { exact: true })
+  const setUp = page.getByRole('main').getByText(
+    serverText('First-run setup made {target} the super administrator.', {
+      target: admin.displayName,
+    }),
+    { exact: true },
+  )
+  await expect(setUp).toBeVisible()
+  const signIns = await auditActions(
+    page,
+    (query) => query.get('action') === 'auth.*' && !query.has('since'),
+    () => kinds.getByRole('button', { name: zhT('Sign-ins'), exact: true }).click(),
+  )
+  expect(signIns).toContain('auth.sign_in')
+  expect(signIns.filter((action) => !action.startsWith('auth.'))).toEqual([])
+  await expect(signIn).toBeVisible()
+  await expect(setUp).toHaveCount(0)
+
+  const lastDay = await auditActions(
+    page,
+    (query) => {
+      const since = Date.parse(query.get('since') ?? '')
+      const day = 24 * 3600_000
+      return query.get('action') === 'auth.*' && Math.abs(Date.now() - since - day) < 3600_000
+    },
+    async () => {
+      await page.getByRole('combobox', { name: zhT('When') }).click()
+      await page.getByRole('option', { name: zhT('Last 24 hours'), exact: true }).click()
+    },
+  )
+  expect(lastDay).toEqual(signIns)
+  await expect(signIn).toBeVisible()
+
+  // A kind of several groups.
+  const users = await auditActions(
+    page,
+    (query) => query.get('action') === 'user.*,setup.*' && query.has('since'),
+    () => kinds.getByRole('button', { name: zhT('Users'), exact: true }).click(),
+  )
+  expect(users).toContain('setup.complete')
+  expect(users.filter((action) => !/^(user|setup)\./.test(action))).toEqual([])
+  await expect(setUp).toBeVisible()
+  await expect(signIn).toHaveCount(0)
+  await expect(
+    page.getByRole('heading', { name: zhT("The audit log couldn't be loaded") }),
+  ).toHaveCount(0)
 })
 
 test("the server sends the website's security headers", async ({ page }) => {
