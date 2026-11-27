@@ -89,10 +89,29 @@ function shots(tr: Translate): ShotTuple[] {
       results,
       'super-admin',
       async (page) => {
-        // Narrow screens keep the filters in a sheet.
-        const button = page.getByRole('button', { name: new RegExp(`^${tr('Filters')}`) })
-        if (await button.count()) {
-          await button.click()
+        // Desktops: More filters under the toolbar; phones: the sheet.
+        if ((page.viewportSize()?.width ?? 0) >= 768) {
+          await page.getByRole('button', { name: tr('More filters'), exact: true }).click()
+          await expect(page.getByRole('dialog', { name: tr('More filters') })).toBeVisible()
+        } else {
+          await page.getByRole('button', { name: new RegExp(`^${tr('Filters')}`) }).click()
+          await expect(page.getByRole('dialog', { name: tr('Filters') })).toBeVisible()
+        }
+      },
+    ],
+    [
+      'search-date',
+      results,
+      'super-admin',
+      async (page) => {
+        if ((page.viewportSize()?.width ?? 0) >= 768) {
+          await page
+            .getByRole('button', { name: new RegExp(`^${tr('Date')}`) })
+            .first()
+            .click()
+          await expect(page.getByRole('dialog', { name: tr('Date') })).toBeVisible()
+        } else {
+          await page.getByRole('button', { name: new RegExp(`^${tr('Filters')}`) }).click()
           await expect(page.getByRole('dialog', { name: tr('Filters') })).toBeVisible()
         }
       },
@@ -126,7 +145,13 @@ function shots(tr: Translate): ShotTuple[] {
 export const albumsShots: ShotList = {
   shots,
   // Search results can be thousands of photos: their screen is the window.
-  overlays: ['search-suggestions', 'search-filters', 'album-select', 'search-results'],
+  overlays: [
+    'search-suggestions',
+    'search-filters',
+    'search-date',
+    'album-select',
+    'search-results',
+  ],
   english: [
     'albums-all',
     'albums-empty',
@@ -135,6 +160,8 @@ export const albumsShots: ShotList = {
     'album-folder',
     'search-suggestions',
     'search-results',
+    'search-filters',
+    'search-date',
     'search-none',
     'hidden',
     'hidden-open',

@@ -283,10 +283,18 @@ export async function hiddenFlow(page: Page, tr: Tr) {
 async function expectResults(page: Page, tr: Tr, locale: string, params: string, q = '') {
   const n = await total(page, params)
   const one = n === 1 && locale.startsWith('en')
-  const text = q
-    ? tr(one ? '“{q}”: {n} item' : '“{q}”: {n} items', { q, n: num(n, locale) })
-    : tr(one ? '{n} item' : '{n} items', { n: num(n, locale) })
-  await expect(page.locator('#search-results')).toHaveText(text)
+  const matches = tr(one ? '{n} item matches' : '{n} items match', { n: num(n, locale) })
+  await expect(page.locator('#search-results')).toHaveText(
+    q ? tr('“{q}”', { q }) : tr('Filtered photos'),
+  )
+  await expect(page.locator('#search-summary')).toHaveText(
+    q
+      ? tr(
+          '{summary}. Compares titles, descriptions, keywords, file names, albums, places and labels written back by integrations.',
+          { summary: matches },
+        )
+      : tr('{summary}.', { summary: matches }),
+  )
   return n
 }
 
@@ -314,12 +322,9 @@ export async function searchFlow(page: Page, tr: Tr, locale: string) {
   await expect(page).toHaveURL(/\/search\?q=kyoto$/)
   await expect(suggestions).toBeHidden()
   await expectResults(page, tr, locale, 'q=kyoto', 'kyoto')
+  // What else the words match, one tap away.
   await expect(
-    page.getByText(
-      tr(
-        'Matches titles, descriptions, keywords, file names, album names, places and labels written back by integrations',
-      ),
-    ),
+    page.getByRole('button', { name: new RegExp(tr('Album “{name}”', { name: 'Kyoto 2023' })) }),
   ).toBeVisible()
   const grid = page.getByRole('region', { name: tr('Search results') })
   const [first] = await firstIds(page, 'q=kyoto', 1)
@@ -348,7 +353,9 @@ export async function searchFlow(page: Page, tr: Tr, locale: string) {
   // Nothing found.
   await box.fill('zzqx')
   await box.press('Enter')
-  await expect(page.getByRole('heading', { name: tr('No results') })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: tr('No photos or videos match “{q}”', { q: 'zzqx' }) }),
+  ).toBeVisible()
   await scan(page)
 
   // Recent searches, newest first, in the field and on the empty page; then forgotten.
@@ -369,10 +376,25 @@ export async function searchFlow(page: Page, tr: Tr, locale: string) {
   await expect(recent).toBeHidden()
 }
 
-/** Each filter, one after another, against the list it names. */
+/** A text as a regular expression that matches it literally. */
+function escape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Each filter of the toolbar, one after another, against the list it names. */
 export async function filtersFlow(page: Page, tr: Tr, locale: string) {
   await open(page, '/search?q=taipei', 'super-admin')
-  const filters = page.getByRole('form', { name: tr('Filters') })
+  const toolbar = page.getByRole('toolbar', { name: tr('Filters') })
+  /** Opens one of the toolbar's windows (its button's name starts with the filter's). */
+  const window = async (name: string) => {
+    await toolbar
+      .getByRole('button', { name: new RegExp(`^${escape(name)}`) })
+      .first()
+      .click()
+    const panel = page.getByRole('dialog', { name })
+    await expect(panel).toBeVisible()
+    return panel
+  }
   let params = 'q=taipei'
   /** Does something, then checks the address shows it and the results count the list it names. */
   const step = async (action: () => Promise<void>, add: string, shown = add) => {
@@ -384,49 +406,78 @@ export async function filtersFlow(page: Page, tr: Tr, locale: string) {
     }
     await expectResults(page, tr, locale, params, 'taipei')
   }
+  let more = await window(tr('More filters'))
   await step(
-    () => filters.getByRole('switch', { name: tr('Only favourites') }).click(),
+    () => more.getByRole('switch', { name: tr('Only favourites') }).click(),
     'favorite=true',
   )
   await step(
-    () => filters.getByRole('radio', { name: tr('With a location'), exact: true }).click(),
+    () => more.getByRole('radio', { name: tr('With a location'), exact: true }).click(),
     'hasLocation=true',
   )
   await step(
-    () => filters.getByRole('radio', { name: tr('Only in the vault') }).click(),
+    () => more.getByRole('radio', { name: tr('Only in the vault') }).click(),
     'inIcloud=false',
   )
+  await scan(page)
+  await more.getByRole('button', { name: tr('Done') }).click()
+  await expect(more).toBeHidden()
+  // Applied, the button says how many of its filters are on.
+  await expect(
+    toolbar.getByRole('button', { name: tr('More filters: {n}', { n: num(3, locale) }) }),
+  ).toBeVisible()
+
+  const dates = await window(tr('Date'))
   await step(
     async () => {
-      await filters.getByLabel(tr('From', {}, 'date'), { exact: true }).fill('2021-01-01')
-      await filters.getByLabel(tr('To', {}, 'date'), { exact: true }).fill('2025-12-31')
+      await dates.getByLabel(tr('From', {}, 'date'), { exact: true }).fill('2021-01-01')
+      await dates.getByLabel(tr('To', {}, 'date'), { exact: true }).fill('2025-12-31')
+      await dates.getByRole('button', { name: tr('Apply') }).click()
     },
     'from=2021-01-01&until=2026-01-01',
     'from=2021-01-01&to=2025-12-31',
   )
+  await expect(dates).toBeHidden()
+  // Written as months, as the range is whole months.
+  const range = tr('{from} – {to}', {
+    from: new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long' }).format(
+      new Date(2021, 0, 15),
+    ),
+    to: new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long' }).format(
+      new Date(2025, 11, 15),
+    ),
+  })
+  await expect(toolbar.getByRole('button', { name: new RegExp(escape(range)) })).toBeVisible()
+
+  const types = await window(tr('Type'))
   await step(
-    () => filters.getByRole('checkbox', { name: new RegExp(`^${tr('Photos')}`) }).click(),
+    () => types.getByRole('checkbox', { name: new RegExp(`^${tr('Photos')}`) }).click(),
     'media=photo',
-  )
-  await step(
-    () => filters.getByRole('checkbox', { name: "Ming's iCloud" }).click(),
-    'accounts=a_ming',
   )
   // The media types count over the search without its own media filter.
   const facets = await get<{ media: { video: number } }>(page, `/library/facets?${params}`)
   await expect(
-    filters.getByRole('checkbox', { name: new RegExp(`^${tr('Videos')}`) }),
+    types.getByRole('checkbox', { name: new RegExp(`^${tr('Videos')}`) }),
   ).toHaveAccessibleName(new RegExp(num(facets.media.video, locale)))
+  await page.keyboard.press('Escape')
+
+  const owners = await window(tr('iCloud account'))
+  await step(
+    () => owners.getByRole('checkbox', { name: "Ming's iCloud" }).click(),
+    'accounts=a_ming',
+  )
+  await page.keyboard.press('Escape')
   await scan(page)
-  // The chips take filters off one by one; "Clear all" the rest.
-  await page
-    .getByRole('button', { name: tr('Remove filter: {filter}', { filter: tr('Only favourites') }) })
+
+  // Each applied filter has its own ×; "Clear all" takes the rest.
+  await toolbar
+    .getByRole('button', { name: tr('Remove filter: {filter}', { filter: tr('Type') }) })
     .click()
-  await expect(page).not.toHaveURL(/favorite=/)
-  await filters.getByRole('button', { name: tr('Clear all') }).click()
+  await expect(page).not.toHaveURL(/media=/)
+  await toolbar.getByRole('button', { name: tr('Clear all') }).click()
   await expect(page).toHaveURL('/search?q=taipei')
 
-  // Camera, place, album, source and no location: the filters the list adds.
+  // Camera, source and no location from "More filters"; a place and an album from the suggestions.
   const one = async (action: () => Promise<void>, expected: string, url: RegExp) => {
     await open(page, '/search', 'super-admin')
     await action()
@@ -435,7 +486,8 @@ export async function filtersFlow(page: Page, tr: Tr, locale: string) {
   }
   await one(
     async () => {
-      await filters.getByRole('combobox', { name: tr('Camera') }).click()
+      more = await window(tr('More filters'))
+      await more.getByRole('combobox', { name: tr('Camera') }).click()
       await page.getByRole('option', { name: 'EOS R6' }).click()
     },
     'camera=EOS%20R6',
@@ -443,35 +495,36 @@ export async function filtersFlow(page: Page, tr: Tr, locale: string) {
   )
   await one(
     async () => {
-      const place = filters.getByRole('searchbox', { name: tr('Place', {}, 'search') })
-      await place.fill('Kyoto')
-      await place.press('Enter')
-    },
-    'place=Kyoto',
-    /place=Kyoto/,
-  )
-  const list = await get<AlbumList>(page, '/albums')
-  const dunes = list.albums.find((a) => a.name === 'Dunes')
-  await one(
-    async () => {
-      await filters.getByRole('combobox', { name: tr('Album') }).click()
-      await page.getByRole('option', { name: 'Dunes' }).click()
-    },
-    `album=${dunes?.id}&order=taken`,
-    new RegExp(`album=${dunes?.id}`),
-  )
-  await one(
-    async () => {
-      await filters.getByRole('combobox', { name: tr('Source from integrations') }).click()
+      more = await window(tr('More filters'))
+      await more.getByRole('combobox', { name: tr('Source from integrations') }).click()
       await page.getByRole('option', { name: 'Scene tags' }).click()
     },
     'annotationSource=scene-tags',
     /annotationSource=scene-tags/,
   )
   await one(
-    () => filters.getByRole('radio', { name: tr('Without a location'), exact: true }).click(),
+    async () => {
+      more = await window(tr('More filters'))
+      await more.getByRole('radio', { name: tr('Without a location'), exact: true }).click()
+    },
     'hasLocation=false',
     /hasLocation=false/,
   )
+  await one(
+    async () => {
+      const box = page.getByRole('combobox', { name: tr('Search photos') })
+      await box.fill('kyo')
+      await page.getByRole('option', { name: /Higashiyama, Kyoto/ }).click()
+    },
+    'place=Higashiyama%2C%20Kyoto',
+    /place=Higashiyama/,
+  )
+  await expect(
+    toolbar.getByRole('button', {
+      name: tr('Remove filter: {filter}', {
+        filter: tr('Place: {place}', { place: 'Higashiyama, Kyoto' }),
+      }),
+    }),
+  ).toBeVisible()
   await expectNoHorizontalScroll(page)
 }

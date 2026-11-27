@@ -32,9 +32,11 @@ interface Slots {
   search: HTMLElement | null
   /** Phone: the top left (the timeline's year and month, or a way back). */
   phoneLeft: HTMLElement | null
+  /** Under the top bar, floating with it: a page's second toolbar (search filters, an album's tools). */
+  below: HTMLElement | null
 }
 
-const SlotContext = createContext<Slots>({ search: null, phoneLeft: null })
+const SlotContext = createContext<Slots>({ search: null, phoneLeft: null, below: null })
 
 /** Puts `children` into the top bar's search place instead of the plain field (desktop). */
 export function TopSearch({ children }: { children: ReactNode }) {
@@ -46,6 +48,20 @@ export function TopSearch({ children }: { children: ReactNode }) {
 export function PhoneTopLeft({ children }: { children: ReactNode }) {
   const slot = useContext(SlotContext).phoneLeft
   return slot ? createPortal(children, slot) : null
+}
+
+/**
+ * Puts a page's second toolbar under the top bar: it stays with the top bar
+ * while the content scrolls under both (desktops and phones).
+ */
+export function BelowTopBar({ children }: { children: ReactNode }) {
+  const slot = useContext(SlotContext).below
+  return slot ? createPortal(children, slot) : null
+}
+
+/** The slot under the top bar's row: the toolbar in it takes pointer events, the gaps do not. */
+function BelowSlot({ setSlot }: { setSlot: (el: HTMLElement | null) => void }) {
+  return <div ref={setSlot} className="pointer-events-none flex min-w-0 flex-col empty:hidden" />
 }
 
 /** A capsule of regular glass that holds a group of controls (one blur per group). */
@@ -124,59 +140,68 @@ function SearchField() {
  * mark, the search field, and the bell with the avatar. The content scrolls
  * under them; a short fade, not a blur, keeps their edges readable.
  */
-function TopZone({ setSearchSlot }: { setSearchSlot: (el: HTMLElement | null) => void }) {
+function TopZone({
+  setSearchSlot,
+  setBelowSlot,
+}: {
+  setSearchSlot: (el: HTMLElement | null) => void
+  setBelowSlot: (el: HTMLElement | null) => void
+}) {
   const { t } = useTranslation()
   const { pathname } = useLocation()
   const narrow = useMediaQuery('(max-width: 1099.98px)')
   const onSearchPage = pathname === paths.search
   return (
-    <header className="pointer-events-none sticky top-0 z-30 flex items-center gap-3 px-5 py-3">
+    <header className="pointer-events-none sticky top-0 z-30 flex flex-col gap-2.5 px-5 py-3">
       <div
         aria-hidden="true"
         className="edge-fade-down pointer-events-none absolute inset-x-0 top-0 -bottom-7 -z-10"
       />
-      <div className="pointer-events-none flex flex-[1_0_auto]">
-        <GlassCapsule className="pointer-events-auto">
-          <Link
-            to={paths.timeline}
-            aria-label={narrow ? productName : undefined}
-            className="inline-flex h-11 items-center gap-[9px] rounded-full pr-2 pl-[9px] text-[15px] font-semibold whitespace-nowrap text-glass-foreground"
-          >
-            <ProductMark size={28} />
-            {narrow ? null : <span>{productName}</span>}
-          </Link>
-          <span aria-hidden="true" className="mx-1.5 h-6 w-px shrink-0 bg-glass-stroke" />
-          <nav aria-label={t('Main')} className="flex gap-0.5">
-            {libraryNav.map((entry) => {
-              const Icon = entry.icon
-              return (
-                <Link
-                  key={entry.key}
-                  to={entry.to}
-                  aria-current={isNavCurrent(entry, pathname) ? 'page' : undefined}
-                  className={capTabClass}
-                >
-                  <Icon />
-                  {navLabel(t, entry.key)}
-                </Link>
-              )
-            })}
-          </nav>
+      <div className="pointer-events-none flex items-center gap-3">
+        <div className="pointer-events-none flex flex-[1_0_auto]">
+          <GlassCapsule className="pointer-events-auto">
+            <Link
+              to={paths.timeline}
+              aria-label={narrow ? productName : undefined}
+              className="inline-flex h-11 items-center gap-[9px] rounded-full pr-2 pl-[9px] text-[15px] font-semibold whitespace-nowrap text-glass-foreground"
+            >
+              <ProductMark size={28} />
+              {narrow ? null : <span>{productName}</span>}
+            </Link>
+            <span aria-hidden="true" className="mx-1.5 h-6 w-px shrink-0 bg-glass-stroke" />
+            <nav aria-label={t('Main')} className="flex gap-0.5">
+              {libraryNav.map((entry) => {
+                const Icon = entry.icon
+                return (
+                  <Link
+                    key={entry.key}
+                    to={entry.to}
+                    aria-current={isNavCurrent(entry, pathname) ? 'page' : undefined}
+                    className={capTabClass}
+                  >
+                    <Icon />
+                    {navLabel(t, entry.key)}
+                  </Link>
+                )
+              })}
+            </nav>
+          </GlassCapsule>
+        </div>
+        <GlassCapsule className="pointer-events-auto min-w-[200px] flex-[0_1_480px] p-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+          {onSearchPage ? (
+            <div ref={setSearchSlot} className="flex min-w-0 flex-1 items-center" />
+          ) : (
+            <SearchField />
+          )}
         </GlassCapsule>
+        <div className="pointer-events-none flex flex-[1_0_auto] justify-end">
+          <GlassCapsule className="pointer-events-auto">
+            <NotificationBell />
+            <AvatarMenu />
+          </GlassCapsule>
+        </div>
       </div>
-      <GlassCapsule className="pointer-events-auto min-w-[200px] flex-[0_1_480px] p-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
-        {onSearchPage ? (
-          <div ref={setSearchSlot} className="flex min-w-0 flex-1 items-center" />
-        ) : (
-          <SearchField />
-        )}
-      </GlassCapsule>
-      <div className="pointer-events-none flex flex-[1_0_auto] justify-end">
-        <GlassCapsule className="pointer-events-auto">
-          <NotificationBell />
-          <AvatarMenu />
-        </GlassCapsule>
-      </div>
+      <BelowSlot setSlot={setBelowSlot} />
     </header>
   )
 }
@@ -275,25 +300,32 @@ function Dock() {
  */
 export function LibraryShell() {
   const desktop = useIsDesktop()
+  const { pathname } = useLocation()
   const [search, setSearch] = useState<HTMLElement | null>(null)
   const [phoneLeft, setPhoneLeft] = useState<HTMLElement | null>(null)
+  const [below, setBelow] = useState<HTMLElement | null>(null)
+  // Searching on a phone, the field and its Cancel take the whole row.
+  const searching = pathname === paths.search
   return (
-    <SlotContext.Provider value={{ search, phoneLeft }}>
+    <SlotContext.Provider value={{ search, phoneLeft, below }}>
       <div className="relative flex min-h-dvh flex-col">
         <SkipLink />
         {desktop ? (
-          <TopZone setSearchSlot={setSearch} />
+          <TopZone setSearchSlot={setSearch} setBelowSlot={setBelow} />
         ) : (
-          <header className="pointer-events-none sticky top-0 z-30 flex min-h-[68px] items-center gap-2 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-2.5">
+          <header className="pointer-events-none sticky top-0 z-30 flex flex-col gap-2 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-2.5">
             <div
               aria-hidden="true"
               className="edge-fade-down pointer-events-none absolute inset-x-0 top-0 -bottom-6 -z-10"
             />
-            <div
-              ref={setPhoneLeft}
-              className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2"
-            />
-            <AvatarMenu className="pointer-events-auto size-12" />
+            <div className="pointer-events-none flex min-h-12 items-center gap-2">
+              <div
+                ref={setPhoneLeft}
+                className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2"
+              />
+              {searching ? null : <AvatarMenu className="pointer-events-auto size-12" />}
+            </div>
+            <BelowSlot setSlot={setBelow} />
           </header>
         )}
         <main

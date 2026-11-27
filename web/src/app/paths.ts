@@ -12,6 +12,7 @@ export const paths = {
   timeline: '/',
   albums: '/albums',
   search: '/search',
+  hidden: '/hidden',
   files: '/files',
   notifications: '/notifications',
   settings: '/settings',

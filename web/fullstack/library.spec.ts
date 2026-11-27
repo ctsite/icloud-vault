@@ -301,8 +301,23 @@ test('search finds by keyword and by album, and the filters narrow it', async ({
   if (videos.length > 0) {
     expect(await shownIds(page, zhT('Search results'))).toEqual(videos.map((item) => item.id))
   } else {
-    await expect(page.getByText(zhT('No results'))).toBeVisible()
+    await expect(
+      page.getByText(zhT('No photos or videos match “{q}”', { q: 'holiday' })),
+    ).toBeVisible()
   }
+
+  // The toolbar's type filter, as the server counts it.
+  await page.goto('/search?q=holiday')
+  await page
+    .getByRole('toolbar', { name: zhT('Filters') })
+    .getByRole('button', { name: zhT('Type'), exact: true })
+    .click()
+  await page.getByRole('checkbox', { name: new RegExp(`^${zhT('Videos')}`) }).click()
+  await expect(page).toHaveURL(/media=video/)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#search-summary')).toContainText(
+    zhT('{n} items match', { n: videos.length }),
+  )
 
   // Suggestions name the album as one types.
   await page.goto('/search')

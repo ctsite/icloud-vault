@@ -271,3 +271,22 @@ export const SlowMotionIcon = createIcon(
   'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z',
   { dash: '2.2 2.6' },
 )
+/** A calendar: the date filter. */
+export const CalendarIcon = createIcon(
+  'Calendar',
+  'M6,5.5h12A2 2 0 0 1 20 7.5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM4,10h16M8.5 3.5v4M15.5 3.5v4',
+)
+/** Sliders: more filters. */
+export const SlidersIcon = createIcon('Sliders', 'M4,7h9M17 7h3M4,17h3M11 17h9M15 5v4M9 15v4')
+/** Sound on. */
+export const VolumeIcon = createIcon(
+  'Volume',
+  'M4,9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11',
+)
+/** Sound off. */
+export const MutedIcon = createIcon(
+  'Muted',
+  'M4,9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5',
+)
+/** Full screen. */
+export const FullScreenIcon = createIcon('FullScreen', 'M4,9V4h5M20 9V4h-5M4,15v5h5M20 15v5h-5')

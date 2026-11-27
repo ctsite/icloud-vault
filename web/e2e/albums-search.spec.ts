@@ -61,12 +61,23 @@ test.describe('search', () => {
     await expect(suggestions).toBeHidden()
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL('/search?q=seoul')
-    // Tab into the filters and tick a box with the space bar.
+    // The toolbar by keyboard: Enter opens a window, the space bar turns a filter on, Escape closes.
+    const toolbar = page.getByRole('toolbar', { name: zhT('Filters') })
+    const more = toolbar.getByRole('button', { name: zhT('More filters'), exact: true })
+    await more.focus()
+    await page.keyboard.press('Enter')
     const favourites = page.getByRole('switch', { name: zhT('Only favourites') })
-    await favourites.focus()
+    await expect(favourites).toBeFocused()
     await page.keyboard.press('Space')
     await expect(page).toHaveURL(/favorite=true/)
-    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Escape')
+    await expect(favourites).toBeHidden()
+    await expect(
+      toolbar.getByRole('button', { name: zhT('More filters: {n}', { n: 1 }) }),
+    ).toBeFocused()
+    await toolbar.getByRole('button', { name: zhT('iCloud account'), exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('checkbox').first()).toBeFocused()
     await page.keyboard.press('Space')
     await expect(page).toHaveURL(/accounts=/)
   })
@@ -82,6 +93,10 @@ test.describe('who is searched', () => {
     if (!dad) throw new Error("Dad's album")
 
     await open(page, '/search', 'admin')
+    await page
+      .getByRole('toolbar', { name: zhT('Filters') })
+      .getByRole('button', { name: zhT('iCloud account'), exact: true })
+      .click()
     const accounts = page.getByRole('group', { name: zhT('iCloud account') })
     await expect(accounts.getByRole('checkbox')).toHaveCount(2)
     await expect(accounts).toContainText("Ming's iCloud")
@@ -106,8 +121,11 @@ test.describe('who is searched', () => {
   test('a user with one account gets no account filter', async ({ page }) => {
     await open(page, '/search', 'user')
     await ready(page)
-    await expect(page.getByRole('form', { name: zhT('Filters') })).toBeVisible()
-    await expect(page.getByRole('group', { name: zhT('iCloud account') })).toHaveCount(0)
+    const toolbar = page.getByRole('toolbar', { name: zhT('Filters') })
+    await expect(toolbar).toBeVisible()
+    await expect(toolbar.getByRole('button', { name: zhT('iCloud account') })).toHaveCount(0)
+    await toolbar.getByRole('button', { name: zhT('More filters'), exact: true }).click()
+    await expect(page.getByRole('dialog', { name: zhT('More filters') })).toBeVisible()
     // No source of labels writes to her account.
     await expect(page.getByRole('combobox', { name: zhT('Source from integrations') })).toHaveCount(
       0,
@@ -132,7 +150,11 @@ test.describe('light and dark', () => {
         ).toBeVisible()
         await scan(page)
         await open(page, '/search?q=zzqx', 'super-admin')
-        await expect(page.getByRole('heading', { name: zhT('No results') })).toBeVisible()
+        await expect(
+          page.getByRole('heading', {
+            name: zhT('No photos or videos match “{q}”', { q: 'zzqx' }),
+          }),
+        ).toBeVisible()
         await scan(page)
       })
     })

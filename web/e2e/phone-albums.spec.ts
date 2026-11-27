@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { firstIds, ready, tiles, viewerPath, type Tr } from './albums-flows'
+import { firstIds, num, ready, tiles, total, viewerPath, type Tr } from './albums-flows'
 import { enT, expect, expectNoHorizontalScroll, mock, open, scan, test, zhT } from './fixtures'
 
 /** A 44 px touch target at least. */
@@ -50,18 +50,25 @@ async function albumPage(page: Page, tr: Tr) {
 async function searchSheet(page: Page, tr: Tr) {
   await open(page, '/search?q=taipei', 'super-admin')
   await ready(page)
-  await expect(page.getByRole('form', { name: tr('Filters') })).toHaveCount(0)
+  // The field and Cancel at the top, the filters' row under them; no avatar while searching.
+  await expect(page.getByRole('button', { name: tr('Cancel') })).toBeVisible()
   await page.getByRole('button', { name: tr('Filters'), exact: true }).click()
   const sheet = page.getByRole('dialog', { name: tr('Filters') })
   await expect(sheet).toBeVisible()
   await sheet.getByRole('switch', { name: tr('Only favourites') }).click()
   await expect(page).toHaveURL(/favorite=true/)
   await scan(page)
-  await sheet.getByRole('button', { name: tr('Show results') }).click()
+  // The sheet's button says how many items there are.
+  const n = await total(page, 'q=taipei&favorite=true')
+  await sheet
+    .getByRole('button', {
+      name: tr('Show {n} items', { n: num(n, tr === enT ? 'en-US' : 'zh-TW') }),
+    })
+    .click()
   await expect(sheet).toBeHidden()
   await expect(page.getByRole('button', { name: tr('Filters ({n})', { n: 1 }) })).toBeFocused()
   const chip = page.getByRole('button', {
-    name: tr('Remove filter: {filter}', { filter: tr('Only favourites') }),
+    name: tr('Remove filter: {filter}', { filter: tr('More filters: {n}', { n: 1 }) }),
   })
   await expect(chip).toBeVisible()
   const box = await chip.boundingBox()
