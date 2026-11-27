@@ -881,6 +881,90 @@ pub async fn resend_delivery(
 }
 
 // ---------------------------------------------------------------------------
+// Pulling events
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct EventQuery {
+    /// The `next` of the previous answer (or an event's `cursor`): only
+    /// newer events. Left out: from the oldest event kept (30 days). `now`:
+    /// none, only the cursor to start from now.
+    pub after: Option<String>,
+    /// 1 to 1000, default 100.
+    pub limit: Option<usize>,
+}
+
+/// A page of events.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct EventPage {
+    /// Oldest first, in the form webhooks send them.
+    #[schema(value_type = Vec<Object>)]
+    pub items: Vec<Value>,
+    /// Pass as `after` next time. When fewer than `limit` came, there is
+    /// nothing newer yet.
+    pub next: String,
+}
+
+/// The events of the caller's iCloud accounts after a cursor, for services
+/// that cannot receive webhooks (`catalog:read`; sessions see their own
+/// accounts). Events about hidden photos are left out.
+#[utoipa::path(get, path = "/api/v1/integrations/events", tag = "integrations",
+    params(EventQuery),
+    responses((status = 200, body = EventPage), (status = 403, body = Problem),
+        (status = 422, body = Problem)),
+    security(("session" = []), ("bearer" = [])))]
+pub async fn pull_events(
+    State(state): State<AppState>,
+    caller: Caller,
+    ApiQuery(q): ApiQuery<EventQuery>,
+) -> ApiResult<Json<EventPage>> {
+    let viewer = caller
+        .viewer()
+        .cloned()
+        .ok_or_else(ApiError::unauthenticated)?;
+    let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+    let after = match q.after.as_deref().map(str::trim) {
+        None | Some("") => Some(0),
+        Some("now") => None,
+        Some(t) => Some(
+            t.parse::<i64>()
+                .ok()
+                .filter(|n| *n >= 0)
+                .ok_or_else(|| ApiError::validation("after", "value.invalid"))?,
+        ),
+    };
+    let (latest, items) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            // The newest id first: whatever is committed after it comes in
+            // the read below, so no event is skipped.
+            let latest = r.latest_event_id()?.map_or(0, icv_catalog::EventId::get);
+            let items = match after {
+                Some(a) => r.events(&viewer, Some(icv_catalog::EventId::new(a)), limit)?,
+                None => {
+                    // Still checks that the caller may read events.
+                    r.events(&viewer, Some(icv_catalog::EventId::new(i64::MAX)), 1)?;
+                    Vec::new()
+                }
+            };
+            Ok((latest, items))
+        })
+        .await?;
+    let from = after.unwrap_or(latest);
+    let last = items.last().map_or(from, |e| e.id.get());
+    let next = if items.len() == limit {
+        last
+    } else {
+        last.max(latest).max(from)
+    };
+    Ok(Json(EventPage {
+        items: items.iter().map(crate::webhooks::envelope).collect(),
+        next: next.to_string(),
+    }))
+}
+
+// ---------------------------------------------------------------------------
 // Annotations
 
 /// What an integration wrote about an item.

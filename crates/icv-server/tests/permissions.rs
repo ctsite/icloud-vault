@@ -513,6 +513,12 @@ fn table() -> Vec<Route> {
             Some(json!({"name": "", "scopes": [], "accounts": []})),
         ),
         route(Method::DELETE, "/api/v1/tokens/{id}", Admin, None),
+        route(
+            Method::GET,
+            "/api/v1/integrations/events",
+            UserOrToken,
+            None,
+        ),
         route(Method::GET, "/api/v1/webhooks", Admin, None),
         route(
             Method::POST,

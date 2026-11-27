@@ -248,6 +248,7 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(integrations::test_webhook))
         .routes(routes!(integrations::list_webhook_deliveries))
         .routes(routes!(integrations::resend_delivery))
+        .routes(routes!(integrations::pull_events))
         .routes(routes!(
             integrations::get_annotation,
             integrations::put_annotation,

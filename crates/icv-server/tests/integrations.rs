@@ -842,3 +842,104 @@ async fn webhooks_are_signed_scoped_retried_and_logged() {
     );
     drop(s.fake);
 }
+
+#[tokio::test]
+async fn events_are_pulled_after_a_cursor_within_the_callers_reach() {
+    let s = linked(10, |_| {}).await;
+    let root = &s.root;
+    let reader = token(root, "Puller", &["catalog:read"], &[&s.a], None).await;
+    let files_only = token(root, "Files", &["files:read"], &[&s.a], None).await;
+    let c = s.t.client();
+    // Starting from now: nothing yet, a cursor to go on from.
+    let r = bearer(
+        &c,
+        Method::GET,
+        "/api/v1/integrations/events?after=now",
+        &reader,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert!(r.body["items"].as_array().unwrap().is_empty());
+    let start = r.body["next"].as_str().unwrap().to_owned();
+    sync_both(&s).await;
+
+    // In pages of three, oldest first, every one of Ann's account.
+    let mut seen: Vec<Value> = Vec::new();
+    let mut after = start.clone();
+    loop {
+        let r = bearer(
+            &c,
+            Method::GET,
+            &format!("/api/v1/integrations/events?after={after}&limit=3"),
+            &reader,
+            None,
+        )
+        .await;
+        assert_eq!(r.status, 200, "{}", r.text);
+        let items = r.body["items"].as_array().unwrap().clone();
+        after = r.body["next"].as_str().unwrap().to_owned();
+        let done = items.len() < 3;
+        seen.extend(items);
+        if done {
+            break;
+        }
+    }
+    assert!(seen.iter().all(|e| e["accountId"] == s.a));
+    let cursors: Vec<i64> = seen
+        .iter()
+        .map(|e| e["cursor"].as_str().unwrap().parse().unwrap())
+        .collect();
+    assert!(cursors.windows(2).all(|w| w[0] < w[1]));
+    let ann_visible = list_ids(&s.ann, &format!("accounts={}", s.a)).await;
+    let added: Vec<&Value> = seen.iter().filter(|e| e["type"] == "asset.added").collect();
+    assert_eq!(added.len(), ann_visible.len(), "hidden photos are left out");
+    assert_eq!(seen.last().unwrap()["type"], "sync.completed");
+    // Nothing newer: the same cursor comes back.
+    let r = bearer(
+        &c,
+        Method::GET,
+        &format!("/api/v1/integrations/events?after={after}"),
+        &reader,
+        None,
+    )
+    .await;
+    assert!(r.body["items"].as_array().unwrap().is_empty());
+    assert_eq!(r.body["next"], after);
+    // The same events as a webhook would get, ids and all.
+    let first = &seen[0];
+    assert!(first["id"].as_str().unwrap().starts_with("evt_"));
+    assert!(first["createdAt"].is_string());
+
+    // A session pulls its own accounts' events; Bob never sees Ann's.
+    let r = s
+        .bob
+        .get(&format!(
+            "/api/v1/integrations/events?after={start}&limit=1000"
+        ))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let bobs = r.body["items"].as_array().unwrap();
+    assert!(!bobs.is_empty());
+    assert!(bobs.iter().all(|e| e["accountId"] == s.b));
+    // Without catalog:read, nothing; a bad cursor is refused.
+    let r = bearer(
+        &c,
+        Method::GET,
+        "/api/v1/integrations/events",
+        &files_only,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 403, "{}", r.text);
+    let r = bearer(
+        &c,
+        Method::GET,
+        "/api/v1/integrations/events?after=x",
+        &reader,
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 422);
+    drop(s.fake);
+}
