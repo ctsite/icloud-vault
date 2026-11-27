@@ -58,6 +58,17 @@ async function touchSession(page: Page) {
   }
 }
 
+/**
+ * Waits until the viewer shows the item: its address, then its own stage
+ * with the photo laid out. The address changes before the next item's stage
+ * replaces the last one, and a gesture begun on the stage being replaced is
+ * lost with it.
+ */
+async function showing(page: Page, id: string, list?: string) {
+  await expect(page).toHaveURL(at(id, list))
+  await expect(page.locator(`[data-item="${id}"]`).getByTestId('viewer-photo')).toBeVisible()
+}
+
 async function photoCentre(page: Page): Promise<Point> {
   const box = await page.getByTestId('viewer-photo').boundingBox()
   if (!box) throw new Error('no photo')
@@ -73,11 +84,11 @@ function phoneFlows(tr: Translate) {
     const left = { x: centre.x - 110, y: centre.y }
     const right = { x: centre.x + 110, y: centre.y }
     await touch.swipe(right, { x: left.x, y: left.y + 10 })
-    await expect(page).toHaveURL(at(items[2]?.id ?? '', list))
+    await showing(page, items[2]?.id ?? '', list)
     await touch.swipe(left, right)
-    await expect(page).toHaveURL(at(items[1]?.id ?? '', list))
+    await showing(page, items[1]?.id ?? '', list)
     await touch.swipe(left, right)
-    await expect(page).toHaveURL(at(items[0]?.id ?? '', list))
+    await showing(page, items[0]?.id ?? '', list)
     // Up opens the sheet; its top swiped down closes it.
     const sheet = page.getByRole('region', { name: tr('Info') })
     await expect(sheet).toBeHidden()

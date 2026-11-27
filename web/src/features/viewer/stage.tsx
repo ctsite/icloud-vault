@@ -301,6 +301,7 @@ export function Stage({
         if (lastPointer.current === 'touch') event.preventDefault()
       }}
       data-zoom={shown.scale.toFixed(2)}
+      data-item={item.id}
     >
       {box.width > 0 ? (
         <div
