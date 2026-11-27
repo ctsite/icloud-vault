@@ -357,7 +357,7 @@ describe('turning an account off and on, and removing it', () => {
   it('deletes the files too only with the name typed again, and says what it did', async () => {
     mock.reset('admin')
     const preview = await call<RemovalPreview>('GET', '/accounts/a_dad/removal')
-    expect(preview.body).toMatchObject({ name: "Dad's iCloud", backupFolder: '/photos-2/dad' })
+    expect(preview.body).toMatchObject({ name: "Dad's iCloud", backupFolder: '/icloud-2/dad' })
     const refused = await call<{ fields: object }>('DELETE', '/accounts/a_dad', {
       files: 'erase',
       confirmName: 'dad',

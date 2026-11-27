@@ -120,7 +120,7 @@ export const systemShots: ShotList = {
       '/settings/system/storage',
       'admin',
       async (page) => {
-        await page.getByRole('button', { name: tr('Remove {path}', { path: '/photos-2' }) }).click()
+        await page.getByRole('button', { name: tr('Remove {path}', { path: '/icloud-2' }) }).click()
         await expect(page.getByRole('dialog')).toBeVisible()
       },
     ],

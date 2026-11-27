@@ -131,7 +131,7 @@ function area(db: MockDb): LinkArea {
     trusted: [],
     sessionValid: [],
     libraryKnown: false,
-    extraFolders: db.scenario === 'first-run' ? [] : ['/photos/old-iphone'],
+    extraFolders: db.scenario === 'first-run' ? [] : ['/icloud/old-iphone'],
   }))
 }
 

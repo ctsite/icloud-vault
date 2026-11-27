@@ -29,7 +29,7 @@ describe('the file layout template', () => {
 
   it('refuses what the engine refuses, saying why', () => {
     expect(problem('  ')).toEqual({ kind: 'empty' })
-    expect(problem('/photos/{filename}')).toEqual({ kind: 'absolute' })
+    expect(problem('/icloud/{filename}')).toEqual({ kind: 'absolute' })
     expect(problem('a\\{filename}')).toEqual({ kind: 'absolute' })
     expect(problem('{yyyy}//{filename}')).toEqual({ kind: 'empty_folder' })
     expect(problem('{yyyy/{filename}')).toEqual({ kind: 'unclosed' })

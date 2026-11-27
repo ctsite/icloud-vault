@@ -378,9 +378,9 @@ test.describe('the other sections', () => {
     await expect(page.getByText('/backup', { exact: true })).toBeVisible()
     await expect(input).toHaveValue('')
 
-    await page.getByRole('button', { name: zhT('Remove {path}', { path: '/photos-2' }) }).click()
+    await page.getByRole('button', { name: zhT('Remove {path}', { path: '/icloud-2' }) }).click()
     const blocked = page.getByRole('dialog', {
-      name: zhT("{path} can't be removed yet", { path: '/photos-2' }),
+      name: zhT("{path} can't be removed yet", { path: '/icloud-2' }),
     })
     await expect(blocked.getByRole('link', { name: "Dad's iCloud" })).toHaveAttribute(
       'href',
@@ -484,12 +484,12 @@ test.describe('the other sections', () => {
     await open(page, '/settings/system/storage', 'admin', 'root-disk-unreadable')
     await expect(page.getByText(zhT("This disk's free space can't be read."))).toBeVisible()
     await scan(page)
-    await page.getByRole('textbox', { name: zhT('Folder in the container') }).fill('/photos-link')
+    await page.getByRole('textbox', { name: zhT('Folder in the container') }).fill('/icloud-link')
     await page.getByRole('button', { name: zhT('Add', {}, 'root') }).click()
     await expect(
       page.getByText(
         zhT('There is no folder {path} in the container. Mount it first.', {
-          path: '/photos-link',
+          path: '/icloud-link',
         }),
       ),
     ).toBeVisible()

@@ -66,7 +66,7 @@ export function folderNameProblem(name: string): 'empty' | 'invalid' | null {
   return null
 }
 
-/** `/photos` + `hua` → `/photos/hua`. */
+/** `/icloud` + `hua` → `/icloud/hua`. */
 export function joinPath(root: string, name: string): string {
   return `${root.replace(/\/+$/, '')}/${name.trim()}`
 }

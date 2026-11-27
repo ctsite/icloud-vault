@@ -99,7 +99,7 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
   await expect(heading(page, tr, 'Choose a backup folder')).toBeVisible()
   await expect(page.getByLabel(tr('Folder name'))).toHaveValue('hua-2')
   await check()
-  await page.locator('input[name="link-root"][value="/photos-2"]').check()
+  await page.locator('input[name="link-root"][value="/icloud-2"]').check()
   await expect(
     page.getByText(
       tr(
@@ -109,13 +109,13 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
     ),
   ).toBeVisible()
   await check()
-  await page.locator('input[name="link-root"][value="/photos"]').check()
+  await page.locator('input[name="link-root"][value="/icloud"]').check()
   await page.getByLabel(tr('Folder name')).fill('hua-family')
   await nextButton(page, tr).click()
 
   // Sync settings: mirror with its warning, a template with live examples.
   await expect(heading(page, tr, 'Sync settings')).toBeVisible()
-  await expect(page.getByText('/photos/hua-family/2026/11/23/IMG_5012.HEIC')).toBeVisible()
+  await expect(page.getByText('/icloud/hua-family/2026/11/23/IMG_5012.HEIC')).toBeVisible()
   await check()
   await page.getByRole('radio', { name: new RegExp(`^${tr('Mirror')}`) }).check()
   await expect(
@@ -139,7 +139,7 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
   await expect(template).toBeFocused()
   await template.fill('{yyyy}/{album}/{filename}')
   // The examples are the server's: the photo of 2025-08-10 is in the album Summer.
-  await expect(page.getByText('/photos/hua-family/2025/Summer/IMG_3301.JPG')).toBeVisible()
+  await expect(page.getByText('/icloud/hua-family/2025/Summer/IMG_3301.JPG')).toBeVisible()
   await check()
   await page.getByRole('button', { name: startsWith(tr('Filters')) }).click()
   const filters = page.getByRole('dialog', { name: tr('Filters') })
@@ -162,7 +162,7 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
   await expect(page.getByLabel(tr('Name'), { exact: true })).toHaveValue(
     suggested === "Hua's iCloud" ? `${suggested} 2` : suggested,
   )
-  await expect(page.getByText('/photos/hua-family', { exact: true })).toBeVisible()
+  await expect(page.getByText('/icloud/hua-family', { exact: true })).toBeVisible()
   await expect(page.getByText(tr('Mirror, following deletions at once'))).toBeVisible()
   await check()
   await page.getByLabel(tr('Name'), { exact: true }).fill('Hua family')
@@ -236,14 +236,14 @@ export async function linkWithKeyboard(page: Page, tr: Translate) {
 
   await expect(heading(page, tr, 'Choose a backup folder')).toBeFocused()
   // Another location and back, with the arrows.
-  await tabTo(page, page.locator('input[name="link-root"][value="/photos"]'))
+  await tabTo(page, page.locator('input[name="link-root"][value="/icloud"]'))
   await page.keyboard.press('ArrowDown')
-  await expect(page.locator('input[name="link-root"][value="/photos-2"]')).toBeChecked()
+  await expect(page.locator('input[name="link-root"][value="/icloud-2"]')).toBeChecked()
   await page.keyboard.press('ArrowUp')
   // An existing folder, then a new one with its own name.
   await tabTo(page, page.locator('input[name="link-folder"][value=""]'))
   await page.keyboard.press('ArrowDown')
-  await expect(page.locator('input[name="link-folder"][value="/photos/old-iphone"]')).toBeChecked()
+  await expect(page.locator('input[name="link-folder"][value="/icloud/old-iphone"]')).toBeChecked()
   await page.keyboard.press('ArrowUp')
   await typeInto(page, page.getByLabel(tr('Folder name')), 'hua-keys')
   await press(page, nextButton(page, tr))
@@ -302,7 +302,7 @@ export async function linkWithKeyboard(page: Page, tr: Translate) {
   expect(detail).toMatchObject({
     name: 'Hua keys',
     signIn: { passwordStored: false },
-    backupFolder: { path: '/photos/hua-keys' },
+    backupFolder: { path: '/icloud/hua-keys' },
     policy: { mode: 'mirror', mirrorAfterDays: 7 },
     schedule: { everyMinutes: 360 },
     versions: { liveVideos: false },

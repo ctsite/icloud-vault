@@ -239,9 +239,9 @@ describe('backup roots and channels in the mock', () => {
       (await failure(systemApi.addRoot(path))).field('path')?.code
     expect(await field('backup')).toBe('root.not_absolute')
     expect(await field('/etc/backups')).toBe('root.system')
-    expect(await field('/photos/family')).toBe('root.overlaps')
+    expect(await field('/icloud/family')).toBe('root.overlaps')
     expect(await field('/volume9')).toBe('root.missing')
-    expect(await field('/photos-link')).toBe('root.missing')
+    expect(await field('/icloud-link')).toBe('root.missing')
     expect(await field('/media')).toBe('root.not_writable')
     const added = await systemApi.addRoot('/backup/')
     expect(added).toMatchObject({ path: '/backup', accounts: [] })
@@ -250,15 +250,15 @@ describe('backup roots and channels in the mock', () => {
 
   it('refuses to remove a root accounts back up under, and removes an unused one', async () => {
     await as('admin')
-    const inUse = await failure(systemApi.removeRoot('/photos-2'))
+    const inUse = await failure(systemApi.removeRoot('/icloud-2'))
     expect(inUse).toMatchObject({
       status: 409,
       code: 'root.in_use',
-      args: { count: 1, path: '/photos-2' },
+      args: { count: 1, path: '/icloud-2' },
     })
     await systemApi.addRoot('/backup')
     await systemApi.removeRoot('/backup')
-    expect(mock.db.roots.map((r) => r.path)).toEqual(['/photos', '/photos-2'])
+    expect(mock.db.roots.map((r) => r.path)).toEqual(['/icloud', '/icloud-2'])
   })
 
   it("keeps Me's channel list in step with the channels set up here", async () => {

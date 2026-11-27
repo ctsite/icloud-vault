@@ -188,7 +188,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
   switch (id) {
     case 'a_ming':
       return base({
-        backupPath: '/photos/ming',
+        backupPath: '/icloud/ming',
         usedBytes: 412_000_000_000,
         lastVerifiedAt: now - 27 * day,
         freedBytes: 41_000_000_000,
@@ -232,7 +232,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       })
     case 'a_hua':
       return base({
-        backupPath: '/photos/hua',
+        backupPath: '/icloud/hua',
         usedBytes: 38_000_000_000,
         lastVerifiedAt: now - 3 * hour,
         createdAt: at(nowDate, 0, 2, 38),
@@ -259,7 +259,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       })
     case 'a_meiling':
       return base({
-        backupPath: '/photos/meiling',
+        backupPath: '/icloud/meiling',
         usedBytes: 590_000_000_000,
         freedBytes: 46_000_000_000,
         onlyInVaultCount: 3_890,
@@ -287,7 +287,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       })
     case 'a_dad':
       return base({
-        backupPath: '/photos-2/dad',
+        backupPath: '/icloud-2/dad',
         usedBytes: 120_000_000_000,
         lastVerifiedAt: now - 84 * day,
         createdAt: new Date(2025, 4, 20).getTime(),
@@ -310,13 +310,13 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       })
     case 'a_ming_old':
       return base({
-        backupPath: '/photos/ming-old',
+        backupPath: '/icloud/ming-old',
         usedBytes: 24_000_000_000,
         createdAt: new Date(2023, 6, 1).getTime(),
         runs: [record('r_o1', new Date(2025, 2, 2, 3, 0).getTime(), 4, [3, 0, 0, 0])],
       })
     default:
-      return base({ backupPath: `/photos/${id}`, createdAt: now })
+      return base({ backupPath: `/icloud/${id}`, createdAt: now })
   }
 }
 

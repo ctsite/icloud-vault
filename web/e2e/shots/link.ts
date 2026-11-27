@@ -108,7 +108,7 @@ export const linkShots: ShotList = {
       'user',
       async (page) => {
         await toFolder(page, tr)
-        await page.getByRole('radio', { name: /photos-2/ }).check()
+        await page.getByRole('radio', { name: /icloud-2/ }).check()
         await expect(page.getByRole('status').first()).toBeVisible()
       },
     ],

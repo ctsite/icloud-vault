@@ -17,15 +17,15 @@ import i18n from '@/i18n'
 
 const roots: LinkRoot[] = [
   {
-    path: '/photos',
+    path: '/icloud',
     totalBytes: 3_600_000_000_000,
     freeBytes: 2_540_000_000_000,
     folders: [
-      { path: '/photos/hua', name: 'hua', inUse: true },
-      { path: '/photos/hua-2', name: 'hua-2', inUse: false },
+      { path: '/icloud/hua', name: 'hua', inUse: true },
+      { path: '/icloud/hua-2', name: 'hua-2', inUse: false },
     ],
   },
-  { path: '/photos-2', totalBytes: 122_100_000_000, freeBytes: 2_100_000_000, folders: [] },
+  { path: '/icloud-2', totalBytes: 122_100_000_000, freeBytes: 2_100_000_000, folders: [] },
 ]
 
 describe('the link flow', () => {
@@ -52,9 +52,9 @@ describe('the link flow', () => {
   it('suggests a free folder name and the root with the most space', () => {
     expect(suggestFolderName('hua', roots[0]?.folders ?? [])).toBe('hua-3')
     expect(suggestFolderName('ming', roots[0]?.folders ?? [])).toBe('ming')
-    expect(suggestRoot(roots)?.path).toBe('/photos')
-    expect(rootOf(roots, '/photos-2/dad')?.path).toBe('/photos-2')
-    expect(rootOf(roots, '/photos')).toBeNull()
+    expect(suggestRoot(roots)?.path).toBe('/icloud')
+    expect(rootOf(roots, '/icloud-2/dad')?.path).toBe('/icloud-2')
+    expect(rootOf(roots, '/icloud')).toBeNull()
   })
 
   it('checks a new folder name', () => {

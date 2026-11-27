@@ -266,12 +266,12 @@ function seed(now: number): SystemState {
     fileRoots: ['/data', '/certs'],
     mounts: [
       {
-        path: '/photos',
+        path: '/icloud',
         totalBytes: 3_600_000_000_000,
         freeBytes: 2_540_000_000_000,
         writable: true,
       },
-      { path: '/photos-2', totalBytes: 122_100_000_000, freeBytes: 2_100_000_000, writable: true },
+      { path: '/icloud-2', totalBytes: 122_100_000_000, freeBytes: 2_100_000_000, writable: true },
       {
         path: '/backup',
         totalBytes: 8_000_000_000_000,
@@ -285,7 +285,7 @@ function seed(now: number): SystemState {
         writable: false,
       },
       {
-        path: '/photos-link',
+        path: '/icloud-link',
         totalBytes: 8_000_000_000_000,
         freeBytes: 7_120_000_000_000,
         writable: true,
@@ -1491,9 +1491,9 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     })
     syncSystemWarnings(db)
   },
-  /** The disk of `/photos-2` cannot be read: the server reports 0 for both of its sizes. */
+  /** The disk of `/icloud-2` cannot be read: the server reports 0 for both of its sizes. */
   'root-disk-unreadable': (db) => {
-    const root = db.roots.find((r) => r.path === '/photos-2')
+    const root = db.roots.find((r) => r.path === '/icloud-2')
     if (root) {
       root.totalBytes = 0
       root.freeBytes = 0

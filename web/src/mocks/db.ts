@@ -409,10 +409,10 @@ export function createDb(scenario: Scenario, now = new Date()): MockDb {
       : household(now)
   const roots: MockRoot[] =
     scenario === 'first-run'
-      ? [{ path: '/photos', totalBytes: 3_600_000_000_000, freeBytes: 3_600_000_000_000 }]
+      ? [{ path: '/icloud', totalBytes: 3_600_000_000_000, freeBytes: 3_600_000_000_000 }]
       : [
-          { path: '/photos', totalBytes: 3_600_000_000_000, freeBytes: 2_540_000_000_000 },
-          { path: '/photos-2', totalBytes: 122_100_000_000, freeBytes: 2_100_000_000 },
+          { path: '/icloud', totalBytes: 3_600_000_000_000, freeBytes: 2_540_000_000_000 },
+          { path: '/icloud-2', totalBytes: 122_100_000_000, freeBytes: 2_100_000_000 },
         ]
   const userId = signedInAs[scenario] ?? null
   return {

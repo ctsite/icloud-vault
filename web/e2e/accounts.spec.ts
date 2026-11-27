@@ -43,7 +43,7 @@ test.describe('iCloud accounts list', () => {
     await expect(
       remove.getByText(
         zhT('The files in {path} stay. Delete them there if you no longer want them.', {
-          path: '/photos/ming-old',
+          path: '/icloud/ming-old',
         }),
       ),
     ).toBeVisible()
