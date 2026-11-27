@@ -63,7 +63,7 @@ pub use deletions::{DeletionReport, PURGE_EMPTY, PURGE_EXPIRED, PURGE_NOW, Purge
 pub use download::DownloadReport;
 pub use drive::{
     EstimateError, EstimateFolder, FILES_UNAVAILABLE, FilesEstimate, FilesOptions, FilesPurge,
-    FilesReport, FilesVaultReport, top_key,
+    FilesReport, FilesVaultReport, RenditionPurpose, apple_thumb_path, top_key,
 };
 pub use error::{EngineError, Result};
 pub use free_space::{BatchAnswer, BatchItem, FreeSpaceSession, ItemOutcome};

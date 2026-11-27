@@ -373,8 +373,14 @@ fn webhook_view(i: &Integration, latest: Option<&str>) -> WebhookView {
         id: i.id.to_string(),
         name: i.name.clone(),
         url: i.url.clone(),
+        // No choice stored: every kind but the files' (those are sent only
+        // when chosen by name).
         events: if i.event_kinds.is_empty() {
-            EVENT_KINDS.iter().map(|k| (*k).to_owned()).collect()
+            EVENT_KINDS
+                .iter()
+                .filter(|k| !icv_catalog::is_file_kind(k))
+                .map(|k| (*k).to_owned())
+                .collect()
         } else {
             i.event_kinds.clone()
         },

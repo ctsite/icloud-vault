@@ -406,7 +406,15 @@
   },
   {
     "args": [],
+    "message": "Only the account's owner or the super administrator can remove its files from the vault."
+  },
+  {
+    "args": [],
     "message": "Only the account's owner or the super administrator can remove its photos from the vault."
+  },
+  {
+    "args": [],
+    "message": "Only the account's owner or the super administrator can restore or clear its files in the trash."
   },
   {
     "args": [],
@@ -628,6 +636,10 @@
       "path"
     ],
     "message": "The file {path} does not exist."
+  },
+  {
+    "args": [],
+    "message": "The files folder can't be changed once it is set."
   },
   {
     "args": [],
@@ -914,6 +926,13 @@
     "message": "This account's settings cannot be used. Check the backup folder and the options."
   },
   {
+    "args": [
+      "count",
+      "sizeBytes"
+    ],
+    "message": "This archive holds {count} files, {sizeBytes} in all. Confirm to download it."
+  },
+  {
     "args": [],
     "message": "This file layout template can't be used. Check it against the fields listed under it."
   },
@@ -938,6 +957,10 @@
   {
     "args": [],
     "message": "This kind of channel is not supported. Choose ntfy, email, Telegram, Discord or a webhook."
+  },
+  {
+    "args": [],
+    "message": "This kind of file can't be previewed on the website."
   },
   {
     "args": [],
@@ -1192,6 +1215,14 @@
     "message": "Your sign-in has expired. Please sign in again."
   },
   {
+    "args": [],
+    "message": "iCloud Drive can't be read on the web for this account. Advanced Data Protection may be on."
+  },
+  {
+    "args": [],
+    "message": "iCloud is busy. Try again in a few minutes."
+  },
+  {
     "args": [
       "account"
     ],
@@ -1330,6 +1361,12 @@
   },
   {
     "args": [
+      "actor"
+    ],
+    "message": "{actor} changed the files settings of an iCloud account."
+  },
+  {
+    "args": [
       "actor",
       "name"
     ],
@@ -1361,6 +1398,22 @@
       "actor"
     ],
     "message": "{actor} changed their password."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} cleared {count} file of {account} from the trash."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} cleared {count} files of {account} from the trash."
   },
   {
     "args": [
@@ -1466,6 +1519,13 @@
   },
   {
     "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} let {target} see the files of an iCloud account."
+  },
+  {
+    "args": [
       "actor"
     ],
     "message": "{actor} made new recovery codes."
@@ -1545,6 +1605,22 @@
       "count",
       "account"
     ],
+    "message": "{actor} removed {count} file of {account} from the vault."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} removed {count} files of {account} from the vault."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
     "message": "{actor} removed {count} item of {account} from the vault."
   },
   {
@@ -1561,6 +1637,22 @@
       "path"
     ],
     "message": "{actor} removed {path} from the backup roots."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} restored {count} file of {account} from the trash."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} restored {count} files of {account} from the trash."
   },
   {
     "args": [
@@ -1644,6 +1736,13 @@
   },
   {
     "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} stopped {target} seeing the files of an iCloud account."
+  },
+  {
+    "args": [
       "actor"
     ],
     "message": "{actor} tried network settings that could not be applied."
@@ -1659,6 +1758,12 @@
       "actor"
     ],
     "message": "{actor} turned off an iCloud account."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} turned off the backup of files for an iCloud account."
   },
   {
     "args": [
@@ -1678,6 +1783,12 @@
       "actor"
     ],
     "message": "{actor} turned on an iCloud account."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} turned on the backup of files for an iCloud account."
   },
   {
     "args": [
@@ -1704,6 +1815,22 @@
       "updated"
     ],
     "message": "{added} added, {updated} updated."
+  },
+  {
+    "args": [
+      "count",
+      "account",
+      "days"
+    ],
+    "message": "{count} file of {account} was deleted from the NAS after {days} days in the trash."
+  },
+  {
+    "args": [
+      "count",
+      "account",
+      "days"
+    ],
+    "message": "{count} files of {account} were deleted from the NAS after {days} days in the trash."
   },
   {
     "args": [

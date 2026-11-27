@@ -253,6 +253,8 @@ pub struct DriveDownloadTask {
     /// the files folder) and the bytes recorded.
     pub partial: Option<(String, i64)>,
     pub attempts: i64,
+    /// The checksum of Apple's preview image of the content, if any.
+    pub thumb_checksum: Option<String>,
 }
 
 /// A finished download.
@@ -1141,11 +1143,13 @@ impl Writer<'_> {
         )?)
     }
 
-    /// Files given up on (`failed`) become wanted again, for a manual retry.
+    /// Files given up on (`failed`) or waiting out their backoff are wanted
+    /// now, for a manual retry. Returns how many.
     pub fn retry_failed_drive_files(&mut self, account: AccountId) -> Result<usize> {
         Ok(self.conn().execute(
             "UPDATE drive_files SET state = 'pending', attempts = 0, next_attempt_at = NULL
-             WHERE account_id = ?1 AND state = 'failed' AND superseded_at IS NULL",
+             WHERE account_id = ?1 AND superseded_at IS NULL
+               AND (state = 'failed' OR (state = 'pending' AND next_attempt_at IS NOT NULL))",
             [account],
         )?)
     }
@@ -1351,7 +1355,7 @@ impl Reader<'_> {
                 "SELECT i.id, i.zone_id, z.zone_name, z.ck_database, i.doc, i.name, i.extension,
                         i.content_tag, i.size, i.checksum, i.mtime_ms, i.local_path,
                         h.id, h.local_path, w.partial_path, w.partial_bytes, w.attempts,
-                        w.content_tag
+                        w.content_tag, i.thumb_checksum
                  FROM drive_items i
                  JOIN drive_zones z ON z.id = i.zone_id
                  LEFT JOIN drive_files h ON h.id = (
@@ -1410,6 +1414,7 @@ impl Reader<'_> {
                         } else {
                             0
                         },
+                        thumb_checksum: r.get(18)?,
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?)

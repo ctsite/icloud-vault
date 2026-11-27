@@ -184,6 +184,8 @@ pub struct SuggestParams {
     pub q: Option<String>,
     pub accounts: Option<String>,
     pub account: Option<String>,
+    /// `all` (default), `photos` or `files`: which suggestions.
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -236,10 +238,12 @@ pub struct SearchSuggestions {
     pub places: Vec<NamedCount>,
     pub cameras: Vec<CameraCount>,
     pub labels: Vec<LabelSuggestionView>,
+    /// Files and folders of the drives the caller sees.
+    pub files: Vec<crate::routes::files::FileSuggestion>,
 }
 
 /// Suggestions while typing a search: albums, keywords, places, camera
-/// models and annotation labels.
+/// models, annotation labels, and files and folders.
 #[utoipa::path(get, path = "/api/v1/search/suggestions", tag = "library", params(SuggestParams),
     responses((status = 200, body = SearchSuggestions), (status = 401, body = Problem)),
     security(("session" = []), ("bearer" = [])))]
@@ -251,19 +255,36 @@ pub async fn search_suggestions(
     let viewer = viewer_of(&caller)?;
     let accounts = parse_accounts(&p.accounts, &p.account);
     let q: String = p.q.unwrap_or_default().chars().take(200).collect();
-    let s = state
-        .db(move |c| {
-            c.reader()?.suggestions(
-                &viewer,
-                &Narrowing {
-                    accounts: accounts.as_deref(),
-                    ..Narrowing::default()
-                },
-                &q,
-            )
-        })
-        .await?;
+    let (photos, files) = match p.scope.as_deref() {
+        None | Some("") | Some("all") => (true, true),
+        Some("photos") => (true, false),
+        Some("files") => (false, true),
+        Some(_) => return Err(ApiError::validation("scope", "value.invalid")),
+    };
+    let file_hits = if files && !q.trim().is_empty() {
+        crate::routes::files::suggestions(&state, viewer.clone(), q.clone(), accounts.clone())
+            .await?
+    } else {
+        Vec::new()
+    };
+    let s = if photos {
+        state
+            .db(move |c| {
+                c.reader()?.suggestions(
+                    &viewer,
+                    &Narrowing {
+                        accounts: accounts.as_deref(),
+                        ..Narrowing::default()
+                    },
+                    &q,
+                )
+            })
+            .await?
+    } else {
+        icv_catalog::Suggestions::default()
+    };
     Ok(Json(SearchSuggestions {
+        files: file_hits,
         albums: s
             .albums
             .iter()

@@ -6,6 +6,7 @@ pub mod activity;
 pub mod albums;
 pub mod channels;
 pub mod downloads;
+pub mod files;
 pub mod free_space;
 pub mod integrations;
 pub mod library;
@@ -62,6 +63,7 @@ use crate::state::AppState;
         (name = "updates", description = "The version, new releases and upgrading"),
         (name = "library", description = "The album site: lists, albums, search, items, files, downloads, the vault's trash"),
         (name = "integrations", description = "API tokens, webhooks, events and annotations for analysis services"),
+        (name = "files", description = "The backup of iCloud Drive: folders, items, contents, archives, the files' trash, search, settings"),
     )
 )]
 pub struct ApiDoc;
@@ -238,6 +240,30 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(downloads::estimate_download))
         .routes(routes!(downloads::create_download))
         .routes(routes!(downloads::get_download))
+        .routes(routes!(files::files_locations))
+        .routes(routes!(files::files_folder))
+        .routes(routes!(files::files_item))
+        .routes(routes!(files::files_content))
+        .routes(routes!(files::files_version))
+        .routes(routes!(files::files_view))
+        .routes(routes!(files::files_thumb))
+        .routes(routes!(files::files_text))
+        .routes(routes!(files::files_zip_estimate))
+        .routes(routes!(files::files_zip_create))
+        .routes(routes!(files::files_zip_get))
+        .routes(routes!(files::files_remove_preview))
+        .routes(routes!(files::files_remove))
+        .routes(routes!(files::files_trash))
+        .routes(routes!(files::files_trash_restore))
+        .routes(routes!(files::files_trash_purge))
+        .routes(routes!(files::files_trash_empty))
+        .routes(routes!(files::files_left_icloud))
+        .routes(routes!(files::files_search))
+        .routes(routes!(
+            files::get_files_settings,
+            files::put_files_settings
+        ))
+        .routes(routes!(files::files_estimate))
         .routes(routes!(albums::list_albums))
         .routes(routes!(albums::get_album))
         .routes(routes!(albums::search_suggestions))

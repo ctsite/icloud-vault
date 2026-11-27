@@ -117,6 +117,11 @@ fn audit_key(action: &str) -> Key {
         "access.grant" => m::AUDIT_ACCESS_GRANT,
         "access.self_grant" => m::AUDIT_ACCESS_SELF_GRANT,
         "access.revoke" => m::AUDIT_ACCESS_REVOKE,
+        "access.files_grant" => m::AUDIT_ACCESS_FILES_GRANT,
+        "access.files_revoke" => m::AUDIT_ACCESS_FILES_REVOKE,
+        "files.enable" => m::AUDIT_FILES_ENABLE,
+        "files.disable" => m::AUDIT_FILES_DISABLE,
+        "files.update" => m::AUDIT_FILES_UPDATE,
         "account.create" => m::AUDIT_ACCOUNT_CREATE,
         "account.update" | "account.vault_policy" => m::AUDIT_ACCOUNT_UPDATE,
         "account.delete" => m::AUDIT_ACCOUNT_DELETE,
@@ -195,6 +200,12 @@ fn audit_message(r: &AuditRecord, names: &Names) -> Message {
                 pick(m::AUDIT_ASSETS_EXPIRED, m::AUDIT_ASSETS_EXPIRED_ONE)
             }
             "assets.purge" => pick(m::AUDIT_ASSETS_CLEAR, m::AUDIT_ASSETS_CLEAR_ONE),
+            "files.trash" => pick(m::AUDIT_FILES_TRASH, m::AUDIT_FILES_TRASH_ONE),
+            "files.restore" => pick(m::AUDIT_FILES_RESTORE, m::AUDIT_FILES_RESTORE_ONE),
+            "files.purge" if r.detail.get("reason").and_then(Value::as_str) == Some("expired") => {
+                pick(m::AUDIT_FILES_EXPIRED, m::AUDIT_FILES_EXPIRED_ONE)
+            }
+            "files.purge" => pick(m::AUDIT_FILES_CLEAR, m::AUDIT_FILES_CLEAR_ONE),
             "free_space.run" => pick(m::AUDIT_FREE_SPACE_RUN, m::AUDIT_FREE_SPACE_RUN_ONE),
             "free_space.cancel" => m::AUDIT_FREE_SPACE_CANCEL,
             "auth.elevate" if r.detail.get("method").and_then(Value::as_str) == Some("passkey") => {

@@ -546,6 +546,100 @@ fn table() -> Vec<Route> {
         route(Method::GET, "/api/v1/albums/{id}", UserOrToken, None),
         route(Method::GET, "/api/v1/search/suggestions", UserOrToken, None),
         route(Method::GET, "/api/v1/search/options", UserOrToken, None),
+        // Files (the backup of iCloud Drive): reads for users and tokens
+        // with drive:read; changes for web sessions.
+        route(Method::GET, "/api/v1/files/locations", UserOrToken, None),
+        route(Method::GET, "/api/v1/files/folders/{id}", UserOrToken, None),
+        route(Method::GET, "/api/v1/files/items/{id}", UserOrToken, None),
+        route(
+            Method::GET,
+            "/api/v1/files/items/{id}/content",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::GET,
+            "/api/v1/files/items/{id}/versions/{versionId}",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::GET,
+            "/api/v1/files/items/{id}/view",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::GET,
+            "/api/v1/files/items/{id}/thumb",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::GET,
+            "/api/v1/files/items/{id}/text",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/files/zip/estimate",
+            UserOrToken,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/files/zip",
+            UserOrToken,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(Method::GET, "/api/v1/files/zip/{token}", UserOrToken, None),
+        route(
+            Method::POST,
+            "/api/v1/files/remove/preview",
+            User,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/files/remove",
+            User,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(Method::GET, "/api/v1/files/trash", UserOrToken, None),
+        route(
+            Method::POST,
+            "/api/v1/files/trash/restore",
+            User,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/files/trash/purge",
+            User,
+            Some(json!({"ids": ["999999"]})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/files/trash/empty",
+            User,
+            Some(json!({"accounts": ["999999"]})),
+        ),
+        route(Method::GET, "/api/v1/files/left-icloud", UserOrToken, None),
+        route(Method::GET, "/api/v1/files/search", UserOrToken, None),
+        route(Method::GET, "/api/v1/accounts/{id}/files", User, None),
+        route(
+            Method::PUT,
+            "/api/v1/accounts/{id}/files",
+            User,
+            Some(json!({"enabled": false})),
+        ),
+        route(
+            Method::GET,
+            "/api/v1/accounts/{id}/files/estimate",
+            User,
+            None,
+        ),
         // Integrations.
         route(Method::GET, "/api/v1/tokens", Admin, None),
         route(
@@ -767,6 +861,7 @@ async fn every_route_against_every_kind_of_caller() {
                 scopes: &[
                     TokenScope::CatalogRead,
                     TokenScope::FilesRead,
+                    TokenScope::DriveRead,
                     TokenScope::AnnotationsWrite,
                 ],
                 accounts: &[AccountId::new(acc)],

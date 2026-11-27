@@ -60,6 +60,18 @@ pub struct VaultSummary {
     /// them (hidden photos count only after the password was entered
     /// again).
     pub accounts: Vec<AccountVault>,
+    /// The files (the backup of iCloud Drive) of the accounts the user
+    /// owns.
+    pub files: VaultFiles,
+}
+
+/// The files of the user's own accounts in the vault.
+#[derive(Debug, Default, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultFiles {
+    pub only_in_vault_count: i64,
+    pub only_in_vault_bytes: i64,
+    pub trash_count: i64,
 }
 
 /// The vault in numbers, for the overview and Me.
@@ -72,6 +84,14 @@ pub async fn vault_summary(
 ) -> ApiResult<Json<VaultSummary>> {
     let viewer = s.viewer.clone().ok_or_else(ApiError::unauthenticated)?;
     let me = s.user.id;
+    let v2 = viewer.clone();
+    let files = state
+        .db(move |c| {
+            let r = c.reader()?;
+            let owned = r.owned_accounts(me)?;
+            r.drive_vault_summary(&v2, &owned)
+        })
+        .await?;
     let rows = state
         .db(move |c| {
             let r = c.reader()?;
@@ -117,6 +137,11 @@ pub async fn vault_summary(
         trash_count: 0,
         trash_days: icv_catalog::VaultPolicy::default().trash_days,
         accounts: Vec::new(),
+        files: VaultFiles {
+            only_in_vault_count: files.only_in_vault,
+            only_in_vault_bytes: files.only_in_vault_bytes,
+            trash_count: files.trash,
+        },
     };
     let owned_days = rows
         .iter()
@@ -392,11 +417,18 @@ pub async fn remove_root(
     let r2 = root.clone();
     let count = state
         .db(move |c| {
-            Ok(c.reader()?
-                .accounts()?
-                .iter()
-                .filter(|a| under(&a.backup_dir, &r2))
-                .count())
+            let r = c.reader()?;
+            let mut n = 0;
+            for a in r.accounts()? {
+                let files_under = r
+                    .files_config(a.id)?
+                    .and_then(|f| f.dir)
+                    .is_some_and(|d| under(&d, &r2));
+                if under(&a.backup_dir, &r2) || files_under {
+                    n += 1;
+                }
+            }
+            Ok(n)
         })
         .await?;
     if count > 0 {
@@ -652,7 +684,10 @@ pub async fn layout_preview(
 pub struct StorageAccount {
     pub id: String,
     pub name: String,
+    /// `photosBytes` plus `filesBytes` under this root.
     pub used_bytes: i64,
+    pub photos_bytes: i64,
+    pub files_bytes: i64,
     pub disabled: bool,
 }
 
@@ -679,6 +714,16 @@ pub struct StorageCache {
 pub struct StorageSummary {
     pub roots: Vec<StorageRoot>,
     pub cache: StorageCache,
+    pub totals: StorageTotals,
+}
+
+/// Everything in three parts: photos, files, the cache.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageTotals {
+    pub photos_bytes: i64,
+    pub files_bytes: i64,
+    pub cache_bytes: u64,
 }
 
 /// Bytes of the regular files under `dir` (links not followed; at most
@@ -723,7 +768,9 @@ pub async fn storage(
             let mut out = Vec::new();
             for a in r.accounts()? {
                 let used = r.account_figures(a.id)?.backup_bytes;
-                out.push((a, used));
+                let files = r.drive_figures(a.id)?.stored_bytes;
+                let dir = r.files_config(a.id)?.and_then(|c| c.dir);
+                out.push((a, used, files, dir));
             }
             Ok(out)
         })
@@ -740,22 +787,41 @@ pub async fn storage(
                     free_bytes: free,
                     accounts: accounts
                         .iter()
-                        .filter(|(a, _)| std::path::Path::new(&a.backup_dir).starts_with(&root))
-                        .map(|(a, used)| StorageAccount {
-                            id: a.id.to_string(),
-                            name: a.display_name.clone(),
-                            used_bytes: *used,
-                            disabled: !a.enabled,
+                        .filter_map(|(a, used, files, dir)| {
+                            let photos_here =
+                                std::path::Path::new(&a.backup_dir).starts_with(&root);
+                            let files_here = dir
+                                .as_ref()
+                                .is_some_and(|d| std::path::Path::new(d).starts_with(&root));
+                            if !photos_here && !files_here {
+                                return None;
+                            }
+                            let p = if photos_here { *used } else { 0 };
+                            let f = if files_here { *files } else { 0 };
+                            Some(StorageAccount {
+                                id: a.id.to_string(),
+                                name: a.display_name.clone(),
+                                used_bytes: p + f,
+                                photos_bytes: p,
+                                files_bytes: f,
+                                disabled: !a.enabled,
+                            })
                         })
                         .collect(),
                 }
             })
             .collect();
+        let cache_bytes = tree_bytes(&cache_dir, 1_000_000);
         StorageSummary {
+            totals: StorageTotals {
+                photos_bytes: accounts.iter().map(|(_, used, _, _)| *used).sum(),
+                files_bytes: accounts.iter().map(|(_, _, f, _)| *f).sum(),
+                cache_bytes,
+            },
             roots,
             cache: StorageCache {
                 path: cache_dir.display().to_string(),
-                used_bytes: tree_bytes(&cache_dir, 1_000_000),
+                used_bytes: cache_bytes,
             },
         }
     })

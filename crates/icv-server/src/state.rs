@@ -421,6 +421,8 @@ pub(crate) struct Shared {
     pub updates: crate::updates::Updates,
     /// ZIP archives being written.
     pub archives: crate::archive::ArchiveSlots,
+    /// Tickets for archives of files (the backup of iCloud Drive).
+    pub file_tickets: crate::routes::files::FileTickets,
     /// Tickets for archives of several items.
     pub tickets: crate::routes::downloads::Tickets,
     /// Items whose rendition was asked for and was not there.

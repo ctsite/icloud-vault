@@ -57,6 +57,44 @@ use fetch::{DriveUrls, Fetcher};
 /// web (Advanced Data Protection).
 pub const FILES_UNAVAILABLE: &str = "unavailable";
 
+/// Where Apple's preview image of an item is kept, relative to the cache.
+pub fn apple_thumb_path(
+    account: icv_catalog::AccountId,
+    item: icv_catalog::DriveItemId,
+    checksum: &str,
+) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(checksum.as_bytes());
+    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!(
+        "drive/{}/{:03}/{}-{hex}.jpg",
+        account.get(),
+        item.get().rem_euclid(1000),
+        item.get()
+    )
+}
+
+/// What a picture of a file made here is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenditionPurpose {
+    /// A grid thumbnail.
+    Thumb,
+    /// A preview to look at (an image a browser cannot show itself).
+    Preview,
+}
+
+impl RenditionPurpose {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Thumb => "thumb",
+            Self::Preview => "preview",
+        }
+    }
+}
+
+/// Pictures of files made at a time (the photos' media jobs run besides).
+static RENDITIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 /// What the backup of files did in a run.
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct FilesReport {
@@ -93,6 +131,69 @@ fn database_of(db: CkDatabase) -> Database {
 }
 
 impl Engine {
+    /// A thumbnail or preview of a file of the drive, made with the media
+    /// tools into the cache at `stem` (relative to `cache`, without the
+    /// extension). Returns its path relative to `cache` and its media type;
+    /// `None` without media tools or when it cannot be made.
+    pub async fn drive_rendition(
+        &self,
+        root: PathBuf,
+        rel: String,
+        cache: PathBuf,
+        stem: String,
+        purpose: RenditionPurpose,
+        video: bool,
+    ) -> Result<Option<(String, String)>> {
+        let Some(media) = self.inner.media.clone() else {
+            return Ok(None);
+        };
+        let _permit = RENDITIONS
+            .acquire()
+            .await
+            .map_err(|_| EngineError::Cancelled)?;
+        tokio::task::spawn_blocking(move || {
+            let input = match crate::fsx::check_no_links(&root, &rel) {
+                Ok(p) => p,
+                Err(e) => return Err(EngineError::io(root.join(&rel), e)),
+            };
+            let stem_path = std::path::Path::new(&stem);
+            let parent = stem_path.parent().unwrap_or(std::path::Path::new(""));
+            let out_dir =
+                crate::fsx::ensure_dir(&cache, parent).map_err(|e| EngineError::io(&cache, e))?;
+            let name = rel.rsplit('/').next().map(str::to_owned);
+            let made = match (video, purpose) {
+                (true, RenditionPurpose::Thumb) => media.video_thumb(&input, &out_dir),
+                (true, RenditionPurpose::Preview) => media.poster(&input, &out_dir),
+                (false, RenditionPurpose::Thumb) => {
+                    media.still(&input, &out_dir, icv_media::Purpose::Thumb, name.as_deref())
+                }
+                (false, RenditionPurpose::Preview) => media.still(
+                    &input,
+                    &out_dir,
+                    icv_media::Purpose::Preview,
+                    name.as_deref(),
+                ),
+            };
+            let d = match made {
+                Ok(d) => d,
+                Err(e) => {
+                    tracing::info!(error = %e, "no picture could be made of a file");
+                    return Ok(None);
+                }
+            };
+            let ext = if d.format == "jpeg" {
+                "jpg"
+            } else {
+                d.format.as_str()
+            };
+            let rel_out = format!("{stem}.{ext}");
+            let target = cache.join(&rel_out);
+            std::fs::rename(&d.path, &target).map_err(|e| EngineError::io(&target, e))?;
+            Ok(Some((rel_out, d.mime)))
+        })
+        .await?
+    }
+
     /// The files phase of a run (see the module). `None` when the account
     /// does not back up its files.
     pub(crate) async fn sync_files(

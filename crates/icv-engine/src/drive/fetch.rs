@@ -477,7 +477,58 @@ impl Fetcher<'_> {
             })
             .await
             .map_err(Fail::Fatal)?;
+        self.apple_thumb(task).await;
         Ok((written, resumed))
+    }
+
+    /// Apple's preview image of a downloaded file, into the cache (once per
+    /// preview; failures only leave it out).
+    async fn apple_thumb(&self, task: &DriveDownloadTask) {
+        let Some(checksum) = &task.thumb_checksum else {
+            return;
+        };
+        let rel = super::apple_thumb_path(self.account, task.item, checksum);
+        let cache = self.inner.config.cache_dir.clone();
+        if cache.join(&rel).is_file() {
+            return;
+        }
+        let Some(url) = self.urls.get(task.zone, &task.doc, true) else {
+            return;
+        };
+        let Some(records) = self.api.drive_records.as_ref() else {
+            return;
+        };
+        let Ok(permit) = self.api.permit().await else {
+            return;
+        };
+        let mut bytes = Vec::new();
+        let ok = match records.download(&url, None).await {
+            Ok(mut dl) => loop {
+                match dl.chunk().await {
+                    Ok(Some(c)) => {
+                        bytes.extend_from_slice(&c);
+                        if bytes.len() > 16 << 20 {
+                            break false;
+                        }
+                    }
+                    Ok(None) => break true,
+                    Err(_) => break false,
+                }
+            },
+            Err(_) => false,
+        };
+        drop(permit);
+        if !ok || bytes.is_empty() {
+            return;
+        }
+        let parent = Path::new(&rel).parent().unwrap_or(Path::new(""));
+        let Ok(dir) = fsx::ensure_dir(&cache, parent) else {
+            return;
+        };
+        let tmp = dir.join(format!(".{}.tmp", task.item.get()));
+        if std::fs::write(&tmp, &bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, cache.join(&rel));
+        }
     }
 
     /// Records how far a download got, to resume it later.

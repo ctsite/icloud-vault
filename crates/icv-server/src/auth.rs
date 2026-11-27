@@ -536,6 +536,7 @@ impl FromRequestParts<AppState> for SuperAdmin {
 }
 
 /// A signed-in user or an API token: anyone with a [`Viewer`].
+#[derive(Clone)]
 pub enum Caller {
     User(Arc<SessionAuth>),
     Token(Arc<TokenAuth>),

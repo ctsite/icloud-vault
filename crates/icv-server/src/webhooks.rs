@@ -182,9 +182,42 @@ fn asset_data(p: &Value) -> Value {
     })
 }
 
+/// A file or folder as events describe it, from the catalog's payload.
+fn file_data(p: &Value) -> Value {
+    let id = id_text(&p["item"]);
+    let url = id.as_str().map(|id| format!("/api/v1/files/items/{id}"));
+    let is_file = p["kind"].as_str() == Some("file");
+    json!({
+        "id": id,
+        "accountId": id_text(&p["account"]),
+        "kind": p["kind"],
+        "name": p["name"],
+        "path": p["path"],
+        "size": p["size"],
+        "modifiedAt": p["modified_ms"].as_i64().map(rfc3339),
+        "sha256": p["sha256"],
+        "icloudState": p["icloud_state"],
+        "url": url,
+        "contentUrl": url.as_ref().filter(|_| is_file).map(|u| format!("{u}/content")),
+    })
+}
+
 /// What an event says, by kind.
 fn data_of(e: &Event) -> Value {
     let p = &e.payload;
+    if icv_catalog::is_file_kind(&e.kind) {
+        let mut d = json!({ "file": file_data(&p["file"]) });
+        for (from, to) in [
+            ("previous_path", "previousPath"),
+            ("previous_sha256", "previousSha256"),
+            ("reason", "reason"),
+        ] {
+            if let Some(v) = p.get(from) {
+                d[to] = v.clone();
+            }
+        }
+        return d;
+    }
     match e.kind.as_str() {
         k if icv_catalog::ASSET_KINDS.contains(&k) && k != icv_catalog::ANNOTATION_CHANGED => {
             let mut d = json!({ "asset": asset_data(p) });

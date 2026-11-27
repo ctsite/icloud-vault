@@ -127,6 +127,13 @@ impl Scheduler {
                     {
                         tracing::warn!(account = a.id.get(), error = %e, "emptying the trash failed");
                     }
+                    // The files' trash and the versions kept after a change.
+                    if !due_now
+                        && !self.engine.is_running(a.id)
+                        && let Err(e) = self.engine.expire_files(a.id).await
+                    {
+                        tracing::warn!(account = a.id.get(), error = %e, "emptying the files' trash failed");
+                    }
                 }
             }
             for (&account, &at) in &due {

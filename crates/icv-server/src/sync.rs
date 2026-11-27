@@ -421,14 +421,14 @@ fn progress_view(l: &Live, paused: bool) -> SyncProgress {
         seconds_left,
         current_file: None,
         failed: l.counters.files_failed,
-        files: (l.phase == Phase::Files || l.counters.drive_total.is_some()).then(|| {
+        files: (l.phase == Phase::Files || l.counters.drive_total.is_some()).then_some(
             FilesProgress {
                 done: l.counters.drive_done,
                 total: l.counters.drive_total,
                 bytes_done: l.counters.drive_bytes,
                 bytes_total: l.counters.drive_bytes_total,
-            }
-        }),
+            },
+        ),
     }
 }
 

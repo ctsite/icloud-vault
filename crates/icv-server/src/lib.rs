@@ -320,6 +320,7 @@ pub async fn start(
             updates: updates::Updates::new(&options.data_dir),
             archives: archive::ArchiveSlots::new(options.archives, options.archives_per_caller),
             tickets: routes::downloads::Tickets::default(),
+            file_tickets: routes::files::FileTickets::default(),
             media_nudged: Mutex::new(Default::default()),
             media_wake: tokio::sync::Notify::new(),
             media_changed: Mutex::new(Default::default()),

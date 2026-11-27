@@ -172,6 +172,23 @@ pub struct AccountSummary {
     pub last_verified_at: Option<String>,
     pub sync: Option<SyncProgress>,
     pub held_count: Option<i64>,
+    /// The backup of iCloud Drive; null for those who do not see the
+    /// account's files.
+    pub files: Option<AccountFilesView>,
+    /// The ids of the viewers who see the files too.
+    pub file_viewers: Vec<String>,
+}
+
+/// The backup of an account's iCloud Drive, in short.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountFilesView {
+    pub enabled: bool,
+    /// `off`, `first_sync`, `ok`, `needs_reauth`, `unavailable`.
+    pub state: String,
+    pub file_count: i64,
+    pub bytes: i64,
+    pub only_in_vault_count: i64,
 }
 
 /// Apple's sign-in for the account.
@@ -266,6 +283,8 @@ pub(crate) struct Standing {
     pub grant: Option<AccessRole>,
     pub admin: bool,
     pub super_admin: bool,
+    /// A viewer who sees the files too (the owner always does).
+    pub files: bool,
 }
 
 impl Standing {
@@ -274,7 +293,14 @@ impl Standing {
             grant: grants.iter().find(|g| g.user == user.id).map(|g| g.role),
             admin: user.role.is_admin(),
             super_admin: user.role == icv_catalog::Role::SuperAdmin,
+            files: grants.iter().any(|g| g.user == user.id && g.files),
         }
+    }
+
+    /// Whether the user sees the account's files (the backup of iCloud
+    /// Drive): its owner, a viewer with files, the super administrator.
+    pub fn sees_files(self) -> bool {
+        self.super_admin || self.grant == Some(AccessRole::Owner) || self.files
     }
 
     pub fn sees_photos(self) -> bool {
@@ -305,6 +331,8 @@ pub(crate) struct Loaded {
     pub grants: Vec<Grant>,
     pub users: HashMap<UserId, User>,
     pub standing: Standing,
+    /// The backup of iCloud Drive: its settings and figures.
+    pub files: Option<(icv_catalog::FilesConfig, icv_catalog::DriveFigures)>,
 }
 
 pub(crate) fn account_id(id: &str) -> Result<AccountId, ApiError> {
@@ -325,10 +353,16 @@ pub(crate) async fn load(state: &AppState, s: &SessionAuth, id: &str) -> ApiResu
             };
             let grants = r.account_grants(id)?;
             let users: HashMap<UserId, User> = r.users()?.into_iter().map(|u| (u.id, u)).collect();
-            Ok(Some((account, grants, users)))
+            let files = r.files_config(id)?.map(|f| (f, r.drive_figures(id)));
+            let files = match files {
+                Some((f, Ok(d))) => Some((f, d)),
+                Some((_, Err(e))) => return Err(e),
+                None => None,
+            };
+            Ok(Some((account, grants, users, files)))
         })
         .await?;
-    let Some((account, grants, users)) = found else {
+    let Some((account, grants, users, files)) = found else {
         return Err(ApiError::not_found());
     };
     let user = users.get(&me).ok_or_else(ApiError::unauthenticated)?;
@@ -341,6 +375,7 @@ pub(crate) async fn load(state: &AppState, s: &SessionAuth, id: &str) -> ApiResu
         grants,
         users,
         standing,
+        files,
     })
 }
 
@@ -396,8 +431,31 @@ fn summary_of(
         mode: a.policy.mode.as_str().into(),
         trust_expires_at: rfc3339_opt(trust),
         last_verified_at: rfc3339_opt(a.last_verified_at),
-        sync: state.progress(a.id),
+        sync: state.progress(a.id).map(|p| {
+            if l.standing.sees_files() {
+                p
+            } else {
+                crate::sync::without_files(p)
+            }
+        }),
         held_count: held,
+        files: l
+            .files
+            .as_ref()
+            .filter(|_| l.standing.sees_files())
+            .map(|(cfg, f)| AccountFilesView {
+                enabled: cfg.enabled,
+                state: crate::routes::files::drive_state(cfg, a.status).into(),
+                file_count: f.files,
+                bytes: f.bytes,
+                only_in_vault_count: f.only_in_vault,
+            }),
+        file_viewers: l
+            .grants
+            .iter()
+            .filter(|g| g.role == AccessRole::Viewer && g.files)
+            .map(|g| g.user.to_string())
+            .collect(),
     }
 }
 
@@ -670,6 +728,10 @@ pub async fn list_accounts(
             for a in r.accounts()? {
                 let grants = r.account_grants(a.id)?;
                 let figures = r.account_figures(a.id)?;
+                let files = match r.files_config(a.id)? {
+                    Some(f) => Some((f, r.drive_figures(a.id)?)),
+                    None => None,
+                };
                 let held = if a.deletions_held_at.is_some() {
                     Some(
                         r.mirror_summary(a.id, a.policy.mirror_before(now).unwrap_or(0))?
@@ -678,7 +740,7 @@ pub async fn list_accounts(
                 } else {
                     None
                 };
-                out.push((a, grants, figures.items, held));
+                out.push((a, grants, figures.items, held, files));
             }
             Ok((out, users))
         })
@@ -690,7 +752,7 @@ pub async fn list_accounts(
         .ok_or_else(ApiError::unauthenticated)?;
     let due = state.scheduler().due().await.unwrap_or_default();
     let mut items = Vec::new();
-    for (account, grants, count, held) in rows {
+    for (account, grants, count, held, files) in rows {
         let standing = Standing::of(&me_user, &grants);
         let shown = if manage { true } else { standing.sees_photos() };
         if !shown {
@@ -702,6 +764,7 @@ pub async fn list_accounts(
             grants,
             users: users.clone(),
             standing,
+            files,
         };
         items.push(summary_of(&state, &l, count, next, held));
     }
@@ -1058,6 +1121,7 @@ pub async fn add_viewer(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
     ApiPath((id, user)): ApiPath<(String, String)>,
+    OptionalJson(req): OptionalJson<ViewerRequest>,
 ) -> ApiResult<Json<AccountDetail>> {
     let l = load_managed(&state, &s, &id).await?;
     let user = UserId::new(parse_id("userId", &user).map_err(|_| ApiError::not_found())?);
@@ -1070,19 +1134,42 @@ pub async fn add_viewer(
             "account.owner_is_not_viewer",
         ));
     }
+    let files = req.and_then(|r| r.files);
+    let (actor, account, now) = (s.actor(), l.account.id, state.now_ms());
+    let mut changed = false;
     if !l.grants.iter().any(|g| g.user == user) {
-        let (actor, account, now) = (s.actor(), l.account.id, state.now_ms());
+        let a = actor.clone();
         state
             .db(move |c| {
                 c.writer()?
-                    .grant_access(&actor, account, user, AccessRole::Viewer, now)
+                    .grant_access(&a, account, user, AccessRole::Viewer, now)
             })
             .await?;
+        changed = true;
+    }
+    if let Some(files) = files {
+        changed |= state
+            .db(move |c| {
+                c.writer()?
+                    .set_viewer_files(&actor, account, user, files, now)
+            })
+            .await?;
+    }
+    if changed {
         state.access_changed();
         state.account_updated(account);
     }
     let l = load(&state, &s, &id).await?;
     Ok(Json(detail(&state, &l, s.user.id).await?))
+}
+
+/// What a viewer may see besides the photos.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewerRequest {
+    /// The account's files too (the backup of iCloud Drive). Left out: a
+    /// new viewer sees the photos only, an existing one keeps what they had.
+    pub files: Option<bool>,
 }
 
 /// The new owner of an account.
@@ -1564,12 +1651,18 @@ pub async fn list_failures(
         .db(move |c| c.reader()?.sync_failure_details(account, true, 500))
         .await?;
     let attempts = state.engine().config().attempts_per_run;
-    let sees = l.standing.sees_photos();
+    let sees_photos = l.standing.sees_photos();
+    let sees_files = l.standing.sees_files();
     Ok(Json(SyncFailureList {
         items: rows
             .into_iter()
             .map(|d| {
                 let f = d.failure;
+                let sees = if f.stage == "files" || f.stage == "files_phase" {
+                    sees_files
+                } else {
+                    sees_photos
+                };
                 SyncFailureView {
                     id: f.id.to_string(),
                     run_id: f.run.map(|r| r.to_string()),
@@ -1628,8 +1721,10 @@ pub async fn retry_failures(
     let now = state.now_ms();
     let queued = state
         .db(move |c| {
-            c.writer()?
-                .retry_sync_failures(account, ids.as_deref(), now)
+            let mut w = c.writer()?;
+            let n = w.retry_sync_failures(account, ids.as_deref(), now)?;
+            // The files of iCloud Drive that failed are wanted again too.
+            Ok(n + w.retry_failed_drive_files(account)?)
         })
         .await?;
     let sync = if !state.engine().is_running(account) {
@@ -1795,6 +1890,10 @@ pub struct RemovalPreview {
     pub items: i64,
     pub files: usize,
     pub backup_bytes: i64,
+    /// The files folder of the backup of iCloud Drive, if it was set.
+    pub files_folder: Option<String>,
+    pub drive_files: usize,
+    pub drive_bytes: i64,
 }
 
 /// What removing an account would do, before it is done.
@@ -1809,12 +1908,16 @@ pub async fn removal_preview(
 ) -> ApiResult<Json<RemovalPreview>> {
     let l = load(&state, &s, &id).await?;
     let account = l.account.id;
-    let (figures, files) = state
+    let (figures, files, drive) = state
         .db(move |c| {
             let r = c.reader()?;
             Ok((
                 r.account_figures(account)?,
                 r.backup_file_paths(account)?.len(),
+                (
+                    r.drive_known_paths(account)?.len(),
+                    r.drive_figures(account)?.stored_bytes,
+                ),
             ))
         })
         .await?;
@@ -1824,6 +1927,9 @@ pub async fn removal_preview(
         items: figures.items,
         files,
         backup_bytes: figures.backup_bytes,
+        files_folder: l.files.as_ref().and_then(|(c, _)| c.dir.clone()),
+        drive_files: drive.0,
+        drive_bytes: drive.1,
     }))
 }
 
@@ -1944,10 +2050,18 @@ pub async fn remove_account(
     if state.engine().is_running(account) {
         return Err(ApiError::new(StatusCode::CONFLICT, "sync.already_running"));
     }
-    let paths = state
-        .db(move |c| c.reader()?.backup_file_paths(account))
+    let (paths, drive_paths) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((r.backup_file_paths(account)?, r.drive_known_paths(account)?))
+        })
         .await?;
-    let total = paths.len();
+    let total = paths.len() + drive_paths.len();
+    let files_dir = l
+        .files
+        .as_ref()
+        .and_then(|(c, _)| c.dir.clone())
+        .map(PathBuf::from);
     let erased = if erase {
         let dir = PathBuf::from(&l.account.backup_dir);
         let cache = state
@@ -1956,8 +2070,23 @@ pub async fn remove_account(
             .cache_dir
             .join("icloud")
             .join(account.to_string());
+        let drive_cache = state
+            .engine()
+            .config()
+            .cache_dir
+            .join("drive")
+            .join(account.to_string());
         tokio::task::spawn_blocking(move || {
-            let n = erase_files(&dir, &paths);
+            let mut n = erase_files(&dir, &paths);
+            if let Some(fd) = &files_dir {
+                n += erase_files(fd, &drive_paths);
+            }
+            if drive_cache.is_dir()
+                && !std::fs::symlink_metadata(&drive_cache)
+                    .is_ok_and(|m| m.file_type().is_symlink())
+            {
+                let _ = std::fs::remove_dir_all(&drive_cache);
+            }
             if cache.is_dir()
                 && !std::fs::symlink_metadata(&cache).is_ok_and(|m| m.file_type().is_symlink())
             {
