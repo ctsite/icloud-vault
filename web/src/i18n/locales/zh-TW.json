@@ -824,7 +824,7 @@
   "Not found": "找不到",
   "Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.": "鏡像模式下不能用：從 iCloud 移走的照片會跟著從保管庫刪除。",
   "Not scheduled": "不排程",
-  "Not sent: no longer this webhook’s to receive": "沒有送出：已經不在這個 webhook 的範圍內",
+  "Not sent: its account or photo is no longer this webhook’s to receive": "沒有送出：這個帳號或照片已經不在這個 webhook 的範圍內",
   "Not signed in on any browser.": "目前沒有在任何瀏覽器登入。",
   "Not stored": "不保存",
   "Not stored: you'll enter the password again each time Apple asks for a new sign-in, about once a month.": "不保存：每次 Apple 要求重新登入時（大約每個月一次）都要再輸入密碼。",

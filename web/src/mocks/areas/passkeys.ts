@@ -751,6 +751,12 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
       }),
     )
   },
+  /** Qiang (who must choose a new password) has a passkey too. */
+  'passkey-qiang': (db) => {
+    passkeysState(db).passkeys.push(
+      madeUp(db, 'u_qiang', 'Pixel (Chrome)', { createdAt: Date.now() - 20 * day }),
+    )
+  },
   /** The passkeys were made at another host name, so they don't work at this one. */
   'passkeys-moved': (db) => {
     for (const passkey of passkeysState(db).passkeys) passkey.rpId = 'photos.example.com'

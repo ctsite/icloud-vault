@@ -33,6 +33,26 @@ test.describe('a password an administrator set', () => {
     await expect(page).toHaveURL(/\/settings\/security$/)
   })
 
+  test('once replaced, says that the passkeys still sign in', async ({ page }) => {
+    await open(page, '/settings/security', 'signed-out', 'passkey-qiang')
+    await signIn(page, 'qiang')
+    await page.getByLabel(zhT('Temporary password')).fill(mock.password)
+    await page.getByLabel(zhT('New password'), { exact: true }).fill('a brand new sentence of mine')
+    await page.getByLabel(zhT('Enter the new password again')).fill('a brand new sentence of mine')
+    await page.getByRole('button', { name: zhT('Save and continue') }).click()
+    await expect(page).toHaveURL(/\/settings\/security$/)
+    await expect(
+      page
+        .getByText(
+          zhT(
+            '{count} passkeys still sign in as you. Remove any you don’t recognise in Sign-in and security.',
+            { count: 1 },
+          ),
+        )
+        .first(),
+    ).toBeVisible()
+  })
+
   test('can still sign out', async ({ page }) => {
     await open(page, '/login')
     await signIn(page, 'qiang')

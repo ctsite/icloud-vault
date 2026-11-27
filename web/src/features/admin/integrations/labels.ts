@@ -75,8 +75,8 @@ function errorLabel(t: TFunction, error: string | null): string {
     case 'request':
       return t("The request couldn't be made")
     case 'withheld':
-      // The account or the photo is no longer the webhook's to receive.
-      return t('Not sent: no longer this webhook’s to receive')
+      // The webhook may no longer receive the account, or the photo was hidden since.
+      return t('Not sent: its account or photo is no longer this webhook’s to receive')
     default:
       return t('Failed', { context: 'delivery' })
   }

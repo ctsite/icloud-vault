@@ -100,6 +100,27 @@ test('a new photo reaches the example tagger, and its labels are searchable', as
     await expect(annotation).toContainText('upright')
     await expect(annotation).toContainText('Example tagger')
 
+    // A face box written with the same token is drawn on the photo when asked for.
+    const shown = new URL(page.url()).pathname.split('/').pop() ?? ''
+    const written = await page.request.put(`/api/v1/assets/${shown}/annotations/example-tagger`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        labels: ['upright'],
+        faces: [{ box: { x: 0.25, y: 0.2, width: 0.3, height: 0.4 }, name: 'Ming' }],
+      },
+    })
+    expect(written.status(), await written.text()).toBe(200)
+    await page.reload()
+    const infoAgain = page.getByRole('button', { name: zhT('Info'), exact: true })
+    if ((await infoAgain.getAttribute('aria-pressed')) !== 'true') await infoAgain.click()
+    await expect(page.getByTestId('viewer-annotation').first()).toContainText(
+      zhT('{n} faces', { n: '1', count: 1 }),
+    )
+    await expect(page.getByTestId('viewer-box')).toHaveCount(0)
+    await page.getByRole('switch', { name: zhT('Show face boxes on the photo') }).click()
+    await expect(page.getByTestId('viewer-box')).toHaveCount(1)
+    await expect(page.getByTestId('viewer-box')).toContainText('Ming')
+
     // The webhook's log shows the deliveries, answered with 2xx.
     const hooks = await callApi<{ items: { id: string }[] }>(page, 'GET', '/webhooks')
     const hookId = hooks.body.items[0]?.id ?? ''
