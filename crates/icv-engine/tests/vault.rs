@@ -8,8 +8,8 @@ mod common;
 use common::*;
 use icv_catalog::{
     ACCOUNT_DELETIONS_HELD, ASSET_PURGED, ASSET_RESTORED, ASSET_TRASHED, Actor, Area, AssetFilter,
-    AssetId, AuditFilter, IcloudState, Narrowing, NewUser, Role, RunStatus, TrashReason, VaultMode,
-    VaultPolicy, Viewer,
+    AssetId, AuditAction, AuditFilter, IcloudState, Narrowing, NewUser, Role, RunStatus,
+    TrashReason, VaultMode, VaultPolicy, Viewer,
 };
 use icv_engine::{PurgeSelection, SyncMode};
 
@@ -331,7 +331,7 @@ fn the_vault_trash() {
         .reader()
         .unwrap()
         .audit_log(&AuditFilter {
-            action: Some("assets.purge"),
+            actions: &[AuditAction::Exact("assets.purge".into())],
             ..AuditFilter::default()
         })
         .unwrap();
@@ -472,7 +472,7 @@ fn only_mirror_mode_holds_a_mass_deletion() {
         .reader()
         .unwrap()
         .audit_log(&AuditFilter {
-            action: Some("deletions.confirm"),
+            actions: &[AuditAction::Exact("deletions.confirm".into())],
             ..AuditFilter::default()
         })
         .unwrap();

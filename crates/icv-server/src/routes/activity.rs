@@ -7,7 +7,8 @@ use axum::Json;
 use axum::extract::State;
 use http::StatusCode;
 use icv_catalog::{
-    AccountId, AccountStatus, AuditFilter, AuditId, AuditRecord, NotificationId, UserId,
+    AccountId, AccountStatus, AuditAction, AuditFilter, AuditId, AuditRecord, NotificationId,
+    UserId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,7 +19,7 @@ use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiPath, ApiQuery, parse_id};
 use crate::messages::{self as m, Key, Message, Notice};
 use crate::state::AppState;
-use crate::util::{rfc3339, rfc3339_opt};
+use crate::util::{parse_rfc3339, rfc3339, rfc3339_opt};
 
 /// Which audit entries to list, newest first.
 #[derive(Debug, Deserialize, IntoParams)]
@@ -27,10 +28,14 @@ use crate::util::{rfc3339, rfc3339_opt};
 pub struct AuditQuery {
     /// Only entries about this iCloud account.
     pub account: Option<i64>,
-    /// Only this action, for example `user.create`.
+    /// Only these actions: up to 50, comma-separated, each exact
+    /// (`user.create`) or a group ending in `.*` (`auth.*` is every
+    /// `auth.` action), for example `token.*,integration.*`.
     pub action: Option<String>,
     /// Only what this user did.
     pub actor: Option<i64>,
+    /// Only entries at or after this time (RFC 3339).
+    pub since: Option<String>,
     /// Entries older than this id (the `nextBefore` of the previous page).
     pub before: Option<i64>,
     /// At most this many (1 to 500, default 100).
@@ -249,7 +254,8 @@ fn audit_message(r: &AuditRecord, names: &Names) -> Message {
 
 /// The audit log: administrative actions and sign-ins, newest first.
 #[utoipa::path(get, path = "/api/v1/audit", tag = "audit", params(AuditQuery),
-    responses((status = 200, body = AuditPage), (status = 401, body = Problem), (status = 403, body = Problem)),
+    responses((status = 200, body = AuditPage), (status = 401, body = Problem), (status = 403, body = Problem),
+        (status = 422, body = Problem)),
     security(("session" = [])))]
 pub async fn list_audit(
     State(state): State<AppState>,
@@ -257,13 +263,34 @@ pub async fn list_audit(
     ApiQuery(q): ApiQuery<AuditQuery>,
 ) -> ApiResult<Json<AuditPage>> {
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let mut err = ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+    let actions = match q.action.as_deref().map(AuditAction::parse_list) {
+        None => Vec::new(),
+        Some(Some(list)) => list,
+        Some(None) => {
+            err = err.field("action", "value.invalid");
+            Vec::new()
+        }
+    };
+    let since = match q.since.as_deref().map(parse_rfc3339) {
+        None => None,
+        Some(Some(at)) => Some(at),
+        Some(None) => {
+            err = err.field("since", "value.invalid");
+            None
+        }
+    };
+    if !err.fields.is_empty() {
+        return Err(err);
+    }
     let (rows, names) = state
         .db(move |c| {
             let r = c.reader()?;
             let rows = r.audit_log(&AuditFilter {
                 account: q.account.map(AccountId::new),
-                action: q.action.as_deref(),
+                actions: &actions,
                 actor: q.actor.map(UserId::new),
+                since,
                 before: q.before.map(AuditId::new),
                 limit,
             })?;

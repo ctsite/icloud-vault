@@ -70,7 +70,7 @@ pub use accounts::{
     Account, AccountUpdate, Grant, Library, NewAccount, SETTING_USERS_MAY_LINK, SealedSecret,
     VisibleAccount, ZoneInput,
 };
-pub use audit::{Actor, AuditEntry, AuditFilter, AuditRecord};
+pub use audit::{Actor, AuditAction, AuditEntry, AuditFilter, AuditRecord};
 pub use db::{Catalog, CatalogOptions, Reader, Writer, latest_schema_version, schema_version_of};
 pub use drive::{
     APP_DOCUMENTS_DOC, CLOUD_DOCS_ZONE, DRIVE_ROOT_DOC, DeletedRecord, DriveApplyStats, DriveBatch,

@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::*;
 use icv_catalog::{AccessRole, Actor, UserId};
 use serde_json::json;
@@ -266,6 +268,159 @@ async fn administrators_manage_users() {
             .unwrap()
             < before.parse::<i64>().unwrap()
     );
+}
+
+/// The actions and times of a page of the audit log, newest first.
+async fn audit_page(c: &Client, query: &str) -> (Vec<String>, Vec<String>, Option<String>) {
+    let r = c.get(&format!("/api/v1/audit?{query}")).await;
+    assert_eq!(r.status, 200, "{query}: {}", r.text);
+    let items = r.body["items"].as_array().unwrap();
+    let field = |k: &str| {
+        items
+            .iter()
+            .map(|e| e[k].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let next = r.body["nextBefore"].as_str().map(str::to_owned);
+    (field("action"), field("at"), next)
+}
+
+#[tokio::test]
+async fn the_audit_log_filters_by_kinds_of_action_and_by_time() {
+    let t = TestServer::start().await;
+    let root = t.setup().await;
+    // Ten minutes apart: the setup (root and its completion); a new user
+    // and their sign-in; a failed sign-in.
+    t.advance(Duration::from_secs(600));
+    let (_ann, ann_id) = t.user(&root, "ann", "user").await;
+    t.advance(Duration::from_secs(600));
+    let r = t
+        .client()
+        .post(
+            "/api/v1/session",
+            json!({"username": "ann", "password": "not the password"}),
+        )
+        .await;
+    assert_eq!(r.status, 401);
+    let rc = &root;
+    let actions = |q: &'static str| async move { audit_page(rc, q).await.0 };
+
+    // A kind: every action of a group, ending at its dot.
+    assert_eq!(
+        actions("action=auth.*").await,
+        ["auth.sign_in_failed", "auth.sign_in"]
+    );
+    assert_eq!(
+        actions("action=user.*,setup.*").await,
+        ["user.create", "setup.complete", "user.create"]
+    );
+    assert_eq!(
+        actions("action=token.*,integration.*").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        actions("action=auth.*,user.create").await,
+        [
+            "auth.sign_in_failed",
+            "auth.sign_in",
+            "user.create",
+            "user.create"
+        ]
+    );
+    assert!(actions("action=aut.*").await.is_empty());
+    // A single action stays exact.
+    assert_eq!(actions("action=auth.sign_in").await, ["auth.sign_in"]);
+    assert_eq!(
+        actions("action=user.create").await,
+        ["user.create", "user.create"]
+    );
+    assert!(actions("action=auth").await.is_empty());
+    // With who did it.
+    let ann = audit_page(&root, &format!("action=auth.*,setup.*&actor={ann_id}")).await;
+    assert_eq!(ann.0, ["auth.sign_in"]);
+    assert!(
+        audit_page(&root, "action=auth.*&account=999")
+            .await
+            .0
+            .is_empty()
+    );
+
+    // `since`: at or after a moment, in any offset.
+    let (all, at, _) = audit_page(&root, "").await;
+    let created = &at[all.iter().position(|a| a == "user.create").unwrap()];
+    let (since, _, _) = audit_page(&root, &format!("since={created}")).await;
+    assert_eq!(
+        since,
+        ["auth.sign_in_failed", "auth.sign_in", "user.create"]
+    );
+    let ms = icv_server::util::parse_rfc3339(created).unwrap();
+    let later = icv_server::util::rfc3339(ms + 1);
+    let (after, _, _) = audit_page(&root, &format!("since={later}")).await;
+    assert!(!after.contains(&"user.create".to_owned()), "{after:?}");
+    assert!(after.contains(&"auth.sign_in_failed".to_owned()));
+    // The same moment written with an offset (`+` encoded in a query).
+    let offset = format!(
+        "{}%2B08:00",
+        icv_server::util::rfc3339(ms + 8 * 3_600_000).trim_end_matches('Z')
+    );
+    assert_eq!(audit_page(&root, &format!("since={offset}")).await.0, since);
+    // With a kind, and page by page.
+    let (p1, _, next) = audit_page(
+        &root,
+        &format!("action=auth.*,user.*&since={created}&limit=2"),
+    )
+    .await;
+    assert_eq!(p1, ["auth.sign_in_failed", "auth.sign_in"]);
+    let next = next.unwrap();
+    let (p2, _, end) = audit_page(
+        &root,
+        &format!("action=auth.*,user.*&since={created}&limit=2&before={next}"),
+    )
+    .await;
+    assert_eq!((p2, end), (vec!["user.create".to_owned()], None));
+    let (gone, _, _) = audit_page(&root, &format!("action=setup.*&since={created}")).await;
+    assert!(gone.is_empty());
+
+    // What does not parse is refused on its field.
+    for (query, fields) in [
+        ("since=yesterday", &["since"][..]),
+        ("since=", &["since"]),
+        ("since=2026-13-01T00:00:00Z", &["since"]),
+        ("action=", &["action"]),
+        ("action=auth.*,", &["action"]),
+        ("action=,user.*", &["action"]),
+        ("action=*", &["action"]),
+        ("action=.*", &["action"]),
+        ("action=auth*", &["action"]),
+        ("action=auth.**", &["action"]),
+        ("action=a.*.b", &["action"]),
+        ("action=*&since=soon", &["action", "since"]),
+    ] {
+        let r = root.get(&format!("/api/v1/audit?{query}")).await;
+        assert_eq!((r.status, r.code()), (422, "validation.failed"), "{query}");
+        let got: Vec<&String> = r.body["fields"].as_object().unwrap().keys().collect();
+        assert_eq!(got, fields, "{query}");
+        for f in fields {
+            assert_eq!(r.body["fields"][f]["code"], "value.invalid", "{query}");
+        }
+    }
+    let many = vec!["user.*"; 51].join(",");
+    let r = root.get(&format!("/api/v1/audit?action={many}")).await;
+    assert_eq!(r.body["fields"]["action"]["code"], "value.invalid");
+
+    // The API's description lists every parameter, `since` too.
+    let doc = t.client().get("/api/v1/openapi.json").await.body;
+    let params = doc["paths"]["/api/v1/audit"]["get"]["parameters"]
+        .as_array()
+        .unwrap();
+    for name in ["account", "action", "actor", "since", "before", "limit"] {
+        assert!(
+            params
+                .iter()
+                .any(|p| p["name"] == name && p["in"] == "query"),
+            "{name}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -957,8 +957,9 @@ pub async fn activity(
             }
             let grants = r.audit_log(&icv_catalog::AuditFilter {
                 account: None,
-                action: Some("access.grant"),
+                actions: &[icv_catalog::AuditAction::Exact("access.grant".into())],
                 actor: None,
+                since: None,
                 before: None,
                 limit,
             })?;

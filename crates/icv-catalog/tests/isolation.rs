@@ -211,7 +211,7 @@ fn administrators_see_nothing_without_a_grant_of_their_own() {
         .unwrap()
         .audit_log(&AuditFilter {
             account: Some(w.acc_b),
-            action: Some("access.self_grant"),
+            actions: &[AuditAction::Exact("access.self_grant".into())],
             ..AuditFilter::default()
         })
         .unwrap();
@@ -1693,7 +1693,7 @@ fn the_super_administrator_role_moves_only_by_a_transfer() {
     assert_eq!(r.user(w.root).unwrap().unwrap().role, Role::Admin);
     let log = r
         .audit_log(&AuditFilter {
-            action: Some("user.super_admin_transfer"),
+            actions: &[AuditAction::Exact("user.super_admin_transfer".into())],
             ..AuditFilter::default()
         })
         .unwrap();

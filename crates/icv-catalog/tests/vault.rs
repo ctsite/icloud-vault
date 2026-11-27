@@ -425,7 +425,7 @@ fn the_vault_trash() {
         .reader()
         .unwrap()
         .audit_log(&AuditFilter {
-            action: Some("assets.trash"),
+            actions: &[AuditAction::Exact("assets.trash".into())],
             ..AuditFilter::default()
         })
         .unwrap();
@@ -616,7 +616,7 @@ fn mirror_mode_and_held_deletions() {
         .reader()
         .unwrap()
         .audit_log(&AuditFilter {
-            action: Some("deletions.dismiss"),
+            actions: &[AuditAction::Exact("deletions.dismiss".into())],
             ..AuditFilter::default()
         })
         .unwrap();

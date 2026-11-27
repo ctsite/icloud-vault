@@ -447,8 +447,9 @@ fn removed_folders_go_to_the_trash_whole_and_come_back_whole() {
         .unwrap()
         .audit_log(&AuditFilter {
             account: None,
-            action: None,
+            actions: &[],
             actor: None,
+            since: None,
             before: None,
             limit: 500,
         })

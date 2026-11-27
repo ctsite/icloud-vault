@@ -1,6 +1,7 @@
 //! The audit log: administrative actions and sensitive access.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::types::Value as Sql;
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -106,12 +107,52 @@ pub struct AuditRecord {
     pub detail: Value,
 }
 
+/// An action an audit listing keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuditAction {
+    /// This action, for example `user.create`.
+    Exact(String),
+    /// The actions named after this group and a dot: `Group("auth")`
+    /// keeps `auth.sign_in` and `auth.locked`, not `authx.y`.
+    Group(String),
+}
+
+impl AuditAction {
+    /// At most this many actions in one listing.
+    pub const MAX_LIST: usize = 50;
+
+    /// The API's form of a list: actions separated by commas, each exact
+    /// (`user.create`) or a group ending in `.*` (`auth.*`), for example
+    /// `token.*,integration.*`. `None` when an item is empty, when a `*`
+    /// stands anywhere but in such an end, or when there are more than
+    /// [`Self::MAX_LIST`].
+    pub fn parse_list(text: &str) -> Option<Vec<Self>> {
+        let mut list = Vec::new();
+        for item in text.split(',') {
+            let item = item.trim();
+            let action = match item.strip_suffix(".*") {
+                Some(group) => Self::Group(group.to_owned()),
+                None => Self::Exact(item.to_owned()),
+            };
+            let (Self::Exact(name) | Self::Group(name)) = &action;
+            if name.is_empty() || name.contains('*') {
+                return None;
+            }
+            list.push(action);
+        }
+        (list.len() <= Self::MAX_LIST).then_some(list)
+    }
+}
+
 /// Which entries to list, newest first.
 #[derive(Debug, Clone, Default)]
 pub struct AuditFilter<'a> {
     pub account: Option<AccountId>,
-    pub action: Option<&'a str>,
+    /// Only entries with one of these actions; all when empty.
+    pub actions: &'a [AuditAction],
     pub actor: Option<UserId>,
+    /// Only entries written at or after this time.
+    pub since: Option<i64>,
     /// Entries older than this one (keyset).
     pub before: Option<AuditId>,
     pub limit: usize,
@@ -253,42 +294,62 @@ impl Reader<'_> {
     /// The audit log, newest first. For administrators; the server checks
     /// the role.
     pub fn audit_log(&self, filter: &AuditFilter<'_>) -> Result<Vec<AuditRecord>> {
+        let mut sql = String::from(
+            "SELECT id, at, actor_user_id, actor_token_id, actor_name, action, target_type,
+                    target_id, account_id, ip, detail
+             FROM audit_log
+             WHERE (?1 IS NULL OR account_id = ?1)
+               AND (?2 IS NULL OR actor_user_id = ?2)
+               AND (?3 IS NULL OR id < ?3)
+               AND (?4 IS NULL OR at >= ?4)",
+        );
+        let mut args: Vec<Sql> = vec![
+            filter.account.map(|a| a.get()).into(),
+            filter.actor.map(|u| u.get()).into(),
+            filter.before.map(|b| b.get()).into(),
+            filter.since.into(),
+            limit(filter.limit).into(),
+        ];
+        let mut any = Vec::new();
+        for action in filter.actions {
+            match action {
+                AuditAction::Exact(name) => {
+                    args.push(name.clone().into());
+                    any.push(format!("action = ?{}", args.len()));
+                }
+                // In the column's binary order `/` comes right after `.`,
+                // so the range holds exactly the names that begin with
+                // `group.`; a `_` or `%` in the name stands for itself.
+                AuditAction::Group(name) => {
+                    args.push(format!("{name}.").into());
+                    args.push(format!("{name}/").into());
+                    let to = args.len();
+                    any.push(format!("(action >= ?{} AND action < ?{to})", to - 1));
+                }
+            }
+        }
+        if !any.is_empty() {
+            sql.push_str(&format!(" AND ({})", any.join(" OR ")));
+        }
+        sql.push_str(" ORDER BY id DESC LIMIT ?5");
         self.snapshot(|c| {
-            let mut stmt = c.prepare_cached(
-                "SELECT id, at, actor_user_id, actor_token_id, actor_name, action, target_type,
-                        target_id, account_id, ip, detail
-                 FROM audit_log
-                 WHERE (?1 IS NULL OR account_id = ?1)
-                   AND (?2 IS NULL OR action = ?2)
-                   AND (?3 IS NULL OR actor_user_id = ?3)
-                   AND (?4 IS NULL OR id < ?4)
-                 ORDER BY id DESC LIMIT ?5",
-            )?;
-            let rows = stmt.query_map(
-                params![
-                    filter.account,
-                    filter.action,
-                    filter.actor,
-                    filter.before,
-                    limit(filter.limit)
-                ],
-                |r| {
-                    let detail: Option<String> = r.get(10)?;
-                    Ok(AuditRecord {
-                        id: r.get(0)?,
-                        at: r.get(1)?,
-                        actor_user: r.get(2)?,
-                        actor_token: r.get(3)?,
-                        actor_name: r.get(4)?,
-                        action: r.get(5)?,
-                        target_type: r.get(6)?,
-                        target_id: r.get(7)?,
-                        account: r.get(8)?,
-                        ip: r.get(9)?,
-                        detail: parse_json(detail.as_deref()),
-                    })
-                },
-            )?;
+            let mut stmt = c.prepare_cached(&sql)?;
+            let rows = stmt.query_map(params_from_iter(args), |r| {
+                let detail: Option<String> = r.get(10)?;
+                Ok(AuditRecord {
+                    id: r.get(0)?,
+                    at: r.get(1)?,
+                    actor_user: r.get(2)?,
+                    actor_token: r.get(3)?,
+                    actor_name: r.get(4)?,
+                    action: r.get(5)?,
+                    target_type: r.get(6)?,
+                    target_id: r.get(7)?,
+                    account: r.get(8)?,
+                    ip: r.get(9)?,
+                    detail: parse_json(detail.as_deref()),
+                })
+            })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
     }
@@ -298,4 +359,186 @@ impl Reader<'_> {
 pub(crate) fn limit(n: usize) -> i64 {
     let n = if n == 0 { 100 } else { n.min(1000) };
     i64::try_from(n).unwrap_or(100)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Catalog;
+
+    fn exact(name: &str) -> AuditAction {
+        AuditAction::Exact(name.into())
+    }
+
+    fn group(name: &str) -> AuditAction {
+        AuditAction::Group(name.into())
+    }
+
+    #[test]
+    fn lists_of_actions_parse_from_the_api_form() {
+        assert_eq!(
+            AuditAction::parse_list("user.create"),
+            Some(vec![exact("user.create")])
+        );
+        assert_eq!(
+            AuditAction::parse_list("user.*,setup.*"),
+            Some(vec![group("user"), group("setup")])
+        );
+        assert_eq!(
+            AuditAction::parse_list("token.*, auth.sign_in"),
+            Some(vec![group("token"), exact("auth.sign_in")])
+        );
+        // A group may itself have dots.
+        assert_eq!(AuditAction::parse_list("a.b.*"), Some(vec![group("a.b")]));
+        for bad in [
+            "",
+            ",",
+            "auth.*,",
+            ",auth.*",
+            "auth.*,,user.*",
+            " ",
+            "*",
+            ".*",
+            "auth*",
+            "auth.**",
+            "a.*.b",
+            "*.sign_in",
+            "auth.sign_*",
+        ] {
+            assert_eq!(AuditAction::parse_list(bad), None, "{bad:?}");
+        }
+        let most = vec!["user.*"; AuditAction::MAX_LIST].join(",");
+        assert_eq!(
+            AuditAction::parse_list(&most).map(|l| l.len()),
+            Some(AuditAction::MAX_LIST)
+        );
+        assert_eq!(AuditAction::parse_list(&format!("{most},auth.*")), None);
+    }
+
+    /// The actions of the entries listed, oldest first.
+    fn listed(c: &Catalog, filter: AuditFilter<'_>) -> Vec<(String, i64)> {
+        let mut rows: Vec<(String, i64)> = c
+            .reader()
+            .unwrap()
+            .audit_log(&AuditFilter {
+                limit: 100,
+                ..filter
+            })
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.action, r.at))
+            .collect();
+        rows.reverse();
+        rows
+    }
+
+    fn actions(rows: &[(String, i64)]) -> Vec<&str> {
+        rows.iter().map(|(a, _)| a.as_str()).collect()
+    }
+
+    #[test]
+    fn listings_keep_exact_actions_groups_and_a_time() {
+        let c = Catalog::open_in_memory().unwrap();
+        let written = [
+            ("auth.sign_in", 1_000),
+            ("auth.sign_in_failed", 2_000),
+            ("authx.y", 3_000),
+            ("user_x.create", 4_000),
+            ("userax.create", 5_000),
+            ("user.create", 6_000),
+            ("auth.locked", 7_000),
+            ("setup.complete", 8_000),
+        ];
+        let mut w = c.writer().unwrap();
+        let mut ids = Vec::new();
+        for (action, at) in written {
+            ids.push(
+                w.record_audit(&Actor::system(), &AuditEntry::new(action), at)
+                    .unwrap(),
+            );
+        }
+        drop(w);
+        let all = |list: &[AuditAction]| {
+            actions(&listed(
+                &c,
+                AuditFilter {
+                    actions: list,
+                    ..AuditFilter::default()
+                },
+            ))
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+        };
+
+        // Nothing asked: everything.
+        assert_eq!(all(&[]).len(), written.len());
+        // Exact stays exact: not the actions it begins.
+        assert_eq!(all(&[exact("auth.sign_in")]), ["auth.sign_in"]);
+        // A group ends at its dot.
+        assert_eq!(
+            all(&[group("auth")]),
+            ["auth.sign_in", "auth.sign_in_failed", "auth.locked"]
+        );
+        assert!(all(&[group("aut")]).is_empty());
+        assert!(all(&[group("auth.sign")]).is_empty());
+        assert_eq!(all(&[group("authx")]), ["authx.y"]);
+        // `_` is a character like any other, in groups and exact names.
+        assert_eq!(all(&[group("user_x")]), ["user_x.create"]);
+        assert_eq!(all(&[exact("user_x.create")]), ["user_x.create"]);
+        assert!(all(&[group("user%")]).is_empty());
+        // Several: any of them, still newest first.
+        assert_eq!(
+            all(&[group("user"), group("setup")]),
+            ["user.create", "setup.complete"]
+        );
+        assert_eq!(
+            all(&[exact("authx.y"), group("user_x"), exact("auth.locked")]),
+            ["authx.y", "user_x.create", "auth.locked"]
+        );
+
+        // `since` keeps what was written at that moment and after.
+        let since = |at: i64, list: &[AuditAction], before: Option<AuditId>| {
+            listed(
+                &c,
+                AuditFilter {
+                    actions: list,
+                    since: Some(at),
+                    before,
+                    ..AuditFilter::default()
+                },
+            )
+        };
+        let rows = since(6_000, &[], None);
+        assert_eq!(
+            actions(&rows),
+            ["user.create", "auth.locked", "setup.complete"]
+        );
+        assert!(rows.iter().all(|(_, at)| *at >= 6_000));
+        assert_eq!(since(6_001, &[], None).len(), 2);
+        assert!(since(8_001, &[], None).is_empty());
+        assert_eq!(
+            actions(&since(2_000, &[group("auth")], None)),
+            ["auth.sign_in_failed", "auth.locked"]
+        );
+        // With `before`: the older page within the time and the group.
+        assert_eq!(
+            actions(&since(2_000, &[group("auth")], Some(ids[6]))),
+            ["auth.sign_in_failed"]
+        );
+        assert!(since(3_000, &[group("auth")], Some(ids[6])).is_empty());
+        // And with a page size: the newest of them.
+        let page = c
+            .reader()
+            .unwrap()
+            .audit_log(&AuditFilter {
+                actions: &[group("auth"), group("user")],
+                since: Some(1_000),
+                limit: 2,
+                ..AuditFilter::default()
+            })
+            .unwrap();
+        let page: Vec<&str> = page.iter().map(|r| r.action.as_str()).collect();
+        assert_eq!(page, ["auth.locked", "user.create"]);
+    }
 }
