@@ -29,12 +29,12 @@ changelog.
 | --- | --- | --- |
 | `/data` | The database (`icloud-vault.db`), the master key (`secret.key`, mode 0600), logs, the first-run setup code, the upgrade journal and the database copies made before upgrades | **Yes** |
 | `/cache` | Thumbnails, previews, web videos, Apple's renditions: everything can be made again | No |
-| `/photos` | The accounts' backup folders: the original files | Yes (it is your photo archive) |
+| `/icloud` | The accounts' backup folders: the original files | Yes (it is your archive) |
 
 `/data` and `/cache` are declared volumes; mount folders of your own on
-them. Backup folders must be inside `ICV_PHOTO_ROOTS` (default `/photos`);
-mount one folder there, or several below it (`/photos/anna`,
-`/photos/ben`), and allow them as backup roots in **System settings**.
+them. Backup folders must be inside `ICV_BACKUP_ROOTS` (default `/icloud`);
+mount one folder there, or several below it (`/icloud/anna`,
+`/icloud/ben`), and allow them as backup roots in **System settings**.
 
 ## Ports
 
@@ -56,7 +56,8 @@ override what System settings saved, as a way back in.
 | `TZ` | UTC | The time zone, for schedules and sync windows (`Asia/Taipei`, ...). |
 | `ICV_DATA_DIR` | `/data` | The data folder. |
 | `ICV_CACHE_DIR` | `/cache` | The cache folder. |
-| `ICV_PHOTO_ROOTS` | `/photos` | Folders (`:`-separated) backup folders must stay inside. |
+| `ICV_BACKUP_ROOTS` | `/icloud` | Folders (`:`-separated) backup folders must stay inside. |
+| `ICV_PHOTO_ROOTS` | | The former name of `ICV_BACKUP_ROOTS`, no longer recommended. Still read: when it is set, it is used instead of `ICV_BACKUP_ROOTS` (which the image always sets), and the log says so. |
 | `ICV_SECRET_KEY_FILE` | | A file with the master key (a Docker secret: `/run/secrets/...`) instead of `/data/secret.key`. |
 | `ICV_SECRET_KEY` | | The master key itself. |
 | `ICV_HTTP_PORT`, `ICV_HTTPS`, `ICV_HTTPS_PORT`, `ICV_TLS_CERT`, `ICV_TLS_KEY`, `ICV_HTTPS_REDIRECT` | | Override the network settings (`ICV_HTTPS`, `ICV_HTTPS_REDIRECT`: `on`/`off`). |
@@ -76,8 +77,8 @@ override what System settings saved, as a way back in.
 The image starts as root and, before the service starts, gives `/data` (every
 entry that belongs to someone else) and `/cache` (as a whole, when the
 folder itself belongs to someone else) to `PUID:PGID`; then the service runs
-as `PUID:PGID` without any privileges. Photo folders are never changed: give
-them to that user on the host. A photo root the user cannot write to is
+as `PUID:PGID` without any privileges. Backup roots are never changed: give
+them to that user on the host. A backup root the user cannot write to is
 reported in the log.
 
 Started with `user:` (Compose) or `--user`, the image runs as that user and
@@ -157,7 +158,7 @@ host name to HTTPS.
 
 ## Backing up
 
-Back up `/data` and the photo folders. The database is SQLite in WAL mode:
+Back up `/data` and the backup folders (`/icloud`). The database is SQLite in WAL mode:
 copy `/data` while the container is stopped, or from a file-system
 snapshot. Before every upgrade from the website the service writes a copy,
 `/data/icloud-vault-<previous version>.db`.

@@ -7,7 +7,7 @@ what is left to you. To report a vulnerability, see
 
 ## What is stored, and where
 
-- **Photos and videos**: as plain files in the backup folders (`/photos`),
+- **Photos and videos**: as plain files in the backup folders (`/icloud`),
   unencrypted, as iCloud delivers them. Thumbnails and previews are in
   `/cache`.
 - **The catalog** (`/data/icloud-vault.db`): users, accounts, everything
@@ -33,7 +33,7 @@ A photo deleted in iCloud **stays** in the vault, on purpose
 something in iCloud is therefore not enough to have it gone: remove it from
 the vault too. It then waits 30 days in the vault's trash (or until the
 trash is emptied) before its files are deleted from the backup folder.
-Copies in your own backups of the photo folders are yours to handle.
+Copies in your own backups of the backup folders are yours to handle.
 
 ## Hidden photos
 
@@ -41,7 +41,7 @@ Photos hidden in iCloud are backed up too. On the website they are shown
 only after the viewer enters their password again, and API tokens and
 webhooks never see them. **In the backup folder they are ordinary files**:
 anyone who can read the folder, on the host or through a network share, sees
-them. Limit who can read the photo folders accordingly.
+them. Limit who can read the backup folders accordingly.
 
 ## Who sees what
 

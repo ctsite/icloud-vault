@@ -25,19 +25,19 @@ Every folder, port and variable mentioned here is described in full in
 | --- | --- | --- |
 | `./data` | `/data` | The database, the master key, logs, the setup code. Back it up. |
 | `./cache` | `/cache` | Thumbnails, previews, web videos. Can be made again; no backup needed. |
-| `/path/to/photos` | `/photos` | The backup folders: one per iCloud account, with the original files. |
+| `/path/to/icloud` | `/icloud` | The backup folders: one per iCloud account, with the original files. |
 
-Create them before the first start and give `photos` to the user that
+Create them before the first start and give `icloud` to the user that
 will run the service (`/data` and `/cache` are handed over by the image
 itself):
 
 ```sh
-mkdir -p data cache /path/to/photos
-sudo chown 1000:1000 /path/to/photos
+mkdir -p data cache /path/to/icloud
+sudo chown 1000:1000 /path/to/icloud
 ```
 
-Several disks or shares can go under `/photos` (`/photos/anna`,
-`/photos/ben`); each account's backup folder must be inside one of the
+Several disks or shares can go under `/icloud` (`/icloud/anna`,
+`/icloud/ben`); each account's backup folder must be inside one of the
 folders allowed in **System settings › Allowed backup roots**.
 
 ## Docker Compose
@@ -59,7 +59,7 @@ services:
     volumes:
       - ./data:/data
       - ./cache:/cache
-      - /path/to/photos:/photos
+      - /path/to/icloud:/icloud
     ports:
       - "8484:8484"
     stop_grace_period: 1m
@@ -83,7 +83,7 @@ The same with plain Docker:
 ```sh
 docker run -d --name icloud-vault --restart unless-stopped \
   -e PUID=1000 -e PGID=1000 -e TZ=Europe/London \
-  -v "$PWD/data:/data" -v "$PWD/cache:/cache" -v /path/to/photos:/photos \
+  -v "$PWD/data:/data" -v "$PWD/cache:/cache" -v /path/to/icloud:/icloud \
   -p 8484:8484 --stop-timeout 60 \
   ghcr.io/ctsite/icloud-vault:0.1.0
 docker logs icloud-vault 2>&1 | grep "setup code"

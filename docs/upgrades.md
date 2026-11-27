@@ -121,7 +121,7 @@ docker compose up -d
 ```
 
 With `docker run`, pull the new image, remove the container and run it
-again with the same options. Data in `/data` and the photo folders stays;
+again with the same options. Data in `/data` and the backup folders stays;
 the first start of a new version may update the database's structure
 (back up `/data` first, [backup-and-restore.md](backup-and-restore.md)).
 

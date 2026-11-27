@@ -7,7 +7,7 @@ photos.
 | Folder | What is in it | Back up? |
 | --- | --- | --- |
 | `/data` | The catalog (`icloud-vault.db`: users, accounts, everything known about each photo, annotations), the master key (`secret.key`), the encrypted Apple sign-ins, settings, logs, copies of the database made before upgrades | **Yes**, it is small |
-| `/photos` (the backup folders) | The original files, laid out by date | **Yes**, it is your archive: on another disk or host, or with your NAS's own backup |
+| `/icloud` (the backup folders) | The original files, laid out by date | **Yes**, it is your archive: on another disk or host, or with your NAS's own backup |
 | `/cache` | Thumbnails, previews, web videos | No: they are made again when missing |
 
 ## Backing up `/data`
@@ -51,7 +51,7 @@ Hidden photos are in these folders too: protect the backups accordingly
 On the same or another host:
 
 1. Install Docker and put the folders back: `data/` from its backup, the
-   photo folders at the same place in the container as before (`/photos/...`:
+   backup folders at the same place in the container as before (`/icloud/...`:
    the catalog knows each account's folder by its path in the container).
 2. Start the container with the same image version as the backup, or a
    newer one (a newer version updates the database by itself; an older one
@@ -74,7 +74,7 @@ in your backups.
 
 ## Moving to another host
 
-Stop the old container, copy `data/` and the photo folders to the new host
+Stop the old container, copy `data/` and the backup folders to the new host
 (keeping the owner, or setting `PUID`/`PGID` to the new owner), and start
 the same image there with the same mounts. Do not run two instances on the
 same data or the same Apple IDs at once.

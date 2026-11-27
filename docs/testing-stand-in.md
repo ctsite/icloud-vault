@@ -32,11 +32,11 @@ ICV_TEST_GITHUB_API=http://127.0.0.1:50124
 Start a **debug build** of the server with those two variables (release
 builds ignore them, so a real installation can never be pointed
 elsewhere) and the usual ones for a test (`ICV_DATA_DIR`,
-`ICV_CACHE_DIR`, `ICV_PHOTO_ROOTS`, `ICV_BIND=127.0.0.1`):
+`ICV_CACHE_DIR`, `ICV_BACKUP_ROOTS`, `ICV_BIND=127.0.0.1`):
 
 ```sh
 ICV_TEST_ICLOUD_BASE=http://127.0.0.1:50123 ICV_TEST_GITHUB_API=http://127.0.0.1:50124 \
-  ICV_DATA_DIR=/tmp/icv/data ICV_CACHE_DIR=/tmp/icv/cache ICV_PHOTO_ROOTS=/tmp/icv/photos \
+  ICV_DATA_DIR=/tmp/icv/data ICV_CACHE_DIR=/tmp/icv/cache ICV_BACKUP_ROOTS=/tmp/icv/icloud \
   ICV_BIND=127.0.0.1 target/debug/icloud-vault serve
 ```
 

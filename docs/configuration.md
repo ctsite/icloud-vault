@@ -79,7 +79,7 @@ prefer a VPN or a proxy with its own sign-in in front. See
 Each iCloud account's files go to its own backup folder, which must be
 inside one of the **allowed backup roots** (**System settings › Allowed
 backup roots**). The roots themselves must be inside the folders named by
-`ICV_PHOTO_ROOTS` (default `/photos`), that is inside what you mounted. The
+`ICV_BACKUP_ROOTS` (default `/icloud`), that is inside what you mounted. The
 service writes nowhere else.
 
 The files are laid out by a template, by default

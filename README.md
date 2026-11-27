@@ -31,7 +31,7 @@ services:
     volumes:
       - ./data:/data                 # database and keys: back this up
       - ./cache:/cache               # thumbnails and previews: can be rebuilt
-      - /path/to/photos:/photos      # the backup folders
+      - /path/to/icloud:/icloud      # the backup folders
     ports:
       - "8484:8484"
     stop_grace_period: 1m

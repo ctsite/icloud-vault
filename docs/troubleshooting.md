@@ -44,13 +44,13 @@ buffering for the site (Nginx: `proxy_buffering off`).
 
 **`cannot write` or `permission denied` in the log.** The service runs as
 `PUID:PGID` (1000:1000 unless set). It gives `/data` and `/cache` to that
-user by itself, but never changes the photo folders: give them to that user
-on the host (`chown -R 1000:1000 /path/to/photos`), or set `PUID`/`PGID` to
-their owner. The log names a photo root the user cannot write to.
+user by itself, but never changes the backup folders: give them to that user
+on the host (`chown -R 1000:1000 /path/to/icloud`), or set `PUID`/`PGID` to
+their owner. The log names a backup root the user cannot write to.
 
 **A network share as `/data`.** The database needs a file system with
 working locks; a local disk is best. SMB or NFS shares may work for the
-photo folders, but keep `/data` local.
+backup folders, but keep `/data` local.
 
 **The disk is full.** Syncing pauses after writes fail and the account
 shows how much space is left. Free up space or choose another backup folder

@@ -23,7 +23,7 @@ services:
       # Thumbnails, previews and web videos: can be rebuilt, no backup needed.
       - ./cache:/cache
       # The backup folders of the iCloud accounts (the original files).
-      - /path/to/photos:/photos
+      - /path/to/icloud:/icloud
       # Optional: lets the website upgrade the service by itself. Anyone who
       # controls this container controls the host; see docs/upgrades.md.
       # - /var/run/docker.sock:/var/run/docker.sock
