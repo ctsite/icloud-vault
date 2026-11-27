@@ -1,5 +1,15 @@
 import { callApi, morning } from './admin-api'
-import { enT, expect, expectNoHorizontalScroll, open, scan, signIn, test, zhT } from './fixtures'
+import {
+  signOutFromMenu,
+  enT,
+  expect,
+  expectNoHorizontalScroll,
+  open,
+  scan,
+  signIn,
+  test,
+  zhT,
+} from './fixtures'
 import { tabTo } from './link-flows'
 import {
   alreadySignedOut,
@@ -29,13 +39,13 @@ test.describe('signed-in browsers', () => {
     await scan(page)
   })
 
-  test('is reached from Me, next to the security settings', async ({ page }) => {
-    await open(page, '/me', 'admin')
+  test('is reached from Sign-in and security', async ({ page }) => {
+    await open(page, '/settings/security', 'admin')
     const security = page.getByRole('region', { name: zhT('Sign-in and security') })
     const row = security.getByRole('link', { name: new RegExp(zhT('Signed-in browsers')) })
     await expect(row).toContainText(zhT('Signed in on {count} browsers', { count: 4 }))
     await row.click()
-    await expect(page).toHaveURL(/\/me\/sessions$/)
+    await expect(page).toHaveURL(/\/settings\/security\/sessions$/)
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('Signed-in browsers') }),
     ).toBeVisible()
@@ -60,7 +70,7 @@ test.describe('signed-in browsers', () => {
   })
 
   test('shows a dialog that says what is signed out, in light and dark', async ({ page }) => {
-    await open(page, '/me/sessions', 'admin')
+    await open(page, '/settings/security/sessions', 'admin')
     await signOutButton(page, zhT, 'samsung').click()
     const dialog = page.getByRole('alertdialog')
     await expect(dialog).toContainText(browsers.samsung.ip)
@@ -70,7 +80,7 @@ test.describe('signed-in browsers', () => {
   })
 
   test('has only this browser for a user signed in nowhere else', async ({ page }) => {
-    await open(page, '/me/sessions', 'user')
+    await open(page, '/settings/security/sessions', 'user')
     await expect(sessionRows(page, zhT)).toHaveCount(1)
     await expect(sessionRows(page, zhT).first()).toContainText(zhT('This browser'))
     await expect(page.getByText(zhT("You're not signed in on any other browser."))).toBeVisible()
@@ -84,7 +94,7 @@ test.describe('signed-in browsers', () => {
   })
 
   test('names programs it cannot read and browsers without a user agent', async ({ page }) => {
-    await open(page, '/me/sessions', 'super-admin', 'sessions-odd')
+    await open(page, '/settings/security/sessions', 'super-admin', 'sessions-odd')
     const rows = sessionRows(page, zhT)
     await expect(rows).toHaveCount(5)
     const unknown = rows.filter({ hasText: zhT('Unknown browser') })
@@ -96,19 +106,18 @@ test.describe('signed-in browsers', () => {
   })
 
   test('follows a new sign-in and a sign-out in this browser', async ({ page }) => {
-    await open(page, '/me/sessions', 'user')
+    await open(page, '/settings/security/sessions', 'user')
     await expect(sessionRows(page, zhT)).toHaveCount(1)
-    await page.getByRole('button', { name: zhT('Sign out') }).click()
-    await expect(page.getByRole('heading', { name: zhT('Sign in') })).toBeVisible()
+    await signOutFromMenu(page, zhT)
     await signIn(page, 'hua')
-    await page.goto('/me/sessions')
+    await page.goto('/settings/security/sessions')
     // The new sign-in; the one signed out is gone.
     await expect(sessionRows(page, zhT)).toHaveCount(1)
     await expect(sessionRows(page, zhT).first()).toContainText(zhT('This browser'))
   })
 
   test('works with the keyboard alone', async ({ page }) => {
-    await open(page, '/me', 'admin')
+    await open(page, '/settings/security', 'admin')
     await tabTo(page, page.getByRole('link', { name: new RegExp(zhT('Signed-in browsers')) }))
     await page.keyboard.press('Enter')
     const heading = page.getByRole('heading', { level: 1, name: zhT('Signed-in browsers') })
@@ -145,7 +154,7 @@ test.describe('signed-in browsers', () => {
   })
 
   test('answers not found for browsers that are not the own', async ({ page }) => {
-    await open(page, '/me/sessions', 'admin')
+    await open(page, '/settings/security/sessions', 'admin')
     await expect(sessionRows(page, zhT)).toHaveCount(4)
     for (const id of ['1', 'abc', '99999']) {
       const answer = await callApi(page, 'DELETE', `/me/sessions/${id}`)
@@ -167,7 +176,7 @@ test.describe('notification choices', () => {
   })
 
   test('send the three kinds together, as the server replaces them', async ({ page }) => {
-    await open(page, '/me', 'admin')
+    await open(page, '/settings/notifications', 'admin')
     const sent = page.waitForRequest(
       (r) => r.url().endsWith('/api/v1/me/preferences') && r.method() === 'PATCH',
     )
@@ -178,7 +187,7 @@ test.describe('notification choices', () => {
   })
 
   test('work with the keyboard alone', async ({ page }) => {
-    await open(page, '/me', 'user')
+    await open(page, '/settings/notifications', 'user')
     const reports = choice(page, zhT, 'syncReports')
     await tabTo(page, reports)
     await page.keyboard.press('Space')
@@ -193,7 +202,7 @@ test.describe('when the server is out of reach', () => {
   test.use({ serverMayGoAway: true })
 
   test('the list says so, and loads when tried again', async ({ page }) => {
-    await open(page, '/me/sessions', 'admin', 'sessions-unreachable')
+    await open(page, '/settings/security/sessions', 'admin', 'sessions-unreachable')
     // Loading while the first tries fail.
     const loading = page.locator('[aria-busy="true"]')
     await expect(loading).toBeVisible()
@@ -216,7 +225,7 @@ test.describe('when the server is out of reach', () => {
   })
 
   test('a sign-out that fails stays in its dialog with the reason', async ({ page }) => {
-    await open(page, '/me/sessions', 'admin', 'session-revoke-unreachable')
+    await open(page, '/settings/security/sessions', 'admin', 'session-revoke-unreachable')
     await signOutButton(page, zhT, 'edge').click()
     const dialog = page.getByRole('alertdialog')
     await dialog.getByRole('button', { name: zhT('Sign out'), exact: true }).click()
@@ -233,7 +242,7 @@ test.describe('when the server is out of reach', () => {
   })
 
   test('signing out every other browser that fails says why', async ({ page }) => {
-    await open(page, '/me/sessions', 'admin', 'session-revoke-unreachable')
+    await open(page, '/settings/security/sessions', 'admin', 'session-revoke-unreachable')
     await page.getByRole('button', { name: zhT('Sign out of every other browser') }).click()
     const dialog = page.getByRole('alertdialog')
     await dialog.getByRole('button', { name: zhT('Sign out of every other browser') }).click()
@@ -248,7 +257,7 @@ test.describe('when the server is out of reach', () => {
   })
 
   test('the failed save is announced and passes axe', async ({ page }) => {
-    await open(page, '/me', 'admin', 'preferences-unreachable')
+    await open(page, '/settings/notifications', 'admin', 'preferences-unreachable')
     await choice(page, zhT, 'system').click()
     await expect(saveFailure(page, zhT)).toBeVisible()
     await expect(choice(page, zhT, 'system')).toHaveAttribute('aria-checked', 'true')
@@ -262,7 +271,7 @@ test.describe('by role', () => {
   test('a user sees the kinds about their own accounts, without system notices', async ({
     page,
   }) => {
-    await open(page, '/me', 'user')
+    await open(page, '/settings/notifications', 'user')
     await expect(choice(page, zhT, 'accountProblems')).toBeVisible()
     await expect(choice(page, zhT, 'syncReports')).toBeVisible()
     await expect(choice(page, zhT, 'system')).toHaveCount(0)
@@ -280,9 +289,9 @@ test.describe('by role', () => {
   })
 
   test('the super administrator sees system notices and their own browsers', async ({ page }) => {
-    await open(page, '/me', 'super-admin')
+    await open(page, '/settings/notifications', 'super-admin')
     await expect(choice(page, zhT, 'system')).toHaveAttribute('aria-checked', 'true')
-    await open(page, '/me/sessions', 'super-admin')
+    await open(page, '/settings/security/sessions', 'super-admin')
     await expect(sessionRows(page, zhT)).toHaveCount(3)
     await expect(sessionRows(page, zhT).filter({ hasText: browsers.edge.ip })).toHaveCount(0)
   })
@@ -293,15 +302,15 @@ test.describe('by role', () => {
     await open(page, '/login')
     await signIn(page, 'qiang')
     await expect(page.getByRole('heading', { name: zhT('Choose a new password') })).toBeVisible()
-    await page.goto('/me/sessions')
+    await page.goto('/settings/security/sessions')
     await expect(page).toHaveURL(/\/required\?next=/)
     const answer = await callApi(page, 'GET', '/me/sessions')
     expect([answer.status, answer.body?.code]).toEqual([403, 'auth.password_change_required'])
   })
 
   test('nobody signed in is sent to sign in', async ({ page }) => {
-    await open(page, '/me/sessions')
-    await expect(page).toHaveURL(/\/login\?next=%2Fme%2Fsessions$/)
+    await open(page, '/settings/security/sessions')
+    await expect(page).toHaveURL(/\/login\?next=%2Fsettings%2Fsecurity%2Fsessions$/)
     expect((await callApi(page, 'GET', '/me/sessions')).status).toBe(401)
   })
 })

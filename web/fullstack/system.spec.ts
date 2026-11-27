@@ -29,7 +29,7 @@ test('system settings, the required second step, and the audit filters on the re
   await setUpServer(page, server)
 
   // General: the server's own settings save.
-  await page.goto('/admin/system/general')
+  await page.goto('/settings/system/general')
   const name = page.getByRole('textbox', { name: zhT('Name') })
   await expect(name).toBeVisible()
   await name.fill('Family photos')
@@ -38,7 +38,7 @@ test('system settings, the required second step, and the audit filters on the re
   await scan(page)
 
   // Sign-in and security: requiring two-step verification sends this administrator to set it up.
-  await page.goto('/admin/system/security')
+  await page.goto('/settings/system/security')
   await page
     .getByRole('switch', { name: zhT('Require two-step verification for everyone') })
     .click()
@@ -53,7 +53,7 @@ test('system settings, the required second step, and the audit filters on the re
   await expect(page.getByRole('heading', { name: zhT('Save your recovery codes') })).toBeVisible()
 
   // The audit log's filters, which are partly additions to the server's query.
-  await page.goto('/admin/audit')
+  await page.goto('/settings/audit')
   await expect(page.getByRole('heading', { level: 1, name: zhT('Audit log') })).toBeVisible()
   await page.getByRole('button', { name: zhT('Sign-ins'), exact: true }).click()
   await page.getByRole('combobox', { name: zhT('When') }).click()
@@ -62,7 +62,7 @@ test('system settings, the required second step, and the audit filters on the re
 })
 
 test("the server sends the website's security headers", async ({ page }) => {
-  for (const path of ['/', '/admin', '/api/v1/session']) {
+  for (const path of ['/', '/settings/overview', '/api/v1/session']) {
     const response = await page.request.get(path)
     const headers = response.headers()
     expect(headers['content-security-policy'], path).toBe(contentSecurityPolicy)
@@ -97,7 +97,7 @@ test.describe('backup folders', () => {
     const more = realpathSync(mkdtempSync(join(tmpdir(), 'icv-fullstack-root-')))
     const inside = join(server.dataDir, 'more-photos')
     mkdirSync(inside)
-    await page.goto('/admin/system/storage')
+    await page.goto('/settings/system/storage')
     await expect(page.getByText(server.photos, { exact: true })).toBeVisible()
     await scan(page)
 
@@ -174,7 +174,7 @@ test('an ntfy channel: added, tested (sent and refused), changed and removed', a
   ntfy,
 }) => {
   await setUpServer(page, server)
-  await page.goto('/admin/system/notifications')
+  await page.goto('/settings/system/notifications')
   await page
     .getByRole('button', { name: zhT('Add a channel') })
     .first()
@@ -231,7 +231,9 @@ test('an ntfy channel: added, tested (sent and refused), changed and removed', a
 
   // Turned off, then removed.
   await row.getByRole('switch').click()
-  await expect(row).toContainText(zhT('Off: hidden on Me, nobody receives it'))
+  await expect(row).toContainText(
+    zhT("Off: hidden in everyone's notification settings, nobody receives it"),
+  )
   expect((await channels(page))[0]?.enabled).toBe(false)
   await row.getByRole('button', { name: zhT('Remove') }).click()
   await page
@@ -251,7 +253,7 @@ test('the kinds of channel offered are the ones the server can send through', as
     'the website offers five kinds (email, Telegram, Discord and webhook too); the server has only ntfy (channel.kind_unsupported)',
   )
   await setUpServer(page, server)
-  await page.goto('/admin/system/notifications')
+  await page.goto('/settings/system/notifications')
   await page
     .getByRole('button', { name: zhT('Add a channel') })
     .first()

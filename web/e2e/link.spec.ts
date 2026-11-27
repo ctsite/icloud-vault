@@ -267,11 +267,11 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(heading(page, zhT, 'Check and start')).toBeVisible()
       await expect(page.getByLabel(zhT('Name'), { exact: true })).toHaveValue('Kept name')
       await page.getByRole('button', { name: zhT('Start the first sync') }).click()
-      await expect(page).toHaveURL(/\/me\/accounts\/a_\d+$/)
+      await expect(page).toHaveURL(/\/settings\/accounts\/a_\d+$/)
     })
 
     test('cancelling leaves nothing behind and drops the sign-in', async ({ page }) => {
-      await open(page, '/me', 'user')
+      await open(page, '/settings/accounts', 'user')
       await page.getByRole('link', { name: zhT('Link another iCloud account') }).click()
       await toCode(page, zhT)
       const dropped = page.waitForRequest(
@@ -279,7 +279,7 @@ for (const scheme of ['light', 'dark'] as const) {
       )
       await page.getByRole('button', { name: zhT('Cancel') }).click()
       await dropped
-      await expect(page).toHaveURL(/\/me$/)
+      await expect(page).toHaveURL(/\/settings\/accounts$/)
       const count = await page.evaluate(async () => {
         const response = await fetch('/api/v1/accounts')
         return ((await response.json()) as { items: unknown[] }).items.length

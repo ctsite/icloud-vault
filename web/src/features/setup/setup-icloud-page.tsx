@@ -25,7 +25,7 @@ export function Component() {
       step={3}
       title={t('Add the first iCloud account')}
       lead={t(
-        'Once an iCloud account is linked, its photos start syncing to this host. You can skip this and add one later under Administration › iCloud accounts.',
+        'Once an iCloud account is linked, its photos start syncing to this host. You can skip this and add one later under Settings › iCloud accounts.',
       )}
       markSize={40}
     >

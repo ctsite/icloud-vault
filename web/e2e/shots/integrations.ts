@@ -4,12 +4,12 @@ import type { ShotList, ShotTuple } from './types'
 
 function shots(tr: Translate): ShotTuple[] {
   return [
-    ['integrations', '/admin/integrations', 'super-admin'],
-    ['integrations-failing', '/admin/integrations?webhook=wh_2', 'super-admin'],
-    ['integrations-empty', '/admin/integrations?tweak=integrations-empty', 'admin'],
+    ['integrations', '/settings/integrations', 'super-admin'],
+    ['integrations-failing', '/settings/integrations?webhook=wh_2', 'super-admin'],
+    ['integrations-empty', '/settings/integrations?tweak=integrations-empty', 'admin'],
     [
       'integrations-webhook-add',
-      '/admin/integrations',
+      '/settings/integrations',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Add webhook') }).click()
@@ -18,7 +18,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'integrations-webhook-secret',
-      '/admin/integrations',
+      '/settings/integrations',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Add webhook') }).click()
@@ -34,7 +34,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'integrations-token-create',
-      '/admin/integrations',
+      '/settings/integrations',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Create token') }).click()
@@ -45,7 +45,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'integrations-token-created',
-      '/admin/integrations',
+      '/settings/integrations',
       'super-admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Create token') }).click()
@@ -59,7 +59,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'integrations-webhook-edit',
-      '/admin/integrations?webhook=wh_2',
+      '/settings/integrations?webhook=wh_2',
       'super-admin',
       async (page) => {
         await page
@@ -73,7 +73,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'integrations-token-revoke',
-      '/admin/integrations',
+      '/settings/integrations',
       'super-admin',
       async (page) => {
         await page

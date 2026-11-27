@@ -163,6 +163,11 @@ export interface Metrics {
     | { kind: 'square'; columns: number; gap: number }
   /** A group's heading and the space under it (0 without headings). */
   header: number
+  /**
+   * The month's large heading above the first day of each month (the
+   * timeline), 0 for none. Only with day headings.
+   */
+  banner?: number
   /** Space after each group but the last. */
   spacing: number
 }

@@ -23,7 +23,7 @@ async function choose(page: Page, label: string, option: string) {
 }
 
 async function listAndDetails(page: Page, tr: Translate) {
-  await open(page, '/admin/audit', 'admin')
+  await open(page, '/settings/audit', 'admin')
   await expect(page.getByRole('heading', { level: 1, name: tr('Audit log') })).toBeVisible()
   const first = entries(page).first()
   await expect(first).toContainText(tr('{actor} created an API token.', { actor: 'Ming Wang' }))
@@ -50,7 +50,7 @@ test.describe('the audit log', () => {
   })
 
   test('pages back to the first entry', async ({ page }) => {
-    await open(page, '/admin/audit', 'admin')
+    await open(page, '/settings/audit', 'admin')
     await expect(entries(page)).toHaveCount(50)
     await page.getByRole('button', { name: zhT('Show older entries') }).click()
     await expect(page.getByText(zhT('That is the oldest entry.'))).toBeVisible()
@@ -66,7 +66,7 @@ test.describe('the audit log', () => {
   })
 
   test('filters by person and iCloud account', async ({ page }) => {
-    await open(page, '/admin/audit', 'admin')
+    await open(page, '/settings/audit', 'admin')
     await choose(page, zhT('iCloud account'), "Dad's iCloud")
     await expect(entries(page)).toHaveCount(1)
     await expect(entries(page).first()).toContainText(
@@ -87,7 +87,7 @@ test.describe('the audit log', () => {
   })
 
   test('shows what was just done, in the reader’s words', async ({ page }) => {
-    await open(page, '/admin/users/u_hua', 'admin')
+    await open(page, '/settings/users/u_hua', 'admin')
     await page
       .getByRole('button', { name: zhT('More actions for {name}', { name: 'Hua Wang' }) })
       .click()
@@ -106,7 +106,7 @@ test.describe('the audit log', () => {
   test('is only for administrators, and the API refuses others', async ({ page }) => {
     await open(page, '/', 'user')
     await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
-    await page.goto('/admin/audit')
+    await page.goto('/settings/audit')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('Only administrators can see this page') }),
     ).toBeVisible()
@@ -117,7 +117,7 @@ test.describe('the audit log', () => {
   })
 
   test('works by keyboard: filters and details', async ({ page }) => {
-    await open(page, '/admin/audit', 'admin')
+    await open(page, '/settings/audit', 'admin')
     const chip = page.getByRole('button', { name: zhT('Sign-ins'), exact: true })
     await chip.focus()
     await page.keyboard.press('Enter')
@@ -141,7 +141,7 @@ test.describe('the audit log filters added for the page', () => {
   })
 
   test('filters by kind of action and time, and says when nothing matches', async ({ page }) => {
-    await open(page, '/admin/audit', 'admin')
+    await open(page, '/settings/audit', 'admin')
     await page.getByRole('button', { name: zhT('Integrations'), exact: true }).click()
     await expect(page).toHaveURL(/kind=integrations/)
     await expect(entries(page)).toHaveCount(5)
@@ -172,7 +172,7 @@ test.describe('the audit log filters added for the page', () => {
   })
 
   test('says so when nothing was logged yet', async ({ page }) => {
-    await open(page, '/admin/audit', 'admin', 'audit-empty')
+    await open(page, '/settings/audit', 'admin', 'audit-empty')
     await expect(
       page.getByRole('heading', { name: zhT('Nothing has been logged yet') }),
     ).toBeVisible()

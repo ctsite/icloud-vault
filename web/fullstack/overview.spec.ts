@@ -25,7 +25,7 @@ test('the overview: the summary, each backup, the vault, storage and activity', 
   server,
 }) => {
   await setUpServer(page, server)
-  await page.goto('/admin')
+  await page.goto('/settings/overview')
   await expect(page.getByRole('heading', { level: 1, name: zhT('Overview') })).toBeVisible()
   await expect(
     page.getByText(
@@ -77,7 +77,7 @@ test('accounts that stopped before setup are listed under Needs attention too', 
     '/attention',
   )
   expect(attention.body.accounts.map((a) => a.status)).toEqual(['needs_reauth', 'needs_reauth'])
-  await page.goto('/admin')
+  await page.goto('/settings/overview')
   const region = page.getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
   for (const account of [hua, ming]) {
     await expect(
@@ -99,7 +99,7 @@ test.describe('an account that stops after setup', () => {
   }) => {
     await setUpServer(page, server)
     const id = await accountId(page, hua.name)
-    await page.goto('/admin')
+    await page.goto('/settings/overview')
     const attention = page.getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
     // Nothing needs attention yet: no such section.
     await expect(attention).toHaveCount(0)
@@ -132,7 +132,7 @@ test('the overview is for administrators only, in the page and in the API', asyn
   await page.getByLabel(zhT('Password'), { exact: true }).fill(user.password)
   await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
   await expect(page).not.toHaveURL(/\/login/)
-  await page.goto('/admin')
+  await page.goto('/settings/overview')
   await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(zhT('Overview'))
   for (const path of ['/storage', '/activity']) {
     expect((await callApi(page, 'GET', path)).status, path).toBe(403)

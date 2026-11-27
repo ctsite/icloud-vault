@@ -760,7 +760,6 @@ function AboutContent({ status }: { status: UpdateStatus }) {
 /** Administration › About and updates. */
 export function Component() {
   const { t } = useTranslation()
-  const desktop = useIsDesktop()
   const status = useUpdateStatus()
   const client = useQueryClient()
   useServerEvent(
@@ -773,11 +772,7 @@ export function Component() {
   const title = navLabel(t, 'about')
   return (
     <PageBody>
-      <PageHeader
-        title={title}
-        back={{ to: '/admin', label: t('Administration') }}
-        bell={desktop}
-      />
+      <PageHeader title={title} />
       {status.isPending ? (
         <Skeleton className="h-[420px] rounded-xl" />
       ) : status.isError ? (

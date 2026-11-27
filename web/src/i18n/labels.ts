@@ -15,20 +15,28 @@ export function navLabel(t: TFunction, key: NavKey): string {
       return t('Photos')
     case 'albums':
       return t('Albums')
+    case 'files':
+      return t('Files')
     case 'search':
       return t('Search')
-    case 'me':
-      return t('Me')
     case 'overview':
       return t('Overview')
     case 'accounts':
       return t('iCloud accounts')
+    case 'vault':
+      return t('Vault')
+    case 'security':
+      return t('Sign-in and security')
+    case 'appearance':
+      return t('Appearance and language')
+    case 'notifications':
+      return t('Notifications')
     case 'users':
       return t('Users and access')
     case 'integrations':
       return t('Integrations')
     case 'system':
-      return t('System settings')
+      return t('System', { context: 'settings' })
     case 'audit':
       return t('Audit log')
     case 'about':
@@ -65,14 +73,23 @@ export function statusLabel(t: TFunction, status: AccountStatus): string {
   }
 }
 
-export type AdminSection = Exclude<NavKey, 'photos' | 'albums' | 'search' | 'me'>
+export type AdminSection = Exclude<NavKey, 'photos' | 'albums' | 'files' | 'search'>
 
+/** What a page of the settings space is for: under its title, and in the phone's list. */
 export function adminDescription(t: TFunction, section: AdminSection): string {
   switch (section) {
     case 'overview':
       return t('Whether backups are healthy, what needs attention, the vault and storage.')
     case 'accounts':
       return t('Each iCloud account has one owner and can have viewers.')
+    case 'vault':
+      return t('What is kept here only, freeing iCloud storage, and the trash.')
+    case 'security':
+      return t('Password, passkeys, two-step verification and signed-in browsers.')
+    case 'appearance':
+      return t('Light or dark, transparency, and the language.')
+    case 'notifications':
+      return t('Where notifications reach you, and which.')
     case 'users':
       return t('Who can see which iCloud account, set per account.')
     case 'integrations':

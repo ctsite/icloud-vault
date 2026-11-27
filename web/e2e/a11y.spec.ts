@@ -1,4 +1,4 @@
-import { expect, mock, open, scan, signIn, test, zhT } from './fixtures'
+import { expect, mock, open, openAvatarMenu, scan, signIn, test, zhT } from './fixtures'
 
 const screens: [string, string, 'signed-out' | 'first-run' | 'user' | 'admin', string][] = [
   ['sign-in', '/login', 'signed-out', 'Sign in'],
@@ -6,8 +6,12 @@ const screens: [string, string, 'signed-out' | 'first-run' | 'user' | 'admin', s
   ['photos', '/', 'admin', 'Photos'],
   ['albums', '/albums', 'admin', 'Albums'],
   ['search', '/search', 'user', 'Search'],
-  ['me', '/me', 'admin', 'Me'],
-  ['overview', '/admin', 'admin', 'Overview'],
+  ['iCloud accounts', '/settings/accounts', 'user', 'iCloud accounts'],
+  ['sign-in and security', '/settings/security', 'admin', 'Sign-in and security'],
+  ['appearance and language', '/settings/appearance', 'admin', 'Appearance and language'],
+  ['notifications', '/settings/notifications', 'admin', 'Notifications'],
+  ['vault', '/settings/vault', 'admin', 'Vault'],
+  ['overview', '/settings/overview', 'admin', 'Overview'],
   ['design system', '/design-system', 'signed-out', 'Photos'],
 ]
 
@@ -65,7 +69,7 @@ for (const dark of [false, true]) {
     })
 
     test('two-step verification setup dialog', async ({ page }) => {
-      await open(page, '/me', 'user')
+      await open(page, '/settings/security', 'user')
       await page
         .getByRole('button', {
           name: new RegExp(zhT('Two-step verification (TOTP)').replace(/[()（）]/g, '.')),
@@ -85,10 +89,33 @@ for (const dark of [false, true]) {
 }
 
 test.describe('accessibility of open menus, dialogs and the remaining pages', () => {
-  test('the user menu', async ({ page }) => {
+  test('the avatar menu, and the settings list by role', async ({ page }) => {
     await open(page, '/', 'admin')
-    await page.getByRole('button', { name: /Meiling Chen/ }).click()
-    await expect(page.getByRole('menu')).toBeVisible()
+    await openAvatarMenu(page, zhT)
+    const menu = page.getByRole('dialog', { name: zhT('Settings and account') })
+    await expect(menu).toBeVisible()
+    await expect(
+      menu.getByRole('button', { name: new RegExp(zhT('Settings and administration')) }),
+    ).toBeVisible()
+    await scan(page)
+    await menu.getByRole('button', { name: new RegExp(zhT('Settings and administration')) }).click()
+    const list = page.getByRole('navigation', { name: zhT('Settings and administration') })
+    await expect(
+      list.getByRole('link', { name: new RegExp(zhT('Users and access')) }),
+    ).toBeVisible()
+    await scan(page)
+    await open(page, '/settings/accounts', 'user')
+    const mine = page.getByRole('navigation', { name: zhT('Settings') })
+    await expect(mine.getByRole('link')).toHaveCount(5)
+    await expect(mine.getByRole('link', { name: new RegExp(zhT('Users and access')) })).toHaveCount(
+      0,
+    )
+    await openAvatarMenu(page, zhT)
+    await expect(
+      page
+        .getByRole('dialog', { name: zhT('Settings and account') })
+        .getByRole('button', { name: new RegExp(`^${zhT('Settings')}`) }),
+    ).toBeVisible()
     await scan(page)
   })
 
@@ -103,10 +130,12 @@ test.describe('accessibility of open menus, dialogs and the remaining pages', ()
     await scan(page)
   })
 
-  test('the language dialog', async ({ page }) => {
-    await open(page, '/me', 'admin')
-    await page.getByRole('button', { name: new RegExp(zhT('Language')) }).click()
-    await expect(page.getByRole('dialog')).toBeVisible()
+  test('the settings list on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await open(page, '/settings', 'admin')
+    await expect(
+      page.getByRole('heading', { level: 1, name: zhT('Settings and administration') }),
+    ).toBeVisible()
     await scan(page)
   })
 
@@ -123,7 +152,9 @@ test.describe('accessibility of open menus, dialogs and the remaining pages', ()
       page.getByRole('img', { name: zhT('QR code for two-step verification') }),
     ).toBeVisible()
     await scan(page)
-    await page.getByRole('button', { name: zhT('Skip for now, set it up later under Me') }).click()
+    await page
+      .getByRole('button', { name: zhT('Skip for now, set it up later in Sign-in and security') })
+      .click()
     await expect(
       page.getByRole('heading', { level: 2, name: zhT('Link an iCloud account') }),
     ).toBeVisible()
@@ -131,7 +162,7 @@ test.describe('accessibility of open menus, dialogs and the remaining pages', ()
   })
 
   test('the forbidden and not-found pages', async ({ page }) => {
-    await open(page, '/admin', 'user')
+    await open(page, '/settings/overview', 'user')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('Only administrators can see this page') }),
     ).toBeVisible()

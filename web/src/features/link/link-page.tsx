@@ -24,6 +24,7 @@ import { usePageTitle } from '@/components/shell/page-title'
 import { Button } from '@/components/ui/button'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
+import { paths } from '@/app/paths'
 
 /** Where Cancel goes: back where the person came from, or a sensible page. */
 function useLeave(fallback: string) {
@@ -109,7 +110,6 @@ function LinkFlow({
   const user = useCurrentUser()
   const accounts = useAccounts()
   const create = useCreateAccount()
-  const admin = user.role === 'admin' || user.role === 'super_admin'
   const steps = linkSteps(forSomeoneElse)
   const presetOwner = params.get('owner')
   const [draft, setDraft] = useState<LinkDraft>(() =>
@@ -154,7 +154,7 @@ function LinkFlow({
     [],
   )
 
-  const leave = useLeave(fromSetup ? '/setup/icloud' : forSomeoneElse ? '/admin/accounts' : '/me')
+  const leave = useLeave(fromSetup ? '/setup/icloud' : paths.accounts)
   const cancel = () => {
     if (draft.session) void cancelAppleSession(draft.session.id)
     sessionId.current = null
@@ -212,7 +212,7 @@ function LinkFlow({
           return
         }
         const id = encodeURIComponent(detail.id)
-        void navigate(admin ? `/admin/accounts/${id}` : `/me/accounts/${id}`, { replace: true })
+        void navigate(paths.account(id), { replace: true })
       },
       onSettled: () => setCreating(null),
     })
@@ -328,7 +328,7 @@ export function Component() {
   const admin = user.role === 'admin' || user.role === 'super_admin'
   const fromSetup = params.get('from') === 'setup'
   const forSomeoneElse = admin && params.get('admin') === '1' && !fromSetup
-  const leave = useLeave(fromSetup ? '/setup/icloud' : '/me')
+  const leave = useLeave(fromSetup ? '/setup/icloud' : paths.accounts)
   usePageTitle(t('Link an iCloud account'))
 
   if (context.isPending) {
@@ -356,7 +356,7 @@ export function Component() {
           )}
         </ErrorState>
         <Button variant="ghost" asChild className="mt-4 self-center text-primary">
-          <Link to="/me">{t('Back to Me')}</Link>
+          <Link to={paths.accounts}>{t('Back to iCloud accounts')}</Link>
         </Button>
       </main>
     )

@@ -1,6 +1,15 @@
 import type { Page } from '@playwright/test'
 
-import { enT, expect, expectNoHorizontalScroll, mock, open, scan, test } from './fixtures'
+import {
+  enT,
+  expect,
+  expectNoHorizontalScroll,
+  mock,
+  open,
+  openAvatarMenu,
+  scan,
+  test,
+} from './fixtures'
 
 type Scenario = 'signed-out' | 'first-run' | 'user' | 'admin' | 'super-admin'
 
@@ -106,25 +115,52 @@ export const englishScreens: [string, string, Scenario, (page: Page) => Promise<
     },
   ],
   [
-    'me, administrator',
-    '/me',
-    'admin',
+    'iCloud accounts, user',
+    '/settings/accounts',
+    'user',
     async (page) => {
-      await expect(page.getByRole('heading', { name: enT('Me'), level: 1 })).toBeVisible()
-      await expect(page.getByText('Viewers: Ming Wang')).toBeVisible()
+      await expect(
+        page.getByRole('heading', { name: enT('iCloud accounts'), level: 1 }),
+      ).toBeVisible()
     },
   ],
   [
-    'me, user',
-    '/me',
+    'settings',
+    '/settings',
+    'admin',
+    async (page) => {
+      // Phones: the list of the settings space; desktops: the overview beside the list.
+      await expect(
+        page
+          .getByRole('heading', { name: enT('Settings and administration'), level: 1 })
+          .or(page.getByRole('heading', { name: enT('Overview'), level: 1 })),
+      ).toBeVisible()
+    },
+  ],
+  [
+    'sign-in and security',
+    '/settings/security',
     'user',
     async (page) => {
-      await expect(page.getByRole('heading', { name: enT('Me'), level: 1 })).toBeVisible()
+      await expect(
+        page.getByRole('heading', { name: enT('Sign-in and security'), level: 1 }),
+      ).toBeVisible()
+    },
+  ],
+  [
+    'appearance and language',
+    '/settings/appearance',
+    'user',
+    async (page) => {
+      await expect(
+        page.getByRole('heading', { name: enT('Appearance and language'), level: 1 }),
+      ).toBeVisible()
+      await expect(page.getByRole('radio', { name: enT('Reduce transparency') })).toBeVisible()
     },
   ],
   [
     'overview',
-    '/admin',
+    '/settings/overview',
     'admin',
     async (page) => {
       await expect(page.getByRole('heading', { name: enT('Overview') }).first()).toBeVisible()
@@ -169,18 +205,14 @@ export const englishScreens: [string, string, Scenario, (page: Page) => Promise<
     },
   ],
   [
-    'user menu, open',
+    'avatar menu, open',
     '/',
     'user',
     async (page) => {
-      // Phones have no sidebar; the same choices are on Me.
-      if ((page.viewportSize()?.width ?? 0) < 768) {
-        await page.getByRole('link', { name: enT('Me'), exact: true }).click()
-        await expect(page.getByRole('heading', { name: enT('Me'), level: 1 })).toBeVisible()
-        return
-      }
-      await page.getByRole('button', { name: /Hua Wang/ }).click()
-      await expect(page.getByRole('menuitemradio', { name: enT('Dark') })).toBeVisible()
+      // A popover on desktops, a sheet from the bottom on phones.
+      await openAvatarMenu(page, enT)
+      await expect(page.getByRole('radio', { name: enT('Dark') })).toBeVisible()
+      await expect(page.getByText(enT('iCloud accounts')).first()).toBeVisible()
     },
   ],
   [
@@ -193,19 +225,26 @@ export const englishScreens: [string, string, Scenario, (page: Page) => Promise<
   ],
   [
     'notifications',
-    '/me',
+    '/',
     'admin',
     async (page) => {
-      await page
-        .getByRole('button', { name: enT('Notifications, {count} need attention', { count: 3 }) })
-        .click()
-      await expect(page.getByRole('dialog', { name: enT('Notifications') })).toBeVisible()
+      // Desktops: the bell's panel; phones: a page of its own, from the avatar's sheet.
+      if ((page.viewportSize()?.width ?? 0) < 768) {
+        await page.goto('/notifications')
+      } else {
+        await page
+          .getByRole('button', {
+            name: enT('Notifications, {count} need attention', { count: 3 }),
+          })
+          .click()
+        await expect(page.getByRole('dialog', { name: enT('Notifications') })).toBeVisible()
+      }
       await expect(page.getByText("Meiling's iCloud needs sign-in").first()).toBeVisible()
     },
   ],
   [
     'change password',
-    '/me',
+    '/settings/security',
     'user',
     async (page) => {
       await page.getByRole('button', { name: enT('Change password') }).click()

@@ -174,3 +174,33 @@ export function NavSignOutIcon(props: NavIconProps) {
     </Svg>
   )
 }
+
+/** Files: the folder's back moves up, then its front (the same motion as Albums). */
+export function NavFilesIcon(props: NavIconProps) {
+  return (
+    <Svg {...split(props)} className={navClass(props)}>
+      <path className="ap k-back" d="M3.5 9.5v-3a2 2 0 0 1 2-2h3.4l2.1 2.3h7.5a2 2 0 0 1 2 2v.7" />
+      <path className="ap k-front p-fill" d="M3.5 9.5h17v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+    </Svg>
+  )
+}
+
+/** The vault: a shield whose check draws itself. */
+export function NavVaultIcon(props: NavIconProps) {
+  return (
+    <Svg {...split(props)} className={navClass(props)}>
+      <path className="p-fill" d="M12 3.5l7 2.6v5.4c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.1z" />
+      <path className="ap k-l1" d="M9 12l2.2 2.2 4-4.4" />
+    </Svg>
+  )
+}
+
+/** Appearance and language: a half-filled circle that turns once. */
+export function NavAppearanceIcon(props: NavIconProps) {
+  return (
+    <Svg {...split(props)} className={navClass(props, true)}>
+      <circle className="p-fill" cx="12" cy="12" r="8.5" />
+      <path className="ap k-dial p-solid" d="M12 3.5a8.5 8.5 0 0 1 0 17z" />
+    </Svg>
+  )
+}

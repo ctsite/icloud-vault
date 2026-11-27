@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils'
 
 import { AccountSelect } from './conditions'
 import { FlowFrame } from './layout'
+import { paths } from '@/app/paths'
 
 export type RefusalReason =
   { kind: 'message'; reason: Message } | { kind: 'not_found' } | { kind: 'no_accounts' }
@@ -44,7 +45,7 @@ export function Refusal({
 }) {
   const { t } = useTranslation()
   const code = refusal.kind === 'message' ? refusal.reason.code : refusal.kind
-  const accountPath = account ? `/me/accounts/${encodeURIComponent(account.id)}` : '/me'
+  const accountPath = account ? paths.account(account.id) : paths.vault
   const own = account !== null && owned.some((a) => a.id === account.id)
 
   let icon: ReactNode = <FreeSpaceIcon />

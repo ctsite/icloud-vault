@@ -43,7 +43,7 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
     if (checkA11y) await scan(page)
   }
   // iCloud tells the library's size here (a server addition), so the folder step can warn.
-  await open(page, '/me', 'user', 'apple-library-known')
+  await open(page, '/settings/accounts', 'user', 'apple-library-known')
   await page.getByRole('link', { name: tr('Link another iCloud account') }).click()
   await expect(heading(page, tr, 'Before you start')).toBeVisible()
   await expect(page.getByText(tr('Step {n} of {total}', { n: 1, total: 6 }))).toBeVisible()
@@ -167,7 +167,7 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
   await check()
   await page.getByLabel(tr('Name'), { exact: true }).fill('Hua family')
   await page.getByRole('button', { name: tr('Start the first sync') }).click()
-  await expect(page).toHaveURL(/\/me\/accounts\/a_\d+$/)
+  await expect(page).toHaveURL(/\/settings\/accounts\/a_\d+$/)
   await expect(
     page.getByText(
       tr('{account} is linked. Its first sync has started.', { account: 'Hua family' }),
@@ -293,7 +293,7 @@ export async function linkWithKeyboard(page: Page, tr: Translate) {
   await expect(heading(page, tr, 'Check and start')).toBeFocused()
   await expect(page.getByLabel(tr('Name'), { exact: true })).toHaveValue('Hua keys')
   await press(page, page.getByRole('button', { name: tr('Start the first sync') }))
-  await expect(page).toHaveURL(/\/me\/accounts\/a_\d+$/)
+  await expect(page).toHaveURL(/\/settings\/accounts\/a_\d+$/)
   const id = page.url().split('/').pop() ?? ''
   const detail = await page.evaluate(async (accountId) => {
     const response = await fetch(`/api/v1/accounts/${accountId}`)
@@ -361,7 +361,7 @@ export async function linkForSomeoneElseWithKeyboard(page: Page, tr: Translate) 
   await press(page, nextButton(page, tr))
   await press(page, nextButton(page, tr))
   await press(page, page.getByRole('button', { name: tr('Start the first sync') }))
-  await expect(page).toHaveURL(/\/admin\/accounts\/a_\d+$/)
+  await expect(page).toHaveURL(/\/settings\/accounts\/a_\d+$/)
   const id = page.url().split('/').pop() ?? ''
   const detail = await page.evaluate(async (accountId) => {
     const response = await fetch(`/api/v1/accounts/${accountId}`)
@@ -386,7 +386,7 @@ export async function signInAgainWithPasswordByKeyboard(page: Page, tr: Translat
     heading(page, tr, '{account} is signed in again', { account: "Meiling's iCloud" }),
   ).toBeFocused()
   await press(page, page.getByRole('link', { name: tr('Go to the account') }))
-  await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
+  await expect(page).toHaveURL(/\/settings\/accounts\/a_meiling$/)
 }
 
 /** Signing in again with the keyboard only: the code, then on to the account, which syncs. */
@@ -400,7 +400,7 @@ export async function signInAgainWithKeyboard(page: Page, tr: Translate) {
     heading(page, tr, '{account} is signed in again', { account: "Meiling's iCloud" }),
   ).toBeFocused()
   await press(page, page.getByRole('link', { name: tr('Go to the account') }))
-  await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
+  await expect(page).toHaveURL(/\/settings\/accounts\/a_meiling$/)
 }
 
 /** An administrator links an account for someone else, choosing the owner and a viewer. */
@@ -435,7 +435,7 @@ export async function linkForSomeoneElse(page: Page, tr: Translate) {
   )
   await expect(page.getByText(tr('Viewers: {names}', { names: 'Meiling Chen' }))).toBeVisible()
   await page.getByRole('button', { name: tr('Dry run first') }).click()
-  await expect(page).toHaveURL(/\/admin\/accounts\/a_\d+$/)
+  await expect(page).toHaveURL(/\/settings\/accounts\/a_\d+$/)
   await expect(
     page.getByText(
       tr('{account} is linked. The dry run has started.', {

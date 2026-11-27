@@ -49,9 +49,10 @@ import { formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { ownerName } from '@/lib/owner'
 import { cn } from '@/lib/utils'
+import { paths } from '@/app/paths'
 
 function detailPath(account: AccountSummary): string {
-  return `/admin/accounts/${encodeURIComponent(account.id)}`
+  return paths.account(account.id)
 }
 
 function verifyPath(account: AccountSummary): string {
@@ -406,8 +407,6 @@ export function Component() {
       <PageHeader
         title={navLabel(t, 'accounts')}
         description={adminDescription(t, 'accounts')}
-        back={{ to: '/admin', label: t('Administration') }}
-        bell={desktop}
         actions={
           desktop ? (
             <Button variant="primary" asChild>

@@ -38,7 +38,7 @@ function flows(tr: Translate) {
   }) => {
     await withoutAutofill(page)
     await addAuthenticator(page, { synced: true })
-    await open(page, '/me', 'user')
+    await open(page, '/settings/security', 'user')
     const sheet = await openPasskeys(page, tr)
     await check(page)
     await expectTouchSize(page, tr('Add a passkey'))
@@ -52,7 +52,7 @@ function flows(tr: Translate) {
     await expectTouchSize(page, tr('Sign in with a passkey'))
     await check(page)
     await passkeyButton(page, tr).click()
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(page).toHaveURL(/\/settings\/security$/)
 
     await page.goto('/hidden')
     await expect(usePasskeyInstead(page, tr)).toBeVisible()
@@ -77,7 +77,7 @@ test('at an IP address, the sign-in page and Me say why passkeys are off', async
   await open(page, '/login')
   await expect(passkeyButton(page, zhT)).toBeDisabled()
   await check(page)
-  await open(page, '/me', 'admin', 'passkeys')
+  await open(page, '/settings/security', 'admin', 'passkeys')
   const sheet = await openPasskeys(page, zhT)
   await expect(sheet.getByRole('button', { name: zhT('Add a passkey') })).toBeDisabled()
   await check(page)

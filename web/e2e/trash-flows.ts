@@ -246,8 +246,8 @@ export async function removeFromReviewFlow(page: Page, tr: Translate) {
   await expect(
     page.getByText(tr('{people}, {accounts}', { people: 'Ming Wang', accounts: "Ming's iCloud" })),
   ).toBeVisible()
-  // The figures follow: Me counts Ming's trash.
-  await page.goto('/me')
+  // The figures follow: the vault counts Ming's trash.
+  await page.goto('/settings/vault')
   await expect(page.getByRole('link', { name: new RegExp(`^${tr('Trash')}`) })).toContainText(
     tr('{n} items', { n: 3 }),
   )

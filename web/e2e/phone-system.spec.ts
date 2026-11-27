@@ -9,16 +9,16 @@ async function expectTouchTargets(buttons: Locator[]) {
   }
 }
 
-async function tabBarTop(page: Page): Promise<number> {
-  const box = await page.getByRole('navigation', { name: zhT('Tabs') }).boundingBox()
-  return box?.y ?? 0
+/** The bottom of the screen: the settings space has no tab bar. */
+function screenBottom(page: Page): number {
+  return page.viewportSize()?.height ?? 844
 }
 
 test.describe('system settings on a phone', () => {
   test('a list of sections, then one section on its own page', async ({ page }) => {
-    await open(page, '/admin/system', 'admin')
+    await open(page, '/settings/system', 'admin')
     await expect(
-      page.getByRole('heading', { name: zhT('System settings'), level: 1 }),
+      page.getByRole('heading', { name: zhT('System', {}, 'settings'), level: 1 }),
     ).toBeVisible()
     const sections = page.getByRole('navigation', { name: zhT('Sections of system settings') })
     await expect(sections.getByRole('link')).toHaveCount(5)
@@ -31,21 +31,21 @@ test.describe('system settings on a phone', () => {
     await expect(
       page.getByRole('heading', { name: zhT('Network and HTTPS'), level: 1 }),
     ).toBeVisible()
-    await expect(page.getByRole('link', { name: zhT('System settings') })).toHaveAttribute(
+    await expect(page.getByRole('link', { name: zhT('System', {}, 'settings') })).toHaveAttribute(
       'href',
-      '/admin/system',
+      '/settings/system',
     )
     await expectNoHorizontalScroll(page)
     await scan(page)
   })
 
-  test('the apply bar stays above the tab bar while there are changes', async ({ page }) => {
-    await open(page, '/admin/system/network', 'admin')
+  test('the apply bar stays in view at the bottom while there are changes', async ({ page }) => {
+    await open(page, '/settings/system/network', 'admin')
     await page.getByRole('textbox', { name: new RegExp(`^${zhT('HTTPS port')}`) }).fill('9443')
     const apply = page.getByRole('button', { name: zhT('Apply') })
     await expect(apply).toBeInViewport()
     const box = await apply.boundingBox()
-    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(await tabBarTop(page))
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(screenBottom(page))
     await expectTouchTargets([
       apply,
       page.getByRole('button', { name: zhT('Discard changes') }),
@@ -60,7 +60,7 @@ test.describe('system settings on a phone', () => {
   })
 
   test('dialogs are bottom sheets: the file chooser and adding a channel', async ({ page }) => {
-    await open(page, '/admin/system/network', 'admin')
+    await open(page, '/settings/system/network', 'admin')
     await page.getByRole('button', { name: zhT('Choose file for the certificate') }).tap()
     const sheet = page.getByRole('dialog', { name: zhT('Choose the certificate file') })
     await expect(sheet).toBeVisible()
@@ -68,7 +68,7 @@ test.describe('system settings on a phone', () => {
     expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBe(844)
     await scan(page)
     await sheet.getByRole('button', { name: zhT('Cancel') }).tap()
-    await open(page, '/admin/system/notifications', 'admin')
+    await open(page, '/settings/system/notifications', 'admin')
     await page.getByRole('button', { name: zhT('Add a channel') }).tap()
     await expect(page.getByRole('dialog', { name: zhT('Add a channel') })).toBeVisible()
     await scan(page)
@@ -78,7 +78,7 @@ test.describe('system settings on a phone', () => {
     test(`${section} fits the screen, light and dark`, async ({ page }) => {
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme })
-        await open(page, `/admin/system/${section}`, 'admin')
+        await open(page, `/settings/system/${section}`, 'admin')
         await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
         await page.waitForLoadState('networkidle')
         await expectNoHorizontalScroll(page)
@@ -93,14 +93,14 @@ test.describe('system settings on a phone, in English', () => {
 
   test('every section fits the screen', async ({ page }) => {
     for (const section of ['network', 'security', 'storage', 'notifications', 'general']) {
-      await open(page, `/admin/system/${section}`, 'admin')
+      await open(page, `/settings/system/${section}`, 'admin')
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
       await expect(page.locator('html')).toHaveAttribute('lang', 'en')
       await page.waitForLoadState('networkidle')
       await expectNoHorizontalScroll(page)
       await scan(page)
     }
-    await open(page, '/admin/system/network', 'admin', 'port-9443-in-use')
+    await open(page, '/settings/system/network', 'admin', 'port-9443-in-use')
     await page.getByRole('textbox', { name: new RegExp(`^${enT('HTTPS port')}`) }).fill('9443')
     await page.getByRole('button', { name: enT('Apply') }).tap()
     await expect(page.getByRole('alert')).toBeVisible()

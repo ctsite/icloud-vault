@@ -6,7 +6,7 @@ function shots(tr: Translate): ShotTuple[] {
   return [
     [
       'overview',
-      '/admin',
+      '/settings/overview',
       'super-admin',
       async (page) => {
         await expect(page.getByRole('heading', { name: tr('Recent activity') })).toBeVisible()
@@ -15,17 +15,17 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'overview-admin',
-      '/admin',
+      '/settings/overview',
       'admin',
       async (page) => {
         await expect(page.getByRole('heading', { name: tr('Recent activity') })).toBeVisible()
       },
     ],
-    ['overview-all-well', '/admin?tweak=all-well', 'super-admin'],
-    ['overview-no-accounts', '/admin?tweak=no-accounts', 'super-admin'],
+    ['overview-all-well', '/settings/overview?tweak=all-well', 'super-admin'],
+    ['overview-no-accounts', '/settings/overview?tweak=no-accounts', 'super-admin'],
     [
       'overview-unnoticed',
-      '/admin?tweak=reauth-unnoticed&tweak=root-disk-unreadable',
+      '/settings/overview?tweak=reauth-unnoticed&tweak=root-disk-unreadable',
       'super-admin',
       async (page) => {
         await expect(page.getByRole('heading', { name: tr('Storage') })).toBeVisible()

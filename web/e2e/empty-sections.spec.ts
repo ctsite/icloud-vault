@@ -77,21 +77,20 @@ test.describe('the albums page', () => {
   })
 })
 
-test.describe('the Me page', () => {
-  test('leaves out what is not there: nothing shared, no channels', async ({ page }) => {
-    await open(page, '/me', 'user')
+test.describe('a user’s iCloud accounts', () => {
+  test('leave out what is not there: nothing shared', async ({ page }) => {
+    await open(page, '/settings/accounts', 'user')
     await expect(region(page, zhT('My iCloud accounts'))).toBeVisible()
-    await expect(region(page, zhT('Vault'))).toBeVisible()
     await expect(region(page, zhT('Shared with me'))).toHaveCount(0)
   })
 
-  test('shows what is shared when something is', async ({ page }) => {
-    await open(page, '/me', 'admin')
+  test('show what is shared when something is', async ({ page }) => {
+    await open(page, '/settings/accounts', 'user', 'hua-views-ming')
     await expect(region(page, zhT('Shared with me')).getByText("Ming's iCloud")).toBeVisible()
   })
 
-  test('without an account, says so in a line and has no vault', async ({ page }) => {
-    await open(page, '/me', 'user', 'no-accounts')
+  test('without an account, say so in a line', async ({ page }) => {
+    await open(page, '/settings/accounts', 'user', 'no-accounts')
     const mine = region(page, zhT('My iCloud accounts'))
     await expect(
       mine.getByText(
@@ -107,7 +106,7 @@ test.describe('the Me page', () => {
 
 test.describe('the administration overview', () => {
   test('has no attention section when nothing needs attention', async ({ page }) => {
-    await open(page, '/admin', 'super-admin', 'all-well')
+    await open(page, '/settings/overview', 'super-admin', 'all-well')
     await expect(page.getByRole('heading', { level: 1, name: zhT('Overview') })).toBeVisible()
     await expect(region(page, zhT('iCloud account backups'))).toBeVisible()
     await expect(
@@ -117,7 +116,7 @@ test.describe('the administration overview', () => {
   })
 
   test('before any account, shows the way to add one and no empty cards', async ({ page }) => {
-    await open(page, '/admin', 'super-admin', 'no-accounts')
+    await open(page, '/settings/overview', 'super-admin', 'no-accounts')
     await expect(page.getByRole('heading', { name: zhT('No iCloud accounts yet') })).toBeVisible()
     await expect(page.getByRole('heading', { name: zhT('Vault'), exact: true })).toHaveCount(0)
     await expect(page.getByRole('heading', { name: zhT('Recent activity') })).toHaveCount(0)
@@ -126,11 +125,9 @@ test.describe('the administration overview', () => {
 })
 
 test.describe('an account before its first finished sync', () => {
-  test('has no sync history on its overview, and says why on the history tab', async ({ page }) => {
-    await open(page, '/admin/accounts/a_hua', 'super-admin')
-    await expect(page.getByRole('tab', { name: zhT('Sync history') })).toBeVisible()
+  test('has no sync history on its overview before the first run', async ({ page }) => {
+    await open(page, '/settings/accounts/a_hua', 'super-admin')
+    await expect(page.getByRole('region', { name: zhT('Current sync') })).toBeVisible()
     await expect(region(page, zhT('Sync history'))).toHaveCount(0)
-    await page.getByRole('tab', { name: zhT('Sync history') }).click()
-    await expect(page.getByRole('heading', { name: zhT('No sync has run yet') })).toBeVisible()
   })
 })

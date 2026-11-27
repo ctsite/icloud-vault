@@ -21,7 +21,7 @@ import { startICloud, type ICloudOptions, type ICloudStandIn } from './standins/
 import { startApple, startNtfy, type AppleStandIn, type NtfyStandIn } from './standins/services'
 
 export { expect, zhT }
-export { enT, scan, type Translate } from '../e2e/fixtures'
+export { enT, openAvatarMenu, scan, signOutFromMenu, type Translate } from '../e2e/fixtures'
 
 /** An answer of 400 or more the page got from the API. */
 export interface ApiProblem {

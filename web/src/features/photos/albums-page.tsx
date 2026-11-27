@@ -71,7 +71,6 @@ export function Component() {
       <PageBody className="md:max-w-[1280px] md:gap-10 md:pb-16">
         <PageHeader
           title={t('Albums')}
-          bell={false}
           description={
             nothingYet ? undefined : (
               <span className="block max-w-[640px]">

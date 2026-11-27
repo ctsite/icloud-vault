@@ -1,4 +1,4 @@
-import { expect, mock, signIn, type Translate } from '../fixtures'
+import { expect, mock, openAvatarMenu, signIn, type Translate } from '../fixtures'
 
 import type { ShotTuple } from './types'
 
@@ -69,17 +69,25 @@ export function foundationShots(tr: Translate): ShotTuple[] {
     ['photos-user', '/', 'user'],
     ['albums', '/albums', 'admin'],
     ['search', '/search', 'admin'],
-    ['me', '/me', 'admin'],
-    ['me-user', '/me', 'user'],
-    ['me-no-accounts', '/me?tweak=no-accounts', 'user'],
-    ['me-super-admin', '/me', 'super-admin'],
-    ['admin-overview', '/admin', 'admin'],
-    ['admin-about', '/admin/about', 'admin'],
+    ['settings', '/settings', 'admin'],
+    ['settings-user', '/settings', 'user'],
+    ['accounts-user', '/settings/accounts', 'user'],
+    ['accounts-no-accounts', '/settings/accounts?tweak=no-accounts', 'user'],
+    ['security', '/settings/security', 'admin'],
+    ['appearance', '/settings/appearance', 'admin'],
+    ['notification-settings', '/settings/notifications', 'admin'],
+    ['vault', '/settings/vault', 'super-admin'],
+    ['admin-overview', '/settings/overview', 'admin'],
+    ['admin-about', '/settings/about', 'admin'],
     [
       'notifications',
-      '/me',
+      '/',
       'admin',
       async (page) => {
+        if ((page.viewportSize()?.width ?? 0) < 768) {
+          await page.goto('/notifications')
+          return
+        }
         await page
           .getByRole('button', { name: tr('Notifications, {count} need attention', { count: 3 }) })
           .click()
@@ -88,7 +96,7 @@ export function foundationShots(tr: Translate): ShotTuple[] {
     ],
     [
       'change-password',
-      '/me',
+      '/settings/security',
       'user',
       async (page) => {
         await page.getByRole('button', { name: tr('Change password') }).click()
@@ -120,12 +128,8 @@ export function foundationShots(tr: Translate): ShotTuple[] {
       '/',
       'user',
       async (page) => {
-        if ((page.viewportSize()?.width ?? 0) < 768) {
-          await page.getByRole('link', { name: tr('Me'), exact: true }).click()
-          return
-        }
-        await page.getByRole('button', { name: /Hua Wang/ }).click()
-        await expect(page.getByRole('menu')).toBeVisible()
+        await openAvatarMenu(page, tr)
+        await expect(page.getByRole('dialog', { name: tr('Settings and account') })).toBeVisible()
       },
     ],
     ['design-system', '/design-system', 'signed-out'],

@@ -21,6 +21,7 @@ import { ConfirmDialog } from '@/components/ui/dialog'
 import { ErrorState, Skeleton } from '@/components/ui/states'
 import { toast } from '@/components/ui/toast'
 import { formatWhen } from '@/lib/format'
+import { paths } from '@/app/paths'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
@@ -228,7 +229,7 @@ function SignOutOthersDialog({
   )
 }
 
-/** The browsers signed in as this user (`/me/sessions`): sign out one, or every other. */
+/** The browsers signed in as this user (`/settings/security/sessions`): sign out one, or every other. */
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
@@ -309,8 +310,8 @@ export function Component() {
             aria-label={t('Breadcrumb')}
             className="flex items-center gap-1.5 text-sm text-muted-foreground"
           >
-            <Link to="/me" className="text-primary underline underline-offset-[3px]">
-              {t('Me')}
+            <Link to={paths.security} className="text-primary underline underline-offset-[3px]">
+              {t('Sign-in and security')}
             </Link>
             <ChevronRightIcon size={16} />
             <span aria-current="page">{title}</span>
@@ -321,8 +322,7 @@ export function Component() {
           description={t(
             "Browsers signed in as you. If you don't recognise one, sign it out and change your password.",
           )}
-          back={{ to: '/me', label: t('Me') }}
-          bell={desktop}
+          back={{ to: paths.security, label: t('Sign-in and security') }}
         />
       </div>
       <div className="flex flex-col gap-4">{body}</div>

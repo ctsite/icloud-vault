@@ -4,7 +4,6 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { ChangePasswordDialog } from './change-password-dialog'
-import { LanguageDialog } from './language-dialog'
 import { NotificationChoices } from './notification-choices'
 import { TotpDialog } from './totp-dialog'
 
@@ -12,54 +11,56 @@ import { usePasskeys } from '@/api/passkeys'
 import { useSessions } from '@/api/personal'
 import {
   useAccounts,
-  useAttention,
   useChannels,
   useCurrentUser,
-  useSignOut,
   useSuperAdministrator,
   useUpdateChannel,
   useVaultSummary,
 } from '@/api/queries'
-import type { AccountSummary, ThemePreference } from '@/api/types'
-import { useSetTheme } from '@/app/preferences'
-import {
-  ChevronRightIcon,
-  EyeIcon,
-  FreeSpaceIcon,
-  GaugeIcon,
-  HistoryIcon,
-  PlusIcon,
-  TrashIcon,
-} from '@/components/icons/icons'
-import { PageBody, PageHeader } from '@/components/shell/page'
-import { Avatar, PersonAvatar } from '@/components/ui/avatar'
+import type { AccountSummary } from '@/api/types'
+import { paths } from '@/app/paths'
+import { EyeIcon, FreeSpaceIcon, HistoryIcon, PlusIcon, TrashIcon } from '@/components/icons/icons'
+import { PersonAvatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Row, RowButton, RowLink } from '@/components/ui/row-link'
-import { SegmentedControl } from '@/components/ui/segmented'
 import { Skeleton } from '@/components/ui/states'
-import { Dot, Pill, StatusPill } from '@/components/ui/status'
+import { Pill, StatusPill } from '@/components/ui/status'
 import { Switch } from '@/components/ui/switch'
 import { usePasskeyAvailability } from '@/features/passkeys/hooks'
 import { PasskeysDialog } from '@/features/passkeys/passkeys-dialog'
-import { languageFor, nativeName } from '@/i18n'
-import { accountStatusLine, joinNames, roleLabel } from '@/i18n/labels'
+import { accountStatusLine, joinNames } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
-import { useThemePreference } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
-function Section({
+/*
+ * The sections of the personal settings, shared by the pages of the
+ * settings space: the user's iCloud accounts and the ones shared with them,
+ * the vault, sign-in and security, and notifications.
+ */
+
+export function Section({
   id,
   title,
   children,
   className,
+  titleHidden = false,
 }: {
   id: string
   title: string
   children: ReactNode
   className?: string
+  /** On a page of its own the page's title already says it: the heading is for screen readers only. */
+  titleHidden?: boolean
 }) {
+  if (titleHidden) {
+    return (
+      <section aria-label={title} className={cn('flex flex-col gap-2.5', className)}>
+        {children}
+      </section>
+    )
+  }
   return (
     <section aria-labelledby={id} className={cn('flex flex-col gap-2.5', className)}>
       <h2 id={id} className="px-1 text-sm font-semibold text-muted-foreground">
@@ -70,53 +71,9 @@ function Section({
   )
 }
 
-function listCard(children: ReactNode) {
-  return <div className="overflow-hidden rounded-xl border border-border bg-card">{children}</div>
-}
-
-/** Administrators reach the administration pages from here on phones. */
-function AdminEntry() {
-  const { t } = useTranslation()
-  const attention = useAttention().data
-  const needing = attention?.accounts.length ?? 0
-  const update = attention?.update?.version
-  const summary =
-    needing > 0 && update
-      ? t('{count} iCloud accounts need attention; version {version} is available', {
-          defaultValue_one:
-            '{count} iCloud account needs attention; version {version} is available',
-          count: needing,
-          version: update,
-        })
-      : needing > 0
-        ? t('{count} iCloud accounts need attention', {
-            defaultValue_one: '{count} iCloud account needs attention',
-            count: needing,
-          })
-        : update
-          ? t('Version {version} is available', { version: update })
-          : t('Accounts, users and system settings')
-  return (
-    <Link
-      to="/admin"
-      className="flex min-h-[60px] items-center gap-3.5 rounded-xl border border-border bg-card px-3.5 py-2.5 hover:bg-muted"
-    >
-      <span className="grid size-9 place-items-center rounded-[10px] bg-primary-soft text-primary-soft-foreground">
-        <GaugeIcon />
-      </span>
-      <span className="flex flex-1 flex-col">
-        <span className="font-semibold">{t('Administration')}</span>
-        <span className="text-cap text-muted-foreground">{summary}</span>
-      </span>
-      {update ? (
-        <>
-          <Dot className="bg-primary" aria-hidden="true" />
-          <span className="sr-only">{t('New version available')}</span>
-        </>
-      ) : null}
-      <ChevronRightIcon className="text-faint-foreground" />
-    </Link>
-  )
+// eslint-disable-next-line react-refresh/only-export-components -- shared with the settings pages
+export function listCard(children: ReactNode) {
+  return <div className="overflow-hidden rounded-2xl border border-border bg-card">{children}</div>
 }
 
 function accountLine(t: TFunction, account: AccountSummary): string {
@@ -139,7 +96,7 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
         <PersonAvatar person={account.owner} />
         <div className="min-w-0 flex-1">
           <p className="font-semibold">
-            <Link to={`/me/accounts/${encodeURIComponent(account.id)}`} className="hover:underline">
+            <Link to={paths.account(account.id)} className="hover:underline">
               {account.name}
             </Link>
           </p>
@@ -204,15 +161,13 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
         ) : null}
       </div>
       <Button asChild block={!desktop} className={cn('self-start', !desktop && 'h-11')}>
-        <Link to={`/me/accounts/${encodeURIComponent(account.id)}#viewers`}>
-          {t('Manage viewers')}
-        </Link>
+        <Link to={paths.account(account.id, 'access')}>{t('Manage viewers')}</Link>
       </Button>
     </div>
   )
 }
 
-function MyAccounts() {
+export function MyAccounts() {
   const { t } = useTranslation()
   const accounts = useAccounts()
   const user = useCurrentUser()
@@ -239,15 +194,17 @@ function MyAccounts() {
   )
 }
 
-function Vault() {
+export function Vault({ always = false }: { always?: boolean }) {
   const { t } = useTranslation()
   const vault = useVaultSummary().data
   const user = useCurrentUser()
   const owns = useAccounts().data?.items.some((a) => a.owner?.id === user.id) ?? false
-  // Without accounts of one's own and nothing kept, there is no vault to show.
-  if (!owns && !(vault && (vault.trashCount > 0 || vault.onlyInVaultCount > 0))) return null
+  // Without accounts of one's own and nothing kept, there is no vault to show (except on its own page).
+  if (!always && !owns && !(vault && (vault.trashCount > 0 || vault.onlyInVaultCount > 0))) {
+    return null
+  }
   return (
-    <Section id="me-vault" title={t('Vault')}>
+    <Section id="me-vault" title={t('Vault')} titleHidden={always}>
       {listCard(
         <>
           <div className="grid grid-cols-2 gap-3 p-4">
@@ -301,7 +258,7 @@ function Vault() {
   )
 }
 
-function SharedWithMe() {
+export function SharedWithMe() {
   const { t } = useTranslation()
   const user = useCurrentUser()
   const shared = useAccounts().data?.items.filter((a) => a.owner?.id !== user.id) ?? []
@@ -329,7 +286,7 @@ function SignedInBrowsersRow() {
   const { t } = useTranslation()
   const browsers = useSessions().data?.items.length
   return (
-    <RowLink to="/me/sessions">
+    <RowLink to={`${paths.security}/sessions`}>
       <span className="flex flex-1 flex-col">
         <span>{t('Signed-in browsers')}</span>
         {browsers === undefined ? null : (
@@ -370,12 +327,12 @@ function PasskeysRow({ onOpen }: { onOpen: () => void }) {
   )
 }
 
-function Security() {
+export function Security({ titleHidden = false }: { titleHidden?: boolean }) {
   const { t } = useTranslation()
   const user = useCurrentUser()
   const [dialog, setDialog] = useState<'password' | 'totp' | 'passkeys' | null>(null)
   return (
-    <Section id="me-security" title={t('Sign-in and security')}>
+    <Section id="me-security" title={t('Sign-in and security')} titleHidden={titleHidden}>
       {listCard(
         <>
           <RowButton onClick={() => setDialog('password')}>
@@ -421,62 +378,21 @@ function Security() {
   )
 }
 
-function Preferences() {
-  const { t } = useTranslation()
-  const user = useCurrentUser()
-  const theme = useThemePreference()
-  const setTheme = useSetTheme()
-  const [languageOpen, setLanguageOpen] = useState(false)
-  const chosen = user.preferences.language
-  const languageName = chosen
-    ? nativeName(chosen)
-    : t('Follow the browser ({name})', {
-        name: nativeName(languageFor(null)),
-      })
-  return (
-    <Section id="me-preferences" title={t('Language and appearance')}>
-      {listCard(
-        <>
-          <RowButton
-            onClick={() => setLanguageOpen(true)}
-            trailing={<span className="text-sm text-muted-foreground">{languageName}</span>}
-          >
-            <span className="flex-1">{t('Language')}</span>
-          </RowButton>
-          <Row className="flex-wrap">
-            <span id="me-theme-label" className="flex-1">
-              {t('Appearance')}
-            </span>
-            <SegmentedControl<ThemePreference>
-              aria-labelledby="me-theme-label"
-              size="touch"
-              value={theme}
-              onValueChange={setTheme}
-              options={[
-                { value: 'system', label: t('System') },
-                { value: 'light', label: t('Light') },
-                { value: 'dark', label: t('Dark') },
-              ]}
-            />
-          </Row>
-        </>,
-      )}
-      <LanguageDialog open={languageOpen} onOpenChange={setLanguageOpen} />
-    </Section>
-  )
-}
-
-function NotificationChannels() {
+export function NotificationChannels({ titleHidden = false }: { titleHidden?: boolean }) {
   const { t } = useTranslation()
   const channels = useChannels()
   const update = useUpdateChannel()
   const items = channels.data?.items ?? []
   return (
-    <Section id="me-notifications" title={t('Notifications')}>
+    <Section id="me-notifications" title={t('Notifications')} titleHidden={titleHidden}>
       <NotificationChoices />
       {/* Outside channels only when an administrator has set some up. */}
       {channels.isPending || items.length > 0 ? (
-        <h3 className="mt-2 px-1 text-sm font-semibold text-muted-foreground">{t('Channels')}</h3>
+        titleHidden ? (
+          <h2 className="mt-2 px-1 text-sm font-semibold text-muted-foreground">{t('Channels')}</h2>
+        ) : (
+          <h3 className="mt-2 px-1 text-sm font-semibold text-muted-foreground">{t('Channels')}</h3>
+        )
       ) : null}
       {channels.isPending ? (
         <Skeleton className="h-28 rounded-xl" />
@@ -506,44 +422,5 @@ function NotificationChannels() {
         )
       )}
     </Section>
-  )
-}
-
-/** Me: personal settings, the user's iCloud accounts and vault, and the way into administration on phones. */
-export function Component() {
-  const { t } = useTranslation()
-  const user = useCurrentUser()
-  const desktop = useIsDesktop()
-  const signOut = useSignOut()
-  const admin = user.role === 'admin' || user.role === 'super_admin'
-  return (
-    <PageBody width="narrow" className="gap-6 md:gap-6">
-      <PageHeader title={t('Me')} />
-      <div className="flex items-center gap-3.5">
-        <Avatar size="lg" name={user.displayName} colorIndex={user.avatarColor} />
-        <div className="flex-1">
-          <p className="text-md">{user.displayName}</p>
-          <p className="text-cap text-muted-foreground">
-            {t('{username}, {role}', { username: user.username, role: roleLabel(t, user.role) })}
-          </p>
-        </div>
-      </div>
-      {admin && !desktop ? <AdminEntry /> : null}
-      <MyAccounts />
-      <Vault />
-      <SharedWithMe />
-      <Security />
-      <Preferences />
-      <NotificationChannels />
-      <Button
-        variant="danger-ghost"
-        block
-        className="h-12"
-        disabled={signOut.isPending}
-        onClick={() => signOut.mutate()}
-      >
-        {t('Sign out')}
-      </Button>
-    </PageBody>
   )
 }

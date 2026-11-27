@@ -15,7 +15,7 @@ export const DialogClose = DialogPrimitive.Close
 export const overlayClass = 'fixed inset-0 z-50 bg-scrim'
 export const dialogSurfaceClass = cn(
   'fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[calc(100%-32px)] max-w-[460px] -translate-x-1/2 -translate-y-1/2 flex-col',
-  'overflow-y-auto rounded-2xl border border-border bg-popover text-popover-foreground shadow-e3 outline-none',
+  'overflow-y-auto rounded-3xl glass-thick text-popover-foreground outline-none',
 )
 
 export interface DialogContentProps extends ComponentProps<typeof DialogPrimitive.Content> {
@@ -23,7 +23,7 @@ export interface DialogContentProps extends ComponentProps<typeof DialogPrimitiv
   showClose?: boolean
 }
 
-/** Rounded 16, shadow 3; opens without an entrance animation. */
+/** Thick glass, rounded 24; opens without an entrance animation. */
 export function DialogContent({
   className,
   children,

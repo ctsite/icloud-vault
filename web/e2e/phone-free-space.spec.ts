@@ -132,7 +132,7 @@ test.describe('freeing iCloud storage on a phone', () => {
     await page.getByLabel(zhT('Number of photos to take out of iCloud')).fill('2150')
     await page.getByRole('button', { name: zhT('Continue'), exact: true }).click()
     await page.getByRole('button', { name: zhT('Cancel'), exact: true }).click()
-    await expect(page).toHaveURL(/\/me\/accounts\/a_ming$/)
+    await expect(page).toHaveURL(/\/settings\/accounts\/a_ming$/)
   })
 
   test.describe('dark', () => {

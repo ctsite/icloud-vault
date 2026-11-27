@@ -1,26 +1,23 @@
-import { enT, expect, mock, open, test, zhT } from './fixtures'
+import { enT, expect, mock, open, openAvatarMenu, test, zhT } from './fixtures'
 
 test.describe('preferences', () => {
   test('the theme follows the system, can be switched, and stays after a reload', async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme: 'dark' })
-    await open(page, '/me', 'admin')
+    await open(page, '/settings/appearance', 'admin')
     const html = page.locator('html')
     await expect(html).toHaveClass(/dark/)
-    const appearance = page.locator('main')
-    await appearance.getByRole('radio', { name: zhT('Light') }).click()
+    const appearance = page.getByRole('radiogroup', { name: zhT('Appearance') })
+    await appearance.getByRole('radio', { name: zhT('Light'), exact: true }).check()
     await expect(html).not.toHaveClass(/dark/)
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
       'rgb(247, 248, 248)',
     )
     await page.reload()
     await expect(html).not.toHaveClass(/dark/)
-    await expect(appearance.getByRole('radio', { name: zhT('Light') })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    )
-    await appearance.getByRole('radio', { name: zhT('Dark') }).click()
+    await expect(appearance.getByRole('radio', { name: zhT('Light'), exact: true })).toBeChecked()
+    await appearance.getByRole('radio', { name: zhT('Dark'), exact: true }).check()
     await expect(html).toHaveClass(/dark/)
     expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
       'rgb(19, 22, 23)',
@@ -28,11 +25,11 @@ test.describe('preferences', () => {
   })
 
   test('the theme is saved for the user, not just this browser', async ({ page, context }) => {
-    await open(page, '/me', 'admin')
+    await open(page, '/settings/appearance', 'admin')
     await page
-      .locator('main')
-      .getByRole('radio', { name: zhT('Dark') })
-      .click()
+      .getByRole('radiogroup', { name: zhT('Appearance') })
+      .getByRole('radio', { name: zhT('Dark'), exact: true })
+      .check()
     // Forget this browser's copy; the server's preference applies again on load.
     await page.evaluate(() => window.localStorage.clear())
     await page.reload()
@@ -40,19 +37,51 @@ test.describe('preferences', () => {
     await context.clearCookies()
   })
 
-  test('the language switches from Me and stays', async ({ page }) => {
-    await open(page, '/me', 'admin')
+  test('the avatar menu switches the theme where it is', async ({ page }) => {
+    await open(page, '/', 'user')
+    await openAvatarMenu(page, zhT)
+    await page.getByRole('radio', { name: zhT('Dark'), exact: true }).click()
+    await expect(page.locator('html')).toHaveClass(/dark/)
+  })
+
+  test('the language switches in Appearance and language, and stays', async ({ page }) => {
+    await open(page, '/settings/appearance', 'admin')
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-TW')
-    await page.getByRole('button', { name: new RegExp(zhT('Language')) }).click()
-    // The dialog's own title changes language too.
-    const dialog = page.getByRole('dialog')
-    await dialog.getByRole('radio', { name: 'English' }).check()
+    await page.getByRole('main').getByRole('radio', { name: 'English' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
-    await dialog.getByRole('button', { name: enT('Done') }).click()
-    await expect(page.getByRole('heading', { level: 1, name: enT('Me') })).toBeVisible()
+    await expect(
+      page.getByRole('heading', { level: 1, name: enT('Appearance and language') }),
+    ).toBeVisible()
     await page.reload()
-    await expect(page.getByRole('heading', { level: 1, name: enT('Me') })).toBeVisible()
-    await expect(page.getByRole('link', { name: enT('Photos') })).toBeVisible()
+    await expect(
+      page.getByRole('heading', { level: 1, name: enT('Appearance and language') }),
+    ).toBeVisible()
+    await expect(page.getByRole('link', { name: enT('Back to photos') })).toBeVisible()
+  })
+
+  test('reduce transparency makes the glass solid, and this browser keeps it', async ({ page }) => {
+    await open(page, '/settings/appearance', 'user')
+    const html = page.locator('html')
+    const bar = page.getByRole('link', { name: zhT('Back to photos') }).locator('..')
+    const blur = () => bar.evaluate((el) => getComputedStyle(el).backdropFilter)
+    expect(await blur()).toContain('blur')
+    await page.getByRole('radio', { name: zhT('Reduce transparency'), exact: true }).check()
+    await expect(html).toHaveClass(/no-glass/)
+    expect(await blur()).toBe('none')
+    expect(await bar.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+      'rgb(255, 255, 255)',
+    )
+    // Before the first paint, after a reload (theme-init.js).
+    await page.reload()
+    await expect(html).toHaveClass(/no-glass/)
+    await expect(
+      page.getByRole('radio', { name: zhT('Reduce transparency'), exact: true }),
+    ).toBeChecked()
+    await page
+      .getByRole('radio', { name: zhT('System'), exact: true })
+      .last()
+      .check()
+    await expect(html).not.toHaveClass(/no-glass/)
   })
 
   test('the sign-in page offers the other language', async ({ page }) => {
@@ -69,7 +98,7 @@ test.describe('preferences', () => {
   })
 
   test('the password can be changed, with errors shown at the fields', async ({ page }) => {
-    await open(page, '/me', 'user')
+    await open(page, '/settings/security', 'user')
     await page.getByRole('button', { name: zhT('Change password') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Change password') })
     await dialog.getByLabel(zhT('Current password'), { exact: true }).fill('not it at all')
@@ -85,8 +114,10 @@ test.describe('preferences', () => {
     await expect(page.getByText(zhT('Password changed'), { exact: true })).toBeVisible()
   })
 
-  test('two-step verification can be turned on and off from Me', async ({ page }) => {
-    await open(page, '/me', 'user')
+  test('two-step verification can be turned on and off in Sign-in and security', async ({
+    page,
+  }) => {
+    await open(page, '/settings/security', 'user')
     const row = page.getByRole('button', {
       name: new RegExp(zhT('Two-step verification (TOTP)').replace(/[()（）]/g, '.')),
     })
@@ -128,7 +159,7 @@ test.describe('preferences', () => {
 
   test('notification channels switch on and off', async ({ page }) => {
     // The server has ntfy channels only: the household's one is on to start with.
-    await open(page, '/me', 'admin')
+    await open(page, '/settings/notifications', 'admin')
     const ntfy = page.getByRole('switch', { name: /ntfy/ })
     await expect(ntfy).toHaveAttribute('aria-checked', 'true')
     await ntfy.click()
@@ -139,4 +170,47 @@ test.describe('preferences', () => {
       'false',
     )
   })
+})
+
+for (const [name, feature, value] of [
+  ['reduced transparency', 'prefers-reduced-transparency', 'reduce'],
+  ['more contrast', 'prefers-contrast', 'more'],
+] as const) {
+  test.describe(`the system asks for ${name}`, () => {
+    test('the bars are solid, whatever is chosen here', async ({ page }) => {
+      await open(page, '/', 'user')
+      const nav = page.getByRole('navigation', { name: zhT('Main') }).locator('..')
+      expect(await nav.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain('blur')
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: feature, value }] })
+      await expect
+        .poll(() => nav.evaluate((el) => getComputedStyle(el).backdropFilter))
+        .toBe('none')
+      expect(await nav.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+        'rgb(255, 255, 255)',
+      )
+    })
+  })
+}
+
+test('a browser that cannot blur gets solid bars (the stylesheet says so)', async ({ page }) => {
+  // @supports cannot be faked from a script; check the rule that does it is there.
+  await open(page, '/', 'user')
+  const rule = await page.evaluate(() => {
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList
+      try {
+        rules = sheet.cssRules
+      } catch {
+        continue
+      }
+      for (const r of Array.from(rules)) {
+        if (r instanceof CSSSupportsRule && r.conditionText.includes('backdrop-filter')) {
+          return r.cssText
+        }
+      }
+    }
+    return null
+  })
+  expect(rule).toContain('--glass-regular: var(--glass-solid)')
 })

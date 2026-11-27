@@ -12,6 +12,8 @@ import {
   SignedOutOnly,
 } from './guards'
 
+import { movedRoutes } from './moved'
+
 import { devExtras } from '@/dev/extras'
 
 /**
@@ -82,36 +84,55 @@ const routes: RouteObject[] = [
           { path: 'albums/trash', element: <Navigate to="/trash" replace /> },
           { path: 'albums/from-icloud', element: <Navigate to="/left-icloud" replace /> },
           { path: 'search', lazy: () => import('@/features/photos/search-page') },
-          { path: 'me/sessions', lazy: () => import('@/features/me/sessions-page') },
-          { path: 'me', lazy: () => import('@/features/me/me-page') },
-          // The owner's own account (and a viewer's), outside administration.
-          { path: 'me/accounts/:id', lazy: () => import('@/features/admin/accounts/account-page') },
-          { path: 'me/link-account', element: <Navigate to="/link" replace /> },
           {
-            path: 'admin',
-            element: <RequireAdmin />,
+            path: 'notifications',
+            lazy: () => import('@/features/notifications/center-page'),
+          },
+          {
+            // The settings and administration space (its own layout, AppShell).
+            path: 'settings',
             children: [
-              { index: true, lazy: () => import('@/features/admin/overview-page') },
-              { path: 'accounts', lazy: () => import('@/features/admin/accounts/accounts-page') },
+              { index: true, lazy: () => import('@/features/settings/index-page') },
+              { path: 'accounts', lazy: () => import('@/features/settings/accounts-page') },
               {
                 path: 'accounts/:id',
                 lazy: () => import('@/features/admin/accounts/account-page'),
               },
-              { path: 'users', lazy: () => import('@/features/admin/users/users-page') },
-              { path: 'users/:id', lazy: () => import('@/features/admin/users/users-page') },
               {
-                path: 'integrations',
-                lazy: () => import('@/features/admin/integrations/integrations-page'),
+                path: 'accounts/:id/:tab',
+                lazy: () => import('@/features/admin/accounts/account-page'),
               },
-              { path: 'system', lazy: () => import('@/features/admin/system/system-page') },
+              { path: 'vault', lazy: () => import('@/features/settings/vault-page') },
+              { path: 'security', lazy: () => import('@/features/settings/security-page') },
+              { path: 'security/sessions', lazy: () => import('@/features/me/sessions-page') },
+              { path: 'appearance', lazy: () => import('@/features/settings/appearance-page') },
               {
-                path: 'system/:section',
-                lazy: () => import('@/features/admin/system/system-page'),
+                path: 'notifications',
+                lazy: () => import('@/features/settings/notifications-page'),
               },
-              { path: 'audit', lazy: () => import('@/features/admin/audit/audit-page') },
-              { path: 'about', lazy: () => import('@/features/admin/about/about-page') },
+              {
+                element: <RequireAdmin />,
+                children: [
+                  { path: 'overview', lazy: () => import('@/features/admin/overview-page') },
+                  { path: 'users', lazy: () => import('@/features/admin/users/users-page') },
+                  { path: 'users/:id', lazy: () => import('@/features/admin/users/users-page') },
+                  {
+                    path: 'integrations',
+                    lazy: () => import('@/features/admin/integrations/integrations-page'),
+                  },
+                  { path: 'system', lazy: () => import('@/features/admin/system/system-page') },
+                  {
+                    path: 'system/:section',
+                    lazy: () => import('@/features/admin/system/system-page'),
+                  },
+                  { path: 'audit', lazy: () => import('@/features/admin/audit/audit-page') },
+                  { path: 'about', lazy: () => import('@/features/admin/about/about-page') },
+                ],
+              },
             ],
           },
+          // The addresses before the settings space, kept for bookmarks.
+          ...movedRoutes,
           { path: '*', lazy: () => import('@/features/system/not-found-page') },
         ],
       },

@@ -42,7 +42,7 @@ test.describe('an account never signed in to Apple, not on a schedule', () => {
   }) => {
     await setUpServer(page, server)
     const id = await accountId(page, hua.name)
-    await page.goto(`/admin/accounts/${id}`)
+    await page.goto(`/settings/accounts/${id}`)
     await expect(page.getByRole('heading', { level: 1, name: hua.name })).toBeVisible()
     await expect(page.getByText(zhT('Waiting for first sync')).first()).toBeVisible()
     await expect(currentSync(page)).toContainText(zhT('No sync is running, and none is scheduled.'))
@@ -102,7 +102,7 @@ test.describe('an account that needs signing in', () => {
   test('it does not sync, nor when turned off, and the page says why', async ({ page, server }) => {
     await setUpServer(page, server)
     const id = await accountId(page, hua.name)
-    await page.goto(`/admin/accounts/${id}`)
+    await page.goto(`/settings/accounts/${id}`)
     await expect(currentSync(page)).toContainText(
       zhT("Syncing waits until Apple's sign-in is renewed."),
     )
@@ -148,13 +148,12 @@ test.describe('an account that needs signing in', () => {
     // Another tab of the same administrator shows the list.
     const other = await context.newPage()
     const stream = other.waitForResponse((r) => r.url().includes('/api/v1/events'))
-    await other.goto('/admin/accounts')
+    await other.goto('/settings/accounts')
     expect((await stream).status()).toBe(200)
     await expect(other.getByText(hua.name).first()).toBeVisible()
 
     // This tab renames it; the other follows without a reload.
-    await page.goto(`/admin/accounts/${id}`)
-    await page.getByRole('tab', { name: zhT('Settings') }).click()
+    await page.goto(`/settings/accounts/${id}/photos`)
     await page.getByRole('textbox', { name: zhT('Name') }).fill('Family photos')
     await page
       .getByRole('button', { name: zhT('Save') })

@@ -244,7 +244,11 @@ function ChannelDialog({
             />
           </Field>
         )}
-        <Field label={t('Name')} hint={t('Shown to users on Me.')} error={fieldError('name')}>
+        <Field
+          label={t('Name')}
+          hint={t('Shown to users in their notification settings.')}
+          error={fieldError('name')}
+        >
           <Input value={draft.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
         {draft.kind === 'ntfy' ? (
@@ -365,7 +369,7 @@ function ChannelRow({
                   n: formatNumber(channel.recipients),
                   defaultValue_one: '{n} user receives it',
                 })
-              : t('Off: hidden on Me, nobody receives it')}
+              : t("Off: hidden in everyone's notification settings, nobody receives it")}
           </p>
           {delivery ? (
             <p className={delivery.ok ? 'text-cap text-muted-foreground' : 'text-cap text-st-err'}>
@@ -437,7 +441,7 @@ export function ChannelsSection() {
         id="sys-notifications"
         title={t('Notification channels')}
         description={t(
-          'Where Vault for iCloud can send messages outside the website. Each user chooses on Me which of them to receive.',
+          'Where Vault for iCloud can send messages outside the website. Each user chooses in their notification settings which of them to receive.',
         )}
       />
       {channels.isPending ? (
@@ -494,7 +498,7 @@ export function ChannelsSection() {
         }}
         title={t('Remove {name}?', { name: removing?.name ?? '' })}
         description={t(
-          "Nobody gets messages through it any more, and it disappears from everyone's Me page.",
+          "Nobody gets messages through it any more, and it disappears from everyone's notification settings.",
         )}
         confirmLabel={t('Remove')}
         pending={remove.isPending}

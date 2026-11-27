@@ -6,7 +6,7 @@
  *
  * A part plays once, only when a person asks for it: hover on pointer devices,
  * :focus-visible from the keyboard, or a tap in the phone tab bar
- * (`is-tapped`, removed again by React). Never on load, never looping; the
+ * (`is-tapped`, removed again by React); the trigger is the `ni-host` around the icon. Never on load, never looping; the
  * last keyframe is the resting pose. The current item (aria-current="page")
  * shows the settled "active" look instead and does not play on hover.
  */
@@ -78,37 +78,27 @@
 }
 
 @media (hover: hover) {
-  .nav-item:not([aria-current='page']):hover .ni .ap,
-  .tabbar a:not([aria-current='page']):hover .ni .ap,
-  .ni-host:hover .ni .ap {
+  .ni-host:not([aria-current='page']):hover .ni .ap {
     animation: var(--a) var(--ni-dur) var(--ni-ease) var(--d, 0ms) 1 both;
-  }
-  .tabbar a:not([aria-current='page']):hover {
-    color: var(--foreground);
   }
 }
 
-.nav-item:not([aria-current='page']):focus-visible .ni .ap,
-.tabbar a:not([aria-current='page']):focus-visible .ni .ap,
-.ni-host:focus-visible .ni .ap,
-.tabbar a.is-tapped .ni .ap,
+.ni-host:not([aria-current='page']):focus-visible .ni .ap,
+.ni-host.is-tapped .ni .ap,
 .ni.is-playing .ap {
   animation: var(--a) var(--ni-dur) var(--ni-ease) var(--d, 0ms) 1 both;
 }
 
-.nav-item[aria-current='page'] .ni,
-.tabbar a[aria-current='page'] .ni,
+.ni-host[aria-current='page'] .ni,
 svg.ni.is-active {
   stroke-width: 2;
 }
-.nav-item[aria-current='page'] .ni .p-fill,
-.tabbar a[aria-current='page'] .ni .p-fill,
+.ni-host[aria-current='page'] .ni .p-fill,
 .ni.is-active .p-fill {
   fill: currentColor;
   fill-opacity: 0.16;
 }
-.nav-item[aria-current='page'] .ni .p-solid,
-.tabbar a[aria-current='page'] .ni .p-solid,
+.ni-host[aria-current='page'] .ni .p-solid,
 .ni.is-active .p-solid {
   fill: currentColor;
 }

@@ -4,7 +4,7 @@ test.describe('administration overview', () => {
   test('shows what needs attention, each backup, the vault, storage and activity', async ({
     page,
   }) => {
-    await open(page, '/admin', 'super-admin')
+    await open(page, '/settings/overview', 'super-admin')
     await expect(page.getByRole('heading', { level: 1, name: zhT('Overview') })).toBeVisible()
     await expect(
       page.getByText(
@@ -38,18 +38,18 @@ test.describe('administration overview', () => {
   test('an account /attention lists without a notice is under Needs attention too', async ({
     page,
   }) => {
-    await open(page, '/admin', 'super-admin', 'reauth-unnoticed')
+    await open(page, '/settings/overview', 'super-admin', 'reauth-unnoticed')
     const attention = page.getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
     const item = attention
       .getByRole('listitem')
       .filter({ hasText: zhT('{account} needs sign-in', { account: "Meiling's iCloud" }) })
     await expect(item).toBeVisible()
     await item.getByRole('link', { name: zhT('View account') }).click()
-    await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
+    await expect(page).toHaveURL(/\/settings\/accounts\/a_meiling$/)
   })
 
   test('recent activity names people by their user names, as the server does', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await open(page, '/settings/accounts/a_ming', 'super-admin')
     await page.getByRole('tab', { name: zhT('Who can see it') }).click()
     await page
       .getByRole('button', { name: zhT('Add viewer') })
@@ -59,7 +59,7 @@ test.describe('administration overview', () => {
     await dialog.getByRole('radio', { name: 'Qiang Wang' }).check()
     await dialog.getByRole('button', { name: zhT('Give access') }).click()
     await expect(dialog).toHaveCount(0)
-    await page.goto('/admin')
+    await page.goto('/settings/overview')
     const activity = page.getByRole('region', { name: zhT('Recent activity') })
     await expect(
       activity.getByText(
@@ -74,7 +74,7 @@ test.describe('administration overview', () => {
 
   test('the live progress of the first sync moves on its own', async ({ page }) => {
     await page.clock.install()
-    await open(page, '/admin', 'admin')
+    await open(page, '/settings/overview', 'admin')
     const card = page.getByRole('link', { name: new RegExp("Hua's iCloud") })
     await expect(card.getByText(/1,284 \/ 3,208/)).toBeVisible()
     await page.clock.fastForward('02:00')
@@ -82,7 +82,7 @@ test.describe('administration overview', () => {
   })
 
   test('retrying a failed account starts a sync', async ({ page }) => {
-    await open(page, '/admin', 'admin')
+    await open(page, '/settings/overview', 'admin')
     const failed = page
       .getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
       .getByRole('listitem')
@@ -92,21 +92,21 @@ test.describe('administration overview', () => {
   })
 
   test('the actions lead to the account and to network settings', async ({ page }) => {
-    await open(page, '/admin', 'admin')
+    await open(page, '/settings/overview', 'admin')
     const attention = page.getByRole('region', { name: zhT('Needs attention', {}, 'heading') })
     await attention.getByRole('link', { name: zhT('Network and HTTPS') }).click()
-    await expect(page).toHaveURL(/\/admin\/system\/network$/)
+    await expect(page).toHaveURL(/\/settings\/system\/network$/)
     await page.goBack()
     await page
       .getByRole('region', { name: zhT('iCloud account backups') })
       .getByRole('link', { name: new RegExp("Ming's iCloud") })
       .first()
       .click()
-    await expect(page).toHaveURL(/\/admin\/accounts\/a_ming$/)
+    await expect(page).toHaveURL(/\/settings\/accounts\/a_ming$/)
   })
 
   test('is for administrators only, in the page and in the API', async ({ page }) => {
-    await open(page, '/admin', 'user')
+    await open(page, '/settings/overview', 'user')
     await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(zhT('Overview'))
     const status = await page.evaluate(async () =>
       Promise.all(

@@ -15,7 +15,8 @@ import {
   AccountFilterChips,
   useAccountFilter,
 } from '@/components/shell/account-filter'
-import { PageHeader, TopBar } from '@/components/shell/page'
+import { PhoneTopLeft } from '@/components/shell/library-shell'
+import { PageHeader } from '@/components/shell/page'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -86,15 +87,34 @@ export function Component() {
     </Button>
   )
 
+  const sizes = (
+    <SegmentedControl<GridSize>
+      aria-label={t('Tile size')}
+      value={size}
+      onValueChange={chooseSize}
+      options={[
+        { value: 'small', label: <GridSmallIcon size={16} />, ariaLabel: t('Small tiles') },
+        {
+          value: 'medium',
+          label: <GridMediumIcon size={16} />,
+          ariaLabel: t('Medium tiles'),
+        },
+        { value: 'large', label: <GridLargeIcon size={16} />, ariaLabel: t('Large tiles') },
+      ]}
+    />
+  )
+
   const intro = (
-    <div className="flex flex-col gap-4 pb-6 max-md:px-3 max-md:pb-3 md:gap-4">
-      {/* On phones the selection bar covers the heading (it stays, so nothing moves). */}
+    <div className="flex flex-col gap-3 pb-1 max-md:px-3 max-md:pb-1">
+      {/*
+        The months are the large headings; the page's title is for screen
+        readers. Its summary stays in the title's description.
+      */}
       <PageHeader
         title={t('Photos')}
-        bell={false}
-        className={desktop ? undefined : 'px-1'}
+        className="sr-only"
         description={
-          desktop && accounts.length > 0 && total !== undefined
+          accounts.length > 0 && total !== undefined
             ? t('{n} iCloud accounts, {items} items', {
                 defaultValue_one: '{n} iCloud account, {items} items',
                 count: shown,
@@ -103,16 +123,22 @@ export function Component() {
               })
             : undefined
         }
-        actions={
-          desktop ? undefined : (
-            <>
-              <AccountFilterButton />
-              {selectButton}
-            </>
-          )
-        }
       />
-      {desktop ? <AccountFilterChips /> : null}
+      {desktop ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <AccountFilterChips />
+          <div className="ml-auto flex items-center gap-2">
+            {sizes}
+            {selection.active ? null : selectButton}
+          </div>
+        </div>
+      ) : (
+        <PhoneTopLeft>
+          <AccountFilterButton />
+          <span className="flex-1" />
+          {selection.active ? null : selectButton}
+        </PhoneTopLeft>
+      )}
       {needsReauth.map((account) => (
         <Alert key={account.id} tone="warn" className="flex-wrap">
           <div className="min-w-0 flex-[1_1_200px]">
@@ -174,35 +200,11 @@ export function Component() {
 
   return (
     <>
-      {desktop ? (
-        selection.active ? (
-          <SelectionBar selection={selection} actions={<LibraryActions selection={selection} />} />
-        ) : (
-          <TopBar>
-            <SegmentedControl<GridSize>
-              aria-label={t('Tile size')}
-              value={size}
-              onValueChange={chooseSize}
-              options={[
-                { value: 'small', label: <GridSmallIcon size={16} />, ariaLabel: t('Small tiles') },
-                {
-                  value: 'medium',
-                  label: <GridMediumIcon size={16} />,
-                  ariaLabel: t('Medium tiles'),
-                },
-                { value: 'large', label: <GridLargeIcon size={16} />, ariaLabel: t('Large tiles') },
-              ]}
-            />
-            {selectButton}
-          </TopBar>
-        )
-      ) : selection.active ? (
+      {selection.active ? (
         <SelectionBar selection={selection} actions={<LibraryActions selection={selection} />} />
       ) : null}
       <div
-        className={
-          desktop ? 'pt-6 pr-4 pb-14 pl-8' : selection.active ? 'pt-3 pb-[132px]' : 'pt-3 pb-4'
-        }
+        className={desktop ? 'px-5 pt-1 pb-28' : selection.active ? 'pt-0 pb-[132px]' : 'pt-0 pb-4'}
       >
         {accountList.isPending ? (
           <Skeleton className="h-64 rounded-xl" />
@@ -215,6 +217,7 @@ export function Component() {
             onSizeChange={setSize}
             top={intro}
             empty={empty}
+            monthHeadings
           />
         )}
       </div>

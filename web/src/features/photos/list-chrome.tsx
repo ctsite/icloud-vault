@@ -39,7 +39,7 @@ export function SelectButton({
 }: {
   selection: GridSelection
   disabled?: boolean
-  variant?: 'secondary' | 'ghost' | 'glass'
+  variant?: 'secondary' | 'ghost' | 'glass-thin'
   className?: string
 }) {
   const { t } = useTranslation()
@@ -51,7 +51,7 @@ export function SelectButton({
       onClick={selection.start}
       disabled={disabled}
     >
-      {desktop && variant !== 'glass' ? <CheckCircleIcon /> : null}
+      {desktop && variant !== 'glass-thin' ? <CheckCircleIcon /> : null}
       {t('Select')}
     </Button>
   )
@@ -65,11 +65,11 @@ export function SelectButton({
 export function ListLayout({
   selection,
   filter = false,
-  rail = true,
   children,
 }: {
   selection: GridSelection
   filter?: boolean
+  /** Kept for the pages that say they have no date rail; the photos use the full width either way. */
   rail?: boolean
   children: ReactNode
 }) {
@@ -78,15 +78,7 @@ export function ListLayout({
     <>
       <ListTop selection={selection}>{filter ? <AccountFilterMenu /> : null}</ListTop>
       <div
-        className={
-          desktop
-            ? rail
-              ? 'pt-6 pr-4 pb-14 pl-8'
-              : 'px-8 pt-6 pb-14'
-            : selection.active
-              ? 'pt-3 pb-[132px]'
-              : 'pt-3 pb-4'
-        }
+        className={desktop ? 'px-5 pt-2 pb-28' : selection.active ? 'pt-3 pb-[132px]' : 'pt-3 pb-4'}
       >
         {children}
       </div>

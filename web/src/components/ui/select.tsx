@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 
 export const selectTriggerClass = cn(
   'inline-flex items-center justify-between gap-2 border border-input bg-card text-left text-foreground',
-  'h-12 rounded-[10px] pr-2.5 pl-3 text-[16px] font-medium whitespace-nowrap md:h-10 md:rounded-lg md:text-[14px]',
+  'h-12 rounded-[10px] pr-2.5 pl-3 text-[16px] font-medium whitespace-nowrap md:h-10 md:text-[14px]',
   '[&>svg]:text-muted-foreground',
   'disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-st-err-dot',
 )

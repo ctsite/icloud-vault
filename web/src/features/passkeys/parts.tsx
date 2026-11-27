@@ -8,6 +8,7 @@ import { Link } from 'react-router'
 import { InfoCircleIcon } from '@/components/icons/icons'
 import type { PasskeyAvailability } from '@/lib/passkey-availability'
 import { cn } from '@/lib/utils'
+import { paths } from '@/app/paths'
 
 /**
  * Who reads the note: an administrator gets a way to the network settings;
@@ -36,13 +37,15 @@ export function PasskeyUnavailableNote({
     text = (
       <>
         {t('Passkeys need HTTPS and a host name.')}{' '}
-        <Link to="/admin/system/network" className="text-primary underline">
-          {t('Set them up in System settings › Network and HTTPS.')}
+        <Link to={paths.system('network')} className="text-primary underline">
+          {t('Set them up in System › Network and HTTPS.')}
         </Link>
       </>
     )
   } else if (audience === 'setup') {
-    text = t('Passkeys need HTTPS and a host name. Once the site has them, add a passkey on Me.')
+    text = t(
+      'Passkeys need HTTPS and a host name. Once the site has them, add a passkey in Sign-in and security.',
+    )
   } else if (audience === 'user') {
     text = t('Passkeys need HTTPS and a host name. Ask an administrator to set them up.')
   } else {

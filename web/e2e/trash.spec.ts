@@ -23,14 +23,14 @@ test.describe('the trash', () => {
   test('empties the trash after asking, and says how things get here', async ({ page }) => {
     await emptyFlow(page, zhT)
     await scan(page)
-    // The figures follow: no count beside the trash on Me any more.
-    await page.goto('/me')
+    // The figures follow: no count beside the trash in the vault any more.
+    await page.goto('/settings/vault')
     await expect(page.getByRole('link', { name: zhT('Trash'), exact: true })).toBeVisible()
   })
 
-  test('shows removals as they happen, with the figures on Me', async ({ page }) => {
+  test('shows removals as they happen, with the figures in the vault', async ({ page }) => {
     await page.clock.install({ time: morning })
-    await open(page, '/me', 'user')
+    await open(page, '/settings/vault', 'user')
     const row = page.getByRole('link', { name: zhT('Trash') })
     await expect(row).toBeVisible()
     const ids = await itemIds(page, 'limit=2')
@@ -63,7 +63,7 @@ test.describe('the trash', () => {
     const ids = await itemIds(page, 'accounts=a_ming&inIcloud=true&limit=1')
     await callApi(page, 'POST', '/library/remove', { ids })
     await callApi(page, 'POST', '/library/empty-trash', { accounts: ['a_ming'] })
-    await page.goto('/admin/audit')
+    await page.goto('/settings/audit')
     await expect(
       page.getByText(
         zhT('{actor} removed {count} item of {account} from the vault.', {
@@ -226,7 +226,7 @@ test.describe('recently deleted in iCloud', () => {
   })
 
   test('the account page leads here with the account chosen', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin', 'held-deletions')
+    await open(page, '/settings/accounts/a_ming', 'super-admin', 'held-deletions')
     await page.getByRole('link', { name: zhT('View these photos') }).click()
     await expect(page).toHaveURL(/\/left-icloud\?account=a_ming$/)
     await expect(
@@ -244,7 +244,7 @@ test.describe('recently deleted in iCloud', () => {
           'Photos deleted in iCloud in the last 30 days that are still in the vault, to look at when you want to tidy up',
         ),
     )
-    await open(page, '/me', 'super-admin')
+    await open(page, '/settings/vault', 'super-admin')
     const me = page.getByRole('link', { name: zhT('Recently deleted in iCloud') })
     await expect(me).toHaveText(zhT('Recently deleted in iCloud'))
     await expect(page.getByRole('navigation').first()).not.toContainText(
@@ -268,7 +268,7 @@ test.describe('recently deleted in iCloud', () => {
     page,
   }) => {
     await page.clock.install({ time: morning })
-    await open(page, '/admin/accounts/a_ming', 'super-admin', 'held-deletions')
+    await open(page, '/settings/accounts/a_ming', 'super-admin', 'held-deletions')
     await page.getByRole('button', { name: zhT('Confirm, delete them too') }).click()
     await page
       .getByRole('alertdialog')

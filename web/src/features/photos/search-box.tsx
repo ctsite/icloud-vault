@@ -62,11 +62,14 @@ export function SearchBox({
   state,
   recent,
   onSearch,
+  capsule = false,
 }: {
   state: SearchState
   recent: readonly RecentSearch[]
   /** A search to make (the words submitted, or a suggestion chosen). */
   onSearch: (next: SearchState) => void
+  /** In the top bar's glass capsule (desktops): no frame of its own. */
+  capsule?: boolean
 }) {
   const { t } = useTranslation()
   const id = useId()
@@ -143,7 +146,7 @@ export function SearchBox({
     groups.slice(0, g).reduce((sum, previous) => sum + previous.options.length, 0),
   )
   return (
-    <div className="relative flex max-w-[720px] min-w-0 flex-1">
+    <div className={cn('relative flex min-w-0 flex-1', !capsule && 'max-w-[720px]')}>
       <form
         role="search"
         className="relative flex w-full items-center"
@@ -152,7 +155,12 @@ export function SearchBox({
         <label htmlFor={`${id}-input`} className="sr-only">
           {t('Search photos')}
         </label>
-        <SearchIcon className="pointer-events-none absolute left-3.5 text-muted-foreground" />
+        <SearchIcon
+          className={cn(
+            'pointer-events-none absolute',
+            capsule ? 'left-[18px] text-glass-muted-foreground' : 'left-3.5 text-muted-foreground',
+          )}
+        />
         <input
           ref={input}
           id={`${id}-input`}
@@ -178,9 +186,11 @@ export function SearchBox({
           }}
           onKeyDown={onKeyDown}
           className={cn(
-            'h-12 w-full min-w-0 rounded-[10px] border border-input bg-card pr-12 pl-[46px] text-[16px] text-foreground',
+            capsule
+              ? 'h-11 w-full min-w-0 rounded-full border-0 bg-transparent pr-12 pl-[48px] text-[15px] text-glass-foreground outline-none placeholder:text-glass-muted-foreground'
+              : 'h-12 w-full min-w-0 rounded-[10px] border border-input bg-card pr-12 pl-[46px] text-[16px] text-foreground',
             '[&::-webkit-search-cancel-button]:hidden',
-            expanded && 'border-primary shadow-[0_0_0_3px_var(--primary-soft)]',
+            expanded && !capsule && 'border-primary shadow-[0_0_0_3px_var(--primary-soft)]',
           )}
         />
         {text ? (
@@ -205,7 +215,7 @@ export function SearchBox({
         role="listbox"
         aria-label={t('Search suggestions')}
         hidden={!expanded}
-        className="absolute inset-x-0 top-[54px] z-30 flex max-h-[min(70dvh,520px)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-e2"
+        className="absolute inset-x-0 top-[56px] z-30 flex max-h-[min(70dvh,520px)] flex-col overflow-y-auto rounded-[18px] border border-border bg-popover p-2 text-popover-foreground shadow-[var(--glass-shadow-lg)]"
       >
         {groups.map(({ group, options: groupOptions }, g) => (
           <div key={group} role="group" aria-labelledby={`${id}-${group}`}>

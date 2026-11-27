@@ -28,6 +28,7 @@ import { CandidateGrid, PreviewStrip } from './candidate-grid'
 import { AccountSelect, Conditions } from './conditions'
 import { chosen, conditionLabels, formatAgo, formatMonth, toggle, type Excluded } from './flow'
 import { FlowFrame } from './layout'
+import { paths } from '@/app/paths'
 
 /** What the later steps confirm: the selection and its totals. */
 export interface Confirmation {
@@ -385,7 +386,7 @@ function Blocked({ blocked, accountId }: { blocked: CandidatePage['blocked']; ac
             )}
             action={
               <Button variant="ghost" size="sm" asChild>
-                <Link to={`/me/accounts/${encodeURIComponent(accountId)}`}>{t('See which')}</Link>
+                <Link to={paths.account(accountId)}>{t('See which')}</Link>
               </Button>
             }
           />

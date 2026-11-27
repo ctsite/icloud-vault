@@ -12,7 +12,7 @@ export const SheetClose = DialogPrimitive.Close
 export const SheetTitle = DialogPrimitive.Title
 export const SheetDescription = DialogPrimitive.Description
 
-/** The phone's bottom sheet: rounded 20 on the top edge only, with a grabber. */
+/** The phone's bottom sheet: thick glass, rounded 28 on the top edge only, with a grabber. */
 export function SheetContent({
   className,
   children,
@@ -26,7 +26,7 @@ export function SheetContent({
       <DialogPrimitive.Overlay className={overlayClass} />
       <DialogPrimitive.Content
         className={cn(
-          'fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col overflow-y-auto rounded-t-[20px] bg-popover text-popover-foreground shadow-e3 outline-none',
+          'fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col overflow-y-auto rounded-t-[28px] border-b-0 glass-thick text-popover-foreground outline-none',
           'pb-[max(16px,env(safe-area-inset-bottom))]',
           className,
         )}
@@ -35,7 +35,7 @@ export function SheetContent({
       >
         <div
           aria-hidden="true"
-          className="mx-auto mt-2 h-[5px] w-9 shrink-0 rounded-full bg-muted-2"
+          className="mx-auto mt-2 h-[5px] w-9 shrink-0 rounded-full bg-input opacity-60"
         />
         {children}
       </DialogPrimitive.Content>

@@ -24,18 +24,18 @@ async function toNotifications(page: Page, tr: Translate) {
 
 function shots(tr: Translate): ShotTuple[] {
   return [
-    ['me-sessions', '/me/sessions', 'admin', (page) => listed(page, tr)],
-    ['me-sessions-only', '/me/sessions', 'user', (page) => listed(page, tr)],
+    ['me-sessions', '/settings/security/sessions', 'admin', (page) => listed(page, tr)],
+    ['me-sessions-only', '/settings/security/sessions', 'user', (page) => listed(page, tr)],
     [
       'me-sessions-odd',
-      '/me/sessions?tweak=sessions-odd',
+      '/settings/security/sessions?tweak=sessions-odd',
       'super-admin',
       (page) => listed(page, tr),
     ],
     [
       // The first tries fail, so the list is still loading for a few seconds.
       'me-sessions-loading',
-      '/me/sessions?tweak=sessions-unreachable',
+      '/settings/security/sessions?tweak=sessions-unreachable',
       'admin',
       async (page) => {
         await expect(page.locator('[aria-busy="true"]')).toBeVisible()
@@ -43,7 +43,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'me-sessions-error',
-      '/me/sessions?tweak=sessions-unreachable',
+      '/settings/security/sessions?tweak=sessions-unreachable',
       'admin',
       async (page) => {
         await expect(
@@ -53,7 +53,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'me-sessions-confirm',
-      '/me/sessions',
+      '/settings/security/sessions',
       'admin',
       async (page) => {
         await signOutButton(page, tr).click()
@@ -62,7 +62,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'me-sessions-confirm-failed',
-      '/me/sessions?tweak=session-revoke-unreachable',
+      '/settings/security/sessions?tweak=session-revoke-unreachable',
       'admin',
       async (page) => {
         await signOutButton(page, tr).click()
@@ -73,7 +73,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'me-sessions-others',
-      '/me/sessions',
+      '/settings/security/sessions',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Sign out of every other browser') }).click()
@@ -82,7 +82,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'me-sessions-signed-out',
-      '/me/sessions',
+      '/settings/security/sessions',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Sign out of every other browser') }).click()
@@ -95,11 +95,16 @@ function shots(tr: Translate): ShotTuple[] {
         ).toBeVisible()
       },
     ],
-    ['me-notifications', '/me', 'admin', (page) => toNotifications(page, tr)],
-    ['me-notifications-user', '/me', 'user', (page) => toNotifications(page, tr)],
+    ['me-notifications', '/settings/notifications', 'admin', (page) => toNotifications(page, tr)],
+    [
+      'me-notifications-user',
+      '/settings/notifications',
+      'user',
+      (page) => toNotifications(page, tr),
+    ],
     [
       'me-notifications-failed',
-      '/me?tweak=preferences-unreachable',
+      '/settings/notifications?tweak=preferences-unreachable',
       'admin',
       async (page) => {
         await toNotifications(page, tr)

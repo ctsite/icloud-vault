@@ -65,7 +65,7 @@ for (const [language, tr, locale] of languages) {
       // Verified with a code just now.
       expect(Date.parse(state.lastVerifiedAt ?? '')).toBeGreaterThan(Date.now() - 60_000)
       await page.getByRole('link', { name: tr('Go to the account') }).click()
-      await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
+      await expect(page).toHaveURL(/\/settings\/accounts\/a_meiling$/)
     })
 
     test('the keyboard alone does it', async ({ page }) => {
@@ -157,7 +157,7 @@ for (const scheme of ['light', 'dark'] as const) {
       ).toBeVisible()
       await scan(page)
       await page.getByRole('link', { name: zhT('Go to the account') }).click()
-      await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
+      await expect(page).toHaveURL(/\/settings\/accounts\/a_meiling$/)
       expect((await accountState(page, 'a_meiling')).status).toBe('syncing')
       expect(later).toEqual([])
     })
@@ -216,12 +216,17 @@ for (const scheme of ['light', 'dark'] as const) {
       await scan(page)
     })
 
-    test('the owner signs in again from Me; cancelling goes back there', async ({ page }) => {
-      await open(page, '/me', 'admin')
-      await page.getByRole('link', { name: zhT('Sign in again'), exact: true }).click()
+    test('the owner signs in again from the accounts; cancelling goes back there', async ({
+      page,
+    }) => {
+      await open(page, '/settings/accounts', 'admin')
+      await page
+        .getByRole('link', { name: zhT('Sign in again'), exact: true })
+        .first()
+        .click()
       await expect(heading(page, zhT, 'Sign in to Apple again')).toBeVisible()
       await page.getByRole('button', { name: zhT('Cancel') }).click()
-      await expect(page).toHaveURL(/\/me$/)
+      await expect(page).toHaveURL(/\/settings\/accounts$/)
     })
   })
 }

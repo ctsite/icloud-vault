@@ -60,7 +60,7 @@ import {
   type MonthMark,
 } from './grid/model'
 import { Scrubber } from './grid/scrubber'
-import { SectionHeader } from './grid/section-header'
+import { MonthBanner, SectionHeader } from './grid/section-header'
 import {
   dragRange,
   rangeBounds,
@@ -95,6 +95,11 @@ export interface PhotoGridProps {
    * stay days at every size (`day` is always `YYYY-MM-DD`).
    */
   header?: (day: string, items: readonly AssetSummary[]) => ReactNode
+  /**
+   * The timeline's look: a month's name in large type above its first day,
+   * and each day as one line under it (date and weekday, place, count).
+   */
+  monthHeadings?: boolean
   /** Where an item opens; the viewer in this list by default. */
   itemHref?: (item: AssetSummary) => string
   /** Shown when the list is empty. */
@@ -119,12 +124,25 @@ export interface PhotoGridProps {
 const rowTargets: Record<GridSize, number> = { small: 120, medium: 172, large: 240 }
 const phoneColumns: Record<GridSize, number> = { small: 5, medium: 4, large: 3 }
 
-function metricsFor(desktop: boolean, size: GridSize, width: number, dated: boolean): Metrics {
+function metricsFor(
+  desktop: boolean,
+  size: GridSize,
+  width: number,
+  dated: boolean,
+  months: boolean,
+): Metrics {
+  // Photos are the content: 3 px between them (2 on phones), no frames.
   const tiles: Metrics['tiles'] = desktop
-    ? { kind: 'justified', target: rowTargets[size], gap: 4 }
+    ? { kind: 'justified', target: rowTargets[size], gap: 3 }
     : { kind: 'square', columns: phoneColumns[size], gap: 2 }
   if (!dated) return { width, tiles, header: 0, spacing: tiles.gap }
-  return { width, tiles, header: 44, spacing: desktop ? 24 : 4 }
+  return {
+    width,
+    tiles,
+    header: 44,
+    spacing: desktop ? 16 : 4,
+    banner: months ? (desktop ? 78 : 64) : 0,
+  }
 }
 
 export function PhotoGrid(props: PhotoGridProps) {
@@ -181,6 +199,7 @@ function GridView({
   top,
   scrubber = true,
   corner,
+  monthHeadings = false,
 }: PhotoGridProps & { list: string }) {
   const { t, i18n } = useTranslation()
   const language: Language = i18n.language === 'zh-TW' ? 'zh-TW' : 'en'
@@ -225,9 +244,11 @@ function GridView({
 
   // Zoomed out, groups are months; a page's own heading always gets its day.
   const heading: Heading = !dated ? 'none' : gridSize === 'small' && !header ? 'month' : 'day'
+  // The months' large headings only with day headings (not zoomed out to months).
+  const banners = monthHeadings && !header && heading === 'day'
   const metrics = useMemo(
-    () => metricsFor(desktop, gridSize, width, dated),
-    [desktop, gridSize, width, dated],
+    () => metricsFor(desktop, gridSize, width, dated, banners),
+    [desktop, gridSize, width, dated, banners],
   )
   const [engine] = useState(
     () => new GridEngine(memoryOf(list), (block) => cachedBlock(client, source, block)),
@@ -1052,9 +1073,19 @@ function GridView({
         className="absolute inset-x-0"
         style={{ top: sectionTop, height: engine.positions.height(i) }}
       >
+        {engine.hasBanner(i) ? (
+          <MonthBanner
+            month={section.key.slice(0, 7)}
+            count={engine.monthCount(i)}
+            height={metrics.banner ?? 0}
+            compact={compact}
+            language={language}
+          />
+        ) : null}
         {heading === 'none' ? null : (
           <SectionHeader
             kind={heading === 'month' ? 'month' : 'day'}
+            inMonth={!!metrics.banner}
             group={section.key}
             count={section.count}
             place={engine.placeOf(i)}

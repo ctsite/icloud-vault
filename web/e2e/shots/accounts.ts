@@ -4,15 +4,15 @@ import { expect, type Translate } from '../fixtures'
 
 import type { ShotList, ShotTuple, Step } from './types'
 
-const ming = '/admin/accounts/a_ming'
+const ming = '/settings/accounts/a_ming'
 
 /** Screenshots: iCloud accounts: the list, an account in each state, its tabs and dialogs. */
 function shots(tr: Translate): ShotTuple[] {
   const tab =
-    (name: string): Step =>
+    (name: string, context?: string): Step =>
     async (page) => {
-      await page.getByRole('tab', { name: tr(name) }).click()
-      await expect(page.getByRole('tab', { name: tr(name) })).toHaveAttribute(
+      await page.getByRole('tab', { name: tr(name, {}, context) }).click()
+      await expect(page.getByRole('tab', { name: tr(name, {}, context) })).toHaveAttribute(
         'aria-selected',
         'true',
       )
@@ -26,10 +26,10 @@ function shots(tr: Translate): ShotTuple[] {
       .click()
   }
   const list: ShotTuple[] = [
-    ['accounts-list', '/admin/accounts', 'super-admin'],
+    ['accounts-list', '/settings/accounts', 'super-admin'],
     [
       'accounts-list-menu',
-      '/admin/accounts',
+      '/settings/accounts',
       'super-admin',
       async (page) => {
         await page
@@ -38,21 +38,29 @@ function shots(tr: Translate): ShotTuple[] {
         await expect(page.getByRole('menu')).toBeVisible()
       },
     ],
-    ['accounts-empty', '/admin/accounts?tweak=no-accounts', 'admin'],
+    ['accounts-empty', '/settings/accounts?tweak=no-accounts', 'admin'],
     ['accounts-detail', `${ming}?tweak=ming-syncing`, 'super-admin'],
     ['accounts-detail-held', `${ming}?tweak=ming-syncing&tweak=held-deletions`, 'super-admin'],
     ['accounts-detail-idle', ming, 'super-admin'],
     ['accounts-detail-paused', `${ming}?tweak=ming-paused`, 'super-admin'],
     ['accounts-detail-mirror', `${ming}?tweak=ming-mirror`, 'super-admin'],
     ['accounts-detail-never-verified', `${ming}?tweak=ming-never-verified`, 'super-admin'],
-    ['accounts-detail-reauth', '/admin/accounts/a_meiling', 'admin'],
-    ['accounts-detail-error', '/admin/accounts/a_dad', 'admin'],
-    ['accounts-detail-disabled', '/admin/accounts/a_ming_old', 'super-admin'],
-    ['accounts-detail-viewer', '/me/accounts/a_ming?tweak=hua-views-ming', 'user'],
-    ['accounts-detail-owner', '/me/accounts/a_hua', 'user'],
-    ['accounts-history', ming, 'super-admin', tab('Sync history')],
-    ['accounts-viewers', '/admin/accounts/a_hua', 'admin', tab('Who can see it')],
-    ['accounts-settings', ming, 'super-admin', tab('Settings')],
+    ['accounts-detail-reauth', '/settings/accounts/a_meiling', 'admin'],
+    ['accounts-detail-error', '/settings/accounts/a_dad', 'admin'],
+    ['accounts-detail-disabled', '/settings/accounts/a_ming_old', 'super-admin'],
+    ['accounts-detail-viewer', '/settings/accounts/a_ming?tweak=hua-views-ming', 'user'],
+    ['accounts-detail-owner', '/settings/accounts/a_hua', 'user'],
+    [
+      'accounts-history',
+      ming,
+      'super-admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('All runs') }).click()
+      },
+    ],
+    ['accounts-viewers', '/settings/accounts/a_hua', 'admin', tab('Who can see it')],
+    ['accounts-settings', ming, 'super-admin', tab('Photos', 'account')],
+    ['accounts-sign-in', ming, 'super-admin', tab('Sign-in and schedule')],
     [
       'accounts-detail-menu',
       ming,
@@ -67,6 +75,7 @@ function shots(tr: Translate): ShotTuple[] {
       ming,
       'super-admin',
       async (page) => {
+        await tab('Sign-in and schedule')(page)
         await change(page, 'Schedule')
         await expect(page.getByRole('dialog', { name: tr('Schedule') })).toBeVisible()
       },
@@ -76,6 +85,7 @@ function shots(tr: Translate): ShotTuple[] {
       ming,
       'super-admin',
       async (page) => {
+        await tab('Photos', 'account')(page)
         await change(page, 'Sync mode')
         const dialog = page.getByRole('dialog', { name: tr('Sync mode') })
         await dialog.getByRole('radio').nth(1).check()
@@ -87,6 +97,7 @@ function shots(tr: Translate): ShotTuple[] {
       ming,
       'super-admin',
       async (page) => {
+        await tab('Who can see it')(page)
         await page
           .getByRole('button', { name: tr('Add viewer') })
           .first()
@@ -97,7 +108,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'accounts-self-grant',
-      '/admin/accounts/a_hua',
+      '/settings/accounts/a_hua',
       'admin',
       async (page) => {
         await tab('Who can see it')(page)
@@ -119,7 +130,7 @@ function shots(tr: Translate): ShotTuple[] {
       ming,
       'super-admin',
       async (page) => {
-        await tab('Settings')(page)
+        await tab('Photos', 'account')(page)
         await change(page, 'Filters')
         await expect(page.getByRole('dialog', { name: tr('What to download') })).toBeVisible()
       },
@@ -146,7 +157,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'accounts-remove-erase',
-      '/admin/accounts/a_dad',
+      '/settings/accounts/a_dad',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('More actions'), exact: true }).click()
@@ -158,7 +169,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'accounts-owner-dialog',
-      '/admin/accounts/a_hua',
+      '/settings/accounts/a_hua',
       'admin',
       async (page) => {
         await tab('Who can see it')(page)
@@ -167,8 +178,8 @@ function shots(tr: Translate): ShotTuple[] {
       },
     ],
     ['accounts-no-owner', `${ming}?tweak=ming-no-owner`, 'super-admin', tab('Who can see it')],
-    ['accounts-list-no-owner', '/admin/accounts?tweak=ming-no-owner', 'super-admin'],
-    ['accounts-failures-hidden', `${ming}?tweak=meiling-off-ming`, 'admin', tab('Sync history')],
+    ['accounts-list-no-owner', '/settings/accounts?tweak=ming-no-owner', 'super-admin'],
+    ['accounts-failures-hidden', `${ming}?tweak=meiling-off-ming`, 'admin'],
   ]
   // Each screen waits for its page's heading before its own step.
   return list.map(([name, path, scenario, step]) => [

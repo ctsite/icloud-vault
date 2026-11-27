@@ -29,11 +29,11 @@ export function reasonText(t: TFunction, reason: BlockReason, owned = 0): string
     case 'transfer_first':
       return t('Hand the super administrator role to someone else first.')
     case 'own_password':
-      return t('Change your own password on Me.')
+      return t('Change your own password in Sign-in and security.')
     case 'own_totp':
-      return t('Manage your own two-step verification on Me.')
+      return t('Manage your own two-step verification in Sign-in and security.')
     case 'own_passkeys':
-      return t('Manage your own passkeys on Me.')
+      return t('Manage your own passkeys in Sign-in and security.')
     case 'no_passkeys':
       return t('Has no passkeys.')
     case 'no_sessions':

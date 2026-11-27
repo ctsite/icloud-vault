@@ -1,4 +1,4 @@
-import { expect, mock, open, scan, signIn, test, zhT } from './fixtures'
+import { avatarButton, expect, mock, open, scan, signIn, test, zhT } from './fixtures'
 
 /** The axe scan at phone width (390 px), light and dark. */
 for (const dark of [false, true]) {
@@ -9,9 +9,11 @@ for (const dark of [false, true]) {
       ['sign-in', '/login', 'signed-out', 'Sign in'],
       ['setup code', '/setup', 'first-run', 'Welcome to Vault for iCloud'],
       ['photos', '/', 'admin', 'Photos'],
-      ['me', '/me', 'admin', 'Me'],
-      ['administration', '/admin', 'admin', 'Overview'],
-      ['a user', '/me', 'user', 'Me'],
+      ['settings and administration', '/settings', 'admin', 'Settings and administration'],
+      ['administration', '/settings/overview', 'admin', 'Overview'],
+      ['a user’s settings', '/settings', 'user', 'Settings'],
+      ['sign-in and security', '/settings/security', 'user', 'Sign-in and security'],
+      ['appearance and language', '/settings/appearance', 'user', 'Appearance and language'],
     ]
     for (const [name, path, scenario, title] of pages) {
       test(name, async ({ page }) => {
@@ -38,17 +40,20 @@ for (const dark of [false, true]) {
       await scan(page)
     })
 
-    test('the notification sheet', async ({ page }) => {
-      await open(page, '/me', 'admin')
-      await page
-        .getByRole('button', { name: zhT('Notifications, {count} need attention', { count: 3 }) })
-        .tap()
-      await expect(page.getByRole('dialog', { name: zhT('Notifications') })).toBeVisible()
+    test('the avatar’s sheet and the notification centre', async ({ page }) => {
+      await open(page, '/', 'admin')
+      await avatarButton(page, zhT).first().tap()
+      await expect(page.getByRole('dialog', { name: zhT('Settings and account') })).toBeVisible()
+      await scan(page)
+      await page.goto('/notifications')
+      await expect(
+        page.getByText(zhT('{account} needs sign-in', { account: "Meiling's iCloud" })).first(),
+      ).toBeVisible()
       await scan(page)
     })
 
     test('the change-password sheet', async ({ page }) => {
-      await open(page, '/me', 'user')
+      await open(page, '/settings/security', 'user')
       await page.getByRole('button', { name: zhT('Change password') }).tap()
       await expect(page.getByRole('dialog', { name: zhT('Change password') })).toBeVisible()
       await scan(page)

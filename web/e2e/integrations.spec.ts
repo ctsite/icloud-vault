@@ -23,7 +23,7 @@ function deliveries(page: Page) {
 }
 
 async function asDrawn(page: Page, tr: Translate) {
-  await open(page, '/admin/integrations', 'super-admin')
+  await open(page, '/settings/integrations', 'super-admin')
   await expect(page.getByRole('heading', { level: 1, name: tr('Integrations') })).toBeVisible()
   const hooks = page.getByRole('list', { name: tr('Webhooks') })
   const scene = hooks.getByRole('link', { name: /Scene tagging service/ })
@@ -66,7 +66,7 @@ test.describe('integrations', () => {
   })
 
   test('sends a test event, whose result shows by itself', async ({ page }) => {
-    await open(page, '/admin/integrations', 'super-admin')
+    await open(page, '/settings/integrations', 'super-admin')
     await page.getByRole('button', { name: zhT('Send a test event') }).click()
     await expect(
       toastText(page, zhT('Sent a test event to “{name}”', { name: 'Scene tagging service' })),
@@ -79,7 +79,7 @@ test.describe('integrations', () => {
   })
 
   test('sends a failed delivery again, and shows the retry', async ({ page }) => {
-    await open(page, '/admin/integrations?webhook=wh_2', 'super-admin')
+    await open(page, '/settings/integrations?webhook=wh_2', 'super-admin')
     const detail = page.getByRole('region', { name: 'Family frame' })
     const failed = detail.locator('tbody tr').first()
     await expect(failed).toContainText(
@@ -102,7 +102,7 @@ test.describe('integrations', () => {
   test('adds a webhook, says what is missing, and shows the signing secret once', async ({
     page,
   }) => {
-    await open(page, '/admin/integrations', 'admin')
+    await open(page, '/settings/integrations', 'admin')
     await page.getByRole('button', { name: zhT('Add webhook') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Add webhook') })
     await dialog.getByLabel(zhT('Address')).fill('ftp://faces')
@@ -134,7 +134,7 @@ test.describe('integrations', () => {
   })
 
   test('turns a webhook off, and removes one', async ({ page }) => {
-    await open(page, '/admin/integrations?webhook=wh_2', 'super-admin')
+    await open(page, '/settings/integrations?webhook=wh_2', 'super-admin')
     const detail = page.getByRole('region', { name: 'Family frame' })
     await detail.getByRole('button', { name: zhT('Edit', {}, 'webhook') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Edit webhook') })
@@ -156,7 +156,7 @@ test.describe('integrations', () => {
   })
 
   test('creates a token shown once, and revokes one', async ({ page }) => {
-    await open(page, '/admin/integrations', 'admin')
+    await open(page, '/settings/integrations', 'admin')
     await page.getByRole('button', { name: zhT('Create token') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Create token') })
     await dialog.getByLabel(zhT('Name')).fill('Face tags')
@@ -189,7 +189,7 @@ test.describe('integrations', () => {
   test('offers only accounts the administrator can see, and the API refuses others', async ({
     page,
   }) => {
-    await open(page, '/admin/integrations', 'admin')
+    await open(page, '/settings/integrations', 'admin')
     await page.getByRole('button', { name: zhT('Create token') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Create token') })
     await expect(dialog.getByRole('checkbox', { name: "Ming's iCloud", exact: true })).toBeVisible()
@@ -210,7 +210,7 @@ test.describe('integrations', () => {
   test('is only for administrators, and the API refuses others', async ({ page }) => {
     await open(page, '/', 'user')
     await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
-    await page.goto('/admin/integrations')
+    await page.goto('/settings/integrations')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('Only administrators can see this page') }),
     ).toBeVisible()
@@ -219,14 +219,14 @@ test.describe('integrations', () => {
   })
 
   test('says so when there are no webhooks or tokens yet', async ({ page }) => {
-    await open(page, '/admin/integrations', 'admin', 'integrations-empty')
+    await open(page, '/settings/integrations', 'admin', 'integrations-empty')
     await expect(page.getByRole('heading', { name: zhT('No webhooks yet') })).toBeVisible()
     await expect(page.getByRole('heading', { name: zhT('No API tokens yet') })).toBeVisible()
     await scan(page)
   })
 
   test('works by keyboard: adding a webhook, then its secret', async ({ page }) => {
-    await open(page, '/admin/integrations', 'super-admin')
+    await open(page, '/settings/integrations', 'super-admin')
     await page.getByRole('button', { name: zhT('Add webhook') }).focus()
     await page.keyboard.press('Enter')
     const dialog = page.getByRole('dialog', { name: zhT('Add webhook') })
@@ -259,7 +259,7 @@ test.describe('integrations', () => {
   })
 
   test('works by keyboard: creating a token', async ({ page }) => {
-    await open(page, '/admin/integrations', 'super-admin')
+    await open(page, '/settings/integrations', 'super-admin')
     await page.getByRole('button', { name: zhT('Create token') }).focus()
     await page.keyboard.press('Enter')
     const dialog = page.getByRole('dialog', { name: zhT('Create token') })

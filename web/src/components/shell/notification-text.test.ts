@@ -53,13 +53,13 @@ describe('notification wording', () => {
     ).toEqual({ title: "Something new happened to Ming's iCloud", body: '' })
   })
 
-  it('sends administrators to administration and owners to Me', () => {
+  it('sends everyone to the account in the settings space, and administrators to the system', () => {
     const link = { kind: 'account', accountId: 'a' } as const
-    expect(notificationAction(link, 'admin')?.to).toBe(`/admin/accounts/${link.accountId}`)
-    expect(notificationAction(link, 'user')?.to).toBe(`/me/accounts/${link.accountId}`)
+    expect(notificationAction(link, 'admin')?.to).toBe(`/settings/accounts/${link.accountId}`)
+    expect(notificationAction(link, 'user')?.to).toBe(`/settings/accounts/${link.accountId}`)
     expect(notificationAction({ kind: 'system', section: 'network' }, 'user')).toBeNull()
     expect(notificationAction({ kind: 'system', section: 'network' }, 'super_admin')).toEqual({
-      to: '/admin/system/network',
+      to: '/settings/system/network',
       kind: 'network',
     })
     expect(actionLabel(en, 'network')).toBe('Network and HTTPS')

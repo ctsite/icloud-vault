@@ -2,13 +2,13 @@ import { expect, mock, open, signIn, test, zhT } from './fixtures'
 
 test.describe('a password an administrator set', () => {
   test('must be replaced before anything else, and nothing gets around it', async ({ page }) => {
-    await open(page, '/me')
+    await open(page, '/settings/security')
     await signIn(page, 'qiang')
-    await expect(page).toHaveURL(/\/required\?next=%2Fme$/)
+    await expect(page).toHaveURL(/\/required\?next=%2Fsettings%2Fsecurity$/)
     await expect(page.getByRole('heading', { name: zhT('Choose a new password') })).toBeVisible()
 
     // A deep link and the back button lead back here.
-    await page.goto('/admin/accounts')
+    await page.goto('/settings/accounts')
     await expect(page).toHaveURL(/\/required\?next=/)
     await page.goBack()
     await expect(page.getByRole('heading', { name: zhT('Choose a new password') })).toBeVisible()
@@ -30,7 +30,7 @@ test.describe('a password an administrator set', () => {
 
     await temporary.fill(mock.password)
     await page.getByRole('button', { name: zhT('Save and continue') }).click()
-    await expect(page).toHaveURL(/\/admin\/accounts$|\/me$/)
+    await expect(page).toHaveURL(/\/settings\/security$/)
   })
 
   test('can still sign out', async ({ page }) => {

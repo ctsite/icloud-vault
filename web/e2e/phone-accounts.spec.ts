@@ -11,7 +11,7 @@ async function expectTouchTarget(locator: Locator) {
 
 test.describe('iCloud accounts on a phone', () => {
   test('the list is a card per account, with thumb-sized actions', async ({ page }) => {
-    await open(page, '/admin/accounts', 'admin')
+    await open(page, '/settings/accounts', 'admin')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('iCloud accounts') }),
     ).toBeVisible()
@@ -38,7 +38,7 @@ test.describe('iCloud accounts on a phone', () => {
   test('an account page: the held deletions, the sync and the history fit, with a way back', async ({
     page,
   }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin', 'ming-syncing', 'held-deletions')
+    await open(page, '/settings/accounts/a_ming', 'super-admin', 'ming-syncing', 'held-deletions')
     await expect(page.getByRole('heading', { level: 1, name: "Ming's iCloud" })).toBeVisible()
     const keep = page.getByRole('button', { name: zhT('Keep them, not this time') })
     await expectTouchTarget(keep)
@@ -56,7 +56,7 @@ test.describe('iCloud accounts on a phone', () => {
   })
 
   test('dialogs open as bottom sheets', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await open(page, '/settings/accounts/a_ming/photos', 'super-admin')
     await page
       .getByRole('region', { name: zhT('Sync mode'), exact: true })
       .getByRole('button', { name: zhT('Change', {}, 'mode') })
@@ -71,15 +71,17 @@ test.describe('iCloud accounts on a phone', () => {
     await scan(page)
   })
 
-  test('the owner reaches their account from Me', async ({ page }) => {
-    await open(page, '/me', 'user')
+  test('the owner reaches their account from the accounts', async ({ page }) => {
+    await open(page, '/settings/accounts', 'user')
     await page.getByRole('link', { name: zhT('Manage viewers') }).tap()
     await expect(page.getByRole('heading', { level: 1, name: "Hua's iCloud" })).toBeVisible()
     await expect(page.getByRole('tab', { name: zhT('Who can see it') })).toHaveAttribute(
       'aria-selected',
       'true',
     )
-    await expect(page.getByRole('link', { name: zhT('Me'), exact: true }).first()).toBeVisible()
+    await expect(
+      page.getByRole('link', { name: zhT('iCloud accounts'), exact: true }).first(),
+    ).toBeVisible()
     await expectNoHorizontalScroll(page)
   })
 })
@@ -88,7 +90,7 @@ test.describe('iCloud accounts on a phone, dark and in English', () => {
   test.use({ colorScheme: 'dark', locale: 'en-US' })
 
   test('the list and an account fit and pass the scan', async ({ page }) => {
-    await open(page, '/admin/accounts', 'super-admin')
+    await open(page, '/settings/accounts', 'super-admin')
     await expect(
       page.getByRole('heading', { level: 1, name: enT('iCloud accounts') }),
     ).toBeVisible()

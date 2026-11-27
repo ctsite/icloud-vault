@@ -57,6 +57,38 @@
   --avatar-4: #58753a;
   --photo-placeholder: #c9d1d3;
   --photo-badge: rgba(10, 12, 13, 0.58);
+  /*
+   * Materials (v3): a tint over the blurred backdrop. The filter flattens the
+   * backdrop towards mid grey (contrast < 1) and lifts it (brightness), so
+   * text on the glass keeps its contrast over any photo. Glass is only for
+   * the chrome that floats over content: bars, menus, sheets, dialogs and the
+   * viewer's controls; content itself stays opaque.
+   */
+  --glass-regular: rgba(247, 248, 248, 0.64);
+  --glass-regular-filter: blur(22px) saturate(1.8) contrast(0.55) brightness(1.4);
+  --glass-thick: rgba(255, 255, 255, 0.9);
+  --glass-thick-filter: blur(28px) saturate(1.8) contrast(0.55) brightness(1.4);
+  --glass-thin: rgba(14, 17, 18, 0.42);
+  --glass-thin-filter: blur(18px) saturate(1.6) contrast(0.7) brightness(0.6);
+  --glass-solid: #ffffff;
+  --glass-solid-thin: #1a1e1f;
+  --glass-foreground: #161a1b;
+  --glass-muted-foreground: #3a4245;
+  --glass-accent: #134c48;
+  --glass-hover: rgba(22, 26, 27, 0.07);
+  --glass-selected: #ffffff;
+  --glass-selected-foreground: #134c48;
+  --glass-stroke: rgba(22, 26, 27, 0.1);
+  --glass-edge: rgba(255, 255, 255, 0.6);
+  --glass-shadow: 0 10px 30px rgba(15, 23, 25, 0.14), 0 1px 2px rgba(15, 23, 25, 0.08);
+  --glass-shadow-lg: 0 24px 64px rgba(15, 23, 25, 0.26), 0 2px 6px rgba(15, 23, 25, 0.1);
+  --on-media: #ffffff;
+  --on-media-muted: #cdd3d5;
+  --edge-fade: rgba(247, 248, 248, 0.55);
+  --edge-fade-0: rgba(247, 248, 248, 0);
+  --c-photos: #1d6b65;
+  --c-files: #6b5ca5;
+  --c-cache: #6f787b;
   color-scheme: light;
 }
 
@@ -101,18 +133,136 @@
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
   --shadow-3: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --glass-regular: rgba(19, 22, 23, 0.6);
+  --glass-regular-filter: blur(22px) saturate(1.8) contrast(0.55) brightness(0.72);
+  --glass-thick: rgba(31, 36, 37, 0.92);
+  --glass-thick-filter: blur(28px) saturate(1.8) contrast(0.55) brightness(0.72);
+  --glass-solid: #1f2425;
+  --glass-foreground: #e8eced;
+  --glass-muted-foreground: #bec6c9;
+  --glass-accent: #9edad2;
+  --glass-hover: rgba(255, 255, 255, 0.09);
+  --glass-selected: #2c3235;
+  --glass-selected-foreground: #9edad2;
+  --glass-stroke: rgba(0, 0, 0, 0.55);
+  --glass-edge: rgba(255, 255, 255, 0.1);
+  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --glass-shadow-lg: 0 28px 70px rgba(0, 0, 0, 0.66), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --edge-fade: rgba(19, 22, 23, 0.55);
+  --edge-fade-0: rgba(19, 22, 23, 0);
+  --c-photos: #5bbdb2;
+  --c-files: #a99be0;
+  --c-cache: #838d90;
   color-scheme: dark;
 }
 
-/* The photo viewer is always black, whatever the theme. */
+/* The photo viewer is always black, whatever the theme; its chrome uses the dark materials. */
 .viewer {
   --background: #000000;
   --card: #161919;
   --popover: #1c2021;
   --muted: #1c2021;
+  --muted-2: #2c3235;
   --border: #2a3032;
+  --input: #6b7478;
   --foreground: #f2f4f4;
+  --card-foreground: #f2f4f4;
+  --popover-foreground: #f2f4f4;
   --muted-foreground: #a7afb2;
+  --faint-foreground: #8a9497;
+  --primary: #5bbdb2;
+  --primary-hover: #77cbc1;
+  --primary-foreground: #062320;
+  --primary-soft: #16332f;
+  --primary-soft-foreground: #9edad2;
+  --ring: #5bbdb2;
+  --st-ok: #7dd0c5;
+  --st-ok-bg: #16302d;
+  --st-ok-dot: #5bbdb2;
+  --glass-regular: rgba(19, 22, 23, 0.6);
+  --glass-regular-filter: blur(22px) saturate(1.8) contrast(0.55) brightness(0.72);
+  --glass-thick: rgba(31, 36, 37, 0.92);
+  --glass-thick-filter: blur(28px) saturate(1.8) contrast(0.55) brightness(0.72);
+  --glass-solid: #1f2425;
+  --glass-foreground: #e8eced;
+  --glass-muted-foreground: #bec6c9;
+  --glass-accent: #9edad2;
+  --glass-hover: rgba(255, 255, 255, 0.1);
+  --glass-selected: #2c3235;
+  --glass-selected-foreground: #9edad2;
+  --glass-stroke: rgba(0, 0, 0, 0.55);
+  --glass-edge: rgba(255, 255, 255, 0.1);
+  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --glass-shadow-lg: 0 28px 70px rgba(0, 0, 0, 0.66), 0 2px 6px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+
+/*
+ * The fallbacks, all in one place: no transparency wanted (the system's
+ * setting, or "Reduce transparency" in Appearance, which sets .no-glass on
+ * <html> before the first paint), no backdrop-filter, or more contrast
+ * wanted. The three materials become solid; size, shape and shadows stay.
+ * The viewer redeclares its materials, so it is named here too.
+ */
+:root.no-glass,
+:root.no-glass .viewer {
+  --glass-regular: var(--glass-solid);
+  --glass-thick: var(--glass-solid);
+  --glass-thin: var(--glass-solid-thin);
+  --glass-regular-filter: none;
+  --glass-thick-filter: none;
+  --glass-thin-filter: none;
+  --edge-fade: var(--background);
+  --edge-fade-0: var(--background);
+  --glass-edge: transparent;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root.dark,
+  .viewer {
+    --glass-regular: var(--glass-solid);
+    --glass-thick: var(--glass-solid);
+    --glass-thin: var(--glass-solid-thin);
+    --glass-regular-filter: none;
+    --glass-thick-filter: none;
+    --glass-thin-filter: none;
+    --edge-fade: var(--background);
+    --edge-fade-0: var(--background);
+    --glass-edge: transparent;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  :root.dark,
+  .viewer {
+    --glass-regular: var(--glass-solid);
+    --glass-thick: var(--glass-solid);
+    --glass-thin: var(--glass-solid-thin);
+    --edge-fade: var(--background);
+    --edge-fade-0: var(--background);
+    --glass-edge: transparent;
+  }
+}
+@media (prefers-contrast: more) {
+  :root,
+  :root.dark,
+  .viewer {
+    --glass-regular: var(--glass-solid);
+    --glass-thick: var(--glass-solid);
+    --glass-thin: var(--glass-solid-thin);
+    --glass-regular-filter: none;
+    --glass-thick-filter: none;
+    --glass-thin-filter: none;
+    --edge-fade: var(--background);
+    --edge-fade-0: var(--background);
+    --glass-edge: transparent;
+    --glass-stroke: var(--foreground);
+    --glass-muted-foreground: var(--foreground);
+    --muted-foreground: var(--foreground);
+    --faint-foreground: var(--foreground);
+    --border: var(--input);
+    --on-media-muted: #ffffff;
+  }
 }
 
 @theme inline {
@@ -159,6 +309,18 @@
   --color-avatar-4: var(--avatar-4);
   --color-photo-placeholder: var(--photo-placeholder);
   --color-photo-badge: var(--photo-badge);
+  --color-glass-foreground: var(--glass-foreground);
+  --color-glass-muted-foreground: var(--glass-muted-foreground);
+  --color-glass-accent: var(--glass-accent);
+  --color-glass-hover: var(--glass-hover);
+  --color-glass-selected: var(--glass-selected);
+  --color-glass-selected-foreground: var(--glass-selected-foreground);
+  --color-glass-stroke: var(--glass-stroke);
+  --color-on-media: var(--on-media);
+  --color-on-media-muted: var(--on-media-muted);
+  --color-c-photos: var(--c-photos);
+  --color-c-files: var(--c-files);
+  --color-c-cache: var(--c-cache);
   /* shadcn/ui names used by copied components. */
   --color-secondary: var(--muted);
   --color-secondary-foreground: var(--foreground);
@@ -167,18 +329,25 @@
 }
 
 @theme {
+  /* Chinese: the system's PingFang TC on Apple devices, the bundled Noto Sans TC elsewhere. */
   --font-sans:
-    'Instrument Sans Variable', 'Noto Sans TC Variable', system-ui, -apple-system, 'PingFang TC',
+    'Instrument Sans Variable', 'PingFang TC', 'Noto Sans TC Variable', system-ui, -apple-system,
     'Microsoft JhengHei', sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* The eight type levels replace Tailwind's text-* scale. */
+  /* The ten type levels replace Tailwind's text-* scale. */
   --text-*: initial;
+  --text-hero: 44px;
+  --text-hero--line-height: 46px;
+  --text-hero--font-weight: 600;
   --text-display: 32px;
   --text-display--line-height: 40px;
   --text-display--font-weight: 600;
-  --text-xl: 26px;
-  --text-xl--line-height: 34px;
+  --text-figure: 30px;
+  --text-figure--line-height: 36px;
+  --text-figure--font-weight: 600;
+  --text-xl: 28px;
+  --text-xl--line-height: 36px;
   --text-xl--font-weight: 600;
   --text-lg: 20px;
   --text-lg--line-height: 28px;
@@ -196,10 +365,67 @@
   --text-micro--line-height: 16px;
   --text-micro--font-weight: 500;
 
-  --radius-photo: 4px;
-  --radius: 0.5rem;
+  --radius-photo: 3px;
+  --radius-control: 10px;
+  --radius-card: 16px;
+  --radius-pop: 18px;
+  --radius-menu: 22px;
+  --radius-sheet: 24px;
+  --radius: 0.625rem;
 
   --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/*
+ * The three materials. A lone glass button keeps its material's tint: a
+ * button style must not set the background back to transparent (that left
+ * only the blur under the text); hover adds a layer on top instead.
+ */
+@utility glass {
+  border: 1px solid var(--glass-stroke);
+  background-clip: padding-box;
+  background-color: var(--glass-regular);
+  -webkit-backdrop-filter: var(--glass-regular-filter);
+  backdrop-filter: var(--glass-regular-filter);
+  box-shadow:
+    var(--glass-shadow),
+    inset 0 1px 0 var(--glass-edge);
+  color: var(--glass-foreground);
+}
+@utility glass-thick {
+  border: 1px solid var(--glass-stroke);
+  background-clip: padding-box;
+  background-color: var(--glass-thick);
+  -webkit-backdrop-filter: var(--glass-thick-filter);
+  backdrop-filter: var(--glass-thick-filter);
+  box-shadow:
+    var(--glass-shadow-lg),
+    inset 0 1px 0 var(--glass-edge);
+  color: var(--foreground);
+}
+@utility glass-thin {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-clip: padding-box;
+  background-color: var(--glass-thin);
+  -webkit-backdrop-filter: var(--glass-thin-filter);
+  backdrop-filter: var(--glass-thin-filter);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  color: var(--on-media);
+}
+/* Hover on glass: a layer over the tint, never instead of it. */
+@utility glass-hover {
+  background-image: linear-gradient(var(--glass-hover), var(--glass-hover));
+}
+@utility thin-hover {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14));
+}
+/* The fade behind the floating bars: a gradient, not a blur. */
+@utility edge-fade-down {
+  background: linear-gradient(to bottom, var(--edge-fade) 0%, var(--edge-fade-0) 100%);
+}
+@utility edge-fade-up {
+  background: linear-gradient(to top, var(--edge-fade) 0%, var(--edge-fade-0) 100%);
 }
 
 /* Elevation: only floating things have shadows; cards use a border. */
@@ -249,7 +475,17 @@
     letter-spacing: -0.01em;
   }
   :lang(en) .text-xl {
-    letter-spacing: -0.005em;
+    letter-spacing: -0.01em;
+  }
+  :lang(en) .text-hero {
+    letter-spacing: -0.03em;
+  }
+  :lang(en) .text-figure {
+    letter-spacing: -0.02em;
+  }
+  .text-hero,
+  .text-figure {
+    font-variant-numeric: tabular-nums lining-nums;
   }
 
   :focus-visible {
@@ -283,4 +519,9 @@
       animation-iteration-count: 1 !important;
     }
   }
+}
+
+/* The phone's tab bar steps aside while items are being selected (the selection bar takes its place). */
+:root[data-selecting] .dock-part {
+  display: none;
 }

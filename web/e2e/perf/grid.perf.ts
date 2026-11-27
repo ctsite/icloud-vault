@@ -25,6 +25,8 @@ interface Profile {
   /** CPU slowdown (1: none). */
   throttle: number
   tweaks: string[]
+  /** "Reduce transparency": the bars solid instead of glass. */
+  solid?: boolean
 }
 
 const profiles: Profile[] = [
@@ -54,6 +56,16 @@ const profiles: Profile[] = [
     phone: true,
     throttle: 4,
     tweaks: ['library-raster-thumbs'],
+  },
+  {
+    // The same without glass: what "Reduce transparency" gives a slow phone.
+    name: 'phone ×4, JPEG thumbnails, solid bars',
+    width: 390,
+    height: 844,
+    phone: true,
+    throttle: 4,
+    tweaks: ['library-raster-thumbs'],
+    solid: true,
   },
   {
     name: 'phone ×4, no thumbnails',
@@ -153,6 +165,11 @@ for (const profile of profiles) {
     })
     const page = await context.newPage()
     const cdp = await context.newCDPSession(page)
+    if (profile.solid) {
+      await page.addInitScript(() =>
+        window.localStorage.setItem('icloud-vault.transparency', 'reduce'),
+      )
+    }
     const tweaks = ['library-150k', ...profile.tweaks].map((t) => `&tweak=${t}`).join('')
     await page.goto(`/?mock=super-admin${tweaks}`)
     // The JPEG thumbnails are made before measuring.

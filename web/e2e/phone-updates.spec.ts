@@ -1,8 +1,8 @@
 import { enT, expect, expectNoHorizontalScroll, open, scan, test, zhT } from './fixtures'
 
 test.describe('about and updates on a phone', () => {
-  test('the upgrade sits at the bottom, above the tab bar, within reach', async ({ page }) => {
-    await open(page, '/admin/about', 'admin')
+  test('the upgrade sits at the bottom, within reach', async ({ page }) => {
+    await open(page, '/settings/about', 'admin')
     await expect(
       page.getByRole('heading', { name: zhT('About and updates'), level: 1 }),
     ).toBeVisible()
@@ -13,7 +13,8 @@ test.describe('about and updates on a phone', () => {
       name: zhT('Upgrade to {version}', { version: '1.4.0' }),
     })
     await expect(upgrade).toBeInViewport()
-    const tabs = await page.getByRole('navigation', { name: zhT('Tabs') }).boundingBox()
+    // The settings space has no tab bar: the bottom of the screen.
+    const tabs = { y: 844 }
     for (const button of [
       upgrade,
       page.getByRole('button', { name: zhT('Skip this version') }),
@@ -21,7 +22,7 @@ test.describe('about and updates on a phone', () => {
     ]) {
       const box = await button.boundingBox()
       expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
-      expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(tabs?.y ?? 0)
+      expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(tabs.y)
     }
     // Nothing hides behind the bar at the end of the page.
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
@@ -56,7 +57,7 @@ test.describe('about and updates on a phone', () => {
   })
 
   test('installed by hand: the commands in the page, no bar', async ({ page }) => {
-    await open(page, '/admin/about', 'admin', 'install-manual')
+    await open(page, '/settings/about', 'admin', 'install-manual')
     await expect(page.getByLabel(zhT('Upgrade commands'))).toBeVisible()
     await expect(
       page.getByRole('button', { name: zhT('Upgrade to {version}', { version: '1.4.0' }) }),
@@ -66,7 +67,7 @@ test.describe('about and updates on a phone', () => {
   })
 
   for (const [name, path, tweak] of [
-    ['up to date', '/admin/about', 'up-to-date'],
+    ['up to date', '/settings/about', 'up-to-date'],
     ['downloading', '/upgrade', 'upgrade-downloading'],
     ['succeeded', '/upgrade', 'upgrade-succeeded'],
     ['rolled back', '/upgrade', 'upgrade-rolled-back'],
@@ -87,9 +88,9 @@ test.describe('about and updates on a phone, in English', () => {
   test.use({ locale: 'en-US' })
 
   for (const [path, tweak] of [
-    ['/admin/about', 'update-skipped'],
-    ['/admin/about', 'preview-channel'],
-    ['/admin/about', 'install-manual'],
+    ['/settings/about', 'update-skipped'],
+    ['/settings/about', 'preview-channel'],
+    ['/settings/about', 'install-manual'],
     ['/upgrade', 'upgrade-downloading'],
     ['/upgrade', 'upgrade-succeeded'],
     ['/upgrade', 'upgrade-rolled-back'],
@@ -110,7 +111,7 @@ test.describe('about and updates on a phone, in English', () => {
   }
 
   test('a skipped version can be reminded about again from the bottom bar', async ({ page }) => {
-    await open(page, '/admin/about', 'admin', 'update-skipped')
+    await open(page, '/settings/about', 'admin', 'update-skipped')
     const again = page.getByRole('button', { name: enT('Remind me about this version') })
     const box = await again.boundingBox()
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)

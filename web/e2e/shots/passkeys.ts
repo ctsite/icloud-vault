@@ -63,7 +63,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-me',
-      at('/me?tweak=passkeys'),
+      at('/settings/security?tweak=passkeys'),
       'admin',
       async (page) => {
         await page
@@ -73,7 +73,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-dialog',
-      at('/me?tweak=passkeys'),
+      at('/settings/security?tweak=passkeys'),
       'admin',
       async (page) => {
         await openPasskeys(page, tr)
@@ -82,7 +82,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-dialog-empty',
-      at('/me'),
+      at('/settings/security'),
       'user',
       async (page) => {
         await openPasskeys(page, tr)
@@ -90,7 +90,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-dialog-moved',
-      at('/me?tweak=passkeys&tweak=passkeys-moved'),
+      at('/settings/security?tweak=passkeys&tweak=passkeys-moved'),
       'admin',
       async (page) => {
         await openPasskeys(page, tr)
@@ -99,7 +99,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-dialog-ip',
-      '/me?tweak=passkeys',
+      '/settings/security?tweak=passkeys',
       'admin',
       async (page) => {
         await openPasskeys(page, tr)
@@ -108,7 +108,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-add',
-      at('/me'),
+      at('/settings/security'),
       'user',
       async (page) => {
         const dialog = await openPasskeys(page, tr)
@@ -118,7 +118,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-confirm',
-      at('/me?tweak=passkeys'),
+      at('/settings/security?tweak=passkeys'),
       'admin',
       async (page) => {
         const dialog = await openPasskeys(page, tr)
@@ -132,7 +132,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-rename',
-      at('/me?tweak=passkeys'),
+      at('/settings/security?tweak=passkeys'),
       'admin',
       async (page) => {
         const dialog = await openPasskeys(page, tr)
@@ -144,7 +144,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-remove',
-      at('/me?tweak=passkeys'),
+      at('/settings/security?tweak=passkeys'),
       'admin',
       async (page) => {
         const dialog = await openPasskeys(page, tr)
@@ -172,7 +172,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-totp',
-      at('/me?tweak=passkeys'),
+      at('/settings/security?tweak=passkeys'),
       'super-admin',
       async (page) => {
         await totpRow(page, tr)
@@ -183,7 +183,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-totp-off',
-      at('/me?tweak=passkeys'),
+      at('/settings/security?tweak=passkeys'),
       'admin',
       async (page) => {
         await totpRow(page, tr)
@@ -198,7 +198,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-transfer',
-      at('/admin/users?tweak=passkeys'),
+      at('/settings/users?tweak=passkeys'),
       'super-admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Transfer super administrator') }).click()
@@ -220,19 +220,19 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-user-actions',
-      at('/admin/users/u_meiling?tweak=passkeys'),
+      at('/settings/users/u_meiling?tweak=passkeys'),
       'super-admin',
       (page) => userActions(page, tr, 'Meiling Chen'),
     ],
     [
       'passkeys-user-actions-protected',
-      at('/admin/users/u_ming?tweak=passkeys'),
+      at('/settings/users/u_ming?tweak=passkeys'),
       'admin',
       (page) => userActions(page, tr, 'Ming Wang'),
     ],
     [
       'passkeys-user-remove',
-      at('/admin/users/u_meiling?tweak=passkeys'),
+      at('/settings/users/u_meiling?tweak=passkeys'),
       'super-admin',
       async (page) => {
         await userActions(page, tr, 'Meiling Chen')
@@ -242,7 +242,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'passkeys-network',
-      at('/admin/system/network?tweak=passkeys&tweak=passkeys-moved'),
+      at('/settings/system/network?tweak=passkeys&tweak=passkeys-moved'),
       'admin',
       async (page) => {
         await expect(page.getByRole('note').filter({ hasText: 'photos.example.com' })).toBeVisible()

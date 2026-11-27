@@ -5,7 +5,7 @@
  * bar above the tab bar. `LibraryActions` are the timeline's actions (remove
  * from the vault, download), for any page that offers the same.
  */
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 
@@ -82,7 +82,19 @@ export interface SelectionBarProps {
   actions?: ReactNode
 }
 
+/** While a selection bar is up, <html> says so: the phone's tab bar steps aside for it. */
+function useSelectingMark() {
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.selecting = ''
+    return () => {
+      delete root.dataset.selecting
+    }
+  }, [])
+}
+
 export function SelectionBar({ selection, actions }: SelectionBarProps) {
+  useSelectingMark()
   const { t } = useTranslation()
   const desktop = useIsDesktop()
   const count = selection.count
@@ -90,8 +102,8 @@ export function SelectionBar({ selection, actions }: SelectionBarProps) {
   const kinds = count > 0 ? kindsText(t, selection.items.values()) : t('Choose photos and videos')
   const leave = (
     <Button
-      variant="ghost"
-      size={desktop ? 'icon' : 'touch'}
+      variant="on-glass"
+      size="icon-glass"
       aria-label={t('Leave selection')}
       onClick={selection.exit}
     >
@@ -100,46 +112,58 @@ export function SelectionBar({ selection, actions }: SelectionBarProps) {
   )
   const deselect =
     count > 0 ? (
-      <Button variant="ghost" className={cn(!desktop && 'h-11 px-2.5')} onClick={selection.clear}>
+      <Button variant="on-glass" className="h-11 px-3" onClick={selection.clear}>
         {t('Deselect all')}
       </Button>
     ) : null
 
   if (desktop) {
     return (
-      // As tall as the top bar it replaces, so nothing below moves.
-      <header className="sticky top-0 z-30 flex min-h-[69px] flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card py-3 pr-8 pl-5">
+      // A capsule of glass floating at the bottom, in the middle; the page stays where it was.
+      <div
+        role="toolbar"
+        aria-label={t('Selection')}
+        className="glass fixed bottom-5 left-1/2 z-[31] flex max-w-[calc(100vw-40px)] -translate-x-1/2 flex-wrap items-center gap-x-2 gap-y-1 rounded-[28px] py-1.5 pr-1.5 pl-1.5"
+      >
         {leave}
-        <p className="text-md tabular-nums" aria-live="polite">
-          {title}
-        </p>
-        <span className="text-sm text-muted-foreground tabular-nums">{kinds}</span>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-col pr-2 leading-tight">
+          <p className="text-sm font-semibold tabular-nums" aria-live="polite">
+            {title}
+          </p>
+          <span className="truncate text-cap text-glass-muted-foreground tabular-nums">
+            {kinds}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
           {deselect}
           {actions}
         </div>
-      </header>
+      </div>
     )
   }
   return (
-    <>
-      {/* Over the page, so the photos stay where the long press left them. */}
-      <header className="fixed inset-x-0 top-0 z-30 flex items-center gap-1 border-b border-border bg-card py-1 pr-2 pl-1 pt-[max(4px,env(safe-area-inset-top))]">
+    // Phones: two rows over where the tab bar was (it steps aside meanwhile).
+    <div
+      role="toolbar"
+      aria-label={t('Selection')}
+      className="glass fixed inset-x-3 bottom-[max(22px,env(safe-area-inset-bottom))] z-[31] flex flex-col gap-1 rounded-[28px] p-1.5"
+    >
+      <div className="flex items-center gap-1">
         {leave}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <p className="text-md tabular-nums" aria-live="polite">
+        <div className="flex min-w-0 flex-1 flex-col leading-tight">
+          <p className="text-sm font-semibold tabular-nums" aria-live="polite">
             {title}
           </p>
-          <span className="truncate text-cap text-muted-foreground tabular-nums">{kinds}</span>
+          <span className="truncate text-cap text-glass-muted-foreground tabular-nums">
+            {kinds}
+          </span>
         </div>
         {deselect}
-      </header>
+      </div>
       {actions ? (
-        <div className="fixed inset-x-0 bottom-[calc(78px+env(safe-area-inset-bottom))] z-30 flex flex-col gap-2 border-t border-border bg-card px-3 pt-2.5 pb-2.5">
-          {actions}
-        </div>
+        <div className="flex items-stretch gap-1.5 [&>*]:min-w-0 [&>*]:flex-1">{actions}</div>
       ) : null}
-    </>
+    </div>
   )
 }
 

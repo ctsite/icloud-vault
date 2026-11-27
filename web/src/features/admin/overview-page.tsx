@@ -22,7 +22,6 @@ import {
   ShieldIcon,
   UpgradeIcon,
 } from '@/components/icons/icons'
-import { adminNav } from '@/components/shell/nav-config'
 import {
   actionLabel,
   notificationAction,
@@ -30,19 +29,17 @@ import {
 } from '@/components/shell/notification-center'
 import { PageBody, PageHeader } from '@/components/shell/page'
 import { PersonAvatar } from '@/components/ui/avatar'
-import { Count } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
-import { RowLink } from '@/components/ui/row-link'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
 import { Dot, StatusPill } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
-import { adminDescription, navLabel } from '@/i18n/labels'
+import { adminDescription } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
-import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { notificationMessages } from '@/i18n/server-messages'
+import { paths } from '@/app/paths'
 
 type T = ReturnType<typeof useTranslation>['t']
 
@@ -53,7 +50,6 @@ type T = ReturnType<typeof useTranslation>['t']
  */
 export function Component() {
   const { t } = useTranslation()
-  const desktop = useIsDesktop()
   const accounts = useManagedAccounts()
   const items = accounts.data?.items ?? []
   const count = (test: (a: AccountSummary) => boolean) => items.filter(test).length
@@ -70,13 +66,7 @@ export function Component() {
       : adminDescription(t, 'overview')
   return (
     <PageBody>
-      <PageHeader
-        title={t('Overview')}
-        description={summary}
-        back={desktop ? undefined : { to: '/me', label: t('Me') }}
-        bell={desktop}
-      />
-      {desktop ? null : <AdminPages />}
+      <PageHeader title={t('Overview')} description={summary} />
       <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-7">
         <div className="flex min-w-0 flex-col gap-8">
           <AttentionSection />
@@ -91,57 +81,6 @@ export function Component() {
         </div>
       </div>
     </PageBody>
-  )
-}
-
-/** Phones: the administration pages, with their markers. */
-function AdminPages() {
-  const { t } = useTranslation()
-  const attention = useAttention().data
-  const needing = attention?.accounts.length ?? 0
-  return (
-    <nav
-      aria-label={t('Administration pages')}
-      className="overflow-hidden rounded-xl border border-border bg-card"
-    >
-      {adminNav
-        .filter((entry) => entry.key !== 'overview')
-        .map((entry) => {
-          const Icon = entry.icon
-          return (
-            <RowLink
-              key={entry.key}
-              to={entry.to}
-              trailing={
-                entry.key === 'accounts' && needing > 0 ? (
-                  <>
-                    <Count aria-hidden="true">{formatNumber(needing)}</Count>
-                    <span className="sr-only">
-                      {t('{count} need attention', {
-                        defaultValue_one: '{count} needs attention',
-                        count: needing,
-                      })}
-                    </span>
-                  </>
-                ) : entry.key === 'about' && attention?.update ? (
-                  <>
-                    <Dot className="bg-primary" aria-hidden="true" />
-                    <span className="sr-only">{t('New version available')}</span>
-                  </>
-                ) : entry.key === 'system' && (attention?.systemWarnings ?? 0) > 0 ? (
-                  <>
-                    <Dot tone="warn" aria-hidden="true" />
-                    <span className="sr-only">{t('Needs attention')}</span>
-                  </>
-                ) : undefined
-              }
-            >
-              <Icon className="text-muted-foreground" />
-              <span className="flex-1">{navLabel(t, entry.key)}</span>
-            </RowLink>
-          )
-        })}
-    </nav>
   )
 }
 
@@ -274,7 +213,7 @@ function AttentionItem({ item, first }: { item: Notification; first: boolean }) 
         {item.code.startsWith('sync.failed') && accountId ? (
           <>
             <Button asChild variant="ghost" size="sm">
-              <Link to={`/admin/accounts/${encodeURIComponent(accountId)}`}>{t('Details')}</Link>
+              <Link to={paths.account(accountId)}>{t('Details')}</Link>
             </Button>
             <Button
               size="sm"
@@ -308,7 +247,7 @@ function BackupSection({ accounts }: { accounts: ReturnType<typeof useManagedAcc
         id="ov-backups"
         more={
           <Button asChild variant="ghost" size="sm">
-            <Link to="/admin/accounts">{t('All accounts')}</Link>
+            <Link to={paths.accounts}>{t('All accounts')}</Link>
           </Button>
         }
       >
@@ -384,7 +323,7 @@ function BackupCard({ account }: { account: AccountSummary }) {
   const percent = sync && total ? Math.round((sync.done / total) * 100) : 0
   return (
     <Link
-      to={`/admin/accounts/${encodeURIComponent(account.id)}`}
+      to={paths.account(account.id)}
       className="flex min-w-0 flex-1 flex-col gap-3.5 rounded-xl border border-border bg-card p-5 hover:bg-muted"
     >
       <span className="flex items-start gap-3">
@@ -522,7 +461,7 @@ function UpdateCard() {
       {available.summary ? <p className="text-sm">{available.summary}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild size="sm">
-          <Link to="/admin/about">{t("See what's new")}</Link>
+          <Link to={paths.about}>{t("See what's new")}</Link>
         </Button>
         <Button
           size="sm"
@@ -701,7 +640,7 @@ function ActivitySection() {
         id="ov-activity"
         more={
           <Button asChild variant="ghost" size="sm">
-            <Link to="/admin/audit">{t('Audit log')}</Link>
+            <Link to={paths.audit}>{t('Audit log')}</Link>
           </Button>
         }
       >

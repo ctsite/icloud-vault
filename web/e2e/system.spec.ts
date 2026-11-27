@@ -24,7 +24,7 @@ function port(page: Page, tr: Translate, which: 'HTTP port' | 'HTTPS port') {
 }
 
 async function openNetwork(page: Page, tr: Translate, ...tweaks: string[]) {
-  await open(page, '/admin/system/network', 'super-admin', ...tweaks)
+  await open(page, '/settings/system/network', 'super-admin', ...tweaks)
   await expect(page.getByRole('heading', { name: tr('In effect') })).toBeVisible()
 }
 
@@ -59,7 +59,7 @@ async function applyFlow(page: Page, tr: Translate) {
   await expect(done).toBeVisible()
   await expect(done.getByRole('link', { name: 'https://127.0.0.1:9444/' })).toHaveAttribute(
     'href',
-    'https://127.0.0.1:9444/admin/system/network',
+    'https://127.0.0.1:9444/settings/system/network',
   )
   await expect(live).toContainText(tr('Port {port}', { port: 9444 }))
   await expect(page.getByText(pending(tr, 1))).toHaveCount(0)
@@ -234,7 +234,7 @@ test.describe('network and HTTPS', () => {
     await expect(
       page.getByText(zhT('This page moves to the new address in a moment.')),
     ).toBeVisible()
-    await page.waitForURL('http://127.0.0.1:8090/admin/system/network')
+    await page.waitForURL('http://127.0.0.1:8090/settings/system/network')
   })
 
   test('shows fields fixed by the environment, problems, and the way back in', async ({ page }) => {
@@ -300,7 +300,7 @@ test.describe('keyboard: focus comes back after a dialog', () => {
   })
 
   test('adding a channel', async ({ page }) => {
-    await open(page, '/admin/system/notifications', 'admin')
+    await open(page, '/settings/system/notifications', 'admin')
     const add = page.getByRole('button', { name: zhT('Add a channel') })
     await add.focus()
     await page.keyboard.press('Enter')
@@ -321,7 +321,7 @@ test.describe('the other sections', () => {
   test('requiring two-step verification says whom it affects, the actor included', async ({
     page,
   }) => {
-    await open(page, '/admin/system/security', 'super-admin')
+    await open(page, '/settings/system/security', 'super-admin')
     const status = page.locator('#sec-totp-status')
     for (const name of ['Ming Wang', 'Hua Wang', 'Qiang Wang'])
       await expect(status).toContainText(name)
@@ -342,7 +342,7 @@ test.describe('the other sections', () => {
   })
 
   test('an administrator with two-step verification stays where she is', async ({ page }) => {
-    await open(page, '/admin/system/security', 'admin')
+    await open(page, '/settings/system/security', 'admin')
     const require = page.getByRole('switch', {
       name: zhT('Require two-step verification for everyone'),
     })
@@ -352,7 +352,7 @@ test.describe('the other sections', () => {
       .getByRole('button', { name: zhT('Require it') })
       .click()
     await expect(require).toBeChecked()
-    await expect(page).toHaveURL(/\/admin\/system\/security$/)
+    await expect(page).toHaveURL(/\/settings\/system\/security$/)
     const link = page.getByRole('switch', { name: zhT('Users may link their own iCloud accounts') })
     await link.click()
     await expect(link).not.toBeChecked()
@@ -362,7 +362,7 @@ test.describe('the other sections', () => {
   })
 
   test('backup roots: adding, refusing, and not removing one in use', async ({ page }) => {
-    await open(page, '/admin/system/storage', 'admin')
+    await open(page, '/settings/system/storage', 'admin')
     await expect(page.getByText(zhT('Low on space'))).toBeVisible()
     const input = page.getByRole('textbox', { name: zhT('Folder in the container') })
     await input.fill('/etc/backups')
@@ -384,7 +384,7 @@ test.describe('the other sections', () => {
     })
     await expect(blocked.getByRole('link', { name: "Dad's iCloud" })).toHaveAttribute(
       'href',
-      '/admin/accounts/a_dad',
+      '/settings/accounts/a_dad',
     )
     await scan(page)
     await blocked
@@ -401,7 +401,7 @@ test.describe('the other sections', () => {
   })
 
   test('notification channels: add, test, switch off, remove; Me follows', async ({ page }) => {
-    await open(page, '/admin/system/notifications', 'admin')
+    await open(page, '/settings/system/notifications', 'admin')
     await page.getByRole('button', { name: zhT('Add a channel') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Add a channel') })
     // The service sends through ntfy only: the other kinds are shown, not offered.
@@ -439,14 +439,14 @@ test.describe('the other sections', () => {
       .filter({ hasText: 'wang-family-vault' })
       .getByRole('switch')
       .click()
-    await page.goto('/me')
+    await page.goto('/settings/notifications')
     const me = page.getByRole('region', { name: zhT('Notifications') })
     await expect(me.getByText('Photo robot')).toBeVisible()
     await expect(me.getByText('wang-family-vault')).toHaveCount(0)
   })
 
   test('a failed test message says why under the channel', async ({ page }) => {
-    await open(page, '/admin/system/notifications', 'admin', 'channel-test-fails')
+    await open(page, '/settings/system/notifications', 'admin', 'channel-test-fails')
     const row = page.getByRole('listitem').filter({ hasText: 'wang-family-vault' })
     await row.getByRole('button', { name: zhT('Send a test') }).click()
     await expect(row.getByRole('alert')).toHaveText(
@@ -462,7 +462,7 @@ test.describe('the other sections', () => {
   test('a root that is a link is not a folder, and an unreadable disk says so', async ({
     page,
   }) => {
-    await open(page, '/admin/system/storage', 'admin', 'root-disk-unreadable')
+    await open(page, '/settings/system/storage', 'admin', 'root-disk-unreadable')
     await expect(page.getByText(zhT("This disk's free space can't be read."))).toBeVisible()
     await scan(page)
     await page.getByRole('textbox', { name: zhT('Folder in the container') }).fill('/photos-link')
@@ -477,7 +477,7 @@ test.describe('the other sections', () => {
   })
 
   test('general: the name and the default language', async ({ page }) => {
-    await open(page, '/admin/system/general', 'admin')
+    await open(page, '/settings/system/general', 'admin')
     const name = page.getByRole('textbox', { name: zhT('Name') })
     await expect(name).toHaveValue('Vault for iCloud')
     await expect(page.getByRole('button', { name: zhT('Save') })).toBeDisabled()
@@ -496,7 +496,7 @@ test.describe('the other sections', () => {
   test('the bare address opens network and HTTPS on desktop; unknown sections go back', async ({
     page,
   }) => {
-    await open(page, '/admin/system', 'admin')
+    await open(page, '/settings/system', 'admin')
     const sections = page.getByRole('navigation', { name: zhT('Sections of system settings') })
     await expect(sections.getByRole('link', { name: zhT('Network and HTTPS') })).toHaveAttribute(
       'aria-current',
@@ -506,15 +506,15 @@ test.describe('the other sections', () => {
       sections.getByRole('link', { name: new RegExp(zhT('Needs attention')) }),
     ).toBeVisible()
     await sections.getByRole('link', { name: zhT('General', {}, 'settings') }).click()
-    await expect(page).toHaveURL(/\/admin\/system\/general$/)
-    await open(page, '/admin/system/nonsense', 'admin')
-    await expect(page).toHaveURL(/\/admin\/system$/)
+    await expect(page).toHaveURL(/\/settings\/system\/general$/)
+    await open(page, '/settings/system/nonsense', 'admin')
+    await expect(page).toHaveURL(/\/settings\/system$/)
   })
 })
 
 test.describe('who may', () => {
   test('users get no system settings, from the page or the API', async ({ page }) => {
-    await open(page, '/admin/system/network', 'user')
+    await open(page, '/settings/system/network', 'user')
     await expect(
       page.getByRole('heading', { name: zhT('Only administrators can see this page') }),
     ).toBeVisible()
@@ -528,7 +528,7 @@ for (const scheme of ['light', 'dark'] as const) {
     test.use({ colorScheme: scheme })
     for (const section of ['network', 'security', 'storage', 'notifications', 'general']) {
       test(`${section} passes the accessibility scan`, async ({ page }) => {
-        await open(page, `/admin/system/${section}`, 'admin')
+        await open(page, `/settings/system/${section}`, 'admin')
         await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible()
         await page.waitForLoadState('networkidle')
         await expectNoHorizontalScroll(page)
@@ -551,7 +551,7 @@ test.describe('in English', () => {
     test(`no horizontal scrolling at ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       for (const section of ['network', 'security', 'storage', 'notifications', 'general']) {
-        await open(page, `/admin/system/${section}`, 'admin')
+        await open(page, `/settings/system/${section}`, 'admin')
         await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible()
         await expectNoHorizontalScroll(page)
       }

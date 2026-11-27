@@ -35,6 +35,7 @@ import { productName } from '@/i18n'
 import { downloadText } from '@/lib/clipboard'
 import { formatBytes, formatTime } from '@/lib/format'
 import { TwoSentences } from '@/features/admin/system/two-sentences'
+import { paths } from '@/app/paths'
 
 /** The time now, updated every second while `live`. */
 function useNow(live: boolean): number {
@@ -61,7 +62,7 @@ function FullPage({ home, children }: { home: boolean; children: ReactNode }) {
     <div className="flex min-h-dvh flex-col items-center px-4">
       <header className="flex w-full max-w-[1120px] items-center py-5">
         {home ? (
-          <Link to="/admin" className={markClass}>
+          <Link to={paths.settings} className={markClass}>
             {mark}
           </Link>
         ) : (
@@ -318,7 +319,7 @@ function Succeeded({ upgrade }: { upgrade: Upgrade }) {
               ))}
             </ul>
             <Link
-              to="/admin/about"
+              to={paths.about}
               className="text-sm text-primary underline underline-offset-[3px]"
             >
               {t("See everything that's new")}
@@ -328,7 +329,7 @@ function Succeeded({ upgrade }: { upgrade: Upgrade }) {
       ) : null}
       <div className="flex gap-2.5">
         <Button variant="primary" size="lg" asChild>
-          <Link to="/admin">{t('Back to overview')}</Link>
+          <Link to={paths.settings}>{t('Back to overview')}</Link>
         </Button>
       </div>
     </>
@@ -399,7 +400,7 @@ function RolledBack({ upgrade }: { upgrade: Upgrade }) {
           {t('View log')}
         </Button>
         <Button variant="ghost" size="lg" asChild>
-          <Link to="/admin">{t('Back to overview')}</Link>
+          <Link to={paths.settings}>{t('Back to overview')}</Link>
         </Button>
       </div>
       {offer && status.data ? (
@@ -466,7 +467,7 @@ export function Component() {
         </FullPage>
       )
     }
-    return <Navigate to="/admin/about" replace />
+    return <Navigate to={paths.about} replace />
   }
   return (
     <FullPage home={upgrade.state !== 'running'}>

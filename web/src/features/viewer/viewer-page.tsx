@@ -508,7 +508,7 @@ export function Component() {
             </p>
           ) : null}
           <Button
-            variant="glass"
+            variant="glass-thin"
             size="touch"
             className="sr-only rounded-full focus:not-sr-only focus:absolute focus:top-1/2 focus:left-2"
             aria-label={t('Previous item')}
@@ -518,7 +518,7 @@ export function Component() {
             <ChevronLeftIcon />
           </Button>
           <Button
-            variant="glass"
+            variant="glass-thin"
             size="touch"
             className="sr-only rounded-full focus:not-sr-only focus:absolute focus:top-1/2 focus:right-2"
             aria-label={t('Next item')}
@@ -596,7 +596,7 @@ export function Component() {
         </header>
         <div className="flex min-h-0 flex-1 items-center justify-center gap-4 px-4 pt-2 pb-4">
           <Button
-            variant="glass"
+            variant="glass-thin"
             className="size-12 shrink-0 rounded-full px-0"
             aria-label={t('Previous item')}
             disabled={!prev}
@@ -606,7 +606,7 @@ export function Component() {
           </Button>
           {stage}
           <Button
-            variant="glass"
+            variant="glass-thin"
             className="size-12 shrink-0 rounded-full px-0"
             aria-label={t('Next item')}
             disabled={!next}

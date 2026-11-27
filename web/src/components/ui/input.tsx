@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 export const inputClass = cn(
   'w-full min-w-0 border border-input bg-card text-foreground',
   // Phones: 48 high and 16 px, so iOS does not zoom in on focus. Larger screens: 40 and 15 px.
-  'h-12 rounded-[10px] px-3.5 text-[16px] md:h-10 md:rounded-lg md:px-3 md:text-[15px]',
+  'h-12 rounded-[10px] px-3.5 text-[16px] md:h-10 md:px-3 md:text-[15px]',
   'aria-invalid:border-st-err-dot aria-invalid:shadow-[0_0_0_3px_var(--st-err-bg)]',
   'disabled:cursor-not-allowed disabled:opacity-60',
 )

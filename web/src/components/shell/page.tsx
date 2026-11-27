@@ -1,52 +1,25 @@
 import type { ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router'
+import { Link } from 'react-router'
 
-import { NotificationBell } from './notification-center'
 import { usePageTitle } from './page-title'
+import { useInSettings } from './settings-shell'
 
-import { ChevronLeftIcon, SearchIcon } from '@/components/icons/icons'
+import { ChevronLeftIcon } from '@/components/icons/icons'
 import { Button } from '@/components/ui/button'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 /**
- * The desktop top bar of the album pages: search, page controls (the account
- * filter) and the notification bell.
+ * The row of a photo page's own controls under the floating top bar (the
+ * account filter, the grid size, Select). The search field and the bell are
+ * in the top bar itself.
  */
 export function TopBar({ children }: { children?: ReactNode }) {
-  const { t } = useTranslation()
-  const navigate = useNavigate()
+  if (!children) return null
   return (
-    <header className="flex flex-wrap items-center gap-3 border-b border-border px-8 py-3.5">
-      <form
-        role="search"
-        className="relative flex max-w-[520px] flex-[1_1_280px] items-center"
-        onSubmit={(e) => {
-          e.preventDefault()
-          // Searching goes to the search page with the words.
-          const field = e.currentTarget.elements.namedItem('q')
-          const q = field instanceof HTMLInputElement ? field.value.trim() : ''
-          void navigate(q ? `/search?${new URLSearchParams({ q }).toString()}` : '/search')
-        }}
-      >
-        <label htmlFor="top-search" className="sr-only">
-          {t('Search')}
-        </label>
-        <SearchIcon className="pointer-events-none absolute left-3 text-faint-foreground" />
-        <input
-          id="top-search"
-          name="q"
-          type="search"
-          placeholder={t('Search photos, albums, places, cameras')}
-          className="h-10 w-full min-w-0 rounded-lg border border-input bg-card pr-3 pl-[42px] text-[15px] text-foreground"
-        />
-      </form>
-      <div className="ml-auto flex flex-wrap items-center gap-2">
-        {children}
-        <NotificationBell />
-      </div>
-    </header>
+    <div className="flex flex-wrap items-center gap-2 px-5 pt-1 pb-2">
+      <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>
+    </div>
   )
 }
 
@@ -55,22 +28,13 @@ export interface PageHeaderProps {
   description?: ReactNode
   /** Actions next to the title (desktop) or in the header row (phone). */
   actions?: ReactNode
-  /** Phone only: a back link above the title ("‹ Administration"). */
+  /** Phone only: a back link above the title, to the level above inside a page. */
   back?: { to: string; label: string }
-  /** The bell sits at the top right of every desktop page; phones show it on Me. */
-  bell?: boolean
   className?: string
 }
 
 /** A page's title row. Sets the document title as well. */
-export function PageHeader({
-  title,
-  description,
-  actions,
-  back,
-  bell = true,
-  className,
-}: PageHeaderProps) {
+export function PageHeader({ title, description, actions, back, className }: PageHeaderProps) {
   usePageTitle(title)
   const desktop = useIsDesktop()
   if (desktop) {
@@ -81,7 +45,6 @@ export function PageHeader({
           {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
         </div>
         {actions}
-        {bell ? <NotificationBell /> : null}
       </div>
     )
   }
@@ -100,7 +63,6 @@ export function PageHeader({
       <div className="flex items-center gap-1">
         <h1 className="flex-1 text-xl">{title}</h1>
         {actions}
-        {bell ? <NotificationBell iconSize={24} /> : null}
       </div>
       {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
     </div>
@@ -115,14 +77,16 @@ export function PageBody({
 }: {
   children: ReactNode
   className?: string
-  /** Narrow pages (Me) keep a readable column. */
+  /** In the settings space, status pages are at most 1060 wide and forms (`narrow`) 880, from the left; photo pages use the whole width. */
   width?: 'wide' | 'narrow'
 }) {
+  const settings = useInSettings()
   return (
     <div
       className={cn(
-        'flex w-full flex-col gap-6 px-4 pt-3 pb-8 md:gap-7 md:px-8 md:pt-7 md:pb-14',
-        width === 'narrow' && 'md:max-w-[760px]',
+        'flex w-full flex-col gap-6 px-4 pt-1 pb-8 md:gap-7 md:px-8 md:pt-2 md:pb-14',
+        !settings && 'md:px-5',
+        settings && (width === 'narrow' ? 'md:max-w-[880px]' : 'md:max-w-[1060px]'),
         className,
       )}
     >

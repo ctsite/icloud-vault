@@ -2,7 +2,7 @@ import { expect, mock, type Translate } from '../fixtures'
 
 import type { ShotList, ShotTuple } from './types'
 
-const drawn = '/admin/users/u_meiling?tweak=users-as-drawn'
+const drawn = '/settings/users/u_meiling?tweak=users-as-drawn'
 
 function shots(tr: Translate): ShotTuple[] {
   return [
@@ -24,7 +24,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'users-grant-self',
-      '/admin/users/u_meiling',
+      '/settings/users/u_meiling',
       'admin',
       async (page) => {
         await page
@@ -36,11 +36,11 @@ function shots(tr: Translate): ShotTuple[] {
         await expect(page.getByRole('alertdialog')).toBeVisible()
       },
     ],
-    ['users-list', '/admin/users', 'admin'],
-    ['users-disabled', '/admin/users/u_hua?tweak=hua-disabled&tweak=require-totp', 'admin'],
+    ['users-list', '/settings/users', 'admin'],
+    ['users-disabled', '/settings/users/u_hua?tweak=hua-disabled&tweak=require-totp', 'admin'],
     [
       'users-menu',
-      '/admin/users/u_ming',
+      '/settings/users/u_ming',
       'admin',
       async (page) => {
         await page
@@ -51,7 +51,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'users-add',
-      '/admin/users',
+      '/settings/users',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Add user') }).click()
@@ -60,7 +60,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'users-add-errors',
-      '/admin/users',
+      '/settings/users',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Add user') }).click()
@@ -74,7 +74,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'users-added',
-      '/admin/users',
+      '/settings/users',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Add user') }).click()
@@ -89,7 +89,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'users-edit',
-      '/admin/users/u_meiling',
+      '/settings/users/u_meiling',
       'admin',
       async (page) => {
         await page
@@ -103,7 +103,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'users-reset',
-      '/admin/users/u_hua',
+      '/settings/users/u_hua',
       'admin',
       async (page) => {
         await page
@@ -115,7 +115,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'users-reset-done',
-      '/admin/users/u_hua',
+      '/settings/users/u_hua',
       'admin',
       async (page) => {
         await page
@@ -129,7 +129,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'users-delete',
-      '/admin/users/u_wei?tweak=extra-admin',
+      '/settings/users/u_wei?tweak=extra-admin',
       'admin',
       async (page) => {
         await page
@@ -141,7 +141,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'users-transfer',
-      '/admin/users',
+      '/settings/users',
       'super-admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Transfer super administrator') }).click()

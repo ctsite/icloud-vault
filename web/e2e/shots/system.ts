@@ -4,7 +4,7 @@ import { expect, type Translate } from '../fixtures'
 
 import type { ShotList } from './types'
 
-const net = '/admin/system/network'
+const net = '/settings/system/network'
 
 function httpsPort(page: Page, tr: Translate) {
   return page.getByRole('textbox', { name: new RegExp(`^${tr('HTTPS port')}`) })
@@ -101,11 +101,11 @@ export const systemShots: ShotList = {
         await expect(page.getByRole('dialog')).toBeVisible()
       },
     ],
-    ['system-sections', '/admin/system', 'admin'],
-    ['system-security', '/admin/system/security', 'super-admin'],
+    ['system-sections', '/settings/system', 'admin'],
+    ['system-security', '/settings/system/security', 'super-admin'],
     [
       'system-security-confirm',
-      '/admin/system/security',
+      '/settings/system/security',
       'super-admin',
       async (page) => {
         await page
@@ -114,20 +114,20 @@ export const systemShots: ShotList = {
         await expect(page.getByRole('alertdialog')).toBeVisible()
       },
     ],
-    ['system-storage', '/admin/system/storage', 'admin'],
+    ['system-storage', '/settings/system/storage', 'admin'],
     [
       'system-storage-in-use',
-      '/admin/system/storage',
+      '/settings/system/storage',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Remove {path}', { path: '/photos-2' }) }).click()
         await expect(page.getByRole('dialog')).toBeVisible()
       },
     ],
-    ['system-notifications', '/admin/system/notifications', 'admin'],
+    ['system-notifications', '/settings/system/notifications', 'admin'],
     [
       'system-channel',
-      '/admin/system/notifications',
+      '/settings/system/notifications',
       'admin',
       async (page) => {
         await page
@@ -137,7 +137,7 @@ export const systemShots: ShotList = {
         await expect(page.getByRole('dialog')).toBeVisible()
       },
     ],
-    ['system-general', '/admin/system/general', 'admin'],
+    ['system-general', '/settings/system/general', 'admin'],
     [
       'system-network-version',
       `${net}?tweak=refused-certificates`,
@@ -166,7 +166,7 @@ export const systemShots: ShotList = {
     ],
     [
       'system-channel-new',
-      '/admin/system/notifications',
+      '/settings/system/notifications',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Add a channel') }).click()
@@ -175,7 +175,7 @@ export const systemShots: ShotList = {
     ],
     [
       'system-channel-kinds',
-      '/admin/system/notifications',
+      '/settings/system/notifications',
       'admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Add a channel') }).click()
@@ -188,7 +188,7 @@ export const systemShots: ShotList = {
     ],
     [
       'system-channel-test-failed',
-      '/admin/system/notifications?tweak=channel-test-fails',
+      '/settings/system/notifications?tweak=channel-test-fails',
       'admin',
       async (page) => {
         await page
@@ -198,7 +198,7 @@ export const systemShots: ShotList = {
         await expect(page.getByRole('alert').first()).toBeVisible()
       },
     ],
-    ['system-storage-unreadable', '/admin/system/storage?tweak=root-disk-unreadable', 'admin'],
+    ['system-storage-unreadable', '/settings/system/storage?tweak=root-disk-unreadable', 'admin'],
   ],
   overlays: [
     'system-file-chooser',

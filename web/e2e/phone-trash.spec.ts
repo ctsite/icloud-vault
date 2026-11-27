@@ -13,8 +13,8 @@ import { dayHeading, toastText } from './trash-flows'
 
 async function trashOnPhone(page: import('@playwright/test').Page, tr: Translate) {
   await page.clock.install({ time: morning })
-  await open(page, '/me', 'super-admin', 'trash-filled')
-  // On phones the trash and the review live under Me › Vault.
+  await open(page, '/settings/vault', 'super-admin', 'trash-filled')
+  // The trash and the review are reached from Albums › Other, and from Settings › Vault.
   await page.getByRole('link', { name: new RegExp(`^${tr('Trash')}`) }).tap()
   await expect(page.getByRole('heading', { level: 1, name: tr('Trash') })).toBeVisible()
   await expect(dayHeading(page, tr('Removed today'))).toBeVisible()
@@ -27,7 +27,7 @@ async function trashOnPhone(page: import('@playwright/test').Page, tr: Translate
 }
 
 test.describe('the trash on a phone', () => {
-  test('opens from Me, fits the screen, and empties after asking', async ({ page }) => {
+  test('opens from the vault, fits the screen, and empties after asking', async ({ page }) => {
     await trashOnPhone(page, zhT)
     await page.getByRole('button', { name: zhT('Empty the trash') }).tap()
     const dialog = page.getByRole('alertdialog', { name: zhT('Empty the trash?') })
@@ -37,19 +37,18 @@ test.describe('the trash on a phone', () => {
     await expect(toastText(page, zhT('Cleared {n} items', { n: 14 }))).toBeVisible()
     await expect(page.getByRole('heading', { name: zhT('The trash is empty') })).toBeVisible()
     await expectNoHorizontalScroll(page)
-    // Back to Me, where the page came from.
+    // Back to Albums, where the trash belongs.
     await page
-      .getByRole('link', { name: zhT('Me') })
+      .getByRole('main')
+      .getByRole('link', { name: zhT('Albums') })
       .first()
       .tap()
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(page).toHaveURL(/\/albums$/)
   })
 
-  test('the review of what left iCloud opens from Me, narrowed by an account page', async ({
-    page,
-  }) => {
+  test('the review of what left iCloud opens from the vault', async ({ page }) => {
     await page.clock.install({ time: morning })
-    await open(page, '/me', 'super-admin')
+    await open(page, '/settings/vault', 'super-admin')
     const row = page.getByRole('link', { name: zhT('Recently deleted in iCloud') })
     await expect(row).toHaveText(zhT('Recently deleted in iCloud'))
     await row.tap()

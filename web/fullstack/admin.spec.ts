@@ -1,6 +1,15 @@
 import type { Page } from '@playwright/test'
 
-import { admin, expect, scan, setUpServer, test, zhT } from './fixtures'
+import {
+  admin,
+  expect,
+  openAvatarMenu,
+  scan,
+  setUpServer,
+  signOutFromMenu,
+  test,
+  zhT,
+} from './fixtures'
 
 function startsWith(text: string): RegExp {
   return new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
@@ -13,8 +22,7 @@ async function signIn(page: Page, username: string, password: string) {
 }
 
 async function signOut(page: Page) {
-  await page.getByRole('button', { name: zhT('Sign out') }).click()
-  await expect(page.getByRole('heading', { name: zhT('Sign in') })).toBeVisible()
+  await signOutFromMenu(page, zhT)
 }
 
 async function openMenu(page: Page, name: string) {
@@ -37,7 +45,7 @@ test('users and roles: add, first sign-in, role, protections, transfer, and the 
   await setUpServer(page, server)
 
   // An administrator adds a user with a made password, shown once.
-  await page.goto('/admin/users')
+  await page.goto('/settings/users')
   await expect(page.getByRole('heading', { level: 1, name: zhT('Users and access') })).toBeVisible()
   await scan(page)
   await page.getByRole('button', { name: zhT('Add user') }).click()
@@ -70,11 +78,11 @@ test('users and roles: add, first sign-in, role, protections, transfer, and the 
   await page.getByLabel(zhT('Enter the new password again')).fill('wei picked this sentence')
   await page.getByRole('button', { name: zhT('Save and continue') }).click()
   // Back to the page asked for before signing in.
-  await expect(page).toHaveURL(/\/admin\/users/)
+  await expect(page).toHaveURL(/\/settings\/users/)
   await expect(page.getByRole('heading', { level: 1, name: zhT('Users and access') })).toBeVisible()
 
   // Another administrator cannot touch the super administrator, and is told why.
-  await page.goto('/admin/users')
+  await page.goto('/settings/users')
   await page.getByRole('row').filter({ hasText: admin.displayName }).first().click()
   const protectedMenu = await openMenu(page, admin.displayName)
   for (const action of ['Reset password', 'Disable user', 'Delete user']) {
@@ -93,7 +101,7 @@ test('users and roles: add, first sign-in, role, protections, transfer, and the 
   await signOut(page)
   await signIn(page, admin.username, admin.password)
   await expect(page).not.toHaveURL(/\/login/)
-  await page.goto('/admin/users')
+  await page.goto('/settings/users')
   await page.getByRole('button', { name: zhT('Transfer super administrator') }).click()
   const transfer = page.getByRole('dialog', { name: zhT('Transfer super administrator') })
   await transfer.getByRole('radio', { name: /Wei Lin/ }).check()
@@ -110,12 +118,16 @@ test('users and roles: add, first sign-in, role, protections, transfer, and the 
       exact: true,
     }),
   ).toBeVisible()
+  await openAvatarMenu(page, zhT)
   await expect(
-    page.getByRole('complementary').getByText(zhT('Administrator'), { exact: true }),
+    page
+      .getByRole('dialog', { name: zhT('Settings and account') })
+      .getByText(new RegExp(`^${zhT('Administrator')}`)),
   ).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // The audit log tells it, in the reader's language.
-  await page.goto('/admin/audit')
+  await page.goto('/settings/audit')
   await expect(page.getByRole('heading', { level: 1, name: zhT('Audit log') })).toBeVisible()
   await expect(
     page

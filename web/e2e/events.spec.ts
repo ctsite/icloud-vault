@@ -29,7 +29,7 @@ test.describe('the event stream', () => {
 
 test.describe('updates.changed', () => {
   test('reloads the update card and the navigation dot wherever they show', async ({ page }) => {
-    await open(page, '/admin', 'super-admin')
+    await open(page, '/settings/overview', 'super-admin')
     const card = page.getByText(zhT('Version {version} is available', { version: '1.4.0' }))
     await expect(card).toBeVisible()
     // Another administrator skips it (a request this page did not make itself).

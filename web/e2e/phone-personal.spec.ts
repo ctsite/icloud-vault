@@ -23,11 +23,11 @@ test.beforeEach(async ({ page }) => {
 })
 
 async function phoneList(page: import('@playwright/test').Page, tr: Translate) {
-  await open(page, '/me/sessions', 'admin')
+  await open(page, '/settings/security/sessions', 'admin')
   await expect(sessionRows(page, tr)).toHaveCount(4)
-  // A way back to Me above the title, no breadcrumb.
+  // A way back to Sign-in and security above the title, no breadcrumb.
   await expect(
-    page.getByRole('main').getByRole('link', { name: tr('Me'), exact: true }),
+    page.getByRole('main').getByRole('link', { name: tr('Sign-in and security'), exact: true }),
   ).toBeVisible()
   await expect(page.getByRole('navigation', { name: tr('Breadcrumb') })).toHaveCount(0)
   // Each sign-out under its browser, big enough for a finger.
@@ -53,7 +53,7 @@ test.describe('signed-in browsers on a phone', () => {
   })
 
   test('sign out one browser with a tap', async ({ page }) => {
-    await open(page, '/me/sessions', 'admin')
+    await open(page, '/settings/security/sessions', 'admin')
     await signOutButton(page, zhT, 'samsung').tap()
     const dialog = page.getByRole('alertdialog')
     await expect(dialog).toBeVisible()
@@ -65,13 +65,13 @@ test.describe('signed-in browsers on a phone', () => {
     await expect(sessionRows(page, zhT)).toHaveCount(3)
   })
 
-  test('go back to Me', async ({ page }) => {
-    await open(page, '/me/sessions', 'user')
+  test('go back to Sign-in and security', async ({ page }) => {
+    await open(page, '/settings/security/sessions', 'user')
     await page
       .getByRole('main')
-      .getByRole('link', { name: zhT('Me'), exact: true })
+      .getByRole('link', { name: zhT('Sign-in and security'), exact: true })
       .tap()
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(page).toHaveURL(/\/settings\/security$/)
   })
 })
 
@@ -94,7 +94,7 @@ test.describe('in English on a phone', () => {
   test('lists the browsers and saves a choice', async ({ page }) => {
     await phoneList(page, enT)
     await scan(page)
-    await open(page, '/me', 'user')
+    await open(page, '/settings/notifications', 'user')
     await choice(page, enT, 'syncReports').tap()
     await expect(choice(page, enT, 'syncReports')).toHaveAttribute('aria-checked', 'true')
     await expectNoHorizontalScroll(page)

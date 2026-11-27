@@ -16,7 +16,6 @@ import * as Icons from '@/components/icons/icons'
 import type { IconComponent } from '@/components/icons/icon'
 import * as NavIcons from '@/components/icons/nav-icons'
 import { ProductMark } from '@/components/icons/product-mark'
-import { navItemClass, navLabelClass } from '@/components/shell/sidebar'
 import { Alert } from '@/components/ui/alert'
 import { Avatar, AvatarStack, type AvatarColor } from '@/components/ui/avatar'
 import { Badge, Count } from '@/components/ui/badge'
@@ -587,29 +586,21 @@ function TabBarDemo() {
         ['photos', NavIcons.NavPhotosIcon],
         ['albums', NavIcons.NavAlbumsIcon],
         ['search', NavIcons.NavSearchIcon],
-        ['me', NavIcons.NavMeIcon],
+        ['vault', NavIcons.NavVaultIcon],
       ].map(([key, Icon]) => {
         const I = Icon as (p: NavIcons.NavIconProps) => ReactNode
-        const k = key as 'photos' | 'albums' | 'search' | 'me'
+        const k = key as 'photos' | 'albums' | 'search' | 'vault'
         return (
           <a
             key={k}
             href={`#tab-${k}`}
             onClick={(event) => event.preventDefault()}
             aria-current={k === 'photos' ? 'page' : undefined}
-            aria-label={
-              k === 'me'
-                ? t('Me, {count} notifications', {
-                    defaultValue_one: 'Me, {count} notification',
-                    count: 2,
-                  })
-                : undefined
-            }
-            className="relative flex h-14 flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-faint-foreground aria-[current=page]:font-semibold aria-[current=page]:text-primary"
+            className="ni-host relative flex h-14 flex-col items-center justify-center gap-0.5 text-[12px] font-medium text-faint-foreground aria-[current=page]:font-semibold aria-[current=page]:text-primary"
           >
             <I size={24} />
             {navLabel(t, k)}
-            {k === 'me' ? (
+            {k === 'vault' ? (
               <Count
                 aria-hidden="true"
                 data-count="2"
@@ -706,7 +697,7 @@ function Components() {
             <Icons.MoreIcon />
           </Button>
           <span className="inline-flex rounded-xl bg-[linear-gradient(160deg,#2b1d24,#46302f)] p-3">
-            <Button variant="glass" size="sm">
+            <Button variant="glass-thin" size="sm">
               {t('Over a photo')}
             </Button>
           </span>
@@ -1183,6 +1174,14 @@ function Components() {
     </div>
   )
 }
+
+/** The list item styles of the settings space (this page's demos). */
+const navItemClass = cn(
+  'ni-host flex h-10 items-center gap-3 rounded-xl px-3 text-[14.5px] font-medium whitespace-nowrap text-foreground',
+  'hover:bg-muted',
+  'aria-[current=page]:bg-primary-soft aria-[current=page]:font-semibold aria-[current=page]:text-primary-soft-foreground',
+)
+const navLabelClass = 'mt-4 mb-1 px-3 text-[12.5px] font-semibold text-muted-foreground'
 
 export function Component() {
   const { t, i18n: instance } = useDs()

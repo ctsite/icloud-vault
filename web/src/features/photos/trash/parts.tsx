@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/shell/page'
 import { Button } from '@/components/ui/button'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { paths } from '@/app/paths'
 
 /** Albums › the page (desktop); phones get a back link to Me, where these pages live there. */
 export function PageIntro({
@@ -44,7 +45,7 @@ export function PageIntro({
         title={title}
         description={description}
         actions={desktop ? actions : undefined}
-        back={desktop ? undefined : { to: '/me', label: t('Me') }}
+        back={desktop ? undefined : { to: paths.albums, label: t('Albums') }}
         className="md:items-end md:gap-x-6"
       />
       {!desktop && actions ? (

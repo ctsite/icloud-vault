@@ -12,6 +12,8 @@ import {
   test,
   zhT,
   type Translate,
+  openAvatarMenu,
+  signOutFromMenu,
 } from './fixtures'
 
 const dad = "Dad's iCloud"
@@ -33,14 +35,13 @@ async function openMenu(page: Page, tr: Translate, name: string) {
 }
 
 async function signOut(page: Page, tr: Translate) {
-  await page.getByRole('button', { name: tr('Sign out') }).click()
-  await expect(page.getByRole('heading', { name: tr('Sign in') })).toBeVisible()
+  await signOutFromMenu(page, tr)
 }
 
 /** Flows written once, run in Traditional Chinese and (some) in English. */
 const flows = {
   async drawn(page: Page, tr: Translate) {
-    await open(page, '/admin/users/u_meiling', 'super-admin', 'users-as-drawn')
+    await open(page, '/settings/users/u_meiling', 'super-admin', 'users-as-drawn')
     await expect(
       page.getByRole('heading', { level: 1, name: tr('Users and access') }),
     ).toBeVisible()
@@ -76,7 +77,7 @@ const flows = {
   },
 
   async grantAndRevoke(page: Page, tr: Translate) {
-    await open(page, '/admin/users/u_meiling', 'super-admin')
+    await open(page, '/settings/users/u_meiling', 'super-admin')
     const meiling = panel(page, 'Meiling Chen')
     const row = meiling.getByRole('listitem').filter({ hasText: dad })
     await row.getByRole('button', { name: tr('Add as viewer') }).click()
@@ -142,7 +143,7 @@ test.describe('users and access', () => {
   test('an administrator giving themself access is told it is written to the audit log', async ({
     page,
   }) => {
-    await open(page, '/admin/users/u_meiling', 'admin')
+    await open(page, '/settings/users/u_meiling', 'admin')
     const row = panel(page, 'Meiling Chen').getByRole('listitem').filter({ hasText: dad })
     await row.getByRole('button', { name: zhT('Add as viewer') }).click()
     const confirm = page.getByRole('alertdialog', {
@@ -161,7 +162,7 @@ test.describe('users and access', () => {
     await row.getByRole('button', { name: zhT('Add as viewer') }).click()
     await confirm.getByRole('button', { name: zhT('Give access') }).click()
     await expect(row.getByText(zhT('Viewer'), { exact: true })).toBeVisible()
-    await page.goto('/admin/audit')
+    await page.goto('/settings/audit')
     await expect(page.getByRole('row').nth(1)).toContainText(
       zhT('{actor} gave themself access to an iCloud account.', { actor: 'Meiling Chen' }),
     )
@@ -170,7 +171,7 @@ test.describe('users and access', () => {
   test('adds a user with a password shown once, who must change it at the first sign-in', async ({
     page,
   }) => {
-    await open(page, '/admin/users', 'admin')
+    await open(page, '/settings/users', 'admin')
     await page.getByRole('button', { name: zhT('Add user') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Add user') })
     await dialog.getByLabel(zhT('User name'), { exact: true }).fill('wei')
@@ -188,7 +189,7 @@ test.describe('users and access', () => {
     const password = await done.getByLabel(zhT('Temporary password')).inputValue()
     expect(password).toMatch(/^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/)
     await done.getByRole('button', { name: zhT('Done') }).click()
-    await expect(page).toHaveURL(/\/admin\/users\/u_\d+$/)
+    await expect(page).toHaveURL(/\/settings\/users\/u_\d+$/)
     await expect(panel(page, 'Wei Lin')).toContainText(
       zhT('Has a temporary password and chooses a new one at the next sign-in.'),
     )
@@ -198,7 +199,7 @@ test.describe('users and access', () => {
   })
 
   test('says what is wrong with a new user, in the server’s words', async ({ page }) => {
-    await open(page, '/admin/users', 'admin')
+    await open(page, '/settings/users', 'admin')
     await page.getByRole('button', { name: zhT('Add user') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Add user') })
     await dialog.getByLabel(zhT('User name'), { exact: true }).fill('A')
@@ -224,7 +225,7 @@ test.describe('users and access', () => {
   })
 
   test('edits a name and a role', async ({ page }) => {
-    await open(page, '/admin/users/u_hua', 'admin')
+    await open(page, '/settings/users/u_hua', 'admin')
     const menu = await openMenu(page, zhT, 'Hua Wang')
     await menu.getByRole('menuitem', { name: startsWith(zhT('Edit name and role')) }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Edit name and role') })
@@ -239,7 +240,7 @@ test.describe('users and access', () => {
   test('keeps everyone but the holder away from the super administrator, and says why', async ({
     page,
   }) => {
-    await open(page, '/admin/users/u_ming', 'admin')
+    await open(page, '/settings/users/u_ming', 'admin')
     const menu = await openMenu(page, zhT, 'Ming Wang')
     const reason = zhT('Only the super administrator can do this to their own user.')
     for (const action of [
@@ -276,7 +277,7 @@ test.describe('users and access', () => {
   })
 
   test('an administrator cannot demote, disable or delete themself', async ({ page }) => {
-    await open(page, '/admin/users/u_meiling', 'admin')
+    await open(page, '/settings/users/u_meiling', 'admin')
     const menu = await openMenu(page, zhT, 'Meiling Chen')
     const reason = zhT('You cannot do this to your own user. Ask another administrator.')
     for (const action of ['Disable user', 'Delete user']) {
@@ -286,7 +287,7 @@ test.describe('users and access', () => {
     }
     await expect(
       menu.getByRole('menuitem', { name: startsWith(zhT('Reset password')) }),
-    ).toContainText(zhT('Change your own password on Me.'))
+    ).toContainText(zhT('Change your own password in Sign-in and security.'))
     await menu.getByRole('menuitem', { name: startsWith(zhT('Edit name and role')) }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Edit name and role') })
     await expect(
@@ -301,7 +302,7 @@ test.describe('users and access', () => {
   })
 
   test('resets another administrator’s password, as the server allows', async ({ page }) => {
-    await open(page, '/admin/users/u_wei', 'admin', 'extra-admin')
+    await open(page, '/settings/users/u_wei', 'admin', 'extra-admin')
     const menu = await openMenu(page, zhT, 'Wei Lin')
     await menu.getByRole('menuitem', { name: startsWith(zhT('Reset password')) }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Reset password') })
@@ -323,7 +324,7 @@ test.describe('users and access', () => {
   })
 
   test('removes two-step verification and signs a user out of every browser', async ({ page }) => {
-    await open(page, '/admin/users/u_wei', 'admin', 'extra-admin')
+    await open(page, '/settings/users/u_wei', 'admin', 'extra-admin')
     let menu = await openMenu(page, zhT, 'Wei Lin')
     await menu
       .getByRole('menuitem', { name: startsWith(zhT('Remove two-step verification')) })
@@ -354,7 +355,7 @@ test.describe('users and access', () => {
   })
 
   test('disables and enables a user, and a disabled user cannot sign in', async ({ page }) => {
-    await open(page, '/admin/users/u_hua', 'admin')
+    await open(page, '/settings/users/u_hua', 'admin')
     let menu = await openMenu(page, zhT, 'Hua Wang')
     await menu.getByRole('menuitem', { name: startsWith(zhT('Disable user')) }).click()
     await page
@@ -385,7 +386,7 @@ test.describe('users and access', () => {
   test('deletes a user who owns no account; an owner is not deleted, and says why', async ({
     page,
   }) => {
-    await open(page, '/admin/users/u_hua', 'admin', 'extra-admin')
+    await open(page, '/settings/users/u_hua', 'admin', 'extra-admin')
     let menu = await openMenu(page, zhT, 'Hua Wang')
     const owner = menu.getByRole('menuitem', { name: startsWith(zhT('Delete user')) })
     await expect(owner).toHaveAttribute('aria-disabled', 'true')
@@ -404,12 +405,12 @@ test.describe('users and access', () => {
       .getByRole('button', { name: zhT('Delete user') })
       .click()
     await expect(toastText(page, zhT('{name} was deleted', { name: 'Wei Lin' }))).toBeVisible()
-    await expect(page).toHaveURL(/\/admin\/users$/)
+    await expect(page).toHaveURL(/\/settings\/users$/)
     await expect(page.getByRole('row').filter({ hasText: 'Wei Lin' })).toHaveCount(0)
   })
 
   test('hands the super administrator role on, with the holder’s password', async ({ page }) => {
-    await open(page, '/admin/users', 'super-admin')
+    await open(page, '/settings/users', 'super-admin')
     await page.getByRole('button', { name: zhT('Transfer super administrator') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Transfer super administrator') })
     await dialog.getByRole('radio', { name: /Meiling Chen/ }).check()
@@ -431,9 +432,13 @@ test.describe('users and access', () => {
     await expect(
       toastText(page, zhT('{name} is now the super administrator', { name: 'Meiling Chen' })),
     ).toBeVisible()
+    await openAvatarMenu(page, zhT)
     await expect(
-      page.getByRole('complementary').getByText(zhT('Administrator'), { exact: true }),
+      page
+        .getByRole('dialog', { name: zhT('Settings and account') })
+        .getByText(new RegExp(`^${zhT('Administrator')}`)),
     ).toBeVisible()
+    await page.keyboard.press('Escape')
     await expect(
       page.getByRole('button', { name: zhT('Transfer super administrator') }),
     ).toHaveCount(0)
@@ -441,7 +446,7 @@ test.describe('users and access', () => {
   })
 
   test('only the holder sees the transfer, and the API refuses others', async ({ page }) => {
-    await open(page, '/admin/users', 'admin')
+    await open(page, '/settings/users', 'admin')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('Users and access') }),
     ).toBeVisible()
@@ -459,19 +464,19 @@ test.describe('users and access', () => {
   test('shows whether two-step verification is required, with a way to change it', async ({
     page,
   }) => {
-    await open(page, '/admin/users', 'admin', 'require-totp')
+    await open(page, '/settings/users', 'admin', 'require-totp')
     await expect(
       page.getByText(zhT('Two-step verification is required for everyone.')),
     ).toBeVisible()
     await expect(
       page.getByRole('link', { name: zhT('Change in System settings') }),
-    ).toHaveAttribute('href', '/admin/system/security')
+    ).toHaveAttribute('href', '/settings/system/security')
   })
 
   test('users cannot open the page, and the API refuses them', async ({ page }) => {
     await open(page, '/', 'user')
     await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
-    await page.goto('/admin/users')
+    await page.goto('/settings/users')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('Only administrators can see this page') }),
     ).toBeVisible()
@@ -482,7 +487,7 @@ test.describe('users and access', () => {
   })
 
   test('works by keyboard: adding a user and giving access', async ({ page }) => {
-    await open(page, '/admin/users/u_hua', 'admin')
+    await open(page, '/settings/users/u_hua', 'admin')
     await page.getByRole('button', { name: zhT('Add user') }).focus()
     await page.keyboard.press('Enter')
     const dialog = page.getByRole('dialog', { name: zhT('Add user') })
@@ -517,7 +522,7 @@ test.describe('users and access', () => {
   })
 
   test('works by keyboard: resetting a password, then its result', async ({ page }) => {
-    await open(page, '/admin/users/u_hua', 'admin')
+    await open(page, '/settings/users/u_hua', 'admin')
     const more = page.getByRole('button', {
       name: zhT('More actions for {name}', { name: 'Hua Wang' }),
     })
@@ -545,7 +550,7 @@ test.describe('users and access', () => {
   })
 
   test('works by keyboard: handing on the super administrator role', async ({ page }) => {
-    await open(page, '/admin/users', 'super-admin')
+    await open(page, '/settings/users', 'super-admin')
     await page.getByRole('button', { name: zhT('Transfer super administrator') }).focus()
     await page.keyboard.press('Enter')
     const dialog = page.getByRole('dialog', { name: zhT('Transfer super administrator') })
@@ -559,15 +564,19 @@ test.describe('users and access', () => {
     await page.keyboard.type(mock.password)
     await page.keyboard.press('Enter')
     await expect(page.getByRole('dialog')).toHaveCount(0)
+    await openAvatarMenu(page, zhT)
     await expect(
-      page.getByRole('complementary').getByText(zhT('Administrator'), { exact: true }),
+      page
+        .getByRole('dialog', { name: zhT('Settings and account') })
+        .getByText(new RegExp(`^${zhT('Administrator')}`)),
     ).toBeVisible()
+    await page.keyboard.press('Escape')
   })
 
   test('fits 1024 and 768 px without scrolling sideways', async ({ page }) => {
     for (const width of [1024, 768]) {
       await page.setViewportSize({ width, height: 900 })
-      await open(page, '/admin/users/u_meiling', 'super-admin')
+      await open(page, '/settings/users/u_meiling', 'super-admin')
       await expect(panel(page, 'Meiling Chen')).toBeVisible()
       await expectNoHorizontalScroll(page)
     }
@@ -578,7 +587,7 @@ test.describe('users and access, dark', () => {
   test.use({ colorScheme: 'dark' })
   test('passes the accessibility scan with a confirmation and the menu open', async ({ page }) => {
     await page.clock.install({ time: morning })
-    await open(page, '/admin/users/u_meiling', 'super-admin', 'users-as-drawn')
+    await open(page, '/settings/users/u_meiling', 'super-admin', 'users-as-drawn')
     await expect(panel(page, 'Meiling Chen')).toBeVisible()
     await scan(page)
     await panel(page, 'Meiling Chen')
@@ -610,7 +619,7 @@ test.describe('users and access in English', () => {
   })
 
   test('shows the reasons in the actions menu', async ({ page }) => {
-    await open(page, '/admin/users/u_ming', 'admin')
+    await open(page, '/settings/users/u_ming', 'admin')
     const menu = await openMenu(page, enT, 'Ming Wang')
     await expect(menu.getByRole('menuitem', { name: startsWith('Delete user') })).toContainText(
       'Only the super administrator can do this to their own user.',

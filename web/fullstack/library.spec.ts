@@ -104,6 +104,8 @@ async function shownIds(page: Page, name: string): Promise<string[]> {
     if (atEnd) break
     await page.waitForTimeout(120)
   }
+  // Back to the top: controls scrolled under the floating bar would count as covered.
+  await page.evaluate(() => window.scrollTo(0, 0))
   return [...seen.entries()].sort(([a], [b]) => a - b).map(([, id]) => id)
 }
 
@@ -147,15 +149,20 @@ test('the timeline shows every item the first sync brought, newest first, but no
   await page.goto('/')
   const title = zhT('Photos')
   await settled(page, title)
-  // The newest day's heading is the first.
+  // The newest month's large heading comes first, then its newest day.
   const newest = buckets.body.buckets[0]?.key ?? ''
   const [year = 0, month = 1, day = 1] = newest.split('-').map(Number)
-  const date = new Intl.DateTimeFormat('zh-TW', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  }).format(new Date(year, month - 1, day))
-  await expect(grid(page, title).getByText(date).first()).toBeVisible()
+  const date = new Date(year, month - 1, day)
+  const monthName = new Intl.DateTimeFormat('zh-TW', { year: 'numeric', month: 'long' }).format(
+    date,
+  )
+  const dayName = `${new Intl.DateTimeFormat('zh-TW', { day: 'numeric' }).format(date)} ${new Intl.DateTimeFormat('zh-TW', { weekday: 'long' }).format(date)}`
+  await expect(grid(page, title).getByText(monthName, { exact: true }).first()).toBeAttached()
+  await expect(
+    grid(page, title)
+      .getByRole('heading', { level: 2, name: new RegExp(dayName) })
+      .first(),
+  ).toBeVisible()
   expect(await shownIds(page, title)).toEqual(all.map((item) => item.id))
   // Videos say how long they are.
   expect(all.filter((item) => item.kind === 'video').length).toBe(icloud.videos)

@@ -101,7 +101,7 @@ test.describe(() => {
     test.setTimeout(120_000)
     await setUpServer(page, server)
     const { certificate, key } = makeCertificate(join(server.dataDir, 'tls'))
-    await page.goto('/admin/system/network')
+    await page.goto('/settings/system/network')
     await expect(page.getByRole('heading', { name: zhT('In effect') })).toBeVisible()
     await scan(page)
 
@@ -168,7 +168,7 @@ test.describe(() => {
 
 /** Fills in the two files and presses Verify; returns the server's answer. */
 async function verify(page: Page, files: { certificate: string; key: string }) {
-  await page.goto('/admin/system/network')
+  await page.goto('/settings/system/network')
   await page.getByRole('switch', { name: zhT('Turn on HTTPS') }).click()
   await page.getByRole('textbox', { name: zhT('Certificate file') }).fill(files.certificate)
   await page.getByRole('textbox', { name: zhT('Private key file') }).fill(files.key)
@@ -259,7 +259,7 @@ test('an X.509 version 1 certificate is refused, on the certificate file', async
 test('the file chooser lists the folders a certificate may come from', async ({ page, server }) => {
   await setUpServer(page, server)
   makeCertificate(join(server.dataDir, 'tls'))
-  await page.goto('/admin/system/network')
+  await page.goto('/settings/system/network')
   await page.getByRole('switch', { name: zhT('Turn on HTTPS') }).click()
   await page.getByRole('button', { name: zhT('Choose file for the certificate') }).click()
   const dialog = page.getByRole('dialog', { name: zhT('Choose the certificate file') })

@@ -54,7 +54,7 @@ export function Component() {
         <Button variant="ghost" className="-mt-3 self-start text-primary" onClick={next}>
           {passkey
             ? t('Continue without two-step verification')
-            : t('Skip for now, set it up later under Me')}
+            : t('Skip for now, set it up later in Sign-in and security')}
         </Button>
       )}
     </SetupLayout>

@@ -23,7 +23,7 @@ function newer(version: string): string {
 }
 
 async function openAbout(page: Page) {
-  await page.goto('/admin/about')
+  await page.goto('/settings/about')
   await expect(
     page.getByRole('heading', { level: 1, name: zhT('About and updates') }),
   ).toBeVisible()
@@ -157,7 +157,7 @@ test.describe('updates from a stand-in for GitHub', () => {
     await expect(remindLink(page)).toHaveCount(0)
 
     // The audit log has the skip.
-    await page.goto('/admin/audit')
+    await page.goto('/settings/audit')
     await expect(
       page
         .getByText(

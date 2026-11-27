@@ -302,8 +302,8 @@ test.describe('freeing iCloud storage', () => {
     await page.clock.install()
     await open(page, '/free-space', 'super-admin')
     await startAsDesigned(page, zhT)
-    await page.goto('/me')
-    await expect(page.getByRole('heading', { level: 1, name: zhT('Me') })).toBeVisible()
+    await page.goto('/settings/vault')
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Vault') })).toBeVisible()
     await expect(page.getByText('128 GB')).toBeVisible()
     await advance(page, '05:00')
     await expect(page.getByText('166 GB')).toBeVisible()
@@ -316,7 +316,7 @@ test.describe('freeing iCloud storage', () => {
       }),
     ).toBeVisible()
     await page.getByRole('link', { name: zhT('Back to the account') }).click()
-    await expect(page).toHaveURL(/\/me\/accounts\/a_ming$/)
+    await expect(page).toHaveURL(/\/settings\/accounts\/a_ming$/)
     // Once read, the result is not shown again; the moved photos are gone from the choice.
     await page.goto('/free-space')
     await expect(
@@ -475,7 +475,7 @@ test.describe('who may free iCloud storage', () => {
     ).toBeVisible()
     await expect(page.getByRole('link', { name: zhT('Open the account') })).toHaveAttribute(
       'href',
-      '/me/accounts/a_ming',
+      '/settings/accounts/a_ming',
     )
     await scan(page)
     const refused = await api(page, 'POST', '/accounts/a_ming/free-space/runs', {

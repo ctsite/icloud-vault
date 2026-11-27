@@ -1,4 +1,4 @@
-import { expect, mock, open, test, zhT } from './fixtures'
+import { expect, mock, open, openAvatarMenu, test, zhT } from './fixtures'
 
 test('first-run setup: code, super administrator, two-step verification, iCloud account', async ({
   page,
@@ -56,13 +56,18 @@ test('first-run setup: code, super administrator, two-step verification, iCloud 
   await page.getByRole('button', { name: zhT('Skip for now and go to Photos') }).click()
 
   await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
-  const sidebar = page.getByRole('complementary')
-  await expect(sidebar.getByText(zhT('Super administrator'))).toBeVisible()
+  await openAvatarMenu(page, zhT)
+  await expect(
+    page
+      .getByRole('dialog', { name: zhT('Settings and account') })
+      .getByText(new RegExp(zhT('Super administrator'))),
+  ).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // Setup is over: the setup pages now lead to Photos.
   await page.goto('/setup')
   await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
-  await page.goto('/me')
+  await page.goto('/settings/security')
   await expect(
     page.getByRole('button', {
       name: new RegExp(zhT('Two-step verification (TOTP)').replace(/[()（）]/g, '.')),

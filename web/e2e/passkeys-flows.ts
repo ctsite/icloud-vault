@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
-import { expect, mock, type Translate } from './fixtures'
+import { expect, mock, signOutFromMenu, type Translate } from './fixtures'
 import { startsWith, tabTo } from './link-flows'
 
 import { suggestPasskeyName } from '../src/features/passkeys/name'
@@ -141,20 +141,16 @@ export async function meWithPasskey(
   scenario: 'user' | 'admin' | 'super-admin',
   name?: string,
 ): Promise<void> {
-  await page.goto(`/me?mock=${scenario}`)
+  await page.goto(`/settings/security?mock=${scenario}`)
   await openPasskeys(page, tr)
   await addPasskey(page, tr, { name })
   await closePasskeys(page)
 }
 
-/** Signs out from Me (the button at the bottom). */
+/** Signs out from the avatar's menu. */
 export async function signOutFromMe(page: Page, tr: Translate): Promise<void> {
-  await page.goto('/me')
-  await page
-    .getByRole('button', { name: tr('Sign out'), exact: true })
-    .last()
-    .click()
-  await expect(page.getByRole('heading', { name: tr('Sign in'), exact: true })).toBeVisible()
+  await page.goto('/settings/security')
+  await signOutFromMenu(page, tr)
 }
 
 /** The sign-in page's passkey button. */

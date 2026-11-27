@@ -178,7 +178,7 @@ export function Component() {
             <span>
               <span className="text-muted-foreground">
                 <Trans
-                  i18nKey="<strong>Add the first iCloud account</strong> (optional): you can also add it later under Administration › iCloud accounts."
+                  i18nKey="<strong>Add the first iCloud account</strong> (optional): you can also add it later under Settings › iCloud accounts."
                   components={strong}
                 />
               </span>

@@ -44,12 +44,14 @@ test('first-run setup with the code from the log creates the super administrator
   await expect(
     page.getByRole('img', { name: zhT('QR code for two-step verification') }),
   ).toBeVisible()
-  await page.getByRole('button', { name: zhT('Skip for now, set it up later under Me') }).click()
+  await page
+    .getByRole('button', { name: zhT('Skip for now, set it up later in Sign-in and security') })
+    .click()
   await expect(page).toHaveURL(/\/setup\/icloud$/)
   await page.getByRole('button', { name: zhT('Skip for now and go to Photos') }).click()
   await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
-  // The super administrator, by name, on Me.
-  await page.goto('/me')
+  // The super administrator, by name, in Sign-in and security.
+  await page.goto('/settings/security')
   await expect(page.getByText(admin.displayName).first()).toBeVisible()
   await scan(page)
 })
@@ -65,8 +67,8 @@ test('signing in: a wrong password says how many tries are left, then sign-in lo
   )
   await setUpServer(page, server)
   await signOutViaApi(page)
-  await page.goto('/me')
-  await expect(page).toHaveURL(/\/login\?next=%2Fme$/)
+  await page.goto('/settings/security')
+  await expect(page).toHaveURL(/\/login\?next=%2Fsettings%2Fsecurity$/)
   await signIn(page, admin.username, 'not the password at all')
   await expect(page.getByRole('alert')).toHaveText(
     zhT(
@@ -122,7 +124,7 @@ test('two-step verification from Me asks for the password when the sign-in is no
   )
   await setUpServer(page, server)
   ageSessions(server)
-  await page.goto('/me')
+  await page.goto('/settings/security')
   await page
     .getByRole('button', {
       name: new RegExp(zhT('Two-step verification (TOTP)').replace(/[()（）]/g, '.')),
@@ -162,7 +164,7 @@ test('two-step verification from Me asks for the password when the sign-in is no
 test('changing the password, then signing in with the new one', async ({ page, server, api }) => {
   api.expect('401 POST /api/v1/session auth.invalid_credentials')
   await setUpServer(page, server)
-  await page.goto('/me')
+  await page.goto('/settings/security')
   await page.getByRole('button', { name: zhT('Change password') }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel(zhT('Current password')).fill(admin.password)
@@ -173,7 +175,9 @@ test('changing the password, then signing in with the new one', async ({ page, s
   await expect(page.getByText(zhT('Password changed')).first()).toBeVisible()
   // The session was renewed: the page keeps working.
   await page.reload()
-  await expect(page.getByRole('heading', { level: 1, name: zhT('Me') })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { level: 1, name: zhT('Sign-in and security') }),
+  ).toBeVisible()
   await signOutViaApi(page)
   await page.goto('/')
   await signIn(page, admin.username, admin.password)
@@ -189,22 +193,24 @@ test('language and theme are kept on the server and follow the user', async ({
   browser,
 }) => {
   await setUpServer(page, server)
-  await page.goto('/me')
-  await page.getByRole('radio', { name: zhT('Dark') }).click()
+  await page.goto('/settings/appearance')
+  await page.getByRole('radio', { name: zhT('Dark'), exact: true }).check()
   await expect(page.locator('html')).toHaveClass(/dark/)
-  await page.getByRole('button', { name: new RegExp(zhT('Language')) }).click()
-  await page.getByRole('dialog').getByRole('radio', { name: 'English' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click()
-  await expect(page.getByRole('heading', { level: 1, name: 'Me' })).toBeVisible()
+  await page.getByRole('main').getByRole('radio', { name: 'English' }).click()
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Appearance and language' }),
+  ).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('heading', { level: 1, name: 'Me' })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Appearance and language' }),
+  ).toBeVisible()
   await expect(page.locator('html')).toHaveClass(/dark/)
 
   // Another browser: signing in brings the same choices.
   const other = await browser.newPage({ baseURL: server.url, locale: 'zh-TW' })
   await other.goto('/login')
   await signIn(other, admin.username, admin.password)
-  await expect(other.getByRole('heading', { level: 1, name: 'Photos' })).toBeVisible()
+  await expect(other.getByRole('heading', { level: 1, name: 'Photos' })).toBeAttached()
   await expect(other.locator('html')).toHaveClass(/dark/)
   await expect(other.locator('html')).toHaveAttribute('lang', 'en')
   await other.close()
@@ -216,7 +222,7 @@ test('the notification centre opens and the event stream stays connected', async
 }) => {
   await setUpServer(page, server)
   const stream = page.waitForResponse((response) => response.url().includes('/api/v1/events'))
-  await page.goto('/me')
+  await page.goto('/settings/notifications')
   expect((await stream).status()).toBe(200)
   await page
     .getByRole('button', { name: zhT('Notifications') })

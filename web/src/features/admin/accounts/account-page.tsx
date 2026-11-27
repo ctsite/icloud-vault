@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 
-import { BackupCard, ScheduleCard, SignInCard, SpaceCard, SyncModeCard, ViewersCard } from './cards'
+import { BackupCard, ScheduleCard, SignInCard, SpaceCard, SyncModeCard } from './cards'
 import {
   AddViewerDialog,
   ChangeOwnerDialog,
@@ -17,12 +17,13 @@ import { useDialogs } from './hooks'
 import { HeldNotice, StatusNotice } from './notices'
 import { RemoveAccountDialog, TurnOffDialog } from './shared'
 import { CurrentSyncCard } from './sync-card'
-import { SettingsTab, ViewersTab } from './tabs'
+import { FiltersCard, NameCard, TurnOffAndRemove, VersionsCard, ViewersTab } from './tabs'
 
 import { useAccountDetail, useSyncControl, useUpdateAccount } from '@/api/accounts'
 import { errorMessage, hasCode } from '@/api/errors'
 import { useCurrentUser } from '@/api/queries'
 import type { AccountDetail, UserSummary } from '@/api/types'
+import { paths, type AccountTab } from '@/app/paths'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -30,7 +31,6 @@ import {
   KeyIcon,
   MoreIcon,
 } from '@/components/icons/icons'
-import { NotificationBell } from '@/components/shell/notification-center'
 import { PageBody } from '@/components/shell/page'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Alert } from '@/components/ui/alert'
@@ -48,20 +48,28 @@ import { StatusPill } from '@/components/ui/status'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { formatNumber } from '@/lib/format'
+import { features } from '@/lib/features'
 import { useIsDesktop } from '@/lib/hooks'
 
-const tabs = ['overview', 'history', 'viewers', 'settings'] as const
-type Tab = (typeof tabs)[number]
+/** The account's tabs, each at its own address (paths.account); Files waits for its feature. */
+const tabs: readonly AccountTab[] = features.files
+  ? ['overview', 'photos', 'files', 'access', 'sign-in']
+  : ['overview', 'photos', 'access', 'sign-in']
+type Tab = AccountTab
+
+/** The tabs before this layout, by their old `#hash`. */
+const oldHashes: Record<string, Tab> = {
+  history: 'overview',
+  viewers: 'access',
+  settings: 'photos',
+}
 
 type DialogName = 'schedule' | 'mode' | 'filters' | 'viewer' | 'self' | 'owner' | 'off' | 'remove'
 
-/** Where "back" goes: the administration's list, or Me for owners and viewers. */
+/** Where "back" goes: the list of iCloud accounts. */
 function useBack(): { to: string; label: string } {
   const { t } = useTranslation()
-  const location = useLocation()
-  return location.pathname.startsWith('/admin/')
-    ? { to: '/admin/accounts', label: t('iCloud accounts') }
-    : { to: '/me', label: t('Me') }
+  return { to: paths.accounts, label: t('iCloud accounts') }
 }
 
 type OpenDialog = (name: DialogName, from?: HTMLElement | null) => void
@@ -154,7 +162,6 @@ function HeaderActions({ account, onDialog }: { account: AccountDetail; onDialog
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
-      {desktop ? <NotificationBell /> : null}
       {control.isError || update.isError ? (
         <p role="alert" className="w-full text-sm text-st-err">
           {errorMessage(t, control.error ?? update.error)}
@@ -223,41 +230,26 @@ function Header({ account, onDialog }: { account: AccountDetail; onDialog: OpenD
 
 function Overview({
   account,
-  onDialog,
+  showAll,
   onShowHistory,
 }: {
   account: AccountDetail
-  onDialog: OpenDialog
+  /** Every run of the history, not only the latest. */
+  showAll: boolean
   onShowHistory: () => void
 }) {
   const desktop = useIsDesktop()
-  const manage = account.canManage
   return (
     <div className="flex flex-col gap-6">
       {account.held ? <HeldNotice account={account} held={account.held} /> : null}
       <StatusNotice account={account} />
-      <div className="flex flex-wrap items-start gap-6">
-        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-6">
-          <CurrentSyncCard account={account} />
-          <SyncHistory
-            account={account}
-            limit={desktop ? 5 : 3}
-            onShowAll={onShowHistory}
-            hideWhenEmpty
-          />
-        </div>
-        <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4">
-          <ScheduleCard
-            account={account}
-            onChange={manage ? () => onDialog('schedule') : undefined}
-          />
-          <SyncModeCard account={account} onChange={manage ? () => onDialog('mode') : undefined} />
-          <SpaceCard account={account} />
-          <SignInCard account={account} />
-          <ViewersCard account={account} onAdd={manage ? () => onDialog('viewer') : undefined} />
-          <BackupCard account={account} />
-        </div>
-      </div>
+      <CurrentSyncCard account={account} />
+      <SyncHistory
+        account={account}
+        limit={showAll ? undefined : desktop ? 5 : 3}
+        onShowAll={showAll ? undefined : onShowHistory}
+        hideWhenEmpty
+      />
     </div>
   )
 }
@@ -266,23 +258,16 @@ function Loaded({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
   const user = useCurrentUser()
   const admin = user.role === 'admin' || user.role === 'super_admin'
-  const location = useLocation()
   const navigate = useNavigate()
   const back = useBack()
   const dialogs = useDialogs<DialogName>()
   const { opening } = dialogs
   const [removing, setRemoving] = useState<UserSummary | null>(null)
-  const hash = location.hash.slice(1)
-  const tab: Tab = tabs.includes(hash as Tab) ? (hash as Tab) : 'overview'
+  const [allHistory, setAllHistory] = useState(false)
+  const params = useParams()
+  const tab: Tab = tabs.includes(params.tab as Tab) ? (params.tab as Tab) : 'overview'
   const setTab = (next: string) =>
-    void navigate(
-      {
-        pathname: location.pathname,
-        search: location.search,
-        hash: next === 'overview' ? '' : `#${next}`,
-      },
-      { replace: true },
-    )
+    void navigate({ pathname: paths.account(account.id, next as Tab) }, { replace: true })
   const openDialog = dialogs.open
   const dialogProps = (name: DialogName) => ({ account, ...dialogs.props(name) })
   const manage = account.canManage
@@ -292,21 +277,35 @@ function Loaded({ account }: { account: AccountDetail }) {
       <Tabs value={tab} onValueChange={setTab} className="flex flex-col">
         <TabsList aria-label={t('Account details')}>
           <TabsTrigger value="overview">{t('Overview', { context: 'account' })}</TabsTrigger>
-          <TabsTrigger value="history">{t('Sync history')}</TabsTrigger>
-          <TabsTrigger value="viewers">{t('Who can see it')}</TabsTrigger>
-          <TabsTrigger value="settings">{t('Settings')}</TabsTrigger>
+          <TabsTrigger value="photos">{t('Photos', { context: 'account' })}</TabsTrigger>
+          {features.files ? <TabsTrigger value="files">{t('Files')}</TabsTrigger> : null}
+          <TabsTrigger value="access">{t('Who can see it')}</TabsTrigger>
+          <TabsTrigger value="sign-in">{t('Sign-in and schedule')}</TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="pt-5">
           <Overview
             account={account}
-            onDialog={openDialog}
-            onShowHistory={() => setTab('history')}
+            showAll={allHistory}
+            onShowHistory={() => setAllHistory(true)}
           />
         </TabsContent>
-        <TabsContent value="history" className="pt-5">
-          <SyncHistory account={account} />
+        <TabsContent value="photos" className="pt-5">
+          <div className="flex max-w-[880px] flex-col gap-4">
+            <NameCard key={account.name} account={account} />
+            <SyncModeCard
+              account={account}
+              onChange={manage ? () => openDialog('mode') : undefined}
+            />
+            <VersionsCard account={account} />
+            <FiltersCard
+              account={account}
+              onChange={manage ? () => openDialog('filters') : undefined}
+            />
+            <BackupCard account={account} />
+            <SpaceCard account={account} />
+          </div>
         </TabsContent>
-        <TabsContent value="viewers" className="pt-5">
+        <TabsContent value="access" className="pt-5">
           <ViewersTab
             account={account}
             onAdd={() => openDialog('viewer')}
@@ -317,14 +316,15 @@ function Loaded({ account }: { account: AccountDetail }) {
             onChangeOwner={admin ? () => openDialog('owner') : undefined}
           />
         </TabsContent>
-        <TabsContent value="settings" className="pt-5">
-          <SettingsTab
-            account={account}
-            onSchedule={manage ? () => openDialog('schedule') : undefined}
-            onMode={manage ? () => openDialog('mode') : undefined}
-            onFilters={manage ? () => openDialog('filters') : undefined}
-            onRemoved={() => void navigate(back.to)}
-          />
+        <TabsContent value="sign-in" className="pt-5">
+          <div className="flex max-w-[880px] flex-col gap-4">
+            <SignInCard account={account} />
+            <ScheduleCard
+              account={account}
+              onChange={manage ? () => openDialog('schedule') : undefined}
+            />
+            <TurnOffAndRemove account={account} onRemoved={() => void navigate(back.to)} />
+          </div>
         </TabsContent>
       </Tabs>
       <ScheduleDialog key={`schedule-${opening}`} {...dialogProps('schedule')} />
@@ -358,10 +358,16 @@ function Loaded({ account }: { account: AccountDetail }) {
  */
 export function Component() {
   const { t } = useTranslation()
-  const { id = '' } = useParams()
+  const { id = '', tab } = useParams()
+  const location = useLocation()
   const back = useBack()
   const detail = useAccountDetail(id)
   usePageTitle(detail.data?.name ?? t('iCloud account'))
+  const old = oldHashes[location.hash.slice(1)]
+  if (old) return <Navigate to={paths.account(id, old)} replace />
+  if (tab !== undefined && !tabs.includes(tab as Tab)) {
+    return <Navigate to={paths.account(id)} replace />
+  }
   return (
     <PageBody className="md:gap-5 md:pt-6">
       {detail.isPending ? (

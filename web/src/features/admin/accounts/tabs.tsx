@@ -136,7 +136,7 @@ export function ViewersTab({
   )
 }
 
-function NameCard({ account }: { account: AccountDetail }) {
+export function NameCard({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
   const id = useId()
   const update = useUpdateAccount(account.id)
@@ -186,7 +186,7 @@ const versionKeys = [
   'recentlyDeleted',
 ] as const satisfies readonly (keyof Versions)[]
 
-function VersionsCard({ account }: { account: AccountDetail }) {
+export function VersionsCard({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
   const id = useId()
   const update = useUpdateAccount(account.id)
@@ -249,7 +249,13 @@ function VersionsCard({ account }: { account: AccountDetail }) {
   )
 }
 
-function FiltersCard({ account, onChange }: { account: AccountDetail; onChange?: () => void }) {
+export function FiltersCard({
+  account,
+  onChange,
+}: {
+  account: AccountDetail
+  onChange?: () => void
+}) {
   const { t } = useTranslation()
   const id = useId()
   const f = account.filters
@@ -308,7 +314,7 @@ function DangerRow({ title, body, action }: { title: string; body: string; actio
   )
 }
 
-function TurnOffAndRemove({
+export function TurnOffAndRemove({
   account,
   onRemoved,
 }: {

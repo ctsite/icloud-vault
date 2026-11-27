@@ -20,9 +20,10 @@ import { cn } from '@/lib/utils'
 import { daysAfter, formatDuration } from './flow'
 import { useHeadingFocus } from './hooks'
 import { AccountBadge, FlowFrame } from './layout'
+import { paths } from '@/app/paths'
 
 function accountPath(id: string): string {
-  return `/me/accounts/${encodeURIComponent(id)}`
+  return paths.account(id)
 }
 
 /** Step 5 and its result: the countdown, the batches, then what happened. */

@@ -21,14 +21,13 @@ import { PasswordInput } from '@/components/ui/password-input'
 import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatusPill } from '@/components/ui/status'
 import { formatDate } from '@/lib/format'
+import { paths } from '@/app/paths'
 
 const formId = 'sign-in-again'
 
 /** The account's own page: in administration for administrators, under Me for its owner. */
 function accountPath(admin: boolean, id: string): string {
-  return admin
-    ? `/admin/accounts/${encodeURIComponent(id)}`
-    : `/me/accounts/${encodeURIComponent(id)}`
+  return admin ? paths.account(id) : paths.account(id)
 }
 
 function useLeave(fallback: string) {

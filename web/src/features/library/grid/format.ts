@@ -62,6 +62,24 @@ export function dayShort(day: string, language: Language, now: Date = new Date()
   }).format(date)
 }
 
+/** The day within its month, under the month's large heading: Sunday 23 (the date, then the weekday, in Chinese). */
+export function dayInMonth(day: string, language: Language): string {
+  const date = dayDate(day)
+  if (zh(language)) {
+    return `${formatter(language, { day: 'numeric' }).format(date)} ${formatter(language, { weekday: 'long' }).format(date)}`
+  }
+  return formatter(language, { weekday: 'long', day: 'numeric' }).format(date)
+}
+
+/** The month's large heading: its name (November; the month's number in Chinese), the year beside it. */
+export function monthParts(month: string, language: Language): { name: string; year: string } {
+  const date = dayDate(`${month}-01`)
+  return {
+    name: formatter(language, { month: zh(language) ? 'numeric' : 'long' }).format(date),
+    year: formatter(language, { year: 'numeric' }).format(date).replace(/\D+$/, ''),
+  }
+}
+
 /** A month heading and the scrubber's label: November 2026. */
 export function monthTitle(month: string, language: Language): string {
   return formatter(language, { year: 'numeric', month: 'long' }).format(dayDate(`${month}-01`))

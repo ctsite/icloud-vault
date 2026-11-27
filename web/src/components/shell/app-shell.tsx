@@ -1,36 +1,22 @@
-import { Outlet } from 'react-router'
+import { useLocation } from 'react-router'
 
 import { useServerEvents } from '@/api/events'
 
-import { ConnectionBanner } from './connection-banner'
+import { LibraryShell } from './library-shell'
 import { useRouteFocus } from './route-focus'
-import { Sidebar } from './sidebar'
-import { SkipLink } from './skip-link'
-import { TabBar } from './tab-bar'
+import { SettingsShell } from './settings-shell'
 
-import { useIsDesktop } from '@/lib/hooks'
+import { paths } from '@/app/paths'
 
 /**
- * The signed-in layout. Desktop and tablet (768 px and wider): the sidebar on
- * the left. Phones: the bottom tab bar; administration is reached from Me.
+ * The signed-in layout: the photo pages float their controls over the
+ * photos (LibraryShell); the settings and administration space has its own
+ * top bar and the site's only side list (SettingsShell).
  */
 export function AppShell() {
   useRouteFocus()
   useServerEvents()
-  const desktop = useIsDesktop()
-  return (
-    <div className="min-h-dvh md:flex">
-      <SkipLink />
-      {desktop ? <Sidebar /> : null}
-      <main
-        id="main"
-        tabIndex={-1}
-        className="flex min-w-0 flex-1 flex-col pb-[calc(78px+env(safe-area-inset-bottom))] md:pb-0"
-      >
-        <ConnectionBanner />
-        <Outlet />
-      </main>
-      {desktop ? null : <TabBar className="fixed inset-x-0 bottom-0 z-40" />}
-    </div>
-  )
+  const { pathname } = useLocation()
+  const settings = pathname === paths.settings || pathname.startsWith(`${paths.settings}/`)
+  return settings ? <SettingsShell /> : <LibraryShell />
 }

@@ -23,9 +23,9 @@ test('a user an administrator created with a temporary password chooses a new on
   await setUpServer(page, server)
   await createUserViaApi(page, hua, true)
   await signOutViaApi(page)
-  await page.goto('/me')
+  await page.goto('/settings/security')
   await signIn(page, hua.username, hua.password)
-  await expect(page).toHaveURL(/\/required\?next=%2Fme$/)
+  await expect(page).toHaveURL(/\/required\?next=%2Fsettings%2Fsecurity$/)
   await expect(page.getByRole('heading', { name: zhT('Choose a new password') })).toBeVisible()
   await scan(page)
   // The server refuses everything else meanwhile.
@@ -38,9 +38,11 @@ test('a user an administrator created with a temporary password chooses a new on
   await page.getByLabel(zhT('New password'), { exact: true }).fill('hua chose this sentence')
   await page.getByLabel(zhT('Enter the new password again')).fill('hua chose this sentence')
   await page.getByRole('button', { name: zhT('Save and continue') }).click()
-  await expect(page.getByRole('heading', { level: 1, name: zhT('Me') })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { level: 1, name: zhT('Sign-in and security') }),
+  ).toBeVisible()
   // A plain user has no administration, in the page and in the API.
-  await page.goto('/admin')
+  await page.goto('/settings/overview')
   await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(zhT('Overview'))
   const users = await page.evaluate(async () => (await fetch('/api/v1/users')).status)
   expect(users).toBe(403)

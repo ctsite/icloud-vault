@@ -68,7 +68,6 @@ function ListHeader({
     return (
       <PageHeader
         title={title}
-        bell={false}
         back={back}
         actions={
           <>
@@ -85,7 +84,6 @@ function ListHeader({
       <Breadcrumb trail={trail} current={title} />
       <PageHeader
         title={title}
-        bell={false}
         description={lines ? <span className="flex flex-col gap-1">{lines}</span> : undefined}
         actions={actions}
       />
@@ -312,7 +310,11 @@ function AlbumView({ tree, album }: { tree: AlbumTree; album: AlbumSummary }) {
                   className="absolute inset-0 bg-linear-to-b from-photo-badge/50 via-transparent via-40% to-photo-badge"
                 />
                 <div className="absolute inset-x-2 top-2 flex justify-between">
-                  <Button variant="glass" asChild className="h-11 gap-1 rounded-full pr-3.5 pl-2">
+                  <Button
+                    variant="glass-thin"
+                    asChild
+                    className="h-11 gap-1 rounded-full pr-3.5 pl-2"
+                  >
                     <Link to={back.to}>
                       <ChevronLeftIcon />
                       {back.label}
@@ -320,7 +322,7 @@ function AlbumView({ tree, album }: { tree: AlbumTree; album: AlbumSummary }) {
                   </Button>
                   <SelectButton
                     selection={selection}
-                    variant="glass"
+                    variant="glass-thin"
                     className="h-11 rounded-full px-4"
                     disabled={empty}
                   />

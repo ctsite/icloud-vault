@@ -88,7 +88,7 @@ test.use({ serverOptions: { prepare: seedAccounts(hua, ming) } })
 
 test('the list and an account as the super administrator', async ({ page, server }) => {
   await setUpServer(page, server)
-  await page.goto('/admin/accounts')
+  await page.goto('/settings/accounts')
   await expect(page.getByRole('heading', { level: 1, name: zhT('iCloud accounts') })).toBeVisible()
   for (const account of [hua, ming]) {
     const line = row(page, account.appleId)
@@ -109,11 +109,13 @@ test('the list and an account as the super administrator', async ({ page, server
   await row(page, hua.appleId).getByRole('link', { name: hua.name }).first().click()
   await expect(page.getByRole('heading', { level: 1, name: hua.name })).toBeVisible()
   const id = await accountId(page, hua.name)
-  await expect(page).toHaveURL(new RegExp(`/admin/accounts/${id}`))
+  await expect(page).toHaveURL(new RegExp(`/settings/accounts/${id}`))
   await expect(
     page.getByRole('link', { name: zhT('Sign in again'), exact: true }).first(),
   ).toHaveAttribute('href', `/accounts/${id}/verify`)
+  await page.getByRole('tab', { name: zhT('Sign-in and schedule') }).click()
   await expect(region(page, zhT('Apple sign-in'))).toContainText(zhT('Expired', {}, 'trust'))
+  await page.getByRole('tab', { name: zhT('Photos', {}, 'account') }).click()
   await expect(region(page, zhT('Backup folder'))).toContainText(join(server.photos, hua.folder))
   await scan(page)
 })
@@ -124,7 +126,7 @@ test('its settings: schedule, sync mode, versions, filters and name, kept by the
 }) => {
   await setUpServer(page, server)
   const id = await accountId(page, hua.name)
-  await page.goto(`/admin/accounts/${id}`)
+  await page.goto(`/settings/accounts/${id}/sign-in`)
   await expect(page.getByRole('heading', { level: 1, name: hua.name })).toBeVisible()
 
   // Schedule: once a day, between two and six.
@@ -153,7 +155,8 @@ test('its settings: schedule, sync mode, versions, filters and name, kept by the
     windows: [{ start: '02:00', end: '06:00' }],
   })
 
-  // Mirror mode only deliberately, then back to vault mode.
+  // Mirror mode only deliberately, then back to vault mode, on the photos tab.
+  await page.getByRole('tab', { name: zhT('Photos', {}, 'account') }).click()
   const mode = region(page, zhT('Sync mode'))
   await mode.getByRole('button', { name: zhT('Change', {}, 'mode') }).click()
   const modeDialog = page.getByRole('dialog', { name: zhT('Sync mode') })
@@ -176,8 +179,7 @@ test('its settings: schedule, sync mode, versions, filters and name, kept by the
   await expect(mode.getByText(zhT('Vault', {}, 'mode'), { exact: true })).toBeVisible()
   expect((await detail(page, id)).policy.mode).toBe('vault')
 
-  // Versions, filters and the name, on the settings tab.
-  await page.getByRole('tab', { name: zhT('Settings') }).click()
+  // Versions, filters and the name, on the same tab.
   // Filters: only two albums.
   await region(page, zhT('Filters'))
     .getByRole('button', { name: zhT('Change', {}, 'filters') })
@@ -241,10 +243,10 @@ test('who can see it: a viewer added and removed, and a new owner', async ({ pag
   await createUserViaApi(page, huaUser)
   await createUserViaApi(page, meilingUser)
   const id = await accountId(page, hua.name)
-  await page.goto(`/admin/accounts/${id}`)
+  await page.goto(`/settings/accounts/${id}/access`)
 
   // A viewer, from the candidates.
-  const who = region(page, zhT('Who can see it'))
+  const who = page.getByRole('main')
   await who.getByRole('button', { name: zhT('Add viewer') }).click()
   const add = page.getByRole('dialog', { name: zhT('Add a viewer') })
   await expect(add.getByRole('radio')).toHaveCount(2)
@@ -291,7 +293,7 @@ test('who can see it: a viewer added and removed, and a new owner', async ({ pag
   expect(nobody.body.fields.userId?.code).toBe('owner.required')
 
   // The audit log tells it (who the owner before was is checked on its own, below).
-  await page.goto('/admin/audit')
+  await page.goto('/settings/audit')
   const ownerChange = serverText(
     '{actor} made {target} the owner of an iCloud account; {previous}, the owner before, can still see it as a viewer.',
     { actor: admin.displayName, target: huaUser.displayName, previous: '\u0000' },
@@ -327,7 +329,7 @@ test('the audit log names the owner before an owner change as everyone else is n
     userId: await userId(page, huaUser.username),
   })
   expect(owner.status).toBe(200)
-  await page.goto('/admin/audit')
+  await page.goto('/settings/audit')
   await expect(
     page
       .getByText(
@@ -360,14 +362,13 @@ test('the owner manages their account, a viewer only looks, anyone else finds no
   ).toBe(200)
   await signOutViaApi(page)
 
-  // The owner: on Me, and managing it, but not turning it off or removing it.
+  // The owner: managing it, but not turning it off or removing it.
   await signIn(page, huaUser.username, huaUser.password)
-  await page.goto(`/me/accounts/${id}`)
+  await page.goto(`/settings/accounts/${id}/sign-in`)
   await expect(page.getByRole('heading', { level: 1, name: hua.name })).toBeVisible()
   await expect(
     region(page, zhT('Schedule')).getByRole('button', { name: zhT('Change', {}, 'schedule') }),
   ).toBeVisible()
-  await page.getByRole('tab', { name: zhT('Settings') }).click()
   await expect(
     page.getByText(zhT('Only an administrator can turn this account off or remove it.')),
   ).toBeVisible()
@@ -378,7 +379,7 @@ test('the owner manages their account, a viewer only looks, anyone else finds no
 
   // A viewer: read only, and the API refuses changes.
   await signIn(page, meilingUser.username, meilingUser.password)
-  await page.goto(`/me/accounts/${id}`)
+  await page.goto(`/settings/accounts/${id}/sign-in`)
   await expect(page.getByRole('heading', { level: 1, name: hua.name })).toBeVisible()
   await expect(page.getByRole('button', { name: zhT('Change', {}, 'schedule') })).toHaveCount(0)
   expect((await callApi(page, 'PATCH', `/accounts/${id}`, { name: 'Mine' })).status).toBe(403)
@@ -387,7 +388,7 @@ test('the owner manages their account, a viewer only looks, anyone else finds no
 
   // Someone else: not found, in the page and the API.
   await signIn(page, qiangUser.username, qiangUser.password)
-  await page.goto(`/me/accounts/${id}`)
+  await page.goto(`/settings/accounts/${id}`)
   await expect(
     page.getByRole('heading', { level: 1, name: zhT('This iCloud account was not found') }),
   ).toBeVisible()
@@ -409,8 +410,7 @@ test('removing an account keeps its files; erasing deletes only what the service
 
   // From the page: the files stay.
   const id = await accountId(page, hua.name)
-  await page.goto(`/admin/accounts/${id}`)
-  await page.getByRole('tab', { name: zhT('Settings') }).click()
+  await page.goto(`/settings/accounts/${id}/sign-in`)
   await page.getByRole('button', { name: zhT('Remove…') }).click()
   const dialog = page.getByRole('dialog', { name: zhT('Remove {name}?', { name: hua.name }) })
   await expect(dialog).toContainText(huaFolder)
@@ -419,7 +419,7 @@ test('removing an account keeps its files; erasing deletes only what the service
     .getByLabel(zhT('Type the name, {name}, to confirm', { name: hua.name }))
     .fill(hua.name)
   await dialog.getByRole('button', { name: zhT('Remove iCloud account') }).click()
-  await expect(page).toHaveURL(/\/admin\/accounts$/)
+  await expect(page).toHaveURL(/\/settings\/accounts$/)
   await expect(page.getByText(hua.appleId)).toHaveCount(0)
   expect(readFileSync(join(huaFolder, 'notes.txt'), 'utf8')).toBe('kept by hand')
 
@@ -446,7 +446,7 @@ test('removing an account keeps its files; erasing deletes only what the service
   expect(erased.status).toBe(200)
   expect(erased.body).toEqual({ filesErased: 0, filesKept: 0 })
   expect(existsSync(join(mingFolder, 'notes.txt'))).toBe(true)
-  await page.goto(`/admin/accounts/${other}`)
+  await page.goto(`/settings/accounts/${other}`)
   await expect(
     page.getByRole('heading', { level: 1, name: zhT('This iCloud account was not found') }),
   ).toBeVisible()

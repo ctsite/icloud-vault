@@ -26,7 +26,7 @@ async function openAbout(
   scenario: 'admin' | 'super-admin',
   ...tweaks: string[]
 ) {
-  await open(page, '/admin/about', scenario, ...tweaks)
+  await open(page, '/settings/about', scenario, ...tweaks)
   await expect(page.getByRole('heading', { name: tr('About and updates'), level: 1 })).toBeVisible()
 }
 
@@ -132,8 +132,8 @@ async function upgradeFlow(page: Page, tr: Translate) {
   await expect(page.getByRole('region', { name: tr('New features you can use now') })).toBeVisible()
   await scan(page)
   await page.getByRole('link', { name: tr('Back to overview') }).click()
-  await expect(page).toHaveURL(/\/admin$/)
-  await page.goto('/admin/about')
+  await expect(page).toHaveURL(/\/settings$/)
+  await page.goto('/settings/about')
   await expect(page.getByRole('heading', { name: tr('Up to date') })).toBeVisible()
 }
 
@@ -342,7 +342,7 @@ test.describe('upgrading', () => {
       page.getByText(zhT('Restarting; this page comes back by itself when done')),
     ).toBeVisible()
     // Opening the website while it is away.
-    await page.goto('/admin')
+    await page.goto('/settings/overview')
     await expect(
       page.getByRole('heading', { name: zhT("Can't reach Vault for iCloud") }),
     ).toBeVisible()
@@ -426,7 +426,7 @@ test.describe('upgrading', () => {
 
   test('nothing to show: the upgrade page goes to About and updates', async ({ page }) => {
     await open(page, '/upgrade', 'admin')
-    await expect(page).toHaveURL(/\/admin\/about$/)
+    await expect(page).toHaveURL(/\/settings\/about$/)
   })
 })
 
@@ -449,7 +449,7 @@ test.describe('who may', () => {
   test('users get neither About and updates nor the upgrade, from the page or the API', async ({
     page,
   }) => {
-    for (const path of ['/admin/about', '/upgrade']) {
+    for (const path of ['/settings/about', '/upgrade']) {
       await open(page, path, 'user')
       await expect(
         page.getByRole('heading', { name: zhT('Only administrators can see this page') }),
@@ -467,9 +467,9 @@ for (const scheme of ['light', 'dark'] as const) {
   test.describe(`about and the upgrade, ${scheme}`, () => {
     test.use({ colorScheme: scheme })
     const states: [string, string, string[]][] = [
-      ['about', '/admin/about', []],
-      ['preview', '/admin/about', ['preview-channel']],
-      ['skipped', '/admin/about', ['update-skipped']],
+      ['about', '/settings/about', []],
+      ['preview', '/settings/about', ['preview-channel']],
+      ['skipped', '/settings/about', ['update-skipped']],
       ['downloading', '/upgrade', ['upgrade-downloading']],
       ['succeeded', '/upgrade', ['upgrade-succeeded']],
       ['rolled back', '/upgrade', ['upgrade-rolled-back']],
@@ -498,7 +498,7 @@ test.describe('in English', () => {
     test(`no horizontal scrolling at ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       for (const [path, tweak] of [
-        ['/admin/about', 'install-manual'],
+        ['/settings/about', 'install-manual'],
         ['/upgrade', 'upgrade-downloading'],
         ['/upgrade', 'upgrade-rolled-back'],
       ] as const) {

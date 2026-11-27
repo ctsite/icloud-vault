@@ -38,7 +38,7 @@ export function SegmentedControl<T extends string>({
         // A segmented control always has one value; ignore attempts to clear it.
         if (next) onValueChange(next as T)
       }}
-      className={cn('inline-flex gap-0.5 rounded-[10px] bg-muted p-[3px]', className)}
+      className={cn('inline-flex gap-0.5 rounded-full bg-muted p-[3px]', className)}
       {...aria}
     >
       {options.map((option) => (
@@ -47,10 +47,10 @@ export function SegmentedControl<T extends string>({
           value={option.value}
           aria-label={option.ariaLabel}
           className={cn(
-            'inline-flex h-8 min-w-9 items-center justify-center gap-1.5 rounded-[7px] border-0 bg-transparent px-3',
-            'text-[13.5px] font-medium whitespace-nowrap text-muted-foreground [&_svg:not([data-size])]:size-4',
+            'inline-flex h-[34px] min-w-10 items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-3.5',
+            'text-[13.5px] font-medium whitespace-nowrap text-muted-foreground hover:text-foreground [&_svg:not([data-size])]:size-4',
             'data-[state=on]:bg-card data-[state=on]:font-semibold data-[state=on]:text-foreground data-[state=on]:shadow-e1',
-            size === 'touch' && 'h-9',
+            size === 'touch' && 'h-10',
           )}
         >
           {option.label}

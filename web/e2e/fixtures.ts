@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Locator, type Page } from '@playwright/test'
 
 import zh from '../src/i18n/locales/zh-TW.json' with { type: 'json' }
 import { fillPlaceholders, valueEnd, valueStart } from '../src/i18n/spacing'
@@ -67,7 +67,7 @@ export type Scenario = 'signed-out' | 'first-run' | 'user' | 'admin' | 'super-ad
 /** Opens a path with the mock API reset to a scenario. */
 /**
  * Opens a page with a fresh mock state: a scenario, then named tweaks
- * (src/mocks/areas/index.ts), e.g. `open(page, '/admin/accounts/a_ming', 'admin', 'held-deletions')`.
+ * (src/mocks/areas/index.ts), e.g. `open(page, '/settings/accounts/a_ming', 'admin', 'held-deletions')`.
  */
 export async function open(
   page: Page,
@@ -124,7 +124,11 @@ export const mock = {
 
 /** Signs in from the sign-in page (Traditional Chinese). */
 /** Looks up the text the page shows for an English text: zhT, or enT for an English page. */
-export type Translate = (english: string, vars?: Record<string, string | number>) => string
+export type Translate = (
+  english: string,
+  vars?: Record<string, string | number>,
+  context?: string,
+) => string
 
 export async function signIn(
   page: Page,
@@ -147,6 +151,8 @@ export async function expectNoHorizontalScroll(page: Page) {
 
 /** Runs axe (WCAG 2.2 A and AA, best practices) and fails on any finding. */
 export async function scan(page: Page, { modalListbox = false } = {}) {
+  // Colours ease over 140 ms (hover, a state just changed): measure the settled ones.
+  await page.waitForTimeout(220)
   let builder = new AxeBuilder({ page })
   if (modalListbox) {
     // An open select hides the rest of the page from assistive technology and
@@ -169,4 +175,32 @@ export async function scan(page: Page, { modalListbox = false } = {}) {
         .join(' | ')}`,
   )
   expect(summary).toEqual([])
+}
+
+/** A text as a regular expression that matches it literally. */
+export function literal(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** The avatar's button (top right): its name is "<name>: settings and account". */
+export function avatarButton(page: Page, tr: Translate): Locator {
+  const [head = '', tail = ''] = tr('{name}: settings and account', { name: '\u0000' }).split(
+    '\u0000',
+  )
+  return page.getByRole('button', { name: new RegExp(`^${literal(head)}.+${literal(tail)}`) })
+}
+
+/** Opens the avatar's menu (a popover on desktops, a sheet on phones). */
+export async function openAvatarMenu(page: Page, tr: Translate): Promise<void> {
+  await avatarButton(page, tr).first().click()
+}
+
+/** Signs out from the avatar's menu and waits for the sign-in page. */
+export async function signOutFromMenu(page: Page, tr: Translate): Promise<void> {
+  await openAvatarMenu(page, tr)
+  await page
+    .getByRole('dialog', { name: tr('Settings and account') })
+    .getByRole('button', { name: tr('Sign out'), exact: true })
+    .click()
+  await expect(page.getByRole('heading', { name: tr('Sign in'), exact: true })).toBeVisible()
 }

@@ -22,6 +22,7 @@ import { StatusPill } from '@/components/ui/status'
 import { Table, TableScroll, Td, Th, Tr } from '@/components/ui/table'
 import { adminDescription, navLabel, roleLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
+import { paths } from '@/app/paths'
 import { useIsDesktop } from '@/lib/hooks'
 
 function RoleBadge({ user }: { user: UserListItem }) {
@@ -69,7 +70,7 @@ function UserTable({ users, selected }: { users: UserListItem[]; selected: strin
                 <Tr key={user.id} selected={current}>
                   <Td>
                     <Link
-                      to={`/admin/users/${encodeURIComponent(user.id)}`}
+                      to={paths.user(user.id)}
                       aria-current={current ? 'true' : undefined}
                       className="flex items-center gap-3"
                     >
@@ -121,7 +122,7 @@ function UserCards({ users }: { users: UserListItem[] }) {
             <div className="flex min-w-0 flex-1 flex-col">
               {/* The whole card is the link's target; its name is the user's. */}
               <Link
-                to={`/admin/users/${encodeURIComponent(user.id)}`}
+                to={paths.user(user.id)}
                 className="text-sm font-semibold after:absolute after:inset-0 after:rounded-xl"
               >
                 {user.displayName}
@@ -207,13 +208,13 @@ function SiteRulesNote({ users }: { users: UserListItem[] }) {
         </p>
       </div>
       <Button variant="link" asChild className="self-center max-md:h-11">
-        <Link to="/admin/system/security">{t('Change in System settings')}</Link>
+        <Link to={paths.system('security')}>{t('Change in System settings')}</Link>
       </Button>
     </div>
   )
 }
 
-/** Administration › Users and access (`/admin/users`, `/admin/users/:id`). */
+/** Settings › Users and access (`/settings/users`, `/settings/users/:id`). */
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
@@ -225,7 +226,7 @@ export function Component() {
   const caller: Caller = { id: me.id, role: me.role }
   const list = byRole(users.data?.items ?? [])
   const title = navLabel(t, 'users')
-  const toList = () => void navigate('/admin/users')
+  const toList = () => void navigate(paths.users)
 
   const add = (
     <>
@@ -247,7 +248,7 @@ export function Component() {
       <AddUserDialog
         open={adding}
         onOpenChange={setAdding}
-        onAdded={(added) => void navigate(`/admin/users/${encodeURIComponent(added)}`)}
+        onAdded={(added) => void navigate(paths.user(added))}
       />
     </>
   )
@@ -255,11 +256,7 @@ export function Component() {
   if (users.isError) {
     return (
       <PageBody>
-        <PageHeader
-          title={title}
-          back={{ to: '/admin', label: t('Administration') }}
-          bell={desktop}
-        />
+        <PageHeader title={title} />
         <ErrorState
           as="h2"
           title={t("The users couldn't be loaded")}
@@ -286,11 +283,7 @@ export function Component() {
     const user = list.find((u) => u.id === id)
     return (
       <PageBody>
-        <PageHeader
-          title={user?.displayName ?? title}
-          back={{ to: '/admin/users', label: title }}
-          bell={false}
-        />
+        <PageHeader title={user?.displayName ?? title} back={{ to: paths.users, label: title }} />
         {users.isPending ? (
           <Skeleton className="h-64 rounded-xl" />
         ) : user ? (
@@ -305,13 +298,7 @@ export function Component() {
   const selected = list.find((u) => u.id === (id ?? list[0]?.id))
   return (
     <PageBody>
-      <PageHeader
-        title={title}
-        description={adminDescription(t, 'users')}
-        back={{ to: '/admin', label: t('Administration') }}
-        bell={desktop}
-        actions={add}
-      />
+      <PageHeader title={title} description={adminDescription(t, 'users')} actions={add} />
       {users.isPending ? (
         <Skeleton className="h-72 rounded-xl" />
       ) : desktop ? (

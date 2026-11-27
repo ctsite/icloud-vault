@@ -98,7 +98,7 @@ export class GridEngine {
     this.sections = buildSections(input.buckets, input.heading)
     this.index = new Map(this.sections.map((s, i) => [s.key, i]))
     const t = input.metrics.tiles
-    this.signature = `${input.metrics.width}|${t.kind}|${t.kind === 'square' ? t.columns : t.target}|${t.gap}|${input.heading}`
+    this.signature = `${input.metrics.width}|${t.kind}|${t.kind === 'square' ? t.columns : t.target}|${t.gap}|${input.heading}|${input.metrics.banner ?? 0}`
     this.layouts.clear()
     this.measureAll()
     return true
@@ -121,8 +121,31 @@ export class GridEngine {
     )
   }
 
-  private headerHeight(): number {
-    return this.heading === 'none' ? 0 : (this.input?.metrics.header ?? 0)
+  /** Whether group `i` starts a month and carries the month's large heading. */
+  hasBanner(i: number): boolean {
+    if (this.heading !== 'day' || !this.input?.metrics.banner) return false
+    const key = this.sections[i]?.key
+    if (!key) return false
+    return i === 0 || this.sections[i - 1]?.key.slice(0, 7) !== key.slice(0, 7)
+  }
+
+  /** How many items the month of group `i` has (for its large heading). */
+  monthCount(i: number): number {
+    const month = this.sections[i]?.key.slice(0, 7)
+    let count = 0
+    for (let j = i; j < this.sections.length; j += 1) {
+      const section = this.sections[j]
+      if (!section || section.key.slice(0, 7) !== month) break
+      count += section.count
+    }
+    return count
+  }
+
+  /** The height above group `i`'s tiles: its heading, and the month's when it starts one. */
+  headerHeight(i: number): number {
+    if (this.heading === 'none') return 0
+    const metrics = this.input?.metrics
+    return (metrics?.header ?? 0) + (this.hasBanner(i) ? (metrics?.banner ?? 0) : 0)
   }
 
   private measureAll(): void {
@@ -131,18 +154,17 @@ export class GridEngine {
   }
 
   private place(): void {
-    const header = this.headerHeight()
     const spacing = this.input?.metrics.spacing ?? 0
     const n = this.sections.length
     this.positions = new Positions(
-      this.bodies.map((body, i) => header + body + (i < n - 1 ? spacing : 0)),
+      this.bodies.map((body, i) => this.headerHeight(i) + body + (i < n - 1 ? spacing : 0)),
     )
     this.version += 1
   }
 
   /** The top of a group's tiles. */
   bodyTop(i: number): number {
-    return this.positions.top(i) + this.headerHeight()
+    return this.positions.top(i) + this.headerHeight(i)
   }
 
   body(i: number): number {
@@ -376,6 +398,7 @@ export class GridEngine {
 
 function sameMetrics(a: Metrics, b: Metrics): boolean {
   if (a.width !== b.width || a.header !== b.header || a.spacing !== b.spacing) return false
+  if ((a.banner ?? 0) !== (b.banner ?? 0)) return false
   const x = a.tiles
   const y = b.tiles
   if (x.kind !== y.kind || x.gap !== y.gap) return false

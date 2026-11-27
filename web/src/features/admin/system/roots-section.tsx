@@ -21,6 +21,7 @@ import { ErrorState, Skeleton } from '@/components/ui/states'
 import { Pill } from '@/components/ui/status'
 import { joinNames } from '@/i18n/labels'
 import { formatBytes } from '@/lib/format'
+import { paths } from '@/app/paths'
 
 function RootRow({
   root,
@@ -215,7 +216,7 @@ export function RootsSection() {
             {removing.accounts.map((account) => (
               <li key={account.id} className="flex flex-col">
                 <Link
-                  to={`/admin/accounts/${encodeURIComponent(account.id)}`}
+                  to={paths.account(account.id)}
                   className="text-sm font-semibold text-primary underline-offset-[3px] hover:underline"
                 >
                   {account.name}

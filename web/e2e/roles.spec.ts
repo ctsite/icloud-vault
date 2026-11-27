@@ -1,67 +1,77 @@
-import { expect, open, test, zhT } from './fixtures'
+import { expect, open, openAvatarMenu, test, zhT } from './fixtures'
 
-const adminLinks = [
-  'Overview',
-  'iCloud accounts',
-  'Users and access',
-  'Integrations',
-  'System settings',
-  'Audit log',
-  'About and updates',
-] as const
+const adminLinks: [string, string?][] = [
+  ['Overview'],
+  ['iCloud accounts'],
+  ['Users and access'],
+  ['Integrations'],
+  ['System', 'settings'],
+  ['Audit log'],
+  ['About and updates'],
+]
 
-const mainLinks: Record<string, string> = {
-  albums: 'Albums',
-  search: 'Search',
-  me: 'Me',
-  photos: 'Photos',
-}
+const mainLinks = ['Albums', 'Photos'] as const
 
 test.describe('navigation by role', () => {
   test('a user sees no administration and cannot open it by address', async ({ page }) => {
-    await open(page, '/', 'user')
-    const sidebar = page.getByRole('complementary')
-    await expect(sidebar.getByRole('link', { name: zhT('Photos') })).toHaveAttribute(
+    await open(page, '/settings/accounts', 'user')
+    const list = page.getByRole('navigation', { name: zhT('Settings') })
+    await expect(list.getByRole('link', { name: zhT('iCloud accounts') })).toHaveAttribute(
       'aria-current',
       'page',
     )
-    await expect(sidebar.getByText(zhT('Administration'), { exact: true })).toHaveCount(0)
-    await expect(sidebar.getByText(zhT('User', {}, 'role'), { exact: true })).toBeVisible()
-    await page.goto('/admin/users')
+    await expect(list.getByText(zhT('Administration'), { exact: true })).toHaveCount(0)
+    await openAvatarMenu(page, zhT)
+    await expect(
+      page
+        .getByRole('dialog', { name: zhT('Settings and account') })
+        .getByText(new RegExp(zhT('User', {}, 'role')))
+        .first(),
+    ).toBeVisible()
+    await page.goto('/settings/users')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('Only administrators can see this page') }),
     ).toBeVisible()
   })
 
   test('an administrator sees every administration page, with badges', async ({ page }) => {
-    await open(page, '/', 'admin')
-    const admin = page.getByRole('navigation', { name: zhT('Administration') })
-    for (const key of adminLinks) {
-      await expect(admin.getByRole('link', { name: new RegExp(zhT(key)) })).toBeVisible()
+    await open(page, '/settings', 'admin')
+    const admin = page.getByRole('navigation', { name: zhT('Settings and administration') })
+    for (const [key, context] of adminLinks) {
+      await expect(
+        admin.getByRole('link', { name: new RegExp(`^${zhT(key, {}, context)}`) }),
+      ).toBeVisible()
     }
     await expect(
       admin.getByRole('link', {
-        name: new RegExp(zhT('{count} need attention', { count: 2 })),
+        name: new RegExp(
+          `^${zhT('iCloud accounts')}.*${zhT('{count} need attention', { count: 2 })}`,
+        ),
       }),
     ).toBeVisible()
-    await expect(
-      page.getByRole('complementary').getByText(zhT('Administrator'), { exact: true }),
-    ).toBeVisible()
-    for (const key of adminLinks) {
-      await admin.getByRole('link', { name: new RegExp(zhT(key)) }).click()
-      await expect(page.getByRole('heading', { level: 1, name: zhT(key) })).toBeVisible()
+    for (const [key, context] of adminLinks) {
+      await admin.getByRole('link', { name: new RegExp(`^${zhT(key, {}, context)}`) }).click()
+      await expect(
+        page.getByRole('heading', { level: 1, name: zhT(key, {}, context) }),
+      ).toBeVisible()
     }
   })
 
   test('the super administrator sees all accounts and is not warned about themselves', async ({
     page,
   }) => {
-    await open(page, '/me', 'super-admin')
+    await open(page, '/settings/accounts', 'super-admin')
+    await openAvatarMenu(page, zhT)
     await expect(
-      page.getByRole('complementary').getByText(zhT('Super administrator'), { exact: true }),
+      page
+        .getByRole('dialog', { name: zhT('Settings and account') })
+        .getByText(new RegExp(zhT('Super administrator')))
+        .first(),
     ).toBeVisible()
-    await expect(page.getByRole('navigation', { name: zhT('Administration') })).toBeVisible()
-    await expect(page.getByText(zhT('Super administrator'), { exact: true }).first()).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(
+      page.getByRole('navigation', { name: zhT('Settings and administration') }),
+    ).toBeVisible()
     await expect(
       page.getByText(
         zhT("The super administrator, {name}, can see this account's photos.", {
@@ -71,26 +81,24 @@ test.describe('navigation by role', () => {
     ).toHaveCount(0)
   })
 
-  test('an administrator is told the super administrator can see their account', async ({
-    page,
-  }) => {
-    await open(page, '/me', 'admin')
+  test('a user is told the super administrator can see their account', async ({ page }) => {
+    await open(page, '/settings/accounts', 'user')
     await expect(
-      page.getByText(
-        zhT("The super administrator, {name}, can see this account's photos.", {
-          name: 'Ming Wang',
-        }),
-      ),
+      page
+        .getByText(
+          zhT("The super administrator, {name}, can see this account's photos.", {
+            name: 'Ming Wang',
+          }),
+        )
+        .first(),
     ).toBeVisible()
   })
 
   test('every navigation entry leads to a titled page', async ({ page }) => {
     await open(page, '/', 'user')
-    for (const name of Object.values(mainLinks)) {
-      await page
-        .getByRole('complementary')
-        .getByRole('link', { name: zhT(name) })
-        .click()
+    const nav = page.getByRole('navigation', { name: zhT('Main') })
+    for (const name of mainLinks) {
+      await nav.getByRole('link', { name: zhT(name) }).click()
       await expect(page).toHaveTitle(zhT('{page} · Vault for iCloud', { page: zhT(name) }))
     }
     await page.goto('/no/such/page')
@@ -115,7 +123,7 @@ test.describe('navigation by role', () => {
     await panel.getByRole('button', { name: zhT('Network and HTTPS') }).click()
     await expect(panel).toBeHidden()
     await expect(
-      page.getByRole('heading', { level: 1, name: zhT('System settings') }),
+      page.getByRole('heading', { level: 1, name: zhT('System', {}, 'settings') }),
     ).toBeVisible()
   })
 })

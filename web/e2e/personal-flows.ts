@@ -56,7 +56,7 @@ export function saveFailure(page: Page, tr: Translate): Locator {
 
 /** Meiling's four browsers: this one first, then by last use, each with its address and times. */
 export async function listAsDrawn(page: Page, tr: Translate) {
-  await open(page, '/me/sessions', 'admin')
+  await open(page, '/settings/security/sessions', 'admin')
   await expect(
     page.getByRole('heading', { level: 1, name: tr('Signed-in browsers') }),
   ).toBeVisible()
@@ -84,7 +84,7 @@ export async function listAsDrawn(page: Page, tr: Translate) {
 
 /** Signs out Meiling's Edge browser, after cancelling once. */
 export async function signOutOne(page: Page, tr: Translate) {
-  await open(page, '/me/sessions', 'admin')
+  await open(page, '/settings/security/sessions', 'admin')
   const rows = sessionRows(page, tr)
   await expect(rows).toHaveCount(4)
   await signOutButton(page, tr, 'edge').click()
@@ -109,7 +109,7 @@ export async function signOutOne(page: Page, tr: Translate) {
   await expect(rows).toHaveCount(3)
   await page
     .getByRole('navigation', { name: tr('Breadcrumb') })
-    .getByRole('link', { name: tr('Me') })
+    .getByRole('link', { name: tr('Sign-in and security') })
     .click()
   await expect(
     page.getByRole('link', { name: new RegExp(tr('Signed-in browsers')) }),
@@ -118,7 +118,7 @@ export async function signOutOne(page: Page, tr: Translate) {
 
 /** Signs out every browser of Meiling's but this one. */
 export async function signOutOthers(page: Page, tr: Translate) {
-  await open(page, '/me/sessions', 'admin')
+  await open(page, '/settings/security/sessions', 'admin')
   await page.getByRole('button', { name: tr('Sign out of every other browser') }).click()
   const dialog = page.getByRole('alertdialog', { name: tr('Sign out of every other browser?') })
   await expect(dialog).toContainText(
@@ -137,7 +137,7 @@ export async function signOutOthers(page: Page, tr: Translate) {
 
 /** A browser signed out elsewhere meanwhile: signing it out says so and drops it. */
 export async function alreadySignedOut(page: Page, tr: Translate) {
-  await open(page, '/me/sessions', 'admin')
+  await open(page, '/settings/security/sessions', 'admin')
   await expect(sessionRows(page, tr)).toHaveCount(4)
   const list = (await callApi(page, 'GET', '/me/sessions')).body as unknown as {
     items: { id: string; userAgent: string | null }[]
@@ -158,7 +158,7 @@ export async function alreadySignedOut(page: Page, tr: Translate) {
 
 /** The switches as the server keeps them; a change is saved at once and stays. */
 export async function notificationChoices(page: Page, tr: Translate) {
-  await open(page, '/me', 'admin')
+  await open(page, '/settings/notifications', 'admin')
   const section = page.getByRole('region', { name: tr('Notifications'), exact: true })
   await expect(choice(page, tr, 'accountProblems')).toHaveAttribute('aria-checked', 'true')
   await expect(choice(page, tr, 'syncReports')).toHaveAttribute('aria-checked', 'false')
@@ -188,7 +188,7 @@ export async function notificationChoices(page: Page, tr: Translate) {
 
 /** A save that doesn't reach the server: the switch goes back and the reason shows below. */
 export async function saveFailsAndRollsBack(page: Page, tr: Translate) {
-  await open(page, '/me', 'admin', 'preferences-unreachable')
+  await open(page, '/settings/notifications', 'admin', 'preferences-unreachable')
   const reports = choice(page, tr, 'syncReports')
   await expect(reports).toHaveAttribute('aria-checked', 'false')
   await reports.click()

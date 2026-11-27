@@ -7,7 +7,7 @@ test.describe('the audit log on a phone', () => {
   })
 
   test('lists entries as cards with details on demand and filters that wrap', async ({ page }) => {
-    await open(page, '/admin/audit', 'admin')
+    await open(page, '/settings/audit', 'admin')
     await expect(page.getByRole('heading', { level: 1, name: zhT('Audit log') })).toBeVisible()
     const cards = page.locator('main ol > li')
     await expect(cards.first()).toContainText(
@@ -30,7 +30,7 @@ test.describe('the audit log on a phone, dark and in English', () => {
   test.use({ colorScheme: 'dark', locale: 'en-US' })
   test('lists entries as cards', async ({ page }) => {
     await page.clock.install({ time: morning })
-    await open(page, '/admin/audit', 'admin')
+    await open(page, '/settings/audit', 'admin')
     await expect(page.locator('main ol > li').first()).toContainText(
       enT('{actor} created an API token.', { actor: 'Ming Wang' }),
     )

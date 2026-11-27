@@ -7,7 +7,7 @@ import { useBuckets } from '@/api/library'
 import { useAccounts, useCurrentUser } from '@/api/queries'
 import type { AccountSummary } from '@/api/types'
 import { ClockIcon, CloseIcon, SearchIcon } from '@/components/icons/icons'
-import { NotificationBell } from '@/components/shell/notification-center'
+import { TopSearch } from '@/components/shell/library-shell'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
@@ -76,12 +76,15 @@ export function Component() {
       {selection.active ? (
         <SelectionBar selection={selection} actions={<LibraryActions selection={selection} />} />
       ) : null}
-      <div className="flex flex-col gap-2.5 border-b border-border px-4 pt-4 pb-5 md:px-8 md:pt-6">
+      <div className="flex flex-col gap-2.5 px-4 pt-1 pb-3 md:px-5 md:pb-2">
         <h1 className="text-xl md:sr-only">{t('Search')}</h1>
-        <div className="flex items-center gap-3">
+        {desktop ? (
+          <TopSearch>
+            <SearchBox state={state} recent={recent} onSearch={search} capsule />
+          </TopSearch>
+        ) : (
           <SearchBox state={state} recent={recent} onSearch={search} />
-          {desktop ? <NotificationBell /> : null}
-        </div>
+        )}
       </div>
       <div className="flex flex-wrap items-start">
         {wide ? (

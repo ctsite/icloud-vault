@@ -24,6 +24,7 @@ import { useHeadingFocus } from './hooks'
 import { FlowFrame } from './layout'
 import { Refusal } from './refusal'
 import { RunView } from './run-view'
+import { paths } from '@/app/paths'
 
 /**
  * Freeing iCloud storage: a full page without the navigation. Entered with
@@ -52,7 +53,7 @@ export function Component() {
     !runParam && !choosing && accountId && runs.data
       ? runToShow(runs.data.items, accountId, openedAt)
       : null
-  const backTo = accountParam ? `/me/accounts/${encodeURIComponent(accountParam)}` : '/me'
+  const backTo = accountParam ? paths.account(accountParam) : paths.vault
   // A step, a run or another account replaces the page in place: focus its heading.
   useHeadingFocus(
     ['account', 'step', 'retry', 'run'].map((name) => params.get(name) ?? '').join('|'),

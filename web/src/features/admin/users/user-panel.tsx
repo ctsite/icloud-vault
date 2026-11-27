@@ -504,7 +504,7 @@ export function UserPanel({
         onOpenChange={(open) => setDialog(open ? 'remove-totp' : null)}
         title={t('Remove two-step verification for {name}?', { name: user.displayName })}
         description={t(
-          'For when {name} lost their phone: they sign in with their password only, and can set it up again on Me.',
+          'For when {name} lost their phone: they sign in with their password only, and can set it up again in Sign-in and security.',
           { name: user.displayName },
         )}
         confirmLabel={t('Remove two-step verification')}
@@ -524,7 +524,7 @@ export function UserPanel({
         onOpenChange={(open) => setDialog(open ? 'remove-passkeys' : null)}
         title={t('Remove the passkeys of {name}?', { name: user.displayName })}
         description={t(
-          'For when {name} lost a device: they sign in with their password, and can add passkeys again on Me.',
+          'For when {name} lost a device: they sign in with their password, and can add passkeys again in Sign-in and security.',
           { name: user.displayName },
         )}
         confirmLabel={t('Remove passkeys')}

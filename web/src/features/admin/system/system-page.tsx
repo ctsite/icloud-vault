@@ -10,7 +10,7 @@ import { SecuritySection } from './security-section'
 import { isSection, sectionLabel, systemSections, type SystemSection } from './sections'
 
 import { useAttention } from '@/api/queries'
-import { navItemClass } from '@/components/shell/sidebar'
+import { paths } from '@/app/paths'
 import { PageBody, PageHeader } from '@/components/shell/page'
 import { RowLink } from '@/components/ui/row-link'
 import { Dot } from '@/components/ui/status'
@@ -43,28 +43,34 @@ function WarningDot() {
   )
 }
 
-/** Desktop: the sections on the left, the chosen one beside them. */
+/**
+ * Desktop: the sections as a row of segments above the chosen one (the
+ * settings space has one side list already; no second one beside it).
+ */
 function DesktopLayout({ section, warning }: { section: SystemSection; warning: boolean }) {
   const { t } = useTranslation()
   return (
-    <div className="flex flex-wrap items-start gap-8">
+    <div className="flex max-w-[880px] flex-col gap-6">
       <nav
         aria-label={t('Sections of system settings')}
-        className="flex max-w-full flex-[1_1_200px] flex-col gap-0.5"
+        className="flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-full bg-muted p-[3px] [scrollbar-width:none]"
       >
         {systemSections.map((s) => (
           <Link
             key={s}
-            to={`/admin/system/${s}`}
+            to={paths.system(s)}
             aria-current={s === section ? 'page' : undefined}
-            className={cn(navItemClass, 'h-auto min-h-10 py-2 whitespace-normal')}
+            className={cn(
+              'inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] font-medium whitespace-nowrap text-muted-foreground hover:text-foreground',
+              'aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-e1',
+            )}
           >
             {sectionLabel(t, s)}
             {s === 'network' && warning ? <WarningDot /> : null}
           </Link>
         ))}
       </nav>
-      <div className="max-w-[880px] min-w-0 flex-[999_1_560px]">
+      <div className="min-w-0">
         <SectionContent section={section} />
       </div>
     </div>
@@ -78,7 +84,7 @@ function PhoneList({ warning }: { warning: boolean }) {
     <nav aria-label={t('Sections of system settings')}>
       <div className="overflow-hidden rounded-xl border border-border bg-card">
         {systemSections.map((s) => (
-          <RowLink key={s} to={`/admin/system/${s}`}>
+          <RowLink key={s} to={paths.system(s)}>
             <span className="flex-1">{sectionLabel(t, s)}</span>
             {s === 'network' && warning ? <WarningDot /> : null}
           </RowLink>
@@ -88,7 +94,7 @@ function PhoneList({ warning }: { warning: boolean }) {
   )
 }
 
-/** Administration › System settings, `/admin/system` and `/admin/system/:section`. */
+/** Settings › System, `/settings/system` and `/settings/system/:section`. */
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
@@ -96,7 +102,7 @@ export function Component() {
   const warning = (useAttention().data?.systemWarnings ?? 0) > 0
   const title = navLabel(t, 'system')
   if (params.section !== undefined && !isSection(params.section)) {
-    return <Navigate to="/admin/system" replace />
+    return <Navigate to={paths.system()} replace />
   }
   const section: SystemSection | null = isSection(params.section) ? params.section : null
   let body: ReactNode
@@ -110,22 +116,14 @@ export function Component() {
   } else if (section) {
     body = (
       <>
-        <PageHeader
-          title={sectionLabel(t, section)}
-          back={{ to: '/admin/system', label: title }}
-          bell={false}
-        />
+        <PageHeader title={sectionLabel(t, section)} back={{ to: paths.system(), label: title }} />
         <SectionContent section={section} />
       </>
     )
   } else {
     body = (
       <>
-        <PageHeader
-          title={title}
-          back={{ to: '/admin', label: t('Administration') }}
-          bell={false}
-        />
+        <PageHeader title={title} />
         <PhoneList warning={warning} />
       </>
     )

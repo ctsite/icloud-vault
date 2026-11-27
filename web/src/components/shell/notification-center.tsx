@@ -37,6 +37,7 @@ import { serverText } from '@/api/errors'
 import { formatList, formatNumber, formatWhen } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { paths } from '@/app/paths'
 
 const toneBySeverity: Record<Notification['severity'], Tone> = {
   info: 'sync',
@@ -98,12 +99,12 @@ export function notificationAction(
   switch (link.kind) {
     case 'account': {
       const id = encodeURIComponent(link.accountId)
-      return { to: isAdmin(role) ? `/admin/accounts/${id}` : `/me/accounts/${id}`, kind: 'account' }
+      return { to: paths.account(id), kind: 'account' }
     }
     case 'system':
-      return isAdmin(role) ? { to: `/admin/system/${link.section}`, kind: link.section } : null
+      return isAdmin(role) ? { to: paths.system(link.section), kind: link.section } : null
     case 'about':
-      return isAdmin(role) ? { to: '/admin/about', kind: 'about' } : null
+      return isAdmin(role) ? { to: paths.about, kind: 'about' } : null
   }
 }
 
@@ -185,25 +186,29 @@ function NotificationItem({ item, onNavigate }: { item: Notification; onNavigate
 export function NotificationPanel({
   onNavigate,
   inSheet = false,
+  asPage = false,
 }: {
   onNavigate: () => void
   /** In a sheet the heading is also the sheet's accessible title. */
   inSheet?: boolean
+  /** A page of its own (phones): the heading is the page's. */
+  asPage?: boolean
 }) {
   const { t } = useTranslation()
-  const user = useCurrentUser()
   const [filter, setFilter] = useState<NotificationFilter>('all')
   const query = useNotifications(filter)
   const counts = useNotifications('all').data
   const markAll = useMarkAllRead()
   const channels = useChannels().data?.items.filter((c) => c.enabled) ?? []
-  const settingsTo = isAdmin(user.role) ? '/admin/system' : '/me'
+  const settingsTo = paths.notificationSettings
 
   return (
     <div className="flex max-h-full min-h-0 flex-col">
       <div className="flex items-center gap-1 pt-3.5 pr-2.5 pb-1.5 pl-5">
         {inSheet ? (
           <SheetTitle className="flex-1 text-lg">{t('Notifications')}</SheetTitle>
+        ) : asPage ? (
+          <h1 className="flex-1 text-xl">{t('Notifications')}</h1>
         ) : (
           <h2 className="flex-1 text-lg">{t('Notifications')}</h2>
         )}
@@ -320,17 +325,14 @@ export function NotificationBell({
       : t('Notifications')
   const trigger = (
     <Button
-      variant="ghost"
-      size={desktop ? 'icon' : 'touch'}
+      variant="on-glass"
+      size="icon-glass"
       aria-label={label}
       className={cn('ni-host relative', className)}
     >
       <NavBellIcon size={iconSize} />
       {count > 0 ? (
-        <Count
-          aria-hidden="true"
-          className={cn('absolute', desktop ? 'top-0 -right-0.5' : 'top-1 right-0.5')}
-        >
+        <Count aria-hidden="true" className="absolute top-[3px] right-px">
           {formatNumber(count)}
         </Count>
       ) : null}
@@ -347,7 +349,7 @@ export function NotificationBell({
             sideOffset={8}
             collisionPadding={16}
             aria-label={t('Notifications')}
-            className="z-50 flex h-[min(720px,calc(100dvh-96px))] w-[400px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-e2 outline-none"
+            className="glass-thick z-50 flex h-[min(720px,calc(100dvh-96px))] w-[400px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-[22px] text-popover-foreground outline-none"
           >
             <NotificationPanel onNavigate={() => setOpen(false)} />
           </Popover.Content>

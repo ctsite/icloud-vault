@@ -258,3 +258,54 @@ describe('the engine', () => {
     expect(engine.layoutOf(0)?.rows).toHaveLength(3)
   })
 })
+
+describe('the months’ large headings', () => {
+  function engineFor(banner: number) {
+    const engine = new GridEngine({ heights: new Map(), average: null }, () => undefined)
+    engine.configure({
+      buckets: days,
+      dated: true,
+      heading: 'day',
+      metrics: { ...metrics, banner },
+    })
+    return engine
+  }
+
+  it('sit above the first day of each month only, and push the groups below down', () => {
+    const plain = engineFor(0)
+    const months = engineFor(80)
+    const starts = months.sections.map((_, i) => months.hasBanner(i))
+    const firsts = months.sections.map(
+      (s, i) => i === 0 || months.sections[i - 1]?.key.slice(0, 7) !== s.key.slice(0, 7),
+    )
+    expect(starts).toEqual(firsts)
+    expect(plain.sections.some((_, i) => plain.hasBanner(i))).toBe(false)
+    const banners = starts.filter(Boolean).length
+    expect(months.height - plain.height).toBe(banners * 80)
+    for (let i = 0; i < months.sections.length; i += 1) {
+      const above = starts.slice(0, i + 1).filter(Boolean).length
+      expect(months.bodyTop(i) - plain.bodyTop(i)).toBe(above * 80)
+    }
+  })
+
+  it('count the items of their month', () => {
+    const engine = engineFor(80)
+    const i = engine.sections.findIndex((_, n) => engine.hasBanner(n))
+    const month = engine.sections[i]?.key.slice(0, 7) ?? ''
+    const expected = engine.sections
+      .filter((s) => s.key.startsWith(month))
+      .reduce((sum, s) => sum + s.count, 0)
+    expect(engine.monthCount(i)).toBe(expected)
+  })
+
+  it('are not drawn when zoomed out to months', () => {
+    const engine = new GridEngine({ heights: new Map(), average: null }, () => undefined)
+    engine.configure({
+      buckets: days,
+      dated: true,
+      heading: 'month',
+      metrics: { ...metrics, banner: 80 },
+    })
+    expect(engine.sections.some((_, i) => engine.hasBanner(i))).toBe(false)
+  })
+})

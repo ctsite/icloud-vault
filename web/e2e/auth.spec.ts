@@ -1,4 +1,4 @@
-import { expect, mock, open, signIn, test, zhT } from './fixtures'
+import { signOutFromMenu, expect, mock, open, signIn, test, zhT } from './fixtures'
 
 test.describe('signing in', () => {
   test('a wrong password shows the reason and the attempts left', async ({ page }) => {
@@ -28,10 +28,10 @@ test.describe('signing in', () => {
   test('two-step verification: wrong code, then the right one, back to the page asked for', async ({
     page,
   }) => {
-    await open(page, '/me')
-    await expect(page).toHaveURL(/\/login\?next=%2Fme$/)
+    await open(page, '/settings/security')
+    await expect(page).toHaveURL(/\/login\?next=%2Fsettings%2Fsecurity$/)
     await signIn(page, 'meiling')
-    await expect(page).toHaveURL(/\/login\/totp\?next=%2Fme$/)
+    await expect(page).toHaveURL(/\/login\/totp\?next=%2Fsettings%2Fsecurity$/)
     await expect(page.getByRole('heading', { name: zhT('Two-step verification') })).toBeVisible()
     const first = page.getByLabel(zhT('Digit {n}', { n: 1 }))
     await expect(first).toBeFocused()
@@ -42,8 +42,10 @@ test.describe('signing in', () => {
     await expect(first).toHaveValue('')
     await first.focus()
     await page.keyboard.type(mock.totp)
-    await expect(page.getByRole('heading', { level: 1, name: zhT('Me') })).toBeVisible()
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(
+      page.getByRole('heading', { level: 1, name: zhT('Sign-in and security') }),
+    ).toBeVisible()
+    await expect(page).toHaveURL(/\/settings\/security$/)
   })
 
   test('pasting the code fills all six boxes', async ({ page }) => {
@@ -72,7 +74,7 @@ test.describe('signing in', () => {
     await page.getByRole('button', { name: zhT('Verify'), exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: zhT('Photos') })).toBeVisible()
 
-    await page.getByRole('button', { name: zhT('Sign out') }).click()
+    await signOutFromMenu(page, zhT)
     await expect(page).toHaveURL(/\/login$/)
     await signIn(page, 'meiling')
     await page.getByRole('button', { name: zhT('Use a recovery code') }).click()

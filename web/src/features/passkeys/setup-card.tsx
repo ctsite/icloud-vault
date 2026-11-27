@@ -49,7 +49,11 @@ export function SetupPasskeyCard({ onAdded }: { onAdded: () => void }) {
       {added ? (
         <p role="status" className="flex items-start gap-2 text-sm">
           <CheckCircleIcon size={18} className="mt-0.5 text-st-ok" />
-          <span>{t('Passkey added: {name}. You can rename it on Me.', { name: added })}</span>
+          <span>
+            {t('Passkey added: {name}. You can rename it in Sign-in and security.', {
+              name: added,
+            })}
+          </span>
         </p>
       ) : (
         <div className="flex flex-col gap-2">

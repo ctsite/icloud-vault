@@ -37,7 +37,7 @@ export function NotBuilt({
     >
       {body ??
         t(
-          '“{page}” is still being built and comes in a later version. Meanwhile, go to Photos or Me.',
+          '“{page}” is still being built and comes in a later version. Meanwhile, go to Photos or Settings.',
           { page },
         )}
     </EmptyState>

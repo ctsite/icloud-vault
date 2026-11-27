@@ -31,7 +31,7 @@ export function accountRow(page: Page, appleId: string): Locator {
  */
 export async function listFlow(page: Page, tr: Tr, locale: string) {
   await page.clock.install()
-  await open(page, '/admin/accounts', 'super-admin')
+  await open(page, '/settings/accounts', 'super-admin')
   await expect(page.getByRole('heading', { level: 1, name: tr('iCloud accounts') })).toBeVisible()
   await expect(page.getByRole('link', { name: tr('Add iCloud account') })).toHaveAttribute(
     'href',
@@ -108,7 +108,7 @@ export async function listFlow(page: Page, tr: Tr, locale: string) {
 /** The account page as the designs draw it: Ming's iCloud syncing, as the super administrator. */
 export async function detailFlow(page: Page, tr: Tr, locale: string) {
   await page.clock.install()
-  await open(page, '/admin/accounts/a_ming', 'super-admin', 'ming-syncing')
+  await open(page, '/settings/accounts/a_ming', 'super-admin', 'ming-syncing')
   await expect(page.getByRole('heading', { level: 1, name: "Ming's iCloud" })).toBeVisible()
   await expect(page).toHaveTitle(new RegExp("Ming's iCloud"))
   await expect(
@@ -143,36 +143,6 @@ export async function detailFlow(page: Page, tr: Tr, locale: string) {
     ),
   ).toBeVisible()
 
-  const schedule = page.getByRole('region', { name: tr('Schedule') })
-  await expect(
-    schedule.getByText(
-      tr('{frequency}, between {start} and {end}', {
-        frequency: tr('Once a day'),
-        start: '02:00',
-        end: '06:00',
-      }),
-    ),
-  ).toBeVisible()
-  await expect(
-    page
-      .getByRole('region', { name: tr('Sync mode') })
-      .getByText(tr('Vault', {}, 'mode'), { exact: true }),
-  ).toBeVisible()
-  const space = page.getByRole('region', { name: tr('iCloud space') })
-  await expect(space.getByText('41 GB')).toBeVisible()
-  await expect(space.getByRole('link', { name: tr('Free up iCloud storage') })).toHaveAttribute(
-    'href',
-    '/free-space?account=a_ming',
-  )
-  const signIn = page.getByRole('region', { name: tr('Apple sign-in') })
-  await expect(signIn.getByText(tr('Valid'))).toBeVisible()
-  await expect(signIn.getByText(daysAgoText(27, locale), { exact: true })).toBeVisible()
-  await expect(signIn.getByText(tr('Stored, encrypted'))).toBeVisible()
-  const viewers = page.getByRole('region', { name: tr('Who can see it') })
-  await expect(viewers.getByText('Meiling Chen')).toBeVisible()
-  await expect(
-    page.getByRole('region', { name: tr('Backup folder') }).getByText('/photos/ming'),
-  ).toBeVisible()
   await scan(page)
 
   // Pause, resume and cancel, live.
@@ -186,4 +156,42 @@ export async function detailFlow(page: Page, tr: Tr, locale: string) {
   await expect(page.getByText(tr('The sync was cancelled.'), { exact: true })).toBeVisible()
   await expect(now.getByRole('button', { name: tr('Sync now') })).toBeVisible()
   await expect(history.getByText(tr('Cancelled')).first()).toBeVisible()
+
+  // The other tabs, each at its own address.
+  await page.getByRole('tab', { name: tr('Sign-in and schedule') }).click()
+  await expect(page).toHaveURL(/\/settings\/accounts\/a_ming\/sign-in$/)
+  const schedule = page.getByRole('region', { name: tr('Schedule') })
+  await expect(
+    schedule.getByText(
+      tr('{frequency}, between {start} and {end}', {
+        frequency: tr('Once a day'),
+        start: '02:00',
+        end: '06:00',
+      }),
+    ),
+  ).toBeVisible()
+  const signIn = page.getByRole('region', { name: tr('Apple sign-in') })
+  await expect(signIn.getByText(tr('Valid'))).toBeVisible()
+  await expect(signIn.getByText(daysAgoText(27, locale), { exact: true })).toBeVisible()
+  await expect(signIn.getByText(tr('Stored, encrypted'))).toBeVisible()
+  await scan(page)
+  await page.getByRole('tab', { name: tr('Photos', {}, 'account') }).click()
+  await expect(
+    page
+      .getByRole('region', { name: tr('Sync mode') })
+      .getByText(tr('Vault', {}, 'mode'), { exact: true }),
+  ).toBeVisible()
+  const space = page.getByRole('region', { name: tr('iCloud space') })
+  await expect(space.getByText('41 GB')).toBeVisible()
+  await expect(space.getByRole('link', { name: tr('Free up iCloud storage') })).toHaveAttribute(
+    'href',
+    '/free-space?account=a_ming',
+  )
+  await expect(
+    page.getByRole('region', { name: tr('Backup folder') }).getByText('/photos/ming'),
+  ).toBeVisible()
+  await scan(page)
+  await page.getByRole('tab', { name: tr('Who can see it') }).click()
+  await expect(page).toHaveURL(/\/settings\/accounts\/a_ming\/access$/)
+  await expect(page.getByText('Meiling Chen').first()).toBeVisible()
 }

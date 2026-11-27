@@ -13,10 +13,20 @@ import { Button } from '@/components/ui/button'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { dayShort, dayTitle, monthTitle, todayKey, yesterdayKey } from './format'
+import {
+  dayInMonth,
+  dayShort,
+  dayTitle,
+  monthParts,
+  monthTitle,
+  todayKey,
+  yesterdayKey,
+} from './format'
 
 export interface SectionHeaderProps {
   kind: 'day' | 'month'
+  /** Under a month's large heading: the day only within its month (23 Sunday). */
+  inMonth?: boolean
   /** `YYYY-MM-DD` or `YYYY-MM`. */
   group: string
   count: number
@@ -34,6 +44,7 @@ export interface SectionHeaderProps {
 
 export function SectionHeader({
   kind,
+  inMonth = false,
   group,
   count,
   place,
@@ -59,7 +70,12 @@ export function SectionHeader({
       : kind === 'day' && group === yesterdayKey()
         ? t('Yesterday')
         : null
-  const title = kind === 'month' ? monthTitle(group, language) : dayTitle(group, language)
+  const title =
+    kind === 'month'
+      ? monthTitle(group, language)
+      : inMonth
+        ? dayInMonth(group, language)
+        : dayTitle(group, language)
   const name = kind === 'month' ? title : dayShort(group, language)
   const countText = selecting
     ? t('{chosen} of {count} selected', {
@@ -122,19 +138,26 @@ export function SectionHeader({
     )
   }
 
-  const heading = custom ?? (
-    <span className="flex min-w-0 items-baseline gap-2.5">
-      {lead && !selecting ? <span className="shrink-0 text-md">{lead}</span> : null}
-      <span
-        className={cn(
-          'shrink-0',
-          lead && !selecting ? 'text-sm font-medium text-muted-foreground' : 'text-md',
-        )}
-      >
-        {title}
+  const heading =
+    custom ??
+    (inMonth ? (
+      // One line per day under the month: "Today · 23 Sunday", in the body size, semibold.
+      <span className="shrink-0 text-body font-semibold">
+        {lead && !selecting ? t('{lead} · {day}', { lead, day: title }) : title}
       </span>
-    </span>
-  )
+    ) : (
+      <span className="flex min-w-0 items-baseline gap-2.5">
+        {lead && !selecting ? <span className="shrink-0 text-md">{lead}</span> : null}
+        <span
+          className={cn(
+            'shrink-0',
+            lead && !selecting ? 'text-sm font-medium text-muted-foreground' : 'text-md',
+          )}
+        >
+          {title}
+        </span>
+      </span>
+    ))
   return (
     <div className="flex h-8 items-center gap-3.5">
       <h2 className={cn('flex min-w-0 items-baseline', custom ? 'shrink' : 'shrink-0')}>
@@ -173,6 +196,45 @@ export function SectionHeader({
           {t('Select')}
         </Button>
       ) : null}
+    </div>
+  )
+}
+
+/**
+ * A month's large heading above its first day (the timeline): the month's
+ * name in the hero size with the year beside it, and how many items the
+ * month has. Not a heading of the document outline (each day is one).
+ */
+export function MonthBanner({
+  month,
+  count,
+  height,
+  compact,
+  language,
+}: {
+  month: string
+  count: number
+  height: number
+  compact: boolean
+  language: Language
+}) {
+  const { t } = useTranslation()
+  const { name, year } = monthParts(month, language)
+  return (
+    <div
+      className={cn('flex items-end gap-3.5 pb-0.5', compact ? 'px-4' : 'px-0.5')}
+      style={{ height }}
+    >
+      <p className={cn('m-0 font-semibold', compact ? 'text-display' : 'text-hero')}>
+        <span className="sr-only">{monthTitle(month, language)}</span>
+        <span aria-hidden="true">{name}</span>
+        <span aria-hidden="true" className="ml-2.5 text-md font-semibold text-muted-foreground">
+          {year}
+        </span>
+      </p>
+      <span className="mb-2 ml-auto text-cap text-muted-foreground tabular-nums">
+        {t('{n} this month', { n: formatNumber(count, language) })}
+      </span>
     </div>
   )
 }

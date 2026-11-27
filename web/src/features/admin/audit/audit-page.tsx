@@ -240,12 +240,7 @@ export function Component() {
 
   return (
     <PageBody>
-      <PageHeader
-        title={title}
-        description={adminDescription(t, 'audit')}
-        back={{ to: '/admin', label: t('Administration') }}
-        bell={desktop}
-      />
+      <PageHeader title={title} description={adminDescription(t, 'audit')} />
       <section aria-label={t('Filters')} className="flex flex-col gap-3">
         <div role="group" aria-label={t('Kind of action')} className="flex flex-wrap gap-2">
           {kinds.map((value) => (

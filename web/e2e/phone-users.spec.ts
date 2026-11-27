@@ -13,7 +13,7 @@ import {
 } from './fixtures'
 
 async function cardsToUser(page: Page, tr: Translate) {
-  await open(page, '/admin/users', 'super-admin')
+  await open(page, '/settings/users', 'super-admin')
   await expect(page.getByRole('heading', { level: 1, name: tr('Users and access') })).toBeVisible()
   const cards = page.getByRole('list', { name: tr('Users') })
   await expect(cards.getByRole('listitem')).toHaveCount(4)
@@ -35,11 +35,11 @@ test.describe('users and access on a phone', () => {
     await cardsToUser(page, zhT)
     await scan(page)
     await page.getByRole('link', { name: zhT('Users and access') }).tap()
-    await expect(page).toHaveURL(/\/admin\/users$/)
+    await expect(page).toHaveURL(/\/settings\/users$/)
   })
 
   test('gives access and opens the actions from the user’s page', async ({ page }) => {
-    await open(page, '/admin/users/u_hua', 'admin')
+    await open(page, '/settings/users/u_hua', 'admin')
     const row = page
       .getByRole('region', { name: 'Hua Wang' })
       .getByRole('listitem')
@@ -61,7 +61,7 @@ test.describe('users and access on a phone', () => {
   })
 
   test('adds a user in a bottom sheet', async ({ page }) => {
-    await open(page, '/admin/users', 'admin')
+    await open(page, '/settings/users', 'admin')
     await page.getByRole('button', { name: zhT('Add user') }).tap()
     const sheet = page.getByRole('dialog', { name: zhT('Add user') })
     await expect(sheet).toBeVisible()

@@ -59,7 +59,7 @@ test.describe('an iCloud account', () => {
 
   test('syncs now and follows the run to its end', async ({ page }) => {
     await page.clock.install()
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await open(page, '/settings/accounts/a_ming', 'super-admin')
     const now = region(page, zhT('Current sync'))
     await expect(
       now.getByText(
@@ -89,7 +89,7 @@ test.describe('an iCloud account', () => {
   })
 
   test('retries a failed item, which starts a retry run', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await open(page, '/settings/accounts/a_ming', 'super-admin')
     const history = region(page, zhT('Sync history'))
     await history
       .getByRole('button', { name: zhT('Retry {name}', { name: 'IMG_4790.MOV' }) })
@@ -107,7 +107,7 @@ test.describe('an iCloud account', () => {
   test('changes the schedule with the keyboard only, and refuses an empty window', async ({
     page,
   }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await open(page, '/settings/accounts/a_ming/sign-in', 'super-admin')
     const schedule = region(page, zhT('Schedule'))
     await schedule.getByRole('button', { name: zhT('Change', {}, 'schedule') }).focus()
     await page.keyboard.press('Enter')
@@ -136,7 +136,7 @@ test.describe('an iCloud account', () => {
   })
 
   test('turns mirror mode on only deliberately, from now on, and back', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await open(page, '/settings/accounts/a_ming/photos', 'super-admin')
     const mode = region(page, zhT('Sync mode'))
     await mode.getByRole('button', { name: zhT('Change', {}, 'mode') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Sync mode') })
@@ -186,7 +186,7 @@ test.describe('an iCloud account', () => {
   })
 
   test('turns mirror mode on with the keyboard only, focus coming back', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await open(page, '/settings/accounts/a_ming/photos', 'super-admin')
     const change = region(page, zhT('Sync mode')).getByRole('button', {
       name: zhT('Change', {}, 'mode'),
     })
@@ -221,7 +221,7 @@ test.describe('an iCloud account', () => {
   test('removes an account with the keyboard only, and Escape gives focus back', async ({
     page,
   }) => {
-    await open(page, '/admin/accounts/a_ming_old', 'super-admin')
+    await open(page, '/settings/accounts/a_ming_old', 'super-admin')
     const more = page.getByRole('button', { name: zhT('More actions'), exact: true })
     const openRemoval = async () => {
       await more.focus()
@@ -253,12 +253,12 @@ test.describe('an iCloud account', () => {
     await page.keyboard.type("Ming's old iCloud")
     await tabTo(page, dialog.getByRole('button', { name: zhT('Remove iCloud account') }))
     await page.keyboard.press('Enter')
-    await expect(page).toHaveURL(/\/admin\/accounts$/)
+    await expect(page).toHaveURL(/\/settings\/accounts$/)
     await expect(page.getByText('ming.old@example.com')).toHaveCount(0)
   })
 
   test('cannot turn mirror mode on while iCloud space is being freed', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin', 'ming-freeing')
+    await open(page, '/settings/accounts/a_ming/photos', 'super-admin', 'ming-freeing')
     await region(page, zhT('Sync mode'))
       .getByRole('button', { name: zhT('Change', {}, 'mode') })
       .click()
@@ -278,7 +278,7 @@ test.describe('an iCloud account', () => {
   })
 
   test('keeps the photos mirror mode held back', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'admin', 'held-deletions')
+    await open(page, '/settings/accounts/a_ming', 'admin', 'held-deletions')
     const held = page.getByRole('region', {
       name: zhT('Paused first: {n} photos were deleted in iCloud at once', { n: '1,240' }),
     })
@@ -297,7 +297,7 @@ test.describe('an iCloud account', () => {
   })
 
   test('confirms the held deletions only after saying what happens', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'admin', 'held-deletions')
+    await open(page, '/settings/accounts/a_ming', 'admin', 'held-deletions')
     await page.getByRole('button', { name: zhT('Confirm, delete them too') }).click()
     const dialog = page.getByRole('alertdialog', {
       name: zhT('Delete these {n} photos here too?', { n: '1,240' }),
@@ -329,7 +329,7 @@ test.describe('an iCloud account', () => {
   test('says when the account was last verified with a code, and nothing about an expiry', async ({
     page,
   }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await open(page, '/settings/accounts/a_ming/sign-in', 'super-admin')
     const signIn = region(page, zhT('Apple sign-in'))
     await expect(signIn).toBeVisible()
     const lastVerified = await page.evaluate(async () => {
@@ -342,7 +342,7 @@ test.describe('an iCloud account', () => {
     await expect(signIn.getByText(dayText(lastVerified), { exact: true })).toBeVisible()
     await expect(signIn).not.toContainText(zhT('Expired', {}, 'trust'))
     // An account imported from the command line never was.
-    await open(page, '/admin/accounts/a_ming', 'super-admin', 'ming-never-verified')
+    await open(page, '/settings/accounts/a_ming/sign-in', 'super-admin', 'ming-never-verified')
     await expect(
       region(page, zhT('Apple sign-in')).getByText(zhT('Not verified with a code yet')),
     ).toBeVisible()
@@ -352,26 +352,27 @@ test.describe('an iCloud account', () => {
   test('needs signing in again: says why, and the way to do it is the primary action', async ({
     page,
   }) => {
-    await open(page, '/admin/accounts/a_meiling', 'admin')
+    await open(page, '/settings/accounts/a_meiling', 'admin')
     await expect(page.getByText(zhT('Apple needs you to sign in again'))).toBeVisible()
     await expect(page.getByRole('link', { name: zhT('Sign in again'), exact: true })).toHaveClass(
       /bg-primary/,
     )
-    await expect(
-      region(page, zhT('Apple sign-in'))
-        .getByText(zhT('Expired', {}, 'trust'))
-        .first(),
-    ).toBeVisible()
     await expect(
       region(page, zhT('Current sync')).getByText(
         zhT("Syncing waits until Apple's sign-in is renewed."),
       ),
     ).toBeVisible()
     await scan(page)
+    await page.getByRole('tab', { name: zhT('Sign-in and schedule') }).click()
+    await expect(
+      region(page, zhT('Apple sign-in'))
+        .getByText(zhT('Expired', {}, 'trust'))
+        .first(),
+    ).toBeVisible()
   })
 
   test('stopped after failures: says why and retries', async ({ page }) => {
-    await open(page, '/admin/accounts/a_dad', 'admin')
+    await open(page, '/settings/accounts/a_dad', 'admin')
     await expect(
       page.getByText(zhT('Syncing stopped after repeated failures'), { exact: true }),
     ).toBeVisible()
@@ -386,7 +387,7 @@ test.describe('an iCloud account', () => {
   })
 
   test('turns off and on, and is removed, by an administrator', async ({ page }) => {
-    await open(page, '/admin/accounts/a_dad', 'admin')
+    await open(page, '/settings/accounts/a_dad', 'admin')
     await page.getByRole('button', { name: zhT('More actions') }).click()
     await page.getByRole('menuitem', { name: zhT('Turn off…') }).click()
     await page
@@ -407,8 +408,8 @@ test.describe('an iCloud account', () => {
       page.getByText(zhT('Syncing stopped after repeated failures'), { exact: true }),
     ).toBeVisible()
 
-    await page.getByRole('tab', { name: zhT('Settings') }).click()
-    await expect(page).toHaveURL(/#settings$/)
+    await page.getByRole('tab', { name: zhT('Sign-in and schedule') }).click()
+    await expect(page).toHaveURL(/\/sign-in$/)
     await page.getByRole('button', { name: zhT('Remove…') }).click()
     const dialog = page.getByRole('dialog', {
       name: zhT('Remove {name}?', { name: "Dad's iCloud" }),
@@ -424,16 +425,16 @@ test.describe('an iCloud account', () => {
       .getByLabel(zhT('Type the name, {name}, to confirm', { name: "Dad's iCloud" }))
       .fill("Dad's iCloud")
     await dialog.getByRole('button', { name: zhT('Remove iCloud account') }).click()
-    await expect(page).toHaveURL(/\/admin\/accounts$/)
+    await expect(page).toHaveURL(/\/settings\/accounts$/)
     await expect(page.getByText('qiang.wang@example.com')).toHaveCount(0)
   })
 
   test('changes its name, versions and filters, with the reasons for refusals', async ({
     page,
   }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
-    await page.getByRole('tab', { name: zhT('Settings') }).click()
-    await expect(page).toHaveURL(/#settings$/)
+    await open(page, '/settings/accounts/a_ming', 'super-admin')
+    await page.getByRole('tab', { name: zhT('Photos', {}, 'account') }).click()
+    await expect(page).toHaveURL(/\/photos$/)
     const name = page.getByRole('textbox', { name: zhT('Name') })
     await name.fill('   ')
     await page
@@ -475,8 +476,8 @@ test.describe('an iCloud account', () => {
   })
 
   test('loads earlier runs a page at a time', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin', 'ming-long-history')
-    await page.getByRole('tab', { name: zhT('Sync history') }).click()
+    await open(page, '/settings/accounts/a_ming', 'super-admin', 'ming-long-history')
+    await page.getByRole('button', { name: zhT('All runs') }).click()
     const rows = page.getByRole('region', { name: zhT('Runs') }).locator('tbody > tr')
     // 20 runs, and the row of failures under the partly failed one.
     await expect(rows).toHaveCount(21)
@@ -486,13 +487,13 @@ test.describe('an iCloud account', () => {
   })
 
   test('says so when the account does not exist', async ({ page }) => {
-    await open(page, '/admin/accounts/a_nobody', 'admin')
+    await open(page, '/settings/accounts/a_nobody', 'admin')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('This iCloud account was not found') }),
     ).toBeVisible()
     await expect(
       page.getByRole('main').getByRole('link', { name: zhT('iCloud accounts') }),
-    ).toHaveAttribute('href', '/admin/accounts')
+    ).toHaveAttribute('href', '/settings/accounts')
   })
 })
 
@@ -500,9 +501,10 @@ test.describe('who can see an iCloud account', () => {
   test('an administrator gives themself access only after a confirmation about the audit log', async ({
     page,
   }) => {
-    await open(page, '/admin/accounts/a_hua', 'admin')
+    await open(page, '/settings/accounts/a_hua', 'admin')
     await page.getByRole('tab', { name: zhT('Who can see it') }).click()
     // The tab is in the address, so a reload or a link comes back to it.
+    await expect(page).toHaveURL(/\/settings\/accounts\/a_hua\/access$/)
     await page.reload()
     await expect(page.getByRole('tab', { name: zhT('Who can see it') })).toHaveAttribute(
       'aria-selected',
@@ -540,7 +542,7 @@ test.describe('who can see an iCloud account', () => {
   })
 
   test('adds another user as a viewer from the list of candidates', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin')
+    await open(page, '/settings/accounts/a_ming/access', 'super-admin')
     await region(page, zhT('Who can see it'))
       .getByRole('button', { name: zhT('Add viewer') })
       .click()
@@ -560,10 +562,13 @@ test.describe('who can see an iCloud account', () => {
     await expect(region(page, zhT('Who can see it')).getByText('Qiang Wang')).toBeVisible()
   })
 
-  test('Me leads the owner to the viewers of their account', async ({ page }) => {
-    await open(page, '/me', 'admin')
-    await page.getByRole('link', { name: zhT('Manage viewers') }).click()
-    await expect(page).toHaveURL(/\/me\/accounts\/a_meiling#viewers$/)
+  test('the accounts list leads the owner to the viewers of their account', async ({ page }) => {
+    await open(page, '/settings/accounts', 'user')
+    await page
+      .getByRole('link', { name: zhT('Manage viewers') })
+      .first()
+      .click()
+    await expect(page).toHaveURL(/\/settings\/accounts\/a_hua\/access$/)
     await expect(page.getByRole('tab', { name: zhT('Who can see it') })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -571,14 +576,33 @@ test.describe('who can see an iCloud account', () => {
     await expect(
       page
         .getByRole('navigation', { name: zhT('Breadcrumb') })
-        .getByRole('link', { name: zhT('Me') }),
-    ).toHaveAttribute('href', '/me')
+        .getByRole('link', { name: zhT('iCloud accounts') }),
+    ).toHaveAttribute('href', '/settings/accounts')
+  })
+
+  test('the addresses before the settings space still lead to their pages', async ({ page }) => {
+    await open(page, '/settings/accounts', 'super-admin')
+    await expect(
+      page.getByRole('heading', { level: 1, name: zhT('iCloud accounts') }),
+    ).toBeVisible()
+    await page.goto('/admin/accounts/a_ming#viewers')
+    await expect(page).toHaveURL(/\/settings\/accounts\/a_ming\/access$/)
+    await page.goto('/me/accounts/a_ming#settings')
+    await expect(page).toHaveURL(/\/settings\/accounts\/a_ming\/photos$/)
+    await page.goto('/admin/system/network?x=1')
+    await expect(page).toHaveURL(/\/settings\/system\/network\?x=1$/)
+    await page.goto('/me/sessions')
+    await expect(page).toHaveURL(/\/settings\/security\/sessions$/)
+    await page.goto('/admin')
+    await expect(page).toHaveURL(/\/settings$/)
+    await page.goto('/me')
+    await expect(page).toHaveURL(/\/settings$/)
   })
 })
 
 test.describe('an iCloud account seen by its owner or a viewer', () => {
   test('a viewer sees it read only, and the API refuses changes', async ({ page }) => {
-    await open(page, '/me/accounts/a_ming', 'user', 'hua-views-ming')
+    await open(page, '/settings/accounts/a_ming', 'user', 'hua-views-ming')
     await expect(page.getByRole('heading', { level: 1, name: "Ming's iCloud" })).toBeVisible()
     for (const name of [zhT('Sign in again'), zhT('Add viewer'), zhT('More actions')]) {
       await expect(
@@ -588,7 +612,7 @@ test.describe('an iCloud account seen by its owner or a viewer', () => {
           .or(page.getByRole('main').getByRole('button', { name })),
       ).toHaveCount(0)
     }
-    await expect(page.getByRole('button', { name: zhT('Change', {}, 'schedule') })).toHaveCount(0)
+    await page.getByRole('tab', { name: zhT('Photos', {}, 'account') }).click()
     const space = region(page, zhT('iCloud space'))
     await expect(space.getByRole('button', { name: zhT('Free up iCloud storage') })).toBeDisabled()
     await expect(
@@ -598,7 +622,6 @@ test.describe('an iCloud account seen by its owner or a viewer', () => {
         }),
       ),
     ).toBeVisible()
-    await page.getByRole('tab', { name: zhT('Settings') }).click()
     await expect(page.getByRole('switch').first()).toBeDisabled()
     await scan(page)
     expect(await api(page, 'PATCH', '/accounts/a_ming', { name: 'Mine' })).toEqual({
@@ -611,26 +634,25 @@ test.describe('an iCloud account seen by its owner or a viewer', () => {
     })
   })
 
-  test('a user cannot open someone else’s account at all', async ({ page }) => {
-    await open(page, '/me/accounts/a_ming', 'user')
+  test('a user cannot open someone else’s account, only their own', async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming', 'user')
     await expect(
       page.getByRole('heading', { level: 1, name: zhT('This iCloud account was not found') }),
     ).toBeVisible()
-    await page.goto('/admin/accounts/a_hua')
-    await expect(
-      page.getByRole('heading', { level: 1, name: zhT('Only administrators can see this page') }),
-    ).toBeVisible()
+    // Their own account opens at the same address.
+    await page.goto('/settings/accounts/a_hua')
+    await expect(page.getByRole('heading', { level: 1, name: "Hua's iCloud" })).toBeVisible()
   })
 
   test('the owner manages it but leaves turning off and removing to administrators', async ({
     page,
   }) => {
-    await open(page, '/me/accounts/a_hua', 'user')
+    await open(page, '/settings/accounts/a_hua', 'user')
     await expect(
       region(page, zhT('Current sync')).getByRole('button', { name: zhT('Pause') }),
     ).toBeVisible()
     await expect(page.getByRole('button', { name: zhT('More actions') })).toHaveCount(0)
-    await page.getByRole('tab', { name: zhT('Settings') }).click()
+    await page.getByRole('tab', { name: zhT('Sign-in and schedule') }).click()
     await expect(
       page.getByText(zhT('Only an administrator can turn this account off or remove it.')),
     ).toBeVisible()
@@ -649,12 +671,10 @@ test.describe('an iCloud account, dark', () => {
   test.use({ colorScheme: 'dark' })
 
   test('the designed states pass the accessibility scan', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'super-admin', 'ming-syncing', 'held-deletions')
+    await open(page, '/settings/accounts/a_ming', 'super-admin', 'ming-syncing', 'held-deletions')
     await expect(page.getByRole('button', { name: zhT('Keep them, not this time') })).toBeVisible()
     await scan(page)
-    await page.getByRole('tab', { name: zhT('Sync history') }).click()
-    await scan(page)
-    await page.getByRole('tab', { name: zhT('Settings') }).click()
+    await page.getByRole('tab', { name: zhT('Photos', {}, 'account') }).click()
     await scan(page)
     await region(page, zhT('Sync mode'))
       .getByRole('button', { name: zhT('Change', {}, 'mode') })

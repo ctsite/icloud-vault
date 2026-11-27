@@ -10,6 +10,7 @@ import {
   signIn,
   test,
   zhT,
+  openAvatarMenu,
 } from './fixtures'
 import type { Translate } from './fixtures'
 import {
@@ -58,7 +59,7 @@ async function scanBoth(page: Page) {
 function flows(tr: Translate) {
   test('adds, renames and removes a passkey on Me', async ({ page }) => {
     await addAuthenticator(page, { synced: true })
-    await open(page, '/me', 'admin')
+    await open(page, '/settings/security', 'admin')
     await expect(passkeysRow(page, tr)).toContainText(
       tr('Sign in with your fingerprint, face or screen lock'),
     )
@@ -123,7 +124,7 @@ function flows(tr: Translate) {
     await expect(page.getByLabel(tr('User name'))).toHaveValue('')
     await passkeyButton(page, tr).click()
     // Back where she signed out from, without the code from the app.
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(page).toHaveURL(/\/settings\/security$/)
     await expect(page.getByRole('heading', { name: tr('Two-step verification') })).toHaveCount(0)
     await expect(page.getByText('Meiling Chen').first()).toBeVisible()
     const dialog = await openPasskeys(page, tr)
@@ -135,14 +136,15 @@ function flows(tr: Translate) {
   }) => {
     await addAuthenticator(page)
     await meWithPasskey(page, tr, 'user')
-    await page.goto('/me')
+    await page.goto('/settings/security')
+    await openAvatarMenu(page, tr)
     await page
+      .getByRole('dialog', { name: tr('Settings and account') })
       .getByRole('button', { name: tr('Sign out'), exact: true })
-      .last()
       .click()
     // The sign-in page asks for passkeys in the autofill, and the virtual
     // authenticator picks Hua's at once: signed in again, with the passkey.
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(page).toHaveURL(/\/settings\/security$/)
     await expect(page.getByText('Hua Wang').first()).toBeVisible()
     const dialog = await openPasskeys(page, tr)
     await expect(dialog.getByRole('listitem')).toContainText(lastUsed(tr))
@@ -179,7 +181,7 @@ function flows(tr: Translate) {
     await expect(page.getByRole('alert')).toHaveText(noPasskey)
     // A password sign-in clears the message.
     await signIn(page, 'hua', mock.password, tr)
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(page).toHaveURL(/\/settings\/security$/)
   })
 
   test('says when a passkey is no longer registered here', async ({ page }) => {
@@ -211,8 +213,8 @@ function flows(tr: Translate) {
     await meWithPasskey(page, tr, 'user')
     await signOutFromMe(page, tr)
     await signIn(page, 'ming', mock.password, tr)
-    await expect(page).toHaveURL(/\/me$/)
-    await page.goto('/admin/users/u_hua')
+    await expect(page).toHaveURL(/\/settings\/security$/)
+    await page.goto('/settings/users/u_hua')
     await page
       .getByRole('button', { name: tr('More actions for {name}', { name: 'Hua Wang' }) })
       .click()
@@ -236,7 +238,7 @@ function flows(tr: Translate) {
     // Adding it confirmed the password; a new sign-in starts with the hidden photos closed.
     await signOutFromMe(page, tr)
     await passkeyButton(page, tr).click()
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(page).toHaveURL(/\/settings\/security$/)
     await page.goto('/hidden')
     await expect(page.getByLabel(tr('Vault for iCloud password'))).toBeVisible()
     await scanBoth(page)
@@ -281,7 +283,7 @@ function flows(tr: Translate) {
   test('hands on the super administrator role with a passkey', async ({ page }) => {
     await addAuthenticator(page)
     await meWithPasskey(page, tr, 'super-admin')
-    await page.goto('/admin/users')
+    await page.goto('/settings/users')
     await page.getByRole('button', { name: tr('Transfer super administrator') }).click()
     const dialog = page.getByRole('dialog', { name: tr('Transfer super administrator') })
     // Nobody chosen yet: nothing to confirm.
@@ -316,7 +318,7 @@ function flows(tr: Translate) {
   }) => {
     await withoutAutofill(page)
     await addAuthenticator(page)
-    await open(page, '/me', 'user')
+    await open(page, '/settings/security', 'user')
     await press(page, passkeysRow(page, tr))
     const dialog = passkeysDialog(page)
     await press(page, dialog.getByRole('button', { name: tr('Add a passkey') }))
@@ -330,7 +332,7 @@ function flows(tr: Translate) {
     await expect(passkeysRow(page, tr)).toBeFocused()
     await signOutFromMe(page, tr)
     await press(page, passkeyButton(page, tr))
-    await expect(page).toHaveURL(/\/me$/)
+    await expect(page).toHaveURL(/\/settings\/security$/)
   })
 }
 
@@ -347,7 +349,7 @@ test.describe('passkeys at localhost, in English', () => {
 /** Administrators: a user's passkeys, the network settings, other host names. */
 function administration(tr: Translate) {
   test("removes a user's passkeys, but not the super administrator's", async ({ page }) => {
-    await open(page, '/admin/users/u_ming', 'admin', 'passkeys')
+    await open(page, '/settings/users/u_ming', 'admin', 'passkeys')
     await page
       .getByRole('button', { name: tr('More actions for {name}', { name: 'Ming Wang' }) })
       .click()
@@ -360,17 +362,17 @@ function administration(tr: Translate) {
     await page.keyboard.press('Escape')
 
     // Her own: on Me.
-    await page.goto('/admin/users/u_meiling')
+    await page.goto('/settings/users/u_meiling')
     await page
       .getByRole('button', { name: tr('More actions for {name}', { name: 'Meiling Chen' }) })
       .click()
     await expect(
       page.getByRole('menuitem', { name: startsWith(tr('Remove passkeys')) }),
-    ).toContainText(tr('Manage your own passkeys on Me.'))
+    ).toContainText(tr('Manage your own passkeys in Sign-in and security.'))
     await page.keyboard.press('Escape')
 
     // The super administrator removes Meiling's.
-    await open(page, '/admin/users/u_meiling', 'super-admin', 'passkeys')
+    await open(page, '/settings/users/u_meiling', 'super-admin', 'passkeys')
     await page
       .getByRole('button', { name: tr('More actions for {name}', { name: 'Meiling Chen' }) })
       .click()
@@ -399,7 +401,7 @@ function administration(tr: Translate) {
   test('warns on the network settings that passkeys are bound to the host name', async ({
     page,
   }) => {
-    await open(page, '/admin/system/network', 'admin', 'passkeys', 'passkeys-moved')
+    await open(page, '/settings/system/network', 'admin', 'passkeys', 'passkeys-moved')
     const note = page.getByRole('note').filter({ hasText: 'photos.example.com' })
     await expect(note).toHaveText(
       tr(
@@ -409,13 +411,13 @@ function administration(tr: Translate) {
     )
     await scanBoth(page)
     // Without passkeys there is nothing to warn about.
-    await open(page, '/admin/system/network', 'admin')
+    await open(page, '/settings/system/network', 'admin')
     await expect(page.getByRole('heading', { name: tr('Network and HTTPS') })).toBeVisible()
     await expect(page.getByRole('note').filter({ hasText: tr('Passkeys') })).toHaveCount(0)
   })
 
   test('lists passkeys made at another host name as working only there', async ({ page }) => {
-    await open(page, '/me', 'admin', 'passkeys', 'passkeys-moved')
+    await open(page, '/settings/security', 'admin', 'passkeys', 'passkeys-moved')
     const dialog = await openPasskeys(page, tr)
     await expect(dialog.getByRole('listitem')).toHaveCount(2)
     await expect(dialog.getByRole('listitem').first()).toContainText(
@@ -450,7 +452,9 @@ function setup(tr: Translate) {
     await scanBoth(page)
     await card.getByRole('button', { name: tr('Add a passkey') }).click()
     await expect(card.getByRole('status')).toHaveText(
-      tr('Passkey added: {name}. You can rename it on Me.', { name: await suggestedName(page) }),
+      tr('Passkey added: {name}. You can rename it in Sign-in and security.', {
+        name: await suggestedName(page),
+      }),
     )
     await scanBoth(page)
     await page.getByRole('button', { name: tr('Continue without two-step verification') }).click()
@@ -475,7 +479,7 @@ function atAnIpAddress(tr: Translate) {
   })
 
   test('Me says why, and sends administrators to the network settings', async ({ page }) => {
-    await open(page, '/me', 'admin', 'passkeys')
+    await open(page, '/settings/security', 'admin', 'passkeys')
     await expect(passkeysRow(page, tr)).toContainText(tr('{count} passkeys', { count: 2 }))
     const dialog = await openPasskeys(page, tr)
     await expect(dialog.getByRole('button', { name: tr('Add a passkey') })).toBeDisabled()
@@ -483,13 +487,13 @@ function atAnIpAddress(tr: Translate) {
     await expect(dialog.getByRole('listitem')).toHaveCount(2)
     await scanBoth(page)
     await dialog
-      .getByRole('link', { name: tr('Set them up in System settings › Network and HTTPS.') })
+      .getByRole('link', { name: tr('Set them up in System › Network and HTTPS.') })
       .click()
-    await expect(page).toHaveURL(/\/admin\/system\/network$/)
+    await expect(page).toHaveURL(/\/settings\/system\/network$/)
   })
 
   test('a user without passkeys learns they are not available here', async ({ page }) => {
-    await open(page, '/me', 'user')
+    await open(page, '/settings/security', 'user')
     await expect(passkeysRow(page, tr)).toContainText(tr('Not available at this address'))
     const dialog = await openPasskeys(page, tr)
     await expect(dialog).toContainText(
@@ -503,7 +507,7 @@ function atAnIpAddress(tr: Translate) {
     await open(page, '/hidden', 'super-admin', 'passkeys')
     await expect(usePasskeyInstead(page, tr)).toBeDisabled()
     await expect(
-      page.getByRole('link', { name: tr('Set them up in System settings › Network and HTTPS.') }),
+      page.getByRole('link', { name: tr('Set them up in System › Network and HTTPS.') }),
     ).toBeVisible()
     await scanBoth(page)
     // A user without passkeys sees the password alone, as before.
@@ -524,7 +528,9 @@ function atAnIpAddress(tr: Translate) {
     const card = page.getByRole('region', { name: tr('Add a passkey too') })
     await expect(card.getByRole('button', { name: tr('Add a passkey') })).toBeDisabled()
     await expect(card).toContainText(
-      tr('Passkeys need HTTPS and a host name. Once the site has them, add a passkey on Me.'),
+      tr(
+        'Passkeys need HTTPS and a host name. Once the site has them, add a passkey in Sign-in and security.',
+      ),
     )
     await scanBoth(page)
   })

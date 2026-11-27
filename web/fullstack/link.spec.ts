@@ -128,7 +128,7 @@ test('signing in again: the password is asked for, and Apple refusing it is said
   await setUpServer(page, server)
   const id = await accountId(page, hua.name)
   apple.refuseWith('wrong-password')
-  await page.goto(`/admin/accounts/${id}`)
+  await page.goto(`/settings/accounts/${id}`)
   await page
     .getByRole('link', { name: zhT('Sign in again'), exact: true })
     .first()

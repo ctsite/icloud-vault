@@ -29,7 +29,7 @@ for (const [language, tr, locale] of languages) {
     test('an administrator changes the owner; the owner before stays as a viewer', async ({
       page,
     }) => {
-      await open(page, '/admin/accounts/a_hua', 'admin')
+      await open(page, '/settings/accounts/a_hua', 'admin')
       await page.getByRole('tab', { name: tr('Who can see it') }).click()
       const viewers = region(page, tr('Who can see it'))
       await viewers.getByRole('button', { name: tr('Change owner…') }).click()
@@ -63,7 +63,7 @@ for (const [language, tr, locale] of languages) {
         tr('Viewer'),
       )
       // The audit log words it as the server does.
-      await page.goto('/admin/audit')
+      await page.goto('/settings/audit')
       await expect(
         page
           .getByText(
@@ -80,7 +80,7 @@ for (const [language, tr, locale] of languages) {
 
 test.describe('another owner for an iCloud account', () => {
   test('works with the keyboard alone, and Escape gives focus back', async ({ page }) => {
-    await open(page, '/admin/accounts/a_dad', 'super-admin')
+    await open(page, '/settings/accounts/a_dad', 'super-admin')
     await page.getByRole('tab', { name: zhT('Who can see it') }).click()
     const change = region(page, zhT('Who can see it')).getByRole('button', {
       name: zhT('Change owner…'),
@@ -113,7 +113,7 @@ test.describe('another owner for an iCloud account', () => {
   test('only administrators may: the owner sees no button and the API refuses', async ({
     page,
   }) => {
-    await open(page, '/me/accounts/a_hua', 'user')
+    await open(page, '/settings/accounts/a_hua', 'user')
     await page.getByRole('tab', { name: zhT('Who can see it') }).click()
     await expect(region(page, zhT('Who can see it'))).toBeVisible()
     await expect(page.getByRole('button', { name: zhT('Change owner…') })).toHaveCount(0)
@@ -130,7 +130,7 @@ test.describe('another owner for an iCloud account', () => {
   })
 
   test('an account without an owner says so everywhere, and gets one', async ({ page }) => {
-    await open(page, '/admin/accounts', 'super-admin', 'ming-no-owner')
+    await open(page, '/settings/accounts', 'super-admin', 'ming-no-owner')
     await expect(accountRow(page, 'ming.wang@example.com')).toContainText(zhT('No owner'))
     await scan(page)
     await accountRow(page, 'ming.wang@example.com')
@@ -163,8 +163,8 @@ for (const [language, tr, locale] of languages) {
     test.use({ locale })
 
     test('deletes the files only with the name typed, and says how many', async ({ page }) => {
-      await open(page, '/admin/accounts/a_dad', 'admin')
-      await page.getByRole('tab', { name: tr('Settings') }).click()
+      await open(page, '/settings/accounts/a_dad', 'admin')
+      await page.getByRole('tab', { name: tr('Sign-in and schedule') }).click()
       await page.getByRole('button', { name: tr('Remove…') }).click()
       const dialog = page.getByRole('dialog', {
         name: tr('Remove {name}?', { name: "Dad's iCloud" }),
@@ -178,7 +178,7 @@ for (const [language, tr, locale] of languages) {
         .getByLabel(tr('Type the name, {name}, to confirm', { name: "Dad's iCloud" }))
         .fill("Dad's iCloud")
       await dialog.getByRole('button', { name: tr('Remove iCloud account') }).click()
-      await expect(page).toHaveURL(/\/admin\/accounts$/)
+      await expect(page).toHaveURL(/\/settings\/accounts$/)
       await expect(
         page.getByText(
           tr('{name} was removed, and {n} files were deleted.', {
@@ -194,8 +194,7 @@ for (const [language, tr, locale] of languages) {
 
 test.describe('what an administrator without the photos sees', () => {
   test('failures without file names, said plainly', async ({ page }) => {
-    await open(page, '/admin/accounts/a_ming', 'admin', 'meiling-off-ming')
-    await page.getByRole('tab', { name: zhT('Sync history') }).click()
+    await open(page, '/settings/accounts/a_ming', 'admin', 'meiling-off-ming')
     await expect(
       page.getByText(zhT("File names are hidden because you can't see this account's photos.")),
     ).toBeVisible()
@@ -207,7 +206,7 @@ test.describe('what an administrator without the photos sees', () => {
 
 test.describe('freeing iCloud space, as the server has it today', () => {
   test('the account and the flow say it is not available yet, in Chinese', async ({ page }) => {
-    await open(page, '/me/accounts/a_ming', 'super-admin', 'free-space-later')
+    await open(page, '/settings/accounts/a_ming/photos', 'super-admin', 'free-space-later')
     await expect(page.getByText(zhT('Freeing iCloud space is not available yet.'))).toBeVisible()
     await open(page, '/free-space?account=a_ming', 'super-admin', 'free-space-later')
     await expect(
