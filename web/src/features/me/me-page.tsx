@@ -4,6 +4,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { ChangePasswordDialog } from './change-password-dialog'
+import { ChannelRow } from './channel-row'
 import { NotificationChoices } from './notification-choices'
 import { TotpDialog } from './totp-dialog'
 
@@ -14,7 +15,6 @@ import {
   useChannels,
   useCurrentUser,
   useSuperAdministrator,
-  useUpdateChannel,
   useVaultSummary,
 } from '@/api/queries'
 import type { AccountSummary } from '@/api/types'
@@ -26,7 +26,6 @@ import { Progress } from '@/components/ui/progress'
 import { Row, RowButton, RowLink } from '@/components/ui/row-link'
 import { Skeleton } from '@/components/ui/states'
 import { Pill, StatusPill } from '@/components/ui/status'
-import { Switch } from '@/components/ui/switch'
 import { usePasskeyAvailability } from '@/features/passkeys/hooks'
 import { PasskeysDialog } from '@/features/passkeys/passkeys-dialog'
 import { accountStatusLine, joinNames } from '@/i18n/labels'
@@ -381,7 +380,6 @@ export function Security({ titleHidden = false }: { titleHidden?: boolean }) {
 export function NotificationChannels({ titleHidden = false }: { titleHidden?: boolean }) {
   const { t } = useTranslation()
   const channels = useChannels()
-  const update = useUpdateChannel()
   const items = channels.data?.items ?? []
   return (
     <Section id="me-notifications" title={t('Notifications')} titleHidden={titleHidden}>
@@ -397,29 +395,11 @@ export function NotificationChannels({ titleHidden = false }: { titleHidden?: bo
       {channels.isPending ? (
         <Skeleton className="h-28 rounded-xl" />
       ) : items.length === 0 ? null : (
-        listCard(
-          items.map((channel) => {
-            const labelId = `channel-${channel.id}`
-            return (
-              <Row key={channel.id}>
-                <span id={labelId} className="flex flex-1 flex-col">
-                  <span>{channel.name}</span>
-                  <span className="text-cap text-muted-foreground">
-                    {channel.kind === 'ntfy'
-                      ? t('Things that need attention, on your phone')
-                      : (channel.address ?? '')}
-                  </span>
-                </span>
-                <Switch
-                  checked={channel.enabled}
-                  aria-labelledby={labelId}
-                  disabled={update.isPending}
-                  onCheckedChange={(enabled) => update.mutate({ id: channel.id, enabled })}
-                />
-              </Row>
-            )
-          }),
-        )
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-border bg-card [&>*+*]:border-t [&>*+*]:border-border">
+          {items.map((channel) => (
+            <ChannelRow key={channel.id} channel={channel} />
+          ))}
+        </div>
       )}
     </Section>
   )

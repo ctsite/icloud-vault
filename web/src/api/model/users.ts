@@ -92,6 +92,16 @@ export interface PasswordReset {
 
 export interface PasswordResetResult {
   generatedPassword: string | null
+  /**
+   * Passkeys that still sign in as the user: a new password does not remove
+   * them. The user is told when there are any.
+   */
+  passkeys: number
+}
+
+/** `POST /me/password`: the passkeys that still sign in as this user. */
+export interface PasswordChanged {
+  passkeys: number
 }
 
 /** How many things changed (signed-out browsers). */

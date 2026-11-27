@@ -1187,7 +1187,8 @@ export type MessageView = {
   args: Record<string, unknown>
 }
 
-/** A channel and whether this user receives it. */
+/** A channel and whether this user receives it (nobody does before turning
+ * it on). */
 export type MyChannel = {
   id: string
   /** `ntfy`, `email`, `telegram`, `discord` or `webhook`. */

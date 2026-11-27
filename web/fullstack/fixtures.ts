@@ -398,7 +398,14 @@ export async function linkAccount(
   page: Page,
   server: RunningServer,
   icloud: ICloudStandIn,
-  account: { name: string; folder: string; appleId?: string; ownerId?: string },
+  account: {
+    name: string
+    folder: string
+    appleId?: string
+    ownerId?: string
+    /** `none`: link without a first sync (the test starts one later). */
+    firstRun?: 'sync' | 'none'
+  },
 ): Promise<LinkedAccount> {
   const appleId = account.appleId ?? icloud.appleIds[0] ?? ''
   const started = await callApi<{ id: string; state: string }>(page, 'POST', '/apple/sessions', {
@@ -431,10 +438,11 @@ export async function linkAccount(
     name: account.name,
     ownerId: account.ownerId ?? me.body.id,
     backupFolder: folder,
-    firstRun: 'sync',
+    firstRun: account.firstRun ?? 'sync',
   })
   expect(created.status, JSON.stringify(created.body)).toBe(201)
   const id = created.body.id
+  if (account.firstRun === 'none') return { id, name: account.name, appleId, folder }
   await expect
     .poll(
       async () => {

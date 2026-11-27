@@ -72,6 +72,11 @@ function errorLabel(t: TFunction, error: string | null): string {
       return t("Couldn't connect")
     case 'tls':
       return t('HTTPS failed')
+    case 'request':
+      return t("The request couldn't be made")
+    case 'withheld':
+      // The account or the photo is no longer the webhook's to receive.
+      return t('Not sent: no longer this webhook’s to receive')
     default:
       return t('Failed', { context: 'delivery' })
   }

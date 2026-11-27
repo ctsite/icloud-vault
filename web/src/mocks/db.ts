@@ -59,7 +59,11 @@ export interface MockUser {
     id: string
     kind: ChannelKind
     name: string
+    /** The user's own address; null: the shared one. */
     address: string | null
+    /** The shared address (ntfy's topic, Telegram's chat), if any. */
+    defaultAddress: string | null
+    takesAddress: boolean
     enabled: boolean
   }[]
 }
@@ -186,7 +190,18 @@ function user(
     lockedUntil: null,
     mustChangePassword: false,
     // The server has ntfy channels only.
-    channels: [{ id: 'ch_ntfy', kind: 'ntfy', name: 'ntfy', address: null, enabled: true }],
+    // Shared channels are off until the person turns them on (2026-11-27).
+    channels: [
+      {
+        id: 'ch_ntfy',
+        kind: 'ntfy',
+        name: 'ntfy',
+        address: null,
+        defaultAddress: 'wang-family-vault',
+        takesAddress: true,
+        enabled: false,
+      },
+    ],
     ...partial,
   }
 }

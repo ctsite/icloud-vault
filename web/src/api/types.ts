@@ -172,9 +172,24 @@ export interface NotificationChannel {
   kind: ChannelKind
   /** The administrator's name for it. */
   name: string
-  /** Where it goes for this user (an email address, an ntfy topic), if it has one. */
+  /** This user's own address (ntfy topic, email address, Telegram chat); null: the shared one. */
   address: string | null
+  /** The shared address (ntfy's topic, Telegram's chat), if the channel has one. */
+  defaultAddress: string | null
+  /** Whether the user may give an address of their own (not Discord or webhooks). */
+  takesAddress: boolean
+  /**
+   * Whether this user gets it. Off until they turn it on (2026-11-27), also
+   * for administrators; giving an address of their own turns it on.
+   */
   enabled: boolean
+}
+
+/** `PATCH /me/notification-channels/{id}`. */
+export interface NotificationChannelChange {
+  enabled?: boolean
+  /** null: back to the shared address. */
+  address?: string | null
 }
 
 export interface NotificationChannelList {

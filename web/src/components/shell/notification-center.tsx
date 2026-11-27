@@ -54,6 +54,9 @@ const iconByCode: Record<string, ReactNode> = {
   'sync.started': <SyncIcon size={18} />,
   'tls.expiring': <ShieldIcon size={18} />,
   'update.available': <UpgradeIcon size={18} />,
+  'security.passkey_added': <KeyIcon size={18} />,
+  'security.password_changed': <ShieldIcon size={18} />,
+  'security.password_reset': <ShieldIcon size={18} />,
 }
 
 const iconBySeverity: Record<Notification['severity'], ReactNode> = {

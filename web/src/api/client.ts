@@ -7,6 +7,7 @@ import type {
   CreateFirstAdminRequest,
   CurrentUser,
   NotificationChannel,
+  NotificationChannelChange,
   NotificationChannelList,
   NotificationFilter,
   NotificationList,
@@ -21,6 +22,7 @@ import type {
   TotpRequest,
   TotpSetup,
   VaultSummary,
+  PasswordChanged,
 } from './types'
 
 /** Where the API lives; the website is served from the same origin. */
@@ -194,7 +196,8 @@ export const api = {
     get: (options?: RequestOptions) => send<CurrentUser>('GET', '/me', undefined, options),
     updatePreferences: (body: Partial<Preferences>) =>
       send<Preferences>('PATCH', '/me/preferences', body),
-    changePassword: (body: ChangePasswordRequest) => send<undefined>('POST', '/me/password', body),
+    changePassword: (body: ChangePasswordRequest) =>
+      send<PasswordChanged>('POST', '/me/password', body),
     // A proof is needed when the session is not recent (403 auth.reauth_required): the
     // password, or a passkey (docs/api/passkeys.md).
     startTotp: (body?: Confirmation) => send<TotpSetup>('POST', '/me/totp/setup', body),
@@ -204,7 +207,7 @@ export const api = {
       send<RecoveryCodes>('POST', '/me/totp/recovery-codes', body),
     channels: (options?: RequestOptions) =>
       send<NotificationChannelList>('GET', '/me/notification-channels', undefined, options),
-    updateChannel: (id: string, body: { enabled: boolean }) =>
+    updateChannel: (id: string, body: NotificationChannelChange) =>
       send<NotificationChannel>(
         'PATCH',
         `/me/notification-channels/${encodeURIComponent(id)}`,

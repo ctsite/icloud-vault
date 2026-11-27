@@ -10,7 +10,7 @@ import { http, HttpResponse, type HttpHandler } from 'msw'
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { areaState, type MockKit } from '../kit'
 
-import { confirmPasskey } from './passkeys'
+import { confirmPasskey, passkeyCount } from './passkeys'
 
 import { userMessages } from '@/api/model/users'
 import type {
@@ -520,7 +520,10 @@ export function handlers(kit: MockKit): HttpHandler[] {
           targetType: 'user',
           targetId: user.id,
         })
-        return HttpResponse.json<PasswordResetResult>({ generatedPassword: generated })
+        return HttpResponse.json<PasswordResetResult>({
+          generatedPassword: generated,
+          passkeys: passkeyCount(db, user.id),
+        })
       }),
     ),
 

@@ -53,6 +53,12 @@ export const errorMessages = {
   'totp.not_enabled': msg('Two-step verification is off.'),
   'totp.already_enabled': msg('Two-step verification is already on.'),
   'totp.setup_expired': msg('Setup timed out. Start again.'),
+  'channel.email_invalid': msg('Enter an email address such as name@example.com.'),
+  'channel.chat_invalid': msg(
+    'Use a chat ID such as 123456789 or -1001234567890, or a channel such as @family_photos.',
+  ),
+  'channel.topic_invalid': msg('Use 1 to 64 letters, digits, dashes or underscores.'),
+  'channel.no_address': msg('Enter your email address for this channel first.'),
   not_found: msg("That item wasn't found."),
   rate_limited: msg('Too many tries. Try again in {minutes} minutes.'),
   'server.error': msg(

@@ -60,19 +60,28 @@ export type WebhookEventKind =
   | 'asset.added'
   | 'asset.updated'
   | 'asset.deleted_in_icloud'
+  | 'asset.trashed'
+  | 'asset.restored'
+  | 'asset.purged'
   | 'annotation.changed'
   | 'sync.completed'
   | 'sync.failed'
   | 'account.needs_reauth'
+  | 'account.deletions_held'
 
+/** In the order the server keeps them (a webhook's `events` come back in it). */
 export const webhookEventKinds: readonly WebhookEventKind[] = [
   'asset.added',
   'asset.updated',
   'asset.deleted_in_icloud',
+  'asset.trashed',
+  'asset.restored',
+  'asset.purged',
   'annotation.changed',
   'sync.completed',
   'sync.failed',
   'account.needs_reauth',
+  'account.deletions_held',
 ]
 
 /** Event kinds about single photos, which a batch webhook does not get. */
@@ -80,6 +89,9 @@ export const assetWebhookEventKinds: readonly WebhookEventKind[] = [
   'asset.added',
   'asset.updated',
   'asset.deleted_in_icloud',
+  'asset.trashed',
+  'asset.restored',
+  'asset.purged',
   'annotation.changed',
 ]
 

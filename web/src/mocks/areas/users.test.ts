@@ -134,7 +134,7 @@ describe('the users mock, as the server', () => {
         password: 'a long new password',
         mustChangePassword: false,
       }),
-    ).resolves.toEqual({ generatedPassword: null })
+    ).resolves.toEqual({ generatedPassword: null, passkeys: 0 })
     expect(await failure(usersApi.update('u_ming', { role: 'admin' }))).toMatchObject({
       status: 403,
       code: 'user.super_admin_protected',

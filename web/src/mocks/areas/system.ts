@@ -881,11 +881,19 @@ function syncUserChannels(db: MockDb, state: SystemState) {
     state.parked[user.id] = []
     for (const channel of state.channels) {
       const known = current.find((c) => c.id === channel.id)
+      const shared =
+        channel.kind === 'ntfy' ? 'topic' : channel.kind === 'telegram' ? 'chatId' : null
+      const sharedValue = shared ? channel.settings[shared] : null
       const entry = {
         id: channel.id,
         kind: channel.kind,
         name: channel.name,
-        address: channel.kind === 'email' ? `${user.username}@example.com` : null,
+        // An address of one's own stays; email has no shared one.
+        address: known?.address ?? null,
+        defaultAddress: typeof sharedValue === 'string' && sharedValue ? sharedValue : null,
+        takesAddress:
+          channel.kind === 'ntfy' || channel.kind === 'email' || channel.kind === 'telegram',
+        // Off until the person turns it on, also for administrators (2026-11-27).
         enabled: known?.enabled ?? false,
       }
       if (channel.enabled) user.channels.push(entry)

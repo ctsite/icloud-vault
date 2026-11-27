@@ -114,6 +114,27 @@ test.describe('preferences', () => {
     await expect(page.getByText(zhT('Password changed'), { exact: true })).toBeVisible()
   })
 
+  test('a new password says how many passkeys still sign in', async ({ page }) => {
+    await open(page, '/settings/security', 'admin', 'passkeys')
+    await page.getByRole('button', { name: zhT('Change password') }).click()
+    const dialog = page.getByRole('dialog', { name: zhT('Change password') })
+    await dialog
+      .getByLabel(zhT('Current password'), { exact: true })
+      .fill('correct horse battery staple')
+    await dialog.getByLabel(zhT('New password'), { exact: true }).fill('a new long passphrase')
+    await dialog.getByLabel(zhT('Enter the new password again')).fill('a new long passphrase')
+    await dialog.getByRole('button', { name: zhT('Change password') }).click()
+    await expect(dialog).toBeHidden()
+    await expect(
+      page.getByText(
+        zhT(
+          '{count} passkeys still sign in as you. Remove any you don’t recognise in Sign-in and security.',
+          { count: 2 },
+        ),
+      ),
+    ).toBeVisible()
+  })
+
   test('two-step verification can be turned on and off in Sign-in and security', async ({
     page,
   }) => {
@@ -158,17 +179,19 @@ test.describe('preferences', () => {
   })
 
   test('notification channels switch on and off', async ({ page }) => {
-    // The server has ntfy channels only: the household's one is on to start with.
+    // Shared channels are off until the person turns them on, administrators too.
     await open(page, '/settings/notifications', 'admin')
     const ntfy = page.getByRole('switch', { name: /ntfy/ })
-    await expect(ntfy).toHaveAttribute('aria-checked', 'true')
-    await ntfy.click()
     await expect(ntfy).toHaveAttribute('aria-checked', 'false')
+    await ntfy.click()
+    await expect(ntfy).toHaveAttribute('aria-checked', 'true')
     await page.reload()
-    await expect(page.getByRole('switch', { name: /ntfy/ })).toHaveAttribute(
-      'aria-checked',
-      'false',
-    )
+    await expect(page.getByRole('switch', { name: /ntfy/ })).toHaveAttribute('aria-checked', 'true')
+    // A topic of one's own: saved, and the channel stays on.
+    const topic = page.getByRole('textbox', { name: zhT('Your ntfy topic') })
+    await topic.fill('meiling-phone')
+    await page.getByRole('button', { name: zhT('Save'), exact: true }).click()
+    await expect(page.getByText(zhT('To {address}', { address: 'meiling-phone' }))).toBeVisible()
   })
 })
 

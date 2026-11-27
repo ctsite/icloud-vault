@@ -99,6 +99,18 @@ export const responses: {
   removeResult: Fits<Server.RemoveResult, Library.RemoveResult>
   restoreResult: Fits<Server.RestoreResult, Trash.RestoreResult>
   purgeResult: Fits<Server.PurgeResult, Trash.PurgeResult>
+  // Integrations, notification channels and passkey notices.
+  passwordChanged: Fits<Server.PasswordChanged, Web.PasswordChanged>
+  myChannels: Fits<Server.MyChannelList, Web.NotificationChannelList>
+  channelConfigs: Fits<
+    Omit<Server.ChannelConfig, 'settings' | 'lastDelivery'>,
+    Omit<Web.ChannelConfig, 'settings' | 'lastDelivery'>
+  >
+  apiTokens: Fits<Server.ApiTokenList, Web.ApiTokenList>
+  createdToken: Fits<Server.CreatedToken, Web.CreatedToken>
+  webhooks: Fits<Server.WebhookList, Web.WebhookList>
+  createdWebhook: Fits<Server.CreatedWebhook, Web.CreatedWebhook>
+  deliveries: Fits<Server.DeliveryList, Web.DeliveryList>
 } = {
   session: true,
   currentUser: true,
@@ -151,6 +163,14 @@ export const responses: {
   removeResult: true,
   restoreResult: true,
   purgeResult: true,
+  passwordChanged: true,
+  myChannels: true,
+  channelConfigs: true,
+  apiTokens: true,
+  createdToken: true,
+  webhooks: true,
+  createdWebhook: true,
+  deliveries: true,
 }
 
 // What the website sends, as the server reads it.

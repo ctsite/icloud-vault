@@ -12,6 +12,7 @@ import type {
   ChangePasswordRequest,
   Confirmation,
   CreateFirstAdminRequest,
+  NotificationChannelChange,
   NotificationFilter,
   NotificationList,
   Preferences,
@@ -216,8 +217,8 @@ export function useChannels() {
 export function useUpdateChannel() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      api.me.updateChannel(id, { enabled }),
+    mutationFn: ({ id, ...change }: { id: string } & NotificationChannelChange) =>
+      api.me.updateChannel(id, change),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.channels }),
   })
 }

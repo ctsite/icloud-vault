@@ -669,7 +669,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
       }),
     ),
 
-    // Server addition: the same event once more, as a new delivery.
+    // As the server: the same delivery queued again, its tries from 0, its last result kept.
     http.post(
       `${base}/webhooks/:id/deliveries/:deliveryId/resend`,
       route(({ params }) => {
@@ -677,25 +677,13 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const found = administrator(db)
         if ('error' in found) return found.error
         const s = state(db)
-        const original = s.deliveries.find(
-          (d) => d.id === params.deliveryId && d.webhookId === params.id,
-        )
-        if (!original) return kit.problem(404, 'not_found')
-        const id = s.next++
-        const d: MockDelivery = {
-          ...original,
-          id: `d_${id}`,
-          state: 'pending',
-          attempts: 0,
-          nextAttemptAt: Date.now(),
-          lastStatus: null,
-          lastError: null,
-          responseExcerpt: null,
-          durationMs: null,
-          createdAt: Date.now(),
-          deliveredAt: null,
+        const d = s.deliveries.find((x) => x.id === params.deliveryId && x.webhookId === params.id)
+        if (!d) return kit.problem(404, 'not_found')
+        if (d.state !== 'delivering') {
+          d.state = 'pending'
+          d.attempts = 0
+          d.nextAttemptAt = Date.now()
         }
-        s.deliveries.push(d)
         return HttpResponse.json<Delivery>(deliveryView(d), { status: 202 })
       }),
     ),

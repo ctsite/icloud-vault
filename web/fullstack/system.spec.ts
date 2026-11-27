@@ -244,14 +244,17 @@ test('an ntfy channel: added, tested (sent and refused), changed and removed', a
   expect(await channels(page)).toEqual([])
 })
 
-test('the kinds of channel offered are the ones the server can send through', async ({
+/** A channel as the website's form sends it (src/api/model/system.ts, `ChannelInput`). */
+interface ChannelInput {
+  name: string
+  enabled: boolean
+  settings: { kind: string } & Record<string, string | number | null>
+}
+
+test('the five kinds of channel offered are the ones the server sends through', async ({
   page,
   server,
 }) => {
-  test.fail(
-    true,
-    'the website offers five kinds (email, Telegram, Discord and webhook too); the server has only ntfy (channel.kind_unsupported)',
-  )
   await setUpServer(page, server)
   await page.goto('/settings/system/notifications')
   await page
@@ -260,5 +263,61 @@ test('the kinds of channel offered are the ones the server can send through', as
     .click()
   const dialog = page.getByRole('dialog', { name: zhT('Add a channel') })
   await dialog.getByRole('combobox', { name: zhT('Kind') }).click()
-  await expect(page.getByRole('option')).toHaveCount(1, { timeout: 3_000 })
+  await expect(page.getByRole('option')).toHaveCount(5)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  // Each kind, as the website sends it, is taken by the server.
+  const kinds: ChannelInput['settings'][] = [
+    { kind: 'ntfy', serverUrl: 'https://ntfy.example.com', topic: 'family', token: null },
+    {
+      kind: 'email',
+      host: 'smtp.example.com',
+      port: 587,
+      security: 'starttls',
+      username: null,
+      password: null,
+      from: 'vault@example.com',
+    },
+    {
+      kind: 'telegram',
+      chatId: '-1001234567890',
+      botToken: '123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11',
+    },
+    { kind: 'discord', webhookUrl: 'https://discord.com/api/webhooks/1/abc' },
+    { kind: 'webhook', url: 'https://hooks.example.com/in', secret: null },
+  ]
+  for (const settings of kinds) {
+    const answer = await callApi(page, 'POST', '/settings/notification-channels', {
+      name: `A ${settings.kind} channel`,
+      enabled: true,
+      settings,
+    } satisfies ChannelInput)
+    expect(answer.status, `${settings.kind}: ${JSON.stringify(answer.body)}`).toBe(201)
+  }
+  await page.reload()
+  for (const settings of kinds) {
+    await expect(page.getByText(`A ${settings.kind} channel`)).toBeVisible()
+  }
+  await scan(page)
+
+  // A user's own channels: all off until turned on; email needs an address of one's own.
+  await page.goto('/settings/notifications')
+  const email = page.getByRole('switch', { name: /A email channel/ })
+  await expect(email).toHaveAttribute('aria-checked', 'false')
+  const ntfy = page.getByRole('switch', { name: /A ntfy channel/ })
+  await expect(ntfy).toHaveAttribute('aria-checked', 'false')
+  await ntfy.click()
+  await expect(ntfy).toHaveAttribute('aria-checked', 'true')
+  const field = page.getByRole('textbox', { name: zhT('Your email address') })
+  await field.fill('ming@example.com')
+  await field.press('Enter')
+  await expect(email).toHaveAttribute('aria-checked', 'true')
+  const mine = await callApi<{
+    items: { kind: string; enabled: boolean; address: string | null }[]
+  }>(page, 'GET', '/me/notification-channels')
+  expect(mine.body.items.find((c) => c.kind === 'email')).toMatchObject({
+    enabled: true,
+    address: 'ming@example.com',
+  })
+  await scan(page)
 })

@@ -428,6 +428,20 @@ export function ResetPasswordDialog({
       mode === 'set' ? { password, mustChangePassword: mustChange } : { mustChangePassword: true },
       {
         onSuccess: (result) => {
+          // A new password keeps the passkeys: say how many, and where they are removed.
+          if (result.passkeys > 0) {
+            toast({
+              title: t(
+                '{name} still has {count} passkeys; they still sign in. Remove them under Passkeys here if they may be lost.',
+                {
+                  name: user.displayName,
+                  count: result.passkeys,
+                  defaultValue_one:
+                    '{name} still has {count} passkey; it still signs in. Remove it under Passkeys here if it may be lost.',
+                },
+              ),
+            })
+          }
           if (result.generatedPassword) {
             setMade(result.generatedPassword)
           } else {

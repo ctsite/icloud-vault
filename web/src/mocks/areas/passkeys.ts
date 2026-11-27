@@ -98,6 +98,11 @@ export interface PasskeysState {
   requests: { signIn: number[]; options: number[] }
 }
 
+/** How many passkeys sign in as a user (a new password keeps them). */
+export function passkeyCount(db: MockDb, userId: string): number {
+  return passkeysState(db).passkeys.filter((p) => p.userId === userId).length
+}
+
 export function passkeysState(db: MockDb): PasskeysState {
   return areaState<PasskeysState>(db, 'passkeys', () => ({
     passkeys: [],

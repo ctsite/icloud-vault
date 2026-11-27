@@ -230,7 +230,12 @@ export const englishScreens: [string, string, Scenario, (page: Page) => Promise<
     async (page) => {
       // Desktops: the bell's panel; phones: a page of its own, from the avatar's sheet.
       if ((page.viewportSize()?.width ?? 0) < 768) {
-        await page.goto('/notifications')
+        await openAvatarMenu(page, enT)
+        await page
+          .getByRole('dialog', { name: enT('Settings and account') })
+          .getByRole('button', { name: new RegExp(enT('Notifications')) })
+          .click()
+        await expect(page).toHaveURL(/\/notifications$/)
       } else {
         await page
           .getByRole('button', {

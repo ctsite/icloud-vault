@@ -88,13 +88,17 @@ test.describe('integrations', () => {
         attempts: 5,
       }),
     )
+    const rows = await detail.locator('tbody tr').count()
     await failed.getByRole('button', { name: /sync\.completed/ }).click()
     await expect(toastText(page, zhT('Sent again'))).toBeVisible()
+    // The same delivery is queued again (its tries from 0); its last answer stays until the next try.
     await page.clock.runFor(3000)
-    await expect(detail.locator('tbody tr').first()).toContainText(
-      zhT('{response}; tries again in {minutes} minutes', {
+    await expect(detail.locator('tbody tr')).toHaveCount(rows)
+    await expect(detail.locator('tbody tr').first()).toContainText('Service Unavailable')
+    await expect(detail.locator('tbody tr').first()).not.toContainText(
+      zhT('{response}; gave up after {attempts} tries', {
         response: 'Service Unavailable',
-        minutes: 5,
+        attempts: 5,
       }),
     )
   })

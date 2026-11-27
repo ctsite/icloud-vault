@@ -103,8 +103,7 @@ export type EmailSecurity = 'starttls' | 'tls' | 'none'
 
 /**
  * What each kind of channel needs. Secrets are write-only: the server says
- * only whether one is set. The server has ntfy only (others answer `422
- * channel.kind_unsupported`); the other kinds are kept for later.
+ * only whether one is set.
  */
 export type ChannelSettings =
   | { kind: 'ntfy'; serverUrl: string; topic: string; tokenSet: boolean }
@@ -129,7 +128,7 @@ export interface ChannelConfig {
   /** Off: nobody gets messages through it, and it is hidden on Me. */
   enabled: boolean
   settings: ChannelSettings
-  /** Users who chose to receive it on Me. */
+  /** Enabled users who receive it (at their own address or the shared one). */
   recipients: number
   lastDelivery: { at: string; ok: boolean; error: Message | null } | null
 }

@@ -17,6 +17,12 @@ stand-ins (`fullstack/server.ts`).
   `fullstack/fixtures.ts` links an account through the API and waits for
   its first sync; `syncNow` runs another. `fullstack/library.spec.ts` uses
   it for the photo pages.
+- **The example analysis service** (`examples/webhook-tagger`,
+  `icv-example-tagger`), built by `scripts/fullstack.mjs` too and started by
+  `fullstack/standins/tagger.ts`: `fullstack/integrations.spec.ts` makes a
+  token and a webhook on the integrations page, lets a sync send signed
+  `asset.added` webhooks to it, and finds the photos by the labels it writes
+  back.
 - **GitHub's releases API, an ntfy server, the QNAP package's manager and
   the first step of Apple's sign-in**: small Node servers in
   `fullstack/standins/` (`github.ts`, `services.ts`), for tests that need

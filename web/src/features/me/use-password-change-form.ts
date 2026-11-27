@@ -10,7 +10,12 @@ import { passwordTooLong } from '@/lib/password'
  * their checks, shared by the dialog on Me and the page shown when an
  * administrator set the password.
  */
-export function usePasswordChangeForm({ onChanged }: { onChanged: () => void }) {
+export function usePasswordChangeForm({
+  onChanged,
+}: {
+  /** With the passkeys that still sign in (a new password keeps them). */
+  onChanged: (passkeys: number) => void
+}) {
   const { t } = useTranslation()
   const change = useChangePassword()
   const [current, setCurrent] = useState('')
@@ -53,9 +58,9 @@ export function usePasswordChangeForm({ onChanged }: { onChanged: () => void }) 
     change.mutate(
       { currentPassword: current, newPassword: next },
       {
-        onSuccess: () => {
+        onSuccess: (answer) => {
           reset()
-          onChanged()
+          onChanged(answer.passkeys)
         },
       },
     )

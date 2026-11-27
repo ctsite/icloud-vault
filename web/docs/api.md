@@ -275,9 +275,16 @@ the server's (crates/icv-server `src/notify.rs`); the choices only narrow it:
 
 The outside channels are the ones an administrator set up (System settings,
 `docs/api/system.md`) and the user receives (`/me/notification-channels`
-below). The website saves a choice as soon as a switch changes, shows it at
-once, and puts the switch back if the save fails. It offers `system` to
-administrators only.
+below). Each channel is off for every user, administrators included, until
+they turn it on; giving an address of one's own turns it on, and email goes
+only to an address of one's own. The website saves a choice as soon as a
+switch changes, shows it at once, and puts the switch back if the save fails.
+It offers `system` to administrators only.
+
+Security notices (`security.passkey_added`, `security.password_changed`,
+`security.password_reset`, docs/api/passkeys.md) are not one of these kinds:
+no choice turns them off. They go to the notification centre and to the
+user's own addresses only, never to a channel's shared one.
 
 **Signed-in browsers.** Each sign-in is a session: a browser signed in as the
 user. A session ends 7 days after its last use, and 30 days after signing in
@@ -323,9 +330,12 @@ request (`401 auth.unauthenticated`).
 Nothing about the notification choices or the signed-in browsers is an
 addition: the server implements all of it as written here.
 
-`POST /me/password` `{ currentPassword, newPassword }` → `204`. The session is
-renewed (new cookie and CSRF token: read `GET /session` again), other sessions
-of the user end, and `mustChangePassword` becomes false.
+`POST /me/password` `{ currentPassword, newPassword }` → `200 { passkeys:
+number }`, the passkeys that still sign in as the user (a new password does
+not remove them; the website says how many and that they are removed in
+Sign-in and security). The session is renewed (new cookie and CSRF token: read
+`GET /session` again), other sessions of the user end, and
+`mustChangePassword` becomes false.
 Errors: `422` with `fields.currentPassword.code` `auth.password_incorrect`,
 `fields.newPassword.code` `password.required`, `password.too_long` or
 `password.same_as_current`.

@@ -16,8 +16,29 @@ export function ChangePasswordDialog({
 }) {
   const { t } = useTranslation()
   const form = usePasswordChangeForm({
-    onChanged: () => {
-      toast({ title: t('Password changed') })
+    onChanged: (passkeys) => {
+      // A new password keeps the passkeys: say how many still sign in, and where to remove them.
+      const reminder =
+        passkeys > 0
+          ? t(
+              '{count} passkeys still sign in as you. Remove any you don’t recognise in Sign-in and security.',
+              {
+                count: passkeys,
+                defaultValue_one:
+                  '{count} passkey still signs in as you. If you don’t recognise it, remove it in Sign-in and security.',
+              },
+            )
+          : null
+      toast({
+        title: reminder ? (
+          <span className="flex flex-col gap-0.5">
+            <span>{t('Password changed')}</span>
+            <span className="font-normal">{reminder}</span>
+          </span>
+        ) : (
+          t('Password changed')
+        ),
+      })
       onOpenChange(false)
     },
   })

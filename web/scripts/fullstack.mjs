@@ -29,8 +29,13 @@ run('cargo', ['build', '-p', 'icloud-vault', '--bin', 'icloud-vault'], {
   cwd: repository,
   env: { ...process.env, CARGO_TARGET_DIR: targetDir, ICV_WEB_DIST: join(web, 'dist') },
 })
-// The test kit's stand-in for Apple and iCloud Photos (docs/testing-stand-in.md).
+// The test kit's stand-in for Apple and iCloud Photos (docs/testing-stand-in.md),
+// and the example analysis service (examples/webhook-tagger).
 run('cargo', ['build', '-p', 'icv-testkit', '--bin', 'icv-stand-in'], {
+  cwd: repository,
+  env: { ...process.env, CARGO_TARGET_DIR: targetDir },
+})
+run('cargo', ['build', '-p', 'icv-example-tagger'], {
   cwd: repository,
   env: { ...process.env, CARGO_TARGET_DIR: targetDir },
 })
@@ -63,6 +68,7 @@ run(
       ...process.env,
       ICV_SERVER_BIN: binary,
       ICV_STANDIN_BIN: join(targetDir, 'debug', 'icv-stand-in'),
+      ICV_TAGGER_BIN: join(targetDir, 'debug', 'icv-example-tagger'),
     },
   },
 )

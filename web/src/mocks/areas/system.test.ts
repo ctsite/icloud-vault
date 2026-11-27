@@ -286,6 +286,9 @@ describe('backup roots and channels in the mock', () => {
       args: { name: 'Family phones' },
     })
     expect((await api.me.channels()).items.map((c) => c.name)).toContain('Family phones')
+    // Shared channels are off for everyone until they turn them on.
+    expect((await api.me.channels()).items.find((c) => c.id === 'ch_ntfy')?.enabled).toBe(false)
+    await api.me.updateChannel('ch_ntfy', { enabled: true })
     await systemApi.updateChannel('ch_ntfy', { enabled: false })
     expect(mock.db.audit.at(-1)?.action).toBe('channel.update')
     expect((await api.me.channels()).items.map((c) => c.id)).not.toContain('ch_ntfy')

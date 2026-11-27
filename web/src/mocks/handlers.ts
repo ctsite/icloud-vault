@@ -6,7 +6,7 @@
 import { http, HttpResponse, sse, type HttpResponseResolver } from 'msw'
 
 import { areaHandlers } from './areas'
-import { confirmPasskey } from './areas/passkeys'
+import { confirmPasskey, passkeyCount } from './areas/passkeys'
 import { preferencesRefusal } from './areas/personal'
 import { expireTrash, vaultSummary } from './areas/trash'
 
@@ -695,9 +695,9 @@ export function createHandlers(store: MockStore) {
         if (next === user.password) return validation({ newPassword: 'password.same_as_current' })
         user.password = next
         user.mustChangePassword = false
-        // A new password renews the session, as the server does.
+        // A new password renews the session, as the server does, and keeps the passkeys.
         rotate(store.get())
-        return new HttpResponse(null, { status: 204 })
+        return HttpResponse.json({ passkeys: passkeyCount(store.get(), user.id) })
       }),
     ),
 
@@ -823,9 +823,28 @@ export function createHandlers(store: MockStore) {
         if (!user) return problem(401, 'auth.unauthenticated')
         const channel = user.channels.find((c) => c.id === params.id)
         if (!channel) return problem(404, 'not_found')
-        const body = await readJson<{ enabled: boolean }>(request)
-        if (typeof body.enabled !== 'boolean') return validation({ enabled: 'validation.failed' })
-        channel.enabled = body.enabled
+        const body = await readJson<{ enabled?: boolean; address?: string | null }>(request)
+        if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+          return validation({ enabled: 'validation.failed' })
+        }
+        if (body.address !== undefined) {
+          if (!channel.takesAddress) return validation({ address: 'validation.failed' })
+          const trimmed = body.address?.trim() ?? ''
+          const address = trimmed === '' ? null : trimmed
+          if (address && channel.kind === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) {
+            return validation({ address: 'channel.email_invalid' })
+          }
+          channel.address = address
+          // An address of one's own turns the channel on (as the server does).
+          if (address && body.enabled === undefined) channel.enabled = true
+        }
+        if (body.enabled !== undefined) {
+          // Email goes only to an address of one's own.
+          if (body.enabled && !channel.address && !channel.defaultAddress && channel.takesAddress) {
+            return problem(409, 'channel.no_address')
+          }
+          channel.enabled = body.enabled
+        }
         return HttpResponse.json<NotificationChannel>(channel)
       }),
     ),
