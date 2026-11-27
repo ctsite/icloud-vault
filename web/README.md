@@ -150,9 +150,9 @@ src/
   app/                    router, route guards, preferences (theme and language)
   components/icons/       line icons, navigation icons with moving parts, the product mark
   components/ui/          the component library
-  components/shell/       sidebar, tab bar, top bar, page header, notification centre
+  components/shell/       top bar, tab bar, avatar menu, the settings' side list, page header, notification centre
   dev/                    development-only extras: the mock API start-up and the design-system page
-  features/               pages: auth, setup, me, photos, admin, system
+  features/               pages: auth, setup, photos, files, settings, admin, system, and their parts
   i18n/                   i18next set-up and the locale files
   lib/                    formatting, theme, hooks, password strength, contrast
   mocks/                  the mock API (MSW handlers and their state)
@@ -181,7 +181,9 @@ separately.
   an `aria-label`.
 - **Security**: no inline scripts, no `eval`, no injected HTML; styles go through
   classes or the CSSOM. See "Security headers" in `docs/api.md`.
-- **Layout**: the sidebar from 768 px up, the bottom tab bar below.
+- **Layout**: the photo and file pages have a top bar from 768 px up and a
+  bottom tab bar below; the settings and administration have the only side
+  list (a list page of its own on phones).
 
 ## Text and translations
 
@@ -220,11 +222,13 @@ through `<Trans>` with named tags; lists of names use `joinNames`
   the language menus. The only file today is `zh-TW.json` (Traditional Chinese),
   the only place Chinese text may appear in the repository.
 - **Adding a language** is adding its file: the website finds it, lists it on
-  Me and on the sign-in page, and picks it for browsers that ask for it. Copy
+  Appearance and language (in the settings and the avatar's menu) and on the
+  sign-in page, and picks it for browsers that ask for it. Copy
   the keys from `zh-TW.json` and translate the values.
 - The interface follows the browser's languages (Chinese only when the
   browser asks for Traditional Chinese), falls back to English, and can be set
-  on Me (follow the browser, English, or Traditional Chinese).
+  on Appearance and language (follow the browser, English, or Traditional
+  Chinese).
 - Messages from the server (errors, notifications) arrive as English text with
   arguments and are translated the same way; `src/i18n/server-messages.ts`
   lists the ones the website knows (see "Messages and translation" in
