@@ -1290,6 +1290,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "icv-example-tagger"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "hmac",
+ "reqwest",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "icv-icloud"
 version = "0.1.0"
 dependencies = [
@@ -1352,6 +1365,7 @@ dependencies = [
  "hyper-util",
  "icv-catalog",
  "icv-engine",
+ "icv-example-tagger",
  "icv-icloud",
  "icv-media",
  "icv-testkit",

@@ -5,6 +5,7 @@
 !LICENSE-MIT
 !LICENSE-APACHE
 !crates/
+!examples/
 !docker/
 !web/
 web/node_modules/

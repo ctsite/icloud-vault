@@ -95,6 +95,7 @@ RUN apk add --no-cache musl-dev gcc g++ make cmake perl pkgconf linux-headers
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
+COPY examples/ examples/
 COPY --from=web /web/dist/ /web-dist/
 ARG VERSION=0.1.0
 ARG REVISION=unknown

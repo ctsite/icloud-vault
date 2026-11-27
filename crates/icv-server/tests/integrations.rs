@@ -943,3 +943,107 @@ async fn events_are_pulled_after_a_cursor_within_the_callers_reach() {
     assert_eq!(r.status, 422);
     drop(s.fake);
 }
+
+/// The whole round trip with the example tagger: photos backed up from
+/// (the stand-in for) iCloud go out as webhooks, the tagger reads each one
+/// with its token and writes labels back, and the album site's search
+/// finds them; a photo added later takes the same way.
+#[tokio::test]
+async fn new_photos_reach_the_example_tagger_and_its_labels_are_searchable() {
+    let s = linked(8, |_| {}).await;
+    let root = &s.root;
+    let secret_token = token(
+        root,
+        "Example tagger",
+        &["catalog:read", "annotations:write"],
+        &[&s.a],
+        Some("example-tagger"),
+    )
+    .await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let r = root
+        .post(
+            "/api/v1/webhooks",
+            json!({"name": "Example tagger",
+                   "url": format!("http://{}/webhook", listener.local_addr().unwrap()),
+                   "events": ["asset.added"], "accounts": [s.a]}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let hook = r.body["webhook"]["id"].as_str().unwrap().to_owned();
+    let tagger = icv_example_tagger::Tagger::new(icv_example_tagger::Config {
+        vault_url: s.t.base.clone(),
+        token: secret_token,
+        secret: r.body["secret"].as_str().unwrap().to_owned(),
+        namespace: "example-tagger".into(),
+    });
+    tokio::spawn(async move {
+        axum::serve(listener, icv_example_tagger::router(tagger))
+            .await
+            .unwrap();
+    });
+
+    sync_both(&s).await;
+    let mut ann_items = list_ids(&s.ann, &format!("accounts={}", s.a)).await;
+    ann_items.sort();
+    assert!(!ann_items.is_empty());
+    let tagged = || async {
+        let mut v = list_ids(&s.ann, "annotationSource=example-tagger").await;
+        v.sort();
+        v
+    };
+    assert!(
+        eventually(PATIENCE, || async { tagged().await == ann_items }).await,
+        "tagged {:?} of {ann_items:?}",
+        tagged().await
+    );
+    // The labels are on the items and in the search.
+    let d = s.ann.get(&format!("/api/v1/assets/{}", ann_items[0])).await;
+    let note = d.body["annotations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["namespace"] == "example-tagger")
+        .unwrap()
+        .clone();
+    assert_eq!(note["source"], "Example tagger");
+    let labels: Vec<String> = note["body"]["labels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap().to_owned())
+        .collect();
+    assert!(labels.contains(&"2024".to_owned()), "{labels:?}");
+    let found = list_ids(&s.ann, "q=2024").await;
+    assert_eq!(found.len(), ann_items.len());
+    // Only Ann's account was given to the tagger.
+    assert!(
+        list_ids(&s.bob, "annotationSource=example-tagger")
+            .await
+            .is_empty()
+    );
+    assert!(list_ids(&s.bob, "q=2024").await.is_empty());
+
+    // A photo taken in 2020 arrives: tagged, and found by its year.
+    s.fake.add(500, icv_testkit::NewItem::photo(500));
+    assert!(list_ids(&s.ann, "q=2020").await.is_empty());
+    sync_now(&s.ann, &s.a).await;
+    settled(&s.ann, &s.a, "ok").await;
+    assert!(
+        eventually(PATIENCE, || async {
+            list_ids(&s.ann, "q=2020").await.len() == 1
+        })
+        .await
+    );
+    let new = list_ids(&s.ann, "q=2020").await.remove(0);
+    assert!(!ann_items.contains(&new));
+    let sug = s.ann.get("/api/v1/search/suggestions?q=2020").await;
+    assert_eq!(sug.body["labels"][0]["name"], "2020", "{}", sug.text);
+    // Every delivery went through once.
+    let log = deliveries(root, &hook).await;
+    assert_eq!(log.len(), ann_items.len() + 1);
+    assert!(
+        log.iter()
+            .all(|d| d["state"] == "delivered" && d["attempts"] == 1)
+    );
+}

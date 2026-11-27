@@ -55,6 +55,7 @@ zeroize = "1"
 zxcvbn = "3"
 
 [dev-dependencies]
+icv-example-tagger = { path = "../../examples/webhook-tagger" }
 icv-media = { path = "../icv-media" }
 icv-testkit = { path = "../icv-testkit" }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }

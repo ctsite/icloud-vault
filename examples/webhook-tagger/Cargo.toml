@@ -1,0 +1,21 @@
+[package]
+name = "icv-example-tagger"
+description = "An example analysis service for Vault for iCloud: receives its webhooks, checks their signatures and writes labels back"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+hmac = "0.12"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "signal", "sync"] }
+
+[lints]
+workspace = true

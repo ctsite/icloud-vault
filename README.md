@@ -72,6 +72,8 @@ scripts/container-test.sh --flavor debian    # the same on Debian
 scripts/container-test.sh -p icv-media       # one crate
 ```
 
+`examples/webhook-tagger` is a small analysis service to start an integration from: it checks the signatures of the webhooks it receives, reads each new photo with an API token and writes labels back, which the album site's search then finds.
+
 ## Not affiliated with Apple
 
 This is an independent project. It is not affiliated with, endorsed by or sponsored by Apple Inc. iCloud is a trademark of Apple Inc., registered in the U.S. and other countries.
