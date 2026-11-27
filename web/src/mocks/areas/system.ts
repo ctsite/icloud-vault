@@ -792,6 +792,21 @@ function channelBody(db: MockDb, channel: MockChannel): ChannelConfig {
 const isUrl = (v: unknown) => typeof v === 'string' && /^https?:\/\/[^\s/]+/.test(v)
 
 /** What is wrong with a channel's input, by field (`settings.<name>` for its settings). */
+/** As the server (its SMTP check): a local part, an `@`, a domain with a dot. */
+export function validEmail(address: string): boolean {
+  return /^[^@\s<>()[\]\\,;:"]{1,64}@[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+$/u.test(address)
+}
+
+/** A Telegram chat: a number (groups are negative) or `@channelname`. */
+export function validChat(chat: string): boolean {
+  return /^-?\d{1,20}$/.test(chat) || /^@[A-Za-z0-9_]{5,32}$/.test(chat)
+}
+
+/** A Telegram bot token: `<digits>:<letters, digits, - and _>`. */
+function validBotToken(token: string): boolean {
+  return /^\d{1,20}:[A-Za-z0-9_-]{20,100}$/.test(token)
+}
+
 function channelIssues(
   input: Partial<ChannelInput>,
   kind: ChannelKind,
@@ -840,10 +855,22 @@ function channelIssues(
       if (typeof s.port !== 'number' || s.port < 1 || s.port > 65_535)
         out['settings.port'] = { code: 'network.port_invalid', message: serverText.portInvalid }
       if (!has('from')) required('settings.from')
+      else if (!validEmail(String(value('from'))))
+        out['settings.from'] = {
+          code: 'channel.email_invalid',
+          message: systemMessages.channelEmailInvalid,
+        }
       break
     case 'telegram':
       if (!has('chatId')) required('settings.chatId')
+      else if (!validChat(String(value('chatId'))))
+        out['settings.chatId'] = {
+          code: 'channel.chat_invalid',
+          message: systemMessages.channelChatInvalid,
+        }
       if (!has('botToken') && !secretKept('botToken')) required('settings.botToken')
+      else if (has('botToken') && !validBotToken(String(value('botToken'))))
+        out['settings.botToken'] = { code: 'value.invalid', message: systemMessages.valueInvalid }
       break
     case 'discord':
       if (!secretKept('webhookUrl') && !isUrl(s.webhookUrl))
@@ -1219,9 +1246,10 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (!settings || typeof body.name !== 'string') {
           return kit.problem(422, 'validation.failed')
         }
-        // The server has ntfy channels only.
-        if (settings.kind !== 'ntfy') return kindUnsupported()
         const kind = settings.kind
+        if (!['ntfy', 'email', 'telegram', 'discord', 'webhook'].includes(kind)) {
+          return kindUnsupported()
+        }
         const problems = channelIssues(body, kind, null)
         if (Object.keys(problems).length > 0) return kit.validation(problems)
         db.nextId += 1

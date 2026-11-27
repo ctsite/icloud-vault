@@ -198,7 +198,13 @@ export const systemMessages = {
   channelTestFailed: msg('The test message could not be sent. Check the settings and try again.'),
   channelSendFailed: msg('The test message could not be sent. See the details.'),
   channelTopicInvalid: msg('Use 1 to 64 letters, digits, dashes or underscores.'),
-  channelKindUnsupported: msg('Only ntfy channels can be added for now.'),
+  channelKindUnsupported: msg(
+    'This kind of channel is not supported. Choose ntfy, email, Telegram, Discord or a webhook.',
+  ),
+  channelEmailInvalid: msg('Enter an email address such as name@example.com.'),
+  channelChatInvalid: msg(
+    'Use a chat ID such as 123456789 or -1001234567890, or a channel such as @family_photos.',
+  ),
   valueInvalid: msg('This value is not valid.'),
   auditRootAdd: msg('{actor} allowed backups under {path}.'),
   auditRootRemove: msg('{actor} removed {path} from the backup roots.'),

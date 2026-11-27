@@ -323,6 +323,34 @@ test.describe('users and access', () => {
     )
   })
 
+  test('a reset says how many passkeys still sign in, and how to remove them', async ({ page }) => {
+    await open(page, '/settings/users/u_meiling', 'super-admin', 'passkeys')
+    const menu = await openMenu(page, zhT, 'Meiling Chen')
+    await menu.getByRole('menuitem', { name: startsWith(zhT('Reset password')) }).click()
+    await page
+      .getByRole('dialog', { name: zhT('Reset password') })
+      .getByRole('button', { name: zhT('Reset password') })
+      .click()
+    await expect(
+      page
+        .getByText(
+          zhT(
+            '{name} still has {count} passkeys, and they still sign in. If they may be lost, choose Remove passkeys in {name}’s actions.',
+            { name: 'Meiling Chen', count: 2 },
+          ),
+        )
+        .first(),
+    ).toBeVisible()
+    const done = page.getByRole('dialog', {
+      name: zhT('Set a new password for {name}', { name: 'Meiling Chen' }),
+    })
+    await done.getByRole('button', { name: zhT('Done') }).click()
+    const again = await openMenu(page, zhT, 'Meiling Chen')
+    await expect(
+      again.getByRole('menuitem', { name: startsWith(zhT('Remove passkeys')) }),
+    ).toContainText(zhT('{count} passkeys', { count: 2 }))
+  })
+
   test('removes two-step verification and signs a user out of every browser', async ({ page }) => {
     await open(page, '/settings/users/u_wei', 'admin', 'extra-admin')
     let menu = await openMenu(page, zhT, 'Wei Lin')

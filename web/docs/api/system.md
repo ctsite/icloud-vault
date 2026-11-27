@@ -399,8 +399,8 @@ checked for the kind: `422` with `fields.address.code`
 on with no address of one's own and no shared one is `409
 channel.no_address`: "Choose a topic for this channel first.", for email
 "Enter your email address for this channel first.", for Telegram "Enter a
-Telegram chat for this channel first.". **The website's Me page shows only
-the switch so far: it needs a field for the address, at least for email.**
+Telegram chat for this channel first.". The website's Notifications page
+has a field for the address of each kind that takes one.
 
 `POST /me/notification-channels/{id}/test` → `200 { sent: true }`, `409
 channel.no_address`, or `502 channel.send_failed` (with `detail`): a test to

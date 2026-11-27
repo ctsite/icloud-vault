@@ -232,14 +232,9 @@ function ChannelDialog({
             <Select
               value={draft.kind}
               onValueChange={(kind) => set({ kind: kind as ChannelKind })}
-              // The service sends through ntfy only for now; the others are shown, not offered.
               options={(['ntfy', 'email', 'telegram', 'discord', 'webhook'] as const).map((k) => ({
                 value: k,
-                label:
-                  k === 'ntfy'
-                    ? channelKindLabel(t, k)
-                    : t('{kind}, not available yet', { kind: channelKindLabel(t, k) }),
-                disabled: k !== 'ntfy',
+                label: channelKindLabel(t, k),
               }))}
             />
           </Field>
@@ -289,7 +284,9 @@ function ChannelDialog({
               placeholder: saved?.kind === 'email' && saved.passwordSet ? savedSecret : undefined,
             })}
             {text('from', t('From'), {
-              hint: t('Each user gets mail at the address on their user.'),
+              hint: t(
+                'Mail goes only to people who give their own address in their notification settings.',
+              ),
             })}
           </>
         ) : null}

@@ -264,6 +264,11 @@ test('the five kinds of channel offered are the ones the server sends through', 
   const dialog = page.getByRole('dialog', { name: zhT('Add a channel') })
   await dialog.getByRole('combobox', { name: zhT('Kind') }).click()
   await expect(page.getByRole('option')).toHaveCount(5)
+  for (const kind of ['ntfy', zhT('Email'), 'Telegram', 'Discord', zhT('Webhook')]) {
+    await expect(page.getByRole('option', { name: kind, exact: true })).not.toHaveAttribute(
+      'aria-disabled',
+    )
+  }
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   // Each kind, as the website sends it, is taken by the server.
@@ -320,4 +325,84 @@ test('the five kinds of channel offered are the ones the server sends through', 
     address: 'ming@example.com',
   })
   await scan(page)
+})
+
+test('channels added in the dialog are taken as the website sends them, and the server’s errors show where they belong', async ({
+  page,
+  server,
+  api,
+}) => {
+  api.expect(
+    '422 POST /api/v1/settings/notification-channels validation.failed settings.botToken=value.invalid',
+    '409 PATCH /api/v1/me/notification-channels/',
+    '422 PATCH /api/v1/me/notification-channels/',
+  )
+  await setUpServer(page, server)
+  await page.goto('/settings/system/notifications')
+
+  // Telegram: a bot token the server refuses is marked at its field; a good one is taken.
+  await page
+    .getByRole('button', { name: zhT('Add a channel') })
+    .first()
+    .click()
+  let dialog = page.getByRole('dialog', { name: zhT('Add a channel') })
+  await dialog.getByRole('combobox', { name: zhT('Kind') }).click()
+  await page.getByRole('option', { name: 'Telegram' }).click()
+  await dialog.getByLabel(zhT('Name'), { exact: true }).fill('Family chat')
+  await dialog.getByLabel(zhT('Bot token')).fill('123')
+  await dialog.getByLabel(zhT('Chat ID')).fill('-1001234567890')
+  await dialog.getByRole('button', { name: zhT('Add', {}, 'channel') }).click()
+  await expect(dialog.getByLabel(zhT('Bot token'))).toHaveAttribute('aria-invalid', 'true')
+  await expect(dialog.getByLabel(zhT('Chat ID'))).not.toHaveAttribute('aria-invalid', 'true')
+  await scan(page)
+  await dialog.getByLabel(zhT('Bot token')).fill('123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11')
+  await dialog.getByRole('button', { name: zhT('Add', {}, 'channel') }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('Family chat')).toBeVisible()
+
+  // Email, from the form's own defaults (security and port).
+  await page
+    .getByRole('button', { name: zhT('Add a channel') })
+    .first()
+    .click()
+  dialog = page.getByRole('dialog', { name: zhT('Add a channel') })
+  await dialog.getByRole('combobox', { name: zhT('Kind') }).click()
+  await page.getByRole('option', { name: zhT('Email') }).click()
+  await dialog.getByLabel(zhT('Name'), { exact: true }).fill('Family mail')
+  await dialog.getByLabel(zhT('Mail server (SMTP)')).fill('smtp.example.com')
+  await dialog.getByLabel(zhT('From')).fill('vault@example.com')
+  await dialog.getByRole('button', { name: zhT('Add', {}, 'channel') }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('Family mail')).toBeVisible()
+
+  // A person's own channels: email can't be turned on without an address of one's own,
+  // an address the server refuses is marked at its field, and a good one turns it on.
+  await page.goto('/settings/notifications')
+  const email = page.getByRole('switch', { name: /Family mail/ })
+  await expect(email).toHaveAttribute('aria-checked', 'false')
+  await email.click()
+  await expect(
+    page.getByText(zhT('Enter your email address for this channel first.')),
+  ).toBeVisible()
+  await expect(email).toHaveAttribute('aria-checked', 'false')
+  const field = page.getByRole('textbox', { name: zhT('Your email address') })
+  // The browser takes it; the server wants a dot in the domain.
+  await field.fill('ming@localhost')
+  await field.press('Enter')
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expect(
+    page.getByText(zhT('Enter an email address such as name@example.com.')),
+  ).toBeVisible()
+  await scan(page)
+  await field.fill('ming@example.com')
+  await field.press('Enter')
+  await expect(email).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByText(zhT('To {address}', { address: 'ming@example.com' }))).toBeVisible()
+  // Telegram goes to the shared chat until one's own is given.
+  const telegram = page.getByRole('switch', { name: /Family chat/ })
+  await telegram.click()
+  await expect(telegram).toHaveAttribute('aria-checked', 'true')
+  await expect(
+    page.getByText(zhT('To the shared {address}', { address: '-1001234567890' })),
+  ).toBeVisible()
 })

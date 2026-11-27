@@ -321,20 +321,44 @@ describe('backup roots and channels in the mock', () => {
     expect((await systemApi.channels()).items.map((c) => c.id)).toEqual(['ch_ntfy'])
   })
 
-  it('has ntfy channels only, as the server', async () => {
+  it('takes the five kinds, checking each as the server does', async () => {
     await as('admin')
     const refused = await failure(
       systemApi.addChannel({
         name: 'Family chat',
         enabled: true,
-        settings: { kind: 'telegram', chatId: '-1001234', botToken: 'secret' },
+        settings: { kind: 'telegram', chatId: 'family', botToken: 'secret' },
       }),
     )
     expect(refused.status).toBe(422)
-    expect(refused.field('settings.kind')).toMatchObject({
-      code: 'channel.kind_unsupported',
-      message: 'Only ntfy channels can be added for now.',
+    expect(refused.field('settings.chatId')).toMatchObject({ code: 'channel.chat_invalid' })
+    expect(refused.field('settings.botToken')).toMatchObject({ code: 'value.invalid' })
+    const telegram = await systemApi.addChannel({
+      name: 'Family chat',
+      enabled: true,
+      settings: {
+        kind: 'telegram',
+        chatId: '-1001234',
+        botToken: '123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11',
+      },
     })
+    expect(telegram).toMatchObject({ kind: 'telegram', name: 'Family chat' })
+    const mail = await failure(
+      systemApi.addChannel({
+        name: 'Mail',
+        enabled: true,
+        settings: {
+          kind: 'email',
+          host: 'smtp.example.com',
+          port: 587,
+          security: 'starttls',
+          username: null,
+          password: null,
+          from: 'vault@localhost',
+        },
+      }),
+    )
+    expect(mail.field('settings.from')).toMatchObject({ code: 'channel.email_invalid' })
   })
 
   it('reports a failed test message on the channel', async () => {

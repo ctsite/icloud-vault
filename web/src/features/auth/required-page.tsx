@@ -9,8 +9,9 @@ import { safeNext } from '@/app/next'
 import { ProductMark } from '@/components/icons/product-mark'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Button } from '@/components/ui/button'
+import { toast } from '@/components/ui/toast'
 import { PasswordChangeFields } from '@/features/me/password-change-form'
-import { usePasswordChangeForm } from '@/features/me/use-password-change-form'
+import { passkeysKept, usePasswordChangeForm } from '@/features/me/use-password-change-form'
 import { RecoveryCodesView, TotpEnroll } from '@/features/me/totp-enroll'
 
 /**
@@ -28,7 +29,13 @@ export function Component() {
   const next = safeNext(params.get('next'))
   const [codes, setCodes] = useState<string[] | null>(null)
   const restriction = session?.restriction ?? null
-  const passwordForm = usePasswordChangeForm({ onChanged: () => undefined })
+  const passwordForm = usePasswordChangeForm({
+    // A new password keeps the passkeys: say how many still sign in, and where to remove them.
+    onChanged: (passkeys) => {
+      const reminder = passkeysKept(t, passkeys)
+      if (reminder) toast({ title: reminder })
+    },
+  })
 
   const title =
     restriction === 'auth.password_change_required'

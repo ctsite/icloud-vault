@@ -428,24 +428,34 @@ export function ResetPasswordDialog({
       mode === 'set' ? { password, mustChangePassword: mustChange } : { mustChangePassword: true },
       {
         onSuccess: (result) => {
-          // A new password keeps the passkeys: say how many, and where they are removed.
-          if (result.passkeys > 0) {
-            toast({
-              title: t(
-                '{name} still has {count} passkeys; they still sign in. Remove them under Passkeys here if they may be lost.',
-                {
-                  name: user.displayName,
-                  count: result.passkeys,
-                  defaultValue_one:
-                    '{name} still has {count} passkey; it still signs in. Remove it under Passkeys here if it may be lost.',
-                },
-              ),
-            })
-          }
+          // A new password keeps the passkeys: say how many, and how they are removed.
+          const reminder =
+            result.passkeys > 0
+              ? t(
+                  '{name} still has {count} passkeys, and they still sign in. If they may be lost, choose Remove passkeys in {name}’s actions.',
+                  {
+                    name: user.displayName,
+                    count: result.passkeys,
+                    defaultValue_one:
+                      '{name} still has {count} passkey, and it still signs in. If it may be lost, choose Remove passkeys in {name}’s actions.',
+                  },
+                )
+              : null
+          const done = t('Set a new password for {name}', { name: user.displayName })
           if (result.generatedPassword) {
             setMade(result.generatedPassword)
+            if (reminder) toast({ title: reminder })
           } else {
-            toast({ title: t('Set a new password for {name}', { name: user.displayName }) })
+            toast({
+              title: reminder ? (
+                <span className="flex flex-col gap-0.5">
+                  <span>{done}</span>
+                  <span className="font-normal">{reminder}</span>
+                </span>
+              ) : (
+                done
+              ),
+            })
             close()
           }
         },

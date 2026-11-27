@@ -115,6 +115,36 @@ function shots(tr: Translate): ShotTuple[] {
         await failed.evaluate((el) => el.scrollIntoView({ block: 'center' }))
       },
     ],
+    [
+      // A channel turned on at an address of one's own.
+      'me-channel-own-address',
+      '/settings/notifications',
+      'admin',
+      async (page) => {
+        const topic = page.getByRole('textbox', { name: tr('Your ntfy topic') })
+        await topic.fill('meiling-phone')
+        await topic.press('Enter')
+        await expect(page.getByText(tr('To {address}', { address: 'meiling-phone' }))).toBeVisible()
+      },
+    ],
+    [
+      // A new password keeps the passkeys: the toast says how many still sign in.
+      'me-password-passkeys-kept',
+      '/settings/security?tweak=passkeys',
+      'admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Change password') }).click()
+        const dialog = page.getByRole('dialog', { name: tr('Change password') })
+        await dialog
+          .getByLabel(tr('Current password'), { exact: true })
+          .fill('correct horse battery staple')
+        await dialog.getByLabel(tr('New password'), { exact: true }).fill('a new long passphrase')
+        await dialog.getByLabel(tr('Enter the new password again')).fill('a new long passphrase')
+        await dialog.getByRole('button', { name: tr('Change password') }).click()
+        await expect(dialog).toBeHidden()
+        await expect(page.getByText(tr('Password changed'), { exact: true }).first()).toBeVisible()
+      },
+    ],
   ]
 }
 
@@ -131,6 +161,8 @@ const all = [
   'me-notifications',
   'me-notifications-user',
   'me-notifications-failed',
+  'me-channel-own-address',
+  'me-password-passkeys-kept',
 ]
 
 /** The signed-in browsers and the notification choices on Me. */

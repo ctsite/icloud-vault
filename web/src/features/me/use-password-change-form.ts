@@ -1,9 +1,27 @@
 import { useState, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 
 import { errorMessage, fieldMessage, isApiError } from '@/api/errors'
 import { useChangePassword } from '@/api/queries'
 import { passwordTooLong } from '@/lib/password'
+
+/**
+ * After a new password: the passkeys that still sign in (a new password
+ * keeps them), and where to remove them; null without any.
+ */
+export function passkeysKept(t: TFunction, passkeys: number): string | null {
+  return passkeys > 0
+    ? t(
+        '{count} passkeys still sign in as you. Remove any you don’t recognise in Sign-in and security.',
+        {
+          count: passkeys,
+          defaultValue_one:
+            '{count} passkey still signs in as you. If you don’t recognise it, remove it in Sign-in and security.',
+        },
+      )
+    : null
+}
 
 /**
  * The fields of a password change (current, new with its meter, again) and

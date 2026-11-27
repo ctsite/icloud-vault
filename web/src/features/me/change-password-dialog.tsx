@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
 import { PasswordChangeFields } from './password-change-form'
-import { usePasswordChangeForm } from './use-password-change-form'
+import { passkeysKept, usePasswordChangeForm } from './use-password-change-form'
 
 import { Button } from '@/components/ui/button'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
@@ -17,18 +17,7 @@ export function ChangePasswordDialog({
   const { t } = useTranslation()
   const form = usePasswordChangeForm({
     onChanged: (passkeys) => {
-      // A new password keeps the passkeys: say how many still sign in, and where to remove them.
-      const reminder =
-        passkeys > 0
-          ? t(
-              '{count} passkeys still sign in as you. Remove any you don’t recognise in Sign-in and security.',
-              {
-                count: passkeys,
-                defaultValue_one:
-                  '{count} passkey still signs in as you. If you don’t recognise it, remove it in Sign-in and security.',
-              },
-            )
-          : null
+      const reminder = passkeysKept(t, passkeys)
       toast({
         title: reminder ? (
           <span className="flex flex-col gap-0.5">

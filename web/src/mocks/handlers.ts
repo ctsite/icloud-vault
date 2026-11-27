@@ -8,6 +8,7 @@ import { http, HttpResponse, sse, type HttpResponseResolver } from 'msw'
 import { areaHandlers } from './areas'
 import { confirmPasskey, passkeyCount } from './areas/passkeys'
 import { preferencesRefusal } from './areas/personal'
+import { validChat, validEmail } from './areas/system'
 import { expireTrash, vaultSummary } from './areas/trash'
 
 import {
@@ -831,8 +832,15 @@ export function createHandlers(store: MockStore) {
           if (!channel.takesAddress) return validation({ address: 'validation.failed' })
           const trimmed = body.address?.trim() ?? ''
           const address = trimmed === '' ? null : trimmed
-          if (address && channel.kind === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) {
-            return validation({ address: 'channel.email_invalid' })
+          // Checked for the kind, as the server does.
+          if (address) {
+            const bad =
+              channel.kind === 'email'
+                ? !validEmail(address) && 'channel.email_invalid'
+                : channel.kind === 'telegram'
+                  ? !validChat(address) && 'channel.chat_invalid'
+                  : !/^[A-Za-z0-9_-]{1,64}$/.test(address) && 'channel.topic_invalid'
+            if (bad) return validation({ address: bad })
           }
           channel.address = address
           // An address of one's own turns the channel on (as the server does).

@@ -404,14 +404,13 @@ test.describe('the other sections', () => {
     await open(page, '/settings/system/notifications', 'admin')
     await page.getByRole('button', { name: zhT('Add a channel') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Add a channel') })
-    // The service sends through ntfy only: the other kinds are shown, not offered.
+    // The five kinds the service sends through are all offered.
     await dialog.getByRole('combobox', { name: zhT('Kind') }).click()
-    await expect(
-      page.getByRole('option', { name: zhT('{kind}, not available yet', { kind: 'Telegram' }) }),
-    ).toHaveAttribute('aria-disabled', 'true')
-    await expect(page.getByRole('option', { name: 'ntfy', exact: true })).not.toHaveAttribute(
-      'aria-disabled',
-    )
+    for (const kind of ['ntfy', zhT('Email'), 'Telegram', 'Discord', zhT('Webhook')]) {
+      await expect(page.getByRole('option', { name: kind, exact: true })).not.toHaveAttribute(
+        'aria-disabled',
+      )
+    }
     await page.keyboard.press('Escape')
     await dialog.getByRole('textbox', { name: zhT('Name') }).fill('Photo robot')
     await dialog.getByRole('textbox', { name: zhT('Server address') }).fill('not a url')
