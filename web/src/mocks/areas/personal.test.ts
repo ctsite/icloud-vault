@@ -167,11 +167,13 @@ describe('the signed-in browsers mock, as the server', () => {
     })
   })
 
-  it('cannot be reached while a tweak says so', async () => {
+  it('takes the service away with the list while a tweak says so, until it is back', async () => {
     await as('admin', 'sessions-unreachable')
     for (let i = 0; i < 3; i += 1) {
       expect(await failure(personalApi.sessions())).toMatchObject({ code: 'network.unreachable' })
     }
+    expect(await failure(api.session.get())).toMatchObject({ code: 'network.unreachable' })
+    mock.tweak('server-back')
     expect((await personalApi.sessions()).items).toHaveLength(4)
   })
 })

@@ -799,6 +799,10 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
   'server-down-30s': (db) => {
     db.serverDownUntil = Date.now() + 30_000
   },
+  /** The server answers again now (ends an outage such as `sessions-unreachable` starts). */
+  'server-back': (db) => {
+    db.serverDownUntil = 0
+  },
   /** Installed with Docker, and the container may use the Docker socket. */
   'install-docker-socket': (db) => {
     updatesState(db).install = 'docker_socket'

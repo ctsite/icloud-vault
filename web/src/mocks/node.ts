@@ -22,5 +22,9 @@ export function createTestServer() {
       state.db = createDb(scenario)
       applyTweaks(state.db, tweakNames)
     },
+    /** Changes the running state, as `icvMockTweak` does in the browser. */
+    tweak(...tweakNames: string[]) {
+      applyTweaks(state.db, tweakNames)
+    },
   }
 }

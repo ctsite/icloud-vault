@@ -8,7 +8,9 @@ import { createHandlers } from './handlers'
  * Starts the mock API in the browser (development and the e2e build).
  * `?mock=<scenario>` in the address resets the state to that scenario:
  * signed-out (default), first-run, user, admin, super-admin; `&tweak=<name>`
- * (repeatable) then changes it (see areas/index.ts).
+ * (repeatable) then changes it (see areas/index.ts). `icvMockTweak(name, …)`
+ * on the page changes the running state the same way, for a test that
+ * changes it partway (bringing the server back, say).
  */
 export async function startBrowserMock(): Promise<void> {
   const url = new URL(window.location.href)
@@ -23,6 +25,10 @@ export async function startBrowserMock(): Promise<void> {
     window.history.replaceState(window.history.state, '', url.toString())
   } else {
     db = loadDb('signed-out')
+  }
+  ;(globalThis as { icvMockTweak?: (...names: string[]) => void }).icvMockTweak = (...names) => {
+    applyTweaks(db, names)
+    saveDb(db)
   }
   const handlers = createHandlers({
     get: () => db,

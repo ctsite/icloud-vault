@@ -142,7 +142,10 @@ export interface MockDb {
   systemWarnings: number
   /** Instance settings the mock needs across areas. */
   settings: { requireTotp: boolean; usersMayLinkAccounts: boolean }
-  /** Until when the server is unreachable (an upgrade restarting it); 0 when up. */
+  /**
+   * Until when the server is unreachable (an upgrade restarting it, or an
+   * outage a tweak starts, until `server-back`); 0 when up.
+   */
   serverDownUntil: number
   /** The audit log, newest last. */
   audit: MockAuditEntry[]

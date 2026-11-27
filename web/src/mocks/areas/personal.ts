@@ -56,10 +56,11 @@ export interface PersonalState {
   counted: Record<string, number>
   /**
    * Requests that fail before any answer (the server out of reach), for the
-   * error states: the list, the next notification choice saved, the next
-   * sign-out.
+   * error states: the next load of the list takes the whole service away
+   * (`sessions-unreachable`); the next notification choices saved and the
+   * next sign-outs fail on their own.
    */
-  unreachable: { list: number; preferences: number; revoke: number }
+  unreachable: { list: boolean; preferences: number; revoke: number }
   nextId: number
 }
 
@@ -242,7 +243,7 @@ function seed(db: MockDb): PersonalState {
     current,
     passwords: Object.fromEntries(db.users.map((u) => [u.id, u.password])),
     counted: Object.fromEntries(db.users.map((u) => [u.id, counts[u.id] ?? 0])),
-    unreachable: { list: 0, preferences: 0, revoke: 0 },
+    unreachable: { list: false, preferences: 0, revoke: 0 },
     nextId,
   }
 }
@@ -361,7 +362,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
     return { user }
   }
 
-  function unreachable(state: PersonalState, what: keyof PersonalState['unreachable']): boolean {
+  function unreachable(state: PersonalState, what: 'preferences' | 'revoke'): boolean {
     if (state.unreachable[what] <= 0) return false
     state.unreachable[what] -= 1
     return true
@@ -375,7 +376,12 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const found = signedIn(db)
         if ('error' in found) return found.error
         const state = settleSessions(db, request)
-        if (unreachable(state, 'list')) return HttpResponse.error()
+        if (state.unreachable.list) {
+          // The service goes out of reach with this request, until `server-back`.
+          state.unreachable.list = false
+          db.serverDownUntil = Number.MAX_SAFE_INTEGER
+          return HttpResponse.error()
+        }
         const currentId = state.current?.id
         const items = state.sessions
           .filter((s) => s.userId === found.user.id)
@@ -455,10 +461,13 @@ export function handlers(kit: MockKit): HttpHandler[] {
 
 /** Named changes to a fresh state, for screenshots and tests (`?mock=admin&tweak=<name>`). */
 export const tweaks: Record<string, (db: MockDb) => void> = {
-  /** The list of browsers can't be loaded: every try fails until "Try again". */
+  /**
+   * The list of browsers can't be loaded: the service goes out of reach as
+   * the list is asked for, and every request fails (the website's tries, its
+   * checks whether the service is back, Try again) until `server-back`.
+   */
   'sessions-unreachable': (db) => {
-    // The website tries three times (once and two retries) before it shows the error.
-    personalState(db).unreachable.list = 3
+    personalState(db).unreachable.list = true
   },
   /** The next sign-out of a browser doesn't reach the server. */
   'session-revoke-unreachable': (db) => {

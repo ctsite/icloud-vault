@@ -284,15 +284,18 @@ The mock keeps an area's state under `db.areas[<area>]` (`areaState` in
 the audit log and the event bus. A **tweak** changes a fresh state for a
 screenshot or a test: `?mock=admin&tweak=held-deletions` in the browser,
 `open(page, path, 'admin', 'held-deletions')` in Playwright,
-`mock.reset('admin', 'held-deletions')` in unit tests.
+`mock.reset('admin', 'held-deletions')` in unit tests. A test that changes the
+state partway applies a tweak to the running mock: `icvMockTweak(name)` on the
+page, `mock.tweak(name)` in unit tests.
 
 Long-running work (a sync, an upgrade, freeing space) is described in the mock
 by when it started and how fast it goes, so it follows the clock: Playwright's
 `page.clock` fast-forwards it, and it survives a reload. The event stream
 (`GET /api/v1/events`) is mocked with MSW's `sse`; `useServerEvent(name, fn)`
 listens to an event on a page. `db.serverDownUntil` makes every request fail at
-network level until then (an upgrade restarting the server); tests that do this
-set `test.use({ serverMayGoAway: true })`.
+network level until then (an upgrade restarting the server, or an outage that
+lasts until the tweak `server-back`); tests that do this set
+`test.use({ serverMayGoAway: true })`.
 
 `ICV_E2E_PORT=4181 npm run test:e2e` runs the end-to-end tests on another
 port, so several checkouts can test at once.

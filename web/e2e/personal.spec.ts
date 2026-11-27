@@ -215,12 +215,19 @@ test.describe('when the server is out of reach', () => {
     await scan(page)
     await page.emulateMedia({ colorScheme: 'dark' })
     await scan(page)
-    // The list's own button (the shell may also say the service is away).
-    await page
+    // The list's own button (the shell also says the service is away). The service stays
+    // away until this press brings it back, so the press is what loads the list (the shell
+    // reloads what is shown by itself once the service answers again).
+    const tryAgain = page
       .getByRole('alert')
       .filter({ has: error })
       .getByRole('button', { name: zhT('Try again') })
-      .click()
+    await expect(error).toBeVisible()
+    await tryAgain.evaluate((button) => {
+      const mock = globalThis as unknown as { icvMockTweak: (...names: string[]) => void }
+      button.addEventListener('click', () => mock.icvMockTweak('server-back'), { once: true })
+    })
+    await tryAgain.click()
     await expect(sessionRows(page, zhT)).toHaveCount(4)
   })
 
