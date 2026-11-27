@@ -83,6 +83,12 @@ export const notificationMessages = {
       '{count} photos were deleted in iCloud at once, so mirror mode paused until you decide.',
     ),
   },
+  'files.deletions_held': {
+    title: msg('{account} is on hold'),
+    body: msg(
+      '{count} files were deleted in iCloud at once, so mirror mode paused until you decide.',
+    ),
+  },
   'sync.failed': {
     title: msg('{account} stopped after repeated failures'),
     body: msg(

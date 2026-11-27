@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { EnableFlow } from './enable-flow'
+import { FilesHeldNotice } from './held-notice'
 import { FolderChoice, type FolderDraft } from './folder-choice'
 
 import { useViewerChange } from '@/api/accounts'
@@ -252,6 +253,9 @@ function TurnedOn({ account, settings }: { account: AccountDetail; settings: Fil
 
   return (
     <div className={cn('flex max-w-[880px] flex-col gap-5', pending && 'pb-24')}>
+      {settings.held ? (
+        <FilesHeldNotice accountId={account.id} held={settings.held} canManage={manage} />
+      ) : null}
       <section className="flex flex-col rounded-xl border border-border bg-card">
         <div className="flex flex-wrap items-start gap-4 px-5 py-[18px]">
           <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary-soft-foreground">

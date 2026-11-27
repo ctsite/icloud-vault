@@ -154,3 +154,39 @@ test.describe('who can see an account', () => {
     ).toHaveText(zhT('Photos and files'))
   })
 })
+
+test.describe('mirror mode and files', () => {
+  test('many files leaving iCloud at once wait for a decision', async ({ page }) => {
+    await open(page, '/files/drives/a_ming', 'super-admin', 'files-held')
+    await expect(
+      page.getByRole('status').filter({
+        hasText: zhT(
+          'Mirror mode paused before many files that left iCloud went to the trash. They all stay here until someone decides.',
+        ),
+      }),
+    ).toBeVisible()
+    await page.getByRole('link', { name: zhT('Decide') }).click()
+    const notice = page.getByRole('region', {
+      name: zhT('Paused first: {n} files were deleted in iCloud at once', { n: 128 }),
+    })
+    await expect(notice).toBeVisible()
+    await scan(page)
+    await notice.getByRole('button', { name: zhT('Keep them, not this time') }).click()
+    await expect(toast(page, zhT('The {n} files stay in the vault.', { n: 128 }))).toBeVisible()
+    await expect(notice).toHaveCount(0)
+  })
+
+  test('an administrator without the files is told why the folders are not named', async ({
+    page,
+  }) => {
+    await open(page, '/settings/accounts/a_ming/files', 'admin')
+    await expect(
+      page.getByText(
+        zhT(
+          "You manage this account but don't see its files, so its folders aren't named here and every top-level folder is backed up. To choose some, add yourself as a viewer with the files first (it is written to the audit log).",
+        ),
+      ),
+    ).toBeVisible()
+    await expect(page.getByRole('checkbox', { name: 'Scans' })).toHaveCount(0)
+  })
+})

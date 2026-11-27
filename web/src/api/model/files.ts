@@ -111,6 +111,8 @@ export interface FileDetail extends FileItem {
   backupPath: string | null
   icloudState: IcloudState
   leftIcloudAt: string | null
+  /** In iCloud's Recently Deleted: when iCloud empties it from there. */
+  icloudExpiresAt: string | null
   /** Files on the NAS: whether iCloud's checksum matched. */
   checksum: 'matched' | 'unchecked' | null
   sha256: string | null
@@ -267,6 +269,8 @@ export interface FilesSettings {
   /** When the first sync finished. */
   firstSyncAt: string | null
   canManage: boolean
+  /** Mirror mode: files waiting for a decision (too many due to the trash at once). */
+  held: { count: number; heldAt: string } | null
 }
 
 /** `PUT /accounts/{id}/files`. */
@@ -292,6 +296,11 @@ export interface FilesEstimateFolder {
 
 /** `GET /accounts/{id}/files/estimate`: asks iCloud, so it takes a few seconds. */
 export interface FilesEstimate {
+  /**
+   * True for an administrator who manages the account without seeing its
+   * files: `folders` is empty (their names are the account's files), the totals stay.
+   */
+  foldersHidden: boolean
   /** By name. */
   folders: FilesEstimateFolder[]
   /** Files directly in the top level (always backed up). */
@@ -311,6 +320,8 @@ export interface AccountFiles {
   fileCount: number
   bytes: number
   onlyInVaultCount: number
+  /** Mirror mode: files waiting for a decision since then. */
+  heldAt: string | null
 }
 
 /** The files' part of a sync run. */

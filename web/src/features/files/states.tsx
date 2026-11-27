@@ -19,6 +19,7 @@ import {
   InfoCircleIcon,
   KeyIcon,
   LockIcon,
+  PauseCircleIcon,
   PhoneIcon,
   SyncIcon,
 } from '@/components/icons/icons'
@@ -282,6 +283,29 @@ export function ReauthBanner({ drive }: { drive: DriveLocation }) {
           <Link to={`/accounts/${encodeURIComponent(drive.accountId)}/verify`}>
             {t('Sign in again')}
           </Link>
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+/** Mirror mode paused before many files went to the trash: decided on the account's Files tab. */
+export function HeldBanner({ drive }: { drive: DriveLocation }) {
+  const { t } = useTranslation()
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[18px] bg-st-warn-bg px-4 py-3"
+    >
+      <PauseCircleIcon size={20} className="shrink-0 text-st-warn" />
+      <p className="min-w-0 flex-[1_1_320px] text-sm">
+        {t(
+          'Mirror mode paused before many files that left iCloud went to the trash. They all stay here until someone decides.',
+        )}
+      </p>
+      {drive.canManage ? (
+        <Button variant="ghost" size="sm" asChild>
+          <Link to={paths.account(drive.accountId, 'files')}>{t('Decide')}</Link>
         </Button>
       ) : null}
     </div>

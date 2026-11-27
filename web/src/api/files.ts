@@ -138,6 +138,12 @@ export const filesApi = {
     ),
   updateSettings: (accountId: string, body: FilesUpdate) =>
     apiRequest<FilesSettings>('PUT', `/accounts/${encodeURIComponent(accountId)}/files`, body),
+  /** Mirror mode's held files: to the trash (`confirm`), or kept (`keep`). */
+  held: (accountId: string, decision: 'confirm' | 'keep') =>
+    apiRequest<FilesSettings>(
+      'POST',
+      `/accounts/${encodeURIComponent(accountId)}/files/held/${decision}`,
+    ),
   estimate: (accountId: string, options?: RequestOptions) =>
     apiRequest<FilesEstimate>(
       'GET',
@@ -272,6 +278,20 @@ export function useUpdateFilesSettings(accountId: string) {
       client.setQueryData(filesKeys.settings(accountId), settings)
       invalidateFiles(client)
       void client.invalidateQueries({ queryKey: accountKeys.detail(accountId) })
+    },
+  })
+}
+
+/** Decides on files mirror mode held: they go to the trash, or stay. */
+export function useFilesHeld(accountId: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (decision: 'confirm' | 'keep') => filesApi.held(accountId, decision),
+    onSuccess: (settings) => {
+      client.setQueryData(filesKeys.settings(accountId), settings)
+      invalidateFiles(client)
+      void client.invalidateQueries({ queryKey: queryKeys.attention })
+      void client.invalidateQueries({ queryKey: queryKeys.notificationsAll })
     },
   })
 }

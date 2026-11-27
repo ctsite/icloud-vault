@@ -259,6 +259,28 @@ describe('the files settings', () => {
     expect([busy.status, busy.code]).toEqual([503, 'files.icloud_busy'])
   })
 
+  it('names no folders to an administrator who does not see the files', async () => {
+    await as('admin')
+    const estimate = await filesApi.estimate('a_ming')
+    expect(estimate.foldersHidden).toBe(true)
+    expect(estimate.folders).toEqual([])
+    expect(estimate.total.bytes).toBeGreaterThan(0)
+    const refused = await failure(
+      filesApi.updateSettings('a_ming', {
+        enabled: true,
+        selection: { folders: ['Scans'], newFolders: true, exclude: [], maxFileBytes: null },
+      }),
+    )
+    expect(refused.status).toBe(403)
+  })
+
+  it('decides on files mirror mode held', async () => {
+    await as('super-admin', 'files-held')
+    expect((await filesApi.settings('a_ming')).held?.count).toBe(128)
+    expect((await filesApi.held('a_ming', 'keep')).held).toBeNull()
+    expect((await failure(filesApi.held('a_ming', 'keep'))).code).toBe('account.nothing_held')
+  })
+
   it('gives a viewer the files on their own, and records it', async () => {
     await as('super-admin')
     const detail = await accountsApi.addViewer('a_ming', 'u_meiling', true)

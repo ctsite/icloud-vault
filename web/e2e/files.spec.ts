@@ -70,6 +70,17 @@ test.describe('files', () => {
     await expectNoHorizontalScroll(page)
   })
 
+  test('a file in iCloud’s Recently Deleted says until when', async ({ page }) => {
+    await open(page, '/files/drives/a_ming', 'super-admin')
+    await page.getByRole('link', { name: 'Documents', exact: true }).click()
+    await page.getByRole('link', { name: 'Work', exact: true }).click()
+    await page.getByRole('row', { name: /Meeting notes draft\.txt/ }).click()
+    const info = page.getByRole('complementary', { name: zhT('Info') })
+    await expect(info.getByTestId('file-stored')).toHaveText(zhT('Only in the vault'))
+    const until = zhT("In iCloud's Recently Deleted until {date}", { date: '\u0000' })
+    await expect(info).toContainText((until.split('\u0000')[0] ?? '').trim())
+  })
+
   test('sort by size, switch to the grid, and keep the order in the address', async ({ page }) => {
     await openTaxes(page)
     await page.getByRole('button', { name: zhT('Sort: {by}', { by: zhT('Name') }) }).click()

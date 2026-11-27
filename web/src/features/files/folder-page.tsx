@@ -17,7 +17,14 @@ import { FileGrid, FilePhoneList, FileTable, type FileListActions } from './file
 import { FilePhoneSheet } from './phone-sheet'
 import { RemoveFilesDialog } from './remove-dialog'
 import { useFileSelection } from './selection'
-import { AdpNotice, DriveOff, EmptyFolder, FirstSyncBanner, ReauthBanner } from './states'
+import {
+  AdpNotice,
+  DriveOff,
+  EmptyFolder,
+  FirstSyncBanner,
+  HeldBanner,
+  ReauthBanner,
+} from './states'
 import { driveName, itemHref } from './text'
 import {
   FilesToolbar,
@@ -325,6 +332,7 @@ export function Component() {
         <div className="flex min-w-0 flex-1 flex-col gap-5">
           {drive?.state === 'first_sync' ? <FirstSyncBanner drive={drive} /> : null}
           {drive?.state === 'needs_reauth' ? <ReauthBanner drive={drive} /> : null}
+          {drive && account?.files?.heldAt ? <HeldBanner drive={drive} /> : null}
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-0 flex-[1_1_320px]">
               <h1 className="text-xl break-words md:text-[28px] md:leading-9">{title}</h1>

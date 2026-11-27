@@ -54,6 +54,8 @@ export type AccountFilesView = {
   fileCount: number
   bytes: number
   onlyInVaultCount: number
+  /** Mirror mode: files waiting for a decision since then (null when none). */
+  heldAt?: string | null
 }
 
 /** A list of accounts. */
@@ -1021,6 +1023,8 @@ export type FileDetailView = FileItemView & {
   /** `present`, `recently_deleted`, `gone`. */
   icloudState: string
   leftIcloudAt?: string | null
+  /** In iCloud's Recently Deleted: when iCloud empties it from there. */
+  icloudExpiresAt?: string | null
   /** `matched` or `unchecked`; null while not on the NAS. */
   checksum?: string | null
   sha256?: string | null
@@ -1083,7 +1087,11 @@ export type FileListing = {
 }
 
 export type FilesEstimateView = {
+  /** Empty for those who do not see the account's files (`foldersHidden`). */
   folders: EstimateFolderView[]
+  /** The caller manages the account without seeing its files: only the
+   * totals are given. */
+  foldersHidden: boolean
   looseFiles: LooseFilesView
   total: TotalView
   approximate: boolean
@@ -1096,6 +1104,12 @@ export type FilesFiguresView = {
   onlyInVault: number
   onlyInVaultBytes: number
   trash: number
+}
+
+/** Files mirror mode holds back until someone decides. */
+export type FilesHeldView = {
+  count: number
+  heldAt: string
 }
 
 /** The backup of files in a run. */
@@ -1126,6 +1140,7 @@ export type FilesSettingsView = {
   lastSyncAt?: string | null
   firstSyncAt?: string | null
   canManage: boolean
+  held?: null | FilesHeldView
 }
 
 /** A file or folder among the search suggestions. */
@@ -2968,6 +2983,8 @@ export const serverOperations = [
   'GET /api/v1/accounts/{id}/files',
   'PUT /api/v1/accounts/{id}/files',
   'GET /api/v1/accounts/{id}/files/estimate',
+  'POST /api/v1/accounts/{id}/files/held/confirm',
+  'POST /api/v1/accounts/{id}/files/held/keep',
   'GET /api/v1/accounts/{id}/free-space/candidates',
   'POST /api/v1/accounts/{id}/free-space/dry-run',
   'POST /api/v1/accounts/{id}/free-space/runs',

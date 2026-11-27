@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next'
 
 import { errorMessage, hasCode, isApiError } from '@/api/errors'
 import type { FilesEstimate } from '@/api/types'
-import { AlertCircleIcon, FolderIcon } from '@/components/icons/icons'
+import { AlertCircleIcon, FolderIcon, InfoCircleIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -96,6 +96,26 @@ export function FolderChoice({
               : t('Backed up now: {folders}.', {
                   folders: formatList(value.folders, i18n.language),
                 })}
+          </p>
+        </>
+      ) : estimate.data?.foldersHidden ? (
+        // An administrator who doesn't see the files: their folders' names are the files.
+        <>
+          <Alert tone="info" icon={<InfoCircleIcon />}>
+            <span>
+              {t(
+                "You manage this account but don't see its files, so its folders aren't named here and every top-level folder is backed up. To choose some, add yourself as a viewer with the files first (it is written to the audit log).",
+              )}
+            </span>
+          </Alert>
+          <p className="text-sm text-muted-foreground tabular-nums">
+            {value.folders === null
+              ? t('Backed up: every top-level folder, about {size} in all.', {
+                  size: formatBytes(estimate.data.total.bytes ?? 0),
+                })
+              : t(
+                  'Backed up now: some of the top-level folders, chosen by someone who sees the files.',
+                )}
           </p>
         </>
       ) : estimate.data ? (

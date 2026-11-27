@@ -68,6 +68,13 @@ export function FileFacts({
         <span data-testid="file-stored">
           {detail.inIcloud ? t('In the vault and iCloud') : t('Only in the vault')}
         </span>
+        {detail.icloudState === 'recently_deleted' && detail.icloudExpiresAt ? (
+          <span className="block text-cap text-muted-foreground">
+            {t("In iCloud's Recently Deleted until {date}", {
+              date: formatDate(detail.icloudExpiresAt, i18n.language),
+            })}
+          </span>
+        ) : null}
       </Row>
       {detail.kind === 'file' ? (
         <Row label={t('Checksum')}>

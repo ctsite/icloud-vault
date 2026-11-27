@@ -70,8 +70,15 @@ interface Override {
   purged?: true
 }
 
+/** What the mock keeps about a drive besides its seed. */
+type DriveState2 = MockDrive & {
+  enabledAt?: number | null
+  /** Mirror mode held files for a decision. */
+  held?: { count: number; at: number } | null
+}
+
 export interface FilesState {
-  drives: Record<string, MockDrive & { enabledAt?: number | null }>
+  drives: Record<string, DriveState2>
   nodes: Record<string, MockFileNode>
   /** What changed about a virtual file (a big folder's), by id. */
   virtual: Record<string, Override>
@@ -101,10 +108,7 @@ export function filesState(db: MockDb): FilesState {
 }
 
 /** A drive, made (not turned on) for accounts added after the mock started. */
-function driveOf(
-  state: FilesState,
-  account: MockAccount,
-): MockDrive & { enabledAt?: number | null } {
+function driveOf(state: FilesState, account: MockAccount): DriveState2 {
   let drive = state.drives[account.id]
   if (!drive) {
     drive = {
@@ -466,6 +470,7 @@ export function accountFiles(
       fileCount: figures.files,
       bytes: figures.bytes,
       onlyInVaultCount: figures.onlyInVault,
+      heldAt: drive.held ? new Date(drive.held.at).toISOString() : null,
     },
     fileViewers,
   }
@@ -817,6 +822,10 @@ export function handlers(kit: MockKit): HttpHandler[] {
             ? 'recently_deleted'
             : 'gone',
       leftIcloudAt: kit.iso(node.leftAt),
+      icloudExpiresAt:
+        node.leftAt !== null && node.leftAt > Date.now() - 30 * day
+          ? new Date(node.leftAt + 30 * day).toISOString()
+          : null,
       checksum: onDisk ? (node.state === 'verified' ? 'matched' : 'unchecked') : null,
       sha256: onDisk ? hash(node.id).toString(16).padStart(8, '0').repeat(8) : null,
       trashedAt: kit.iso(node.trash?.at ?? null),
@@ -1008,10 +1017,18 @@ export function handlers(kit: MockKit): HttpHandler[] {
       lastSyncAt: kit.iso(drive.lastSyncAt),
       firstSyncAt: kit.iso(drive.firstSyncAt),
       canManage: mayManage(user, account),
+      held: drive.held
+        ? { count: drive.held.count, heldAt: new Date(drive.held.at).toISOString() }
+        : null,
     }
   }
 
-  function estimateBody(db: MockDb, account: MockAccount, drive: MockDrive): FilesEstimate {
+  function estimateBody(
+    db: MockDb,
+    user: MockUser,
+    account: MockAccount,
+    drive: MockDrive,
+  ): FilesEstimate {
     const now = Date.now()
     const listing = firstListing(account.id, now)
     const scratch: FilesState = {
@@ -1041,8 +1058,11 @@ export function handlers(kit: MockKit): HttpHandler[] {
     const looseBytes = loose.reduce((s, n) => s + (n.size ?? 0), 0)
     const folder = drive.folder ?? `${account.detail.backupPath}-files`
     const root = db.roots.find((r) => folder.startsWith(`${r.path}/`))
+    // The folders' names are the account's files: those who manage without seeing them get the totals.
+    const hidden = !seesFiles(db, user, account)
     return {
-      folders,
+      foldersHidden: hidden,
+      folders: hidden ? [] : folders,
       looseFiles: { count: loose.length, bytes: looseBytes },
       total: {
         items: folders.reduce((s, f) => s + f.items, loose.length),
@@ -1567,6 +1587,10 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (!manage) return kit.problem(403, 'auth.forbidden')
         const body = await kit.readJson<FilesUpdate>(request)
         const drive = driveOf(state, account)
+        // Choosing folders names them: for those who see the files only.
+        if (Array.isArray(body.selection?.folders) && !seesFiles(db, user, account)) {
+          return kit.problem(403, 'auth.forbidden')
+        }
         const enabled = body.enabled === true
         const fields: Record<string, { code: string; message: string }> = {}
         let folder = drive.folder
@@ -1647,12 +1671,45 @@ export function handlers(kit: MockKit): HttpHandler[] {
       }),
     ),
 
+    http.post(
+      `${base}/accounts/:id/files/held/:decision`,
+      route(({ params }) => {
+        const found = settingsAccount(params)
+        if ('error' in found) return found.error
+        const { db, user, state, account, manage } = found
+        if (!manage) return kit.problem(403, 'auth.forbidden')
+        const decision = String(params.decision)
+        if (decision !== 'confirm' && decision !== 'keep') return notFound()
+        const drive = driveOf(state, account)
+        if (!drive.held) {
+          return kit.problem(409, 'account.nothing_held', { message: accountMessages.nothingHeld })
+        }
+        drive.held = null
+        // As the server: the photos' wording, with `detail.what`.
+        kit.audit(db, {
+          actor: user,
+          action: decision === 'confirm' ? 'deletions.confirm' : 'deletions.dismiss',
+          message:
+            decision === 'confirm'
+              ? '{actor} let the photos held for an iCloud account go to the trash.'
+              : '{actor} kept the photos held for an iCloud account.',
+          args: { actor: user.displayName },
+          accountId: account.id,
+          targetType: 'account',
+          targetId: account.id,
+          detail: { what: 'files' },
+        })
+        publishChange(db, account, decision === 'confirm' ? 'removed' : 'synced')
+        return HttpResponse.json(settingsBody(db, user, state, account))
+      }),
+    ),
+
     http.get(
       `${base}/accounts/:id/files/estimate`,
       route(({ params }) => {
         const found = settingsAccount(params)
         if ('error' in found) return found.error
-        const { db, state, account, manage } = found
+        const { db, user, state, account, manage } = found
         if (!manage) return kit.problem(403, 'auth.forbidden')
         const drive = driveOf(state, account)
         if (drive.adp) {
@@ -1674,7 +1731,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
             args: { retryAfterSeconds: 120 },
           })
         }
-        return HttpResponse.json(estimateBody(db, account, drive))
+        return HttpResponse.json(estimateBody(db, user, account, drive))
       }),
     ),
   ]
@@ -1881,6 +1938,11 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     drive.lastSyncAt = now - 2 * day
     drive.rootId = rootIdOf(account.id)
     account.status = 'ok'
+  },
+  /** Mirror mode held 128 of Ming's files that left iCloud at once. */
+  'files-held': (db) => {
+    const drive = filesState(db).drives.a_ming
+    if (drive) drive.held = { count: 128, at: Date.now() - 2 * hour }
   },
   /** iCloud throttles the estimate of the first turning on. */
   'files-estimate-busy': (db) => {
