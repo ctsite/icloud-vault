@@ -133,10 +133,14 @@ pub fn api_token_hash(token: &str) -> Vec<u8> {
     sha256_labelled("icloud-vault api token", token.as_bytes()).to_vec()
 }
 
-/// A new API token: the token (shown once), its hash, and a hint to
-/// recognise it in a list.
+/// A new API token: the token (`icv_` and 32 letters and digits, about
+/// 190 random bits; shown once), its hash, and a hint to recognise it in a
+/// list.
 pub fn new_api_token() -> (Zeroizing<String>, Vec<u8>, String) {
-    let token = Zeroizing::new(format!("{TOKEN_PREFIX}{}", crate::util::random_token()));
+    let token = Zeroizing::new(format!(
+        "{TOKEN_PREFIX}{}",
+        crate::util::random_alphanumeric(32)
+    ));
     let hash = api_token_hash(&token);
     let hint = token[..TOKEN_PREFIX.len() + 4].to_owned();
     (token, hash, hint)

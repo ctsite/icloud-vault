@@ -161,6 +161,21 @@ fn every_error_code_has_a_message() {
         "channel.kind_unsupported",
         "channel.no_address",
         "channel.send_failed",
+        "integration.account_not_visible",
+        "token.scope_missing",
+        "annotation.namespace_forbidden",
+        "annotation.token_required",
+        "name.required",
+        "token.scopes_required",
+        "integration.accounts_required",
+        "token.namespace_required",
+        "token.namespace_invalid",
+        "token.expiry_past",
+        "webhook.url_invalid",
+        "webhook.events_required",
+        "annotation.not_object",
+        "annotation.too_large",
+        "annotation.shape_invalid",
     ];
     for c in codes {
         assert_ne!(

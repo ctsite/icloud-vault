@@ -41,7 +41,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::messages::{self as m, Notice};
 use crate::routes::settings::UpdateCheckSettings;
 use crate::state::{AppState, Audience, ServerEvent};
-use crate::util::{now_ms, rfc3339, rfc3339_opt};
+use crate::util::{now_ms, parse_rfc3339, rfc3339, rfc3339_opt};
 
 use self::docker::Docker;
 use self::install::{Install, InstallMode, InstallOptions};
@@ -1601,34 +1601,6 @@ fn manager_failure(f: Option<&qpkg::JobFailure>) -> Failure {
         _ => CodedMessage::new("upgrade.unknown", m::UPGRADE_UNKNOWN),
     };
     Failure { summary, reason }
-}
-
-/// `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)` in milliseconds.
-fn parse_rfc3339(s: &str) -> Option<i64> {
-    let s = s.trim();
-    let (date, rest) = s.split_once(['T', 't', ' '])?;
-    let mut d = date.split('-');
-    let year: i32 = d.next()?.parse().ok()?;
-    let month: u32 = d.next()?.parse().ok()?;
-    let day: u32 = d.next()?.parse().ok()?;
-    let (time, offset_ms) = if let Some(t) = rest.strip_suffix(['Z', 'z']) {
-        (t, 0i64)
-    } else {
-        let pos = rest.rfind(['+', '-'])?;
-        let (t, off) = rest.split_at(pos);
-        let sign = if off.starts_with('-') { -1 } else { 1 };
-        let (h, mi) = off[1..].split_once(':')?;
-        let off: i64 = h.parse::<i64>().ok()? * 3_600_000 + mi.parse::<i64>().ok()? * 60_000;
-        (t, sign * off)
-    };
-    let (hms, frac) = time.split_once('.').unwrap_or((time, ""));
-    let mut t = hms.split(':');
-    let h: i64 = t.next()?.parse().ok()?;
-    let mi: i64 = t.next()?.parse().ok()?;
-    let sec: i64 = t.next()?.parse().ok()?;
-    let ms: i64 = format!("{frac:0<3}").get(..3)?.parse().ok()?;
-    let days = icv_catalog::time::days_from_civil(year, month, day);
-    Some(days * 86_400_000 + h * 3_600_000 + mi * 60_000 + sec * 1000 + ms - offset_ms)
 }
 
 /// The background work: the slow timer for checks, and watching an

@@ -6,6 +6,7 @@ pub mod activity;
 pub mod albums;
 pub mod channels;
 pub mod downloads;
+pub mod integrations;
 pub mod library;
 pub mod link;
 pub mod me;
@@ -59,6 +60,7 @@ use crate::state::AppState;
         (name = "meta", description = "Health, this description, the caller"),
         (name = "updates", description = "The version, new releases and upgrading"),
         (name = "library", description = "The album site: lists, albums, search, items, files, downloads, the vault's trash"),
+        (name = "integrations", description = "API tokens, webhooks, events and annotations for analysis services"),
     )
 )]
 pub struct ApiDoc;
@@ -230,6 +232,11 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(albums::get_album))
         .routes(routes!(albums::search_suggestions))
         .routes(routes!(albums::search_options))
+        .routes(routes!(
+            integrations::list_tokens,
+            integrations::create_token
+        ))
+        .routes(routes!(integrations::revoke_token))
 }
 
 /// The OpenAPI description of the API.

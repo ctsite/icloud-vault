@@ -30,8 +30,22 @@
     "message": "Access to iCloud data on the web is off for this Apple ID. Turn it on in the iCloud settings of an iPhone, iPad or Mac, then link again."
   },
   {
+    "args": [
+      "max"
+    ],
+    "message": "An annotation can be at most {max} bytes of JSON."
+  },
+  {
+    "args": [],
+    "message": "An annotation must be a JSON object."
+  },
+  {
     "args": [],
     "message": "An upgrade is already running."
+  },
+  {
+    "args": [],
+    "message": "Annotations are written by integrations, with an API token."
   },
   {
     "args": [],
@@ -117,6 +131,10 @@
     "message": "Certificates must be under /data or a certificate folder mounted into the container."
   },
   {
+    "args": [],
+    "message": "Choose a date in the future."
+  },
+  {
     "args": [
       "roots"
     ],
@@ -143,6 +161,18 @@
   {
     "args": [],
     "message": "Choose administrator or user. The super administrator role moves only by a transfer."
+  },
+  {
+    "args": [],
+    "message": "Choose at least one event."
+  },
+  {
+    "args": [],
+    "message": "Choose at least one iCloud account."
+  },
+  {
+    "args": [],
+    "message": "Choose at least one permission."
   },
   {
     "args": [],
@@ -191,6 +221,10 @@
   {
     "args": [],
     "message": "Enter a password."
+  },
+  {
+    "args": [],
+    "message": "Enter a web address that starts with https:// or http://."
   },
   {
     "args": [],
@@ -754,6 +788,18 @@
     "message": "There is no folder {path} in the container. Mount it first."
   },
   {
+    "args": [
+      "scope"
+    ],
+    "message": "This API token lacks the permission {scope}."
+  },
+  {
+    "args": [
+      "namespace"
+    ],
+    "message": "This API token writes annotations only in its own namespace, {namespace}."
+  },
+  {
     "args": [],
     "message": "This Apple ID gets its codes only by text message, which Vault for iCloud can't use yet. Sign in to it on an iPhone, iPad or Mac first, so that device can show the code."
   },
@@ -937,6 +983,10 @@
   },
   {
     "args": [],
+    "message": "Use 1 to 64 letters, digits, dots, dashes or underscores."
+  },
+  {
+    "args": [],
     "message": "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens."
   },
   {
@@ -1025,7 +1075,15 @@
   },
   {
     "args": [],
+    "message": "Writing annotations needs a namespace."
+  },
+  {
+    "args": [],
     "message": "You already hold this role."
+  },
+  {
+    "args": [],
+    "message": "You can only choose iCloud accounts you can see. Add yourself as a viewer first."
   },
   {
     "args": [],
@@ -1115,6 +1173,12 @@
     "args": [
       "actor"
     ],
+    "message": "{actor} added a webhook."
+  },
+  {
+    "args": [
+      "actor"
+    ],
     "message": "{actor} added an iCloud account."
   },
   {
@@ -1150,6 +1214,12 @@
       "version"
     ],
     "message": "{actor} asked to be reminded about version {version} again."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} changed a webhook."
   },
   {
     "args": [
@@ -1323,6 +1393,12 @@
     "args": [
       "actor"
     ],
+    "message": "{actor} removed a webhook."
+  },
+  {
+    "args": [
+      "actor"
+    ],
     "message": "{actor} removed an iCloud account."
   },
   {
@@ -1459,6 +1535,12 @@
     "args": [
       "actor"
     ],
+    "message": "{actor} turned off a webhook."
+  },
+  {
+    "args": [
+      "actor"
+    ],
     "message": "{actor} turned off an iCloud account."
   },
   {
@@ -1467,6 +1549,12 @@
       "target"
     ],
     "message": "{actor} turned off two-step verification for {target}."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} turned on a webhook."
   },
   {
     "args": [
@@ -1547,6 +1635,13 @@
       "from"
     ],
     "message": "{from} was put back and nothing changed. See why in About and updates."
+  },
+  {
+    "args": [
+      "key",
+      "reason"
+    ],
+    "message": "{key} does not have the agreed shape: {reason}."
   },
   {
     "args": [

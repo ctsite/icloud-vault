@@ -214,6 +214,22 @@ messages! {
     CHANNEL_NO_ADDRESS = "Choose a topic for this channel first.";
     CHANNEL_SEND_FAILED = "The test message could not be sent. See the details.";
 
+    // API tokens, webhooks and annotations.
+    INTEGRATION_ACCOUNT_NOT_VISIBLE = "You can only choose iCloud accounts you can see. Add yourself as a viewer first.";
+    TOKEN_SCOPES_REQUIRED = "Choose at least one permission.";
+    INTEGRATION_ACCOUNTS_REQUIRED = "Choose at least one iCloud account.";
+    TOKEN_NAMESPACE_REQUIRED = "Writing annotations needs a namespace.";
+    TOKEN_NAMESPACE_INVALID = "Use 1 to 64 letters, digits, dots, dashes or underscores.";
+    TOKEN_EXPIRY_PAST = "Choose a date in the future.";
+    WEBHOOK_URL_INVALID = "Enter a web address that starts with https:// or http://.";
+    WEBHOOK_EVENTS_REQUIRED = "Choose at least one event.";
+    TOKEN_SCOPE_MISSING = "This API token lacks the permission {scope}.";
+    ANNOTATION_NAMESPACE_FORBIDDEN = "This API token writes annotations only in its own namespace, {namespace}.";
+    ANNOTATION_TOKEN_REQUIRED = "Annotations are written by integrations, with an API token.";
+    ANNOTATION_NOT_OBJECT = "An annotation must be a JSON object.";
+    ANNOTATION_TOO_LARGE = "An annotation can be at most {max} bytes of JSON.";
+    ANNOTATION_SHAPE_INVALID = "{key} does not have the agreed shape: {reason}.";
+
     // Field errors.
     FIELD_INVALID = "This value is not valid.";
     USERNAME_INVALID = "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens.";
@@ -323,6 +339,11 @@ messages! {
     AUDIT_CERTIFICATE_RELOADED = "The service loaded a renewed HTTPS certificate.";
     AUDIT_TOKEN_CREATE = "{actor} created an API token.";
     AUDIT_TOKEN_REVOKE = "{actor} revoked an API token.";
+    AUDIT_INTEGRATION_CREATE = "{actor} added a webhook.";
+    AUDIT_INTEGRATION_UPDATE = "{actor} changed a webhook.";
+    AUDIT_INTEGRATION_ENABLE = "{actor} turned on a webhook.";
+    AUDIT_INTEGRATION_DISABLE = "{actor} turned off a webhook.";
+    AUDIT_INTEGRATION_DELETE = "{actor} removed a webhook.";
     AUDIT_ACCESS_GRANT = "{actor} gave {target} access to an iCloud account.";
     AUDIT_ACCESS_SELF_GRANT = "{actor} gave themself access to an iCloud account.";
     AUDIT_ACCESS_REVOKE = "{actor} removed the access of {target} to an iCloud account.";

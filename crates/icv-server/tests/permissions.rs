@@ -502,6 +502,15 @@ fn table() -> Vec<Route> {
         route(Method::GET, "/api/v1/albums/{id}", UserOrToken, None),
         route(Method::GET, "/api/v1/search/suggestions", UserOrToken, None),
         route(Method::GET, "/api/v1/search/options", UserOrToken, None),
+        // Integrations.
+        route(Method::GET, "/api/v1/tokens", Admin, None),
+        route(
+            Method::POST,
+            "/api/v1/tokens",
+            Admin,
+            Some(json!({"name": "", "scopes": [], "accounts": []})),
+        ),
+        route(Method::DELETE, "/api/v1/tokens/{id}", Admin, None),
     ]
 }
 
