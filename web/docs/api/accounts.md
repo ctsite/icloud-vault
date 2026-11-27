@@ -147,9 +147,13 @@ though the account stays in `error` until a run succeeds. No event marks the
 end of the wait: the website compares `until` with its own clock. While it
 lasts, `POST /accounts/{id}/sync` (also a dry run) and `POST
 /accounts/{id}/failures/retry` answer `429 sync.too_soon` and send nothing to
-Apple; trying sooner would only make Apple wait longer. Scheduled runs are not
-held back: the next one tries again at its usual time (`nextRunAt`), and a run
-that succeeds clears the error and the wait.
+Apple; trying sooner would only make Apple wait longer. A run asked for
+alongside another change (`PUT /accounts/{id}/files` with `startSync`,
+letting held deletions go) is left to the schedule meanwhile, and the change
+itself goes through. Scheduled runs are not held back: the next one tries
+again at its usual time (`nextRunAt`), and a run that succeeds clears the
+error and the wait. Signing in to Apple again ([link.md](link.md)) is not held
+either, nor the run that follows it.
 
 ## The sync in progress
 
