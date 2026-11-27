@@ -171,6 +171,17 @@ void i18n
     interpolation: { prefix: '{', suffix: '}', escapeValue: true, escape: markValue },
     postProcess: [valueSpacing.name],
     react: { useSuspense: false },
+    // Outside production, a text with no translation in the language shown is
+    // a warning on the console (which fails the end-to-end tests): it catches
+    // what the source check cannot see, such as a message the server sends.
+    saveMissing: import.meta.env.DEV || import.meta.env.MODE === 'e2e',
+    saveMissingTo: 'current',
+    missingKeyHandler: (languages, _namespace, key) => {
+      const language = languages[0]
+      if (language && language !== sourceLanguage) {
+        console.warn(`missing translation (${language}): ${JSON.stringify(key)}`)
+      }
+    },
   })
 
 function applyDocumentLanguage(language: string): void {

@@ -1262,6 +1262,7 @@
   "Starts in {n} seconds": "{n}秒後開始",
   "Status": "狀態",
   "Status messages": "通知訊息",
+  "Status messages ({key})": "狀態訊息（{key}）",
   "Step {n} of {total}": "第{n}步，共{total}步",
   "Steps": "步驟",
   "Stop": "停止",

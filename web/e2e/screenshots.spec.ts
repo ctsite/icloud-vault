@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { enT, fontsReady, open, test, zhT } from './fixtures'
@@ -55,6 +55,41 @@ for (const language of languages) {
               await page.waitForTimeout(150)
               const out = join(dir ?? '', `${language.prefix}${size.name}-${scheme}`)
               mkdirSync(out, { recursive: true })
+              // With ICV_TEXT_REPORT, the Latin text each Chinese screen shows, to look for
+              // anything left untranslated (names, places and product words are expected).
+              const report = process.env.ICV_TEXT_REPORT
+              if (report && !language.english) {
+                const texts = await page.evaluate(() => {
+                  const found = new Set<string>()
+                  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+                  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                    const text = node.textContent?.trim() ?? ''
+                    const parent = node.parentElement
+                    if (!parent || !/[A-Za-z]{2,}/.test(text) || /[\u3400-\u9fff]/.test(text))
+                      continue
+                    if (parent.closest('[aria-hidden="true"], script, style, code, pre, .mono'))
+                      continue
+                    const style = getComputedStyle(parent)
+                    if (style.visibility === 'hidden' || style.display === 'none') continue
+                    found.add(text)
+                  }
+                  for (const el of document.querySelectorAll(
+                    '[aria-label], [placeholder], [title]',
+                  )) {
+                    for (const attr of ['aria-label', 'placeholder', 'title']) {
+                      const text = el.getAttribute(attr)?.trim() ?? ''
+                      if (/[A-Za-z]{2,}/.test(text) && !/[\u3400-\u9fff]/.test(text)) {
+                        found.add(`[${attr}] ${text}`)
+                      }
+                    }
+                  }
+                  return [...found]
+                })
+                appendFileSync(
+                  report,
+                  `${JSON.stringify({ screen: `${size.name}-${scheme}/${name}`, texts })}\n`,
+                )
+              }
               // Full page on wider screens; the phone view as the screen shows it, plus the full scroll.
               const overlay = list.overlays?.includes(name) ?? false
               await page.screenshot({

@@ -52,7 +52,14 @@ function useToasts(): ToastItem[] {
   )
 }
 
-export function Toaster({ label }: { label: string }) {
+export function Toaster({
+  label,
+  regionLabel,
+}: {
+  label: string
+  /** The name of the region the toasts appear in, with the key that jumps there. */
+  regionLabel: string
+}) {
   const toasts = useToasts()
   return (
     <ToastPrimitive.Provider swipeDirection="down" label={label}>
@@ -81,7 +88,10 @@ export function Toaster({ label }: { label: string }) {
           ) : null}
         </ToastPrimitive.Root>
       ))}
-      <ToastPrimitive.Viewport className="fixed inset-x-4 bottom-[calc(96px+env(safe-area-inset-bottom))] z-[60] m-0 flex list-none flex-col items-center gap-2 p-0 outline-none md:bottom-6" />
+      <ToastPrimitive.Viewport
+        label={regionLabel}
+        className="fixed inset-x-4 bottom-[calc(96px+env(safe-area-inset-bottom))] z-[60] m-0 flex list-none flex-col items-center gap-2 p-0 outline-none md:bottom-6"
+      />
     </ToastPrimitive.Provider>
   )
 }
