@@ -729,10 +729,11 @@ impl Writer<'_> {
                 "make someone else owner first; an account keeps one owner".into(),
             ));
         }
-        // The owner before, who stays a viewer.
+        // The owner before, who stays a viewer, by the name people see.
         let before: Option<(UserId, String)> = if role == AccessRole::Owner {
             tx.query_row(
-                "SELECT g.user_id, u.username FROM account_access g JOIN users u ON u.id = g.user_id
+                "SELECT g.user_id, coalesce(nullif(u.display_name, ''), u.username)
+                 FROM account_access g JOIN users u ON u.id = g.user_id
                  WHERE g.account_id = ?1 AND g.role = 'owner' AND g.user_id != ?2",
                 params![account, user],
                 |r| Ok((r.get(0)?, r.get(1)?)),

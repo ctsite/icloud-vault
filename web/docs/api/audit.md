@@ -26,7 +26,7 @@ AuditEntry = {
   ip: string | null,              // the client's address
   detail: object,                 // what the action recorded besides (names, roles, ports)
   message: string,                // the summary: an English message key with {placeholders}
-  args: object                    // fills the placeholders: `actor` and `target` are user names, `setting` a settings key, `action` the action
+  args: object                    // fills the placeholders: `actor` and `target` are user names, `previous` (an owner change) the owner before by display name, `setting` a settings key, `action` the action
 }
 ```
 
@@ -62,7 +62,9 @@ Time: the last 24 hours, 7 days or 30 days, as `since`.
 
 The page shows `message` translated and filled from `args`, with people's
 display names in place of their user names where `actorUserId` and a `user`
-target are known, and the settings keys (`instance`, `security`, `updates`,
+target are known (the server already sends `previous` of an owner change as
+the display name: the user's current one, or the one written with the entry
+once the user is gone), and the settings keys (`instance`, `security`, `updates`,
 `users_may_link_accounts`) by their names on the System settings page. Every
 message the server can send is in `crates/icv-server/messages.json` and
 translated. For actions the server words only as "{actor}: {action}." the

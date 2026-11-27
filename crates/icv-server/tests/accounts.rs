@@ -708,6 +708,12 @@ async fn owners_change_and_requiring_two_step_shows_who_is_affected() {
     assert_eq!(r.status, 403, "only administrators");
     let r = w.ada.put(&path, json!({"userId": "999"})).await;
     assert_eq!(r.body["fields"]["userId"]["code"], "owner.required");
+    // The owner before is named by the name people see.
+    let r = w
+        .ann
+        .patch("/api/v1/me", json!({"displayName": "Ann Lin"}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
     let r = w.ada.put(&path, json!({ "userId": bob })).await;
     assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(r.body["owner"]["username"], "bob");
@@ -730,7 +736,8 @@ async fn owners_change_and_requiring_two_step_shows_who_is_affected() {
         "{}",
         audit.text
     );
-    assert_eq!(entry["args"]["previous"], "ann", "{}", audit.text);
+    assert_eq!(entry["args"]["previous"], "Ann Lin", "{}", audit.text);
+    assert_eq!(entry["detail"]["previousOwnerName"], "Ann Lin");
     assert_eq!(entry["detail"]["previousOwnerIsViewer"], true);
     assert!(entry["accountId"].is_string());
     // Not an access grant any more.
@@ -751,6 +758,16 @@ async fn owners_change_and_requiring_two_step_shows_who_is_affected() {
     let audit = w.root.get("/api/v1/audit?action=user.delete").await;
     assert_eq!(
         audit.body["items"][0]["args"]["target"], "ann",
+        "{}",
+        audit.text
+    );
+    // The owner change keeps the name written with it.
+    let audit = w
+        .root
+        .get("/api/v1/audit?action=account.owner_change")
+        .await;
+    assert_eq!(
+        audit.body["items"][0]["args"]["previous"], "Ann Lin",
         "{}",
         audit.text
     );

@@ -139,16 +139,19 @@ fn audit_key(action: &str) -> Key {
     }
 }
 
+/// The users' names: (user name, display name) by id.
+type Names = HashMap<i64, (String, String)>;
+
 /// The summary of an entry: its key, with the names it needs.
-fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
+fn audit_message(r: &AuditRecord, names: &Names) -> Message {
     let actor = r.actor_name.clone().unwrap_or_else(|| "system".into());
     // The name written with the entry; older entries look it up now.
     let written = r.detail.get("targetName").and_then(Value::as_str);
     let target = match (r.target_type.as_deref(), r.target_id, written) {
         (_, Some(_), Some(w)) => w.to_owned(),
-        (Some("user"), Some(id), None) => {
-            names.get(&id).cloned().unwrap_or_else(|| format!("#{id}"))
-        }
+        (Some("user"), Some(id), None) => names
+            .get(&id)
+            .map_or_else(|| format!("#{id}"), |n| n.0.clone()),
         (Some(kind), Some(id), None) => format!("{kind} #{id}"),
         _ => r
             .detail
@@ -161,11 +164,22 @@ fn audit_message(r: &AuditRecord, names: &HashMap<i64, String>) -> Message {
     let owner = r.action == "account.owner_change"
         || (r.action == "access.grant"
             && r.detail.get("role").and_then(Value::as_str) == Some("owner"));
+    // The owner before by the name people see: the user's display name
+    // now, or the name written with the entry once they are gone (older
+    // entries wrote the user name).
     let previous_owner = r
         .detail
-        .get("previousOwnerName")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+        .get("previousOwnerId")
+        .and_then(Value::as_i64)
+        .and_then(|id| names.get(&id))
+        .map(|n| n.1.clone())
+        .filter(|n| !n.is_empty())
+        .or_else(|| {
+            r.detail
+                .get("previousOwnerName")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
     let count = r.detail.get("count").and_then(Value::as_i64).unwrap_or(0);
     let one = count == 1;
     let pick = |many: Key, single: Key| if one { single } else { many };
@@ -229,10 +243,10 @@ pub async fn list_audit(
                 before: q.before.map(AuditId::new),
                 limit,
             })?;
-            let names: HashMap<i64, String> = r
+            let names: Names = r
                 .users()?
                 .into_iter()
-                .map(|u| (u.id.get(), u.username))
+                .map(|u| (u.id.get(), (u.username, u.display_name)))
                 .collect();
             Ok((rows, names))
         })
