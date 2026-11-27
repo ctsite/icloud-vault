@@ -7,7 +7,7 @@
 //! ```text
 //! icv-stand-in [--items N] [--apple-id ID]... [--password PW] [--code CODE]
 //!              [--gone N] [--failure KIND]... [--release VERSION]
-//!              [--github normal|failing|rate-limited]
+//!              [--github normal|failing|rate-limited] [--png N] [--any-session]
 //! ```
 //!
 //! It prints the environment for `icloud-vault serve` (a debug build),
@@ -36,7 +36,7 @@ use serde_json::json;
 const USAGE: &str =
     "usage: icv-stand-in [--items N] [--apple-id ID]... [--password PW] [--code CODE]
                     [--gone N] [--failure KIND]... [--release VERSION]
-                    [--github normal|failing|rate-limited]
+                    [--github normal|failing|rate-limited] [--png N] [--any-session]
 
   --items N         items of the synthetic library (default 60)
   --apple-id ID     an Apple ID that signs in (default ann@example.invalid; repeat for more,
@@ -49,7 +49,9 @@ const USAGE: &str =
   --failure KIND    locked, security-key, adp, web-access-off, sms-only, repair-needed,
                     sign-in-throttled, photos-throttled, photos-unavailable, bad-downloads
   --release VER     GitHub lists a release VER of the service and the package
-  --github MODE     how GitHub answers: normal (default), failing, rate-limited";
+  --github MODE     how GitHub answers: normal (default), failing, rate-limited
+  --png N           N more items: PNG screenshots
+  --any-session     /validate takes any session (for probes run with a made-up one)";
 
 struct Options {
     items: usize,
@@ -60,6 +62,8 @@ struct Options {
     failures: Vec<String>,
     release: Option<String>,
     github: GithubMode,
+    png: usize,
+    any_session: bool,
 }
 
 fn parse() -> Result<Options, String> {
@@ -72,6 +76,8 @@ fn parse() -> Result<Options, String> {
         failures: Vec::new(),
         release: None,
         github: GithubMode::Normal,
+        png: 0,
+        any_session: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -90,6 +96,8 @@ fn parse() -> Result<Options, String> {
             "--gone" => o.gone = value()?.parse().map_err(|_| "--gone is a number")?,
             "--failure" => o.failures.push(value()?),
             "--release" => o.release = Some(value()?),
+            "--png" => o.png = value()?.parse().map_err(|_| "--png is a number")?,
+            "--any-session" => o.any_session = true,
             "--github" => {
                 o.github = match value()?.as_str() {
                     "normal" => GithubMode::Normal,
@@ -157,6 +165,13 @@ fn main() -> ExitCode {
     };
     let fake = Fake::start();
     let synthetic = library::populate(&fake, 0, o.items);
+    for n in 0..o.png {
+        let mut item = icv_testkit::NewItem::photo(900_000 + n as u64);
+        item.uti = "public.png";
+        item.filename = format!("Screenshot {n}.png");
+        item.screenshot = true;
+        fake.add(900_000 + n as u64, item);
+    }
     fake.apple(|i| {
         // A session must come from a sign-in, as with Apple.
         i.strict = true;
@@ -176,6 +191,9 @@ fn main() -> ExitCode {
             }
         }
         fake.add_apple_account(a);
+    }
+    if o.any_session {
+        fake.apple(|i| i.strict = false);
     }
     for f in &o.failures {
         match f.as_str() {

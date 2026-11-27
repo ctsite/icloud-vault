@@ -1,7 +1,8 @@
 //! A fake of the iCloud web services the engine uses: `/validate`,
 //! Apple's sign-in service and the account login ([`crate::apple`]),
 //! CloudKit's `zones/list`, `changes/database`, `changes/zone`,
-//! `records/lookup` and `records/modify` for the photo container, and a
+//! `records/lookup`, `records/modify` and two `records/query` indexes (the
+//! library and Recently Deleted, one page) for the photo container, and a
 //! download host.
 //!
 //! Seen on a real account and copied here:
@@ -201,6 +202,7 @@ pub enum Endpoint {
     ZoneChanges,
     Lookup,
     Modify,
+    Query,
     Download,
 }
 
@@ -1119,6 +1121,8 @@ async fn handle_icloud(
         Endpoint::Lookup
     } else if path.ends_with("/records/modify") {
         Endpoint::Modify
+    } else if path.ends_with("/records/query") {
+        Endpoint::Query
     } else if path.starts_with("/dl/") {
         Endpoint::Download
     } else {
@@ -1311,6 +1315,36 @@ async fn handle_icloud(
                 })
                 .collect();
             json_response(200, json!({"records": records}))
+        }
+        Endpoint::Query => {
+            let index = body["query"]["recordType"].as_str().unwrap_or_default();
+            let wanted = |it: &Item| match index {
+                "CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted" => {
+                    it.state == ItemState::Live && !it.hidden
+                }
+                "CPLAssetAndMasterDeletedByExpungedDate" => it.state == ItemState::Trashed,
+                _ => false,
+            };
+            if !matches!(
+                index,
+                "CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted"
+                    | "CPLAssetAndMasterDeletedByExpungedDate"
+            ) {
+                return ck_error(404, "NOT_FOUND", None);
+            }
+            let mut records = Vec::new();
+            for it in s.items.values().filter(|it| wanted(it)) {
+                let mut a = s.asset_json(it, &base);
+                a["zoneID"] = json!({"zoneName": "PrimarySync"});
+                let mut m = s.master_json(it, &base);
+                m["zoneID"] = json!({"zoneName": "PrimarySync"});
+                records.push(a);
+                records.push(m);
+            }
+            json_response(
+                200,
+                json!({"records": records, "syncToken": token(s.token_generation, s.seq)}),
+            )
         }
         Endpoint::Modify => {
             s.modify_requests.push(body.clone());
