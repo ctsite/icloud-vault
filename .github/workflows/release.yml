@@ -1,0 +1,243 @@
+# A release, from a tag "v<version>" (docs/releasing.md):
+#
+#   prepare  the tag is the workspace's version and CHANGELOG.md has its
+#            section, with a date
+#   ci       every test of ci.yml, on the tagged commit
+#   image    the image for linux/amd64 and linux/arm64, pushed to GHCR and,
+#            when the Docker Hub variable and secret are set, to Docker Hub;
+#            with SBOM and provenance attestations
+#   release  a draft GitHub release whose notes are the changelog section
+#            and the image's digest (scripts/release-notes.sh), published by
+#            a maintainer once the QNAP package of the release is out
+#
+# Docker Hub (optional): the repository variable DOCKERHUB_USERNAME and the
+# secret DOCKERHUB_TOKEN (an access token that may push to
+# docker.io/ctsite/icloud-vault). Without them only GHCR is used.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GHCR_IMAGE: ghcr.io/ctsite/icloud-vault
+  HUB_IMAGE: docker.io/ctsite/icloud-vault
+
+jobs:
+  prepare:
+    name: Check the version and the changelog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: Version from the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::The tag $TAG is not v<version> (SemVer)"
+            exit 1
+          fi
+          workspace=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$version" != "$workspace" ]; then
+            echo "::error::The tag is $TAG but the workspace's version (Cargo.toml) is $workspace"
+            exit 1
+          fi
+          case "$version" in
+          *-*) prerelease=true ;;
+          *) prerelease=false ;;
+          esac
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >>"$GITHUB_OUTPUT"
+      - name: The changelog's section
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: sh scripts/release-notes.sh "$VERSION" >"$RUNNER_TEMP/notes.md"
+
+  ci:
+    name: CI
+    needs: prepare
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: Image (linux/amd64, linux/arm64)
+    needs: [prepare, ci]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+      HAS_DOCKERHUB: ${{ vars.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      platforms: ${{ steps.check.outputs.platforms }}
+      docker-hub: ${{ env.HAS_DOCKERHUB }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only runtime-base's few commands run emulated: the program is
+      # cross-compiled on the runner (docker/build-program.sh).
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: docker.io
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - if: env.HAS_DOCKERHUB != 'true'
+        run: echo "::notice::DOCKERHUB_USERNAME or DOCKERHUB_TOKEN is not set; the image goes to GHCR only"
+      - id: meta
+        name: Tags, labels and annotations
+        run: |
+          created=$(git log -1 --format=%cI)
+          images=$GHCR_IMAGE
+          if [ "$HAS_DOCKERHUB" = true ]; then
+            images="$images $HUB_IMAGE"
+          fi
+          # 1.2.3 and 1.2 (and 1 from 1.0 on) and latest; a pre-release only
+          # by its own version.
+          names=$VERSION
+          if [ "$PRERELEASE" = false ]; then
+            minor=${VERSION%.*}
+            names="$names $minor latest"
+            major=${VERSION%%.*}
+            if [ "$major" != 0 ]; then
+              names="$names $major"
+            fi
+          fi
+          {
+            echo "tags<<EOF"
+            for image in $images; do
+              for name in $names; do echo "$image:$name"; done
+            done
+            echo "EOF"
+            echo "build-args<<EOF"
+            echo "VERSION=$VERSION"
+            echo "REVISION=$GITHUB_SHA"
+            echo "CREATED=$created"
+            echo "EOF"
+            echo "annotations<<EOF"
+            echo "index:org.opencontainers.image.title=Vault for iCloud"
+            echo "index:org.opencontainers.image.description=Backs up iCloud photo libraries to your own storage and serves them as a web album"
+            echo "index:org.opencontainers.image.source=https://github.com/ctsite/icloud-vault"
+            echo "index:org.opencontainers.image.url=https://github.com/ctsite/icloud-vault"
+            echo "index:org.opencontainers.image.documentation=https://github.com/ctsite/icloud-vault/blob/main/docs/container.md"
+            echo "index:org.opencontainers.image.licenses=MIT OR Apache-2.0"
+            echo "index:org.opencontainers.image.version=$VERSION"
+            echo "index:org.opencontainers.image.revision=$GITHUB_SHA"
+            echo "index:org.opencontainers.image.created=$created"
+            echo "EOF"
+          } >>"$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: ${{ steps.meta.outputs.build-args }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          # Fresh base images and packages, nothing from a cache: a release
+          # gets the current Alpine 3.24 security fixes.
+          pull: true
+          no-cache: true
+          provenance: mode=max
+          sbom: true
+      - id: check
+        name: The pushed image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          raw=$(docker buildx imagetools inspect --raw "$GHCR_IMAGE@$DIGEST")
+          platforms=$(printf '%s\n' "$raw" | jq -r '.manifests[] | select(.platform.os == "linux") | "\(.platform.os)/\(.platform.architecture)=\(.digest)"' | sort | tr '\n' ' ')
+          echo "platforms: $platforms"
+          for want in linux/amd64 linux/arm64; do
+            case " $platforms" in
+            *" $want="*) ;;
+            *) echo "::error::$GHCR_IMAGE@$DIGEST has no $want image"; exit 1 ;;
+            esac
+          done
+          if [ "$HAS_DOCKERHUB" = true ]; then
+            hub=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$HUB_IMAGE:$VERSION" | jq -r .digest)
+            if [ "$hub" != "$DIGEST" ]; then
+              echo "::error::$HUB_IMAGE:$VERSION is $hub, not $DIGEST"
+              exit 1
+            fi
+          fi
+          echo "platforms=$platforms" >>"$GITHUB_OUTPUT"
+
+  release:
+    name: Draft release
+    needs: [prepare, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Notes and draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+          PLATFORMS: ${{ needs.image.outputs.platforms }}
+          DOCKER_HUB: ${{ needs.image.outputs.docker-hub }}
+        run: |
+          set -- --digest "$DIGEST"
+          if [ "$DOCKER_HUB" = true ]; then
+            set -- "$@" --docker-hub
+          fi
+          for p in $PLATFORMS; do set -- "$@" --platform "$p"; done
+          sh scripts/release-notes.sh "$VERSION" "$@" >"$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # A run again: the release exists; only its notes are replaced.
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            set -- --draft --verify-tag --title "Vault for iCloud $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+            if [ "$PRERELEASE" = true ]; then
+              set -- "$@" --prerelease
+            fi
+            gh release create "$TAG" "$@"
+          fi
+          {
+            echo "### Vault for iCloud $VERSION"
+            echo
+            echo "Image: \`$GHCR_IMAGE@$DIGEST\`"
+            echo
+            echo "The release is a draft: publish it once the QNAP package of this version (if it needs a new one) is released."
+          } >>"$GITHUB_STEP_SUMMARY"
