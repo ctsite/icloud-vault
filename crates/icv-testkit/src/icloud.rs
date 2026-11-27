@@ -1,7 +1,8 @@
 //! A fake of the iCloud web services the engine uses: `/validate`,
 //! Apple's sign-in service and the account login ([`crate::apple`]),
-//! CloudKit's `zones/list`, `changes/database`, `changes/zone` and
-//! `records/lookup` for the photo container, and a download host.
+//! CloudKit's `zones/list`, `changes/database`, `changes/zone`,
+//! `records/lookup` and `records/modify` for the photo container, and a
+//! download host.
 //!
 //! Seen on a real account and copied here:
 //! * records are `{"type", "value"}` field maps; masters are named after
@@ -18,6 +19,17 @@
 //! * download URLs carry their expiry (`e`, 900 s after the response) and
 //!   accept `Range` (`bytes=0-` answers 200 with `Content-Range`, others
 //!   206).
+//!
+//! `records/modify` takes only what freeing iCloud space sends: `update`s
+//! of `CPLAsset` records that set `isDeleted` to 1 with the record's
+//! current change tag. Anything else is refused with HTTP 400 and counted
+//! in [`Counters::forbidden_writes`], so a test can prove nothing else was
+//! written. Seen on a real account (2026-11-27, one record): the answer
+//! lists the record with only the field asked back. Guessed: several
+//! records in one request, a stale tag refused as `CONFLICT` in the list,
+//! `atomic` failing the others with `ATOMIC_ERROR`, a busy zone as
+//! `TRY_AGAIN_LATER` (icloudpd reports "Sync zone CAS Op-Lock failed"), and
+//! the master following its asset into Recently Deleted.
 //!
 //! Guessed (not seen): an expired URL answering 410; the page limit of
 //! 200 and empty pages with `moreComing` in the middle of a walk (other
@@ -174,6 +186,11 @@ pub enum Fault {
     Gone,
     /// Downloads: flip bytes (the checksum will not match).
     Corrupt,
+    /// `records/modify`: HTTP 200 naming every record with this code.
+    RefuseRecords(&'static str),
+    /// `records/modify`: take the change, then break the connection
+    /// before answering (the client cannot know it went through).
+    DropAfterWrite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -183,6 +200,7 @@ pub enum Endpoint {
     DbChanges,
     ZoneChanges,
     Lookup,
+    Modify,
     Download,
 }
 
@@ -193,6 +211,10 @@ pub struct Counters {
     pub empty_tokens: AtomicU64,
     pub bytes: AtomicU64,
     pub empty_pages: AtomicU64,
+    /// Records `records/modify` moved to Recently Deleted.
+    pub moved: AtomicU64,
+    /// `records/modify` requests that asked for anything else (refused).
+    pub forbidden_writes: AtomicU64,
 }
 
 impl Counters {
@@ -225,6 +247,11 @@ pub struct State {
     pub download_delay_ms: u64,
     /// The sign-in service and the account login.
     pub identity: crate::apple::Identity,
+    /// `records/modify` refuses these assets with this code (as if they
+    /// had changed meanwhile, say).
+    pub refuse_records: HashMap<String, &'static str>,
+    /// Bodies of the `records/modify` requests, as received.
+    pub modify_requests: Vec<Value>,
 }
 
 #[derive(Clone)]
@@ -441,6 +468,7 @@ impl State {
         match it.state {
             ItemState::Trashed => {
                 f["isDeleted"] = t("INT64", json!(1));
+                f["dateExpunged"] = t("TIMESTAMP", json!(now_s() * 1000 + 30 * 86_400_000));
             }
             ItemState::Expunged => {
                 f["isDeleted"] = t("INT64", json!(1));
@@ -570,6 +598,8 @@ impl Fake {
             checksum_type: 1,
             download_delay_ms: 0,
             identity: crate::apple::Identity::default(),
+            refuse_records: HashMap::new(),
+            modify_requests: Vec::new(),
         }));
         {
             let mut s = state.lock().unwrap();
@@ -903,6 +933,31 @@ impl Fake {
         self.counters.get(e)
     }
 
+    /// `records/modify` refuses this asset with `code` from now on
+    /// (`None`: takes it again).
+    pub fn refuse_record(&self, asset: &str, code: Option<&'static str>) {
+        let mut s = self.state.lock().unwrap();
+        match code {
+            Some(c) => s.refuse_records.insert(asset.to_owned(), c),
+            None => s.refuse_records.remove(asset),
+        };
+    }
+
+    /// The bodies of the `records/modify` requests so far.
+    pub fn modify_requests(&self) -> Vec<Value> {
+        self.state.lock().unwrap().modify_requests.clone()
+    }
+
+    /// How many records `records/modify` moved to Recently Deleted.
+    pub fn moved(&self) -> u64 {
+        self.counters.moved.load(Ordering::Relaxed)
+    }
+
+    /// How many `records/modify` requests asked for anything but that.
+    pub fn forbidden_writes(&self) -> u64 {
+        self.counters.forbidden_writes.load(Ordering::Relaxed)
+    }
+
     /// Adds an Apple ID to the sign-in stand-in and makes `/validate` need
     /// a web session it gave out.
     pub fn add_apple_account(&self, account: crate::apple::AppleAccount) {
@@ -1062,6 +1117,8 @@ async fn handle_icloud(
         Endpoint::ZoneChanges
     } else if path.ends_with("/records/lookup") {
         Endpoint::Lookup
+    } else if path.ends_with("/records/modify") {
+        Endpoint::Modify
     } else if path.starts_with("/dl/") {
         Endpoint::Download
     } else {
@@ -1255,6 +1312,19 @@ async fn handle_icloud(
                 .collect();
             json_response(200, json!({"records": records}))
         }
+        Endpoint::Modify => {
+            s.modify_requests.push(body.clone());
+            let answer = modify(&mut s, &counters, &body, fault.as_ref());
+            if matches!(fault, Some(Fault::DropAfterWrite)) {
+                return Response::builder()
+                    .status(200)
+                    .header("content-type", "application/json")
+                    .header("content-length", "1000")
+                    .body(Body::broken(b"{\"records\": [".to_vec()))
+                    .unwrap();
+            }
+            answer
+        }
         Endpoint::Download => {
             let rest = &path[4..];
             let key = rest.split('/').next().unwrap_or_default().to_owned();
@@ -1322,6 +1392,90 @@ async fn handle_icloud(
             b.body(body).unwrap()
         }
     }
+}
+
+/// `records/modify`: moves assets to Recently Deleted, and nothing else.
+fn modify(
+    s: &mut State,
+    counters: &Counters,
+    body: &Value,
+    fault: Option<&Fault>,
+) -> Response<Body> {
+    let refuse = || {
+        counters.forbidden_writes.fetch_add(1, Ordering::Relaxed);
+        ck_error(400, "BAD_REQUEST", None)
+    };
+    let ops = match body.get("operations").and_then(Value::as_array) {
+        Some(ops) if !ops.is_empty() && ops.len() <= 200 => ops,
+        _ => return refuse(),
+    };
+    if body["zoneID"]["zoneName"] != "PrimarySync" {
+        return refuse();
+    }
+    let atomic = body["atomic"].as_bool().unwrap_or(false);
+    let mut wanted: Vec<(String, String)> = Vec::new();
+    for op in ops {
+        let rec = &op["record"];
+        let fields_ok = rec["fields"] == json!({"isDeleted": {"value": 1}})
+            || rec["fields"] == json!({"isDeleted": {"value": 1, "type": "INT64"}});
+        if op["operationType"] != "update" || rec["recordType"] != "CPLAsset" || !fields_ok {
+            return refuse();
+        }
+        let (Some(name), Some(tag)) = (rec["recordName"].as_str(), rec["recordChangeTag"].as_str())
+        else {
+            return refuse();
+        };
+        if wanted.iter().any(|(n, _)| n == name) {
+            return refuse();
+        }
+        wanted.push((name.to_owned(), tag.to_owned()));
+    }
+    // Per record: refused with a code, or taken.
+    let mut verdicts: Vec<(String, Option<&'static str>)> = Vec::new();
+    for (name, tag) in &wanted {
+        let code = if let Some(Fault::RefuseRecords(code)) = fault {
+            Some(*code)
+        } else if let Some(code) = s.refuse_records.get(name) {
+            Some(*code)
+        } else {
+            match s.items.get(name) {
+                Some(it) if matches!(it.state, ItemState::Live | ItemState::Trashed) => {
+                    (format!("a{}", it.asset_tag) != *tag).then_some("CONFLICT")
+                }
+                _ => Some("NOT_FOUND"),
+            }
+        };
+        verdicts.push((name.clone(), code));
+    }
+    let failed = verdicts.iter().any(|(_, c)| c.is_some());
+    let mut records = Vec::new();
+    for (name, code) in &verdicts {
+        match code {
+            Some(code) => records.push(json!({"recordName": name, "serverErrorCode": code,
+                "reason": format!("{code} (fake)")})),
+            None if atomic && failed => records.push(json!({"recordName": name,
+                "serverErrorCode": "ATOMIC_ERROR", "reason": "Atomic failure (fake)"})),
+            None => {
+                let master = {
+                    let it = s.items.get_mut(name).unwrap();
+                    it.state = ItemState::Trashed;
+                    it.asset_tag += 1;
+                    it.master_tag += 1;
+                    it.master.clone()
+                };
+                s.touch(&master, RecKind::Master(name.clone()));
+                s.touch(name, RecKind::Asset(name.clone()));
+                counters.moved.fetch_add(1, Ordering::Relaxed);
+                let tag = s.items[name].asset_tag;
+                records.push(json!({"recordName": name, "recordType": "CPLAsset",
+                    "recordChangeTag": format!("a{tag}"), "deleted": false,
+                    "fields": {"isDeleted": {"value": 1, "type": "INT64"}},
+                    "zoneID": {"zoneName": "PrimarySync", "ownerRecordName": OWNER,
+                               "zoneType": "REGULAR_CUSTOM_ZONE"}}));
+            }
+        }
+    }
+    json_response(200, json!({"records": records}))
 }
 
 /// A response body that is either whole or breaks off after some bytes

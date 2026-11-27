@@ -539,7 +539,7 @@ impl PhotosClient {
         }
     }
 
-    async fn post<B: Serialize + ?Sized, R: DeserializeOwned>(
+    pub(super) async fn post<B: Serialize + ?Sized, R: DeserializeOwned>(
         &self,
         step: &'static str,
         db: Database,

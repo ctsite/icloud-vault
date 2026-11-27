@@ -9,7 +9,8 @@
 //!
 //! [`PhotosClient`] makes the requests; [`ZoneCursor`] and [`QueryCursor`]
 //! page through `changes/zone` and `records/query`; [`records`] turns raw
-//! records into typed values.
+//! records into typed values. Everything reads, except
+//! [`PhotosClient::move_to_recently_deleted`] ([`trash`]).
 
 pub mod checksum;
 mod client;
@@ -18,6 +19,7 @@ mod error;
 pub mod index;
 pub mod records;
 pub mod sync;
+pub mod trash;
 pub mod wire;
 
 pub use checksum::{ChecksumVerifier, FileChecksum};
@@ -28,4 +30,5 @@ pub use client::{
 pub use error::PhotosError;
 pub use records::{Change, ResourceKind, classify};
 pub use sync::{QueryCursor, ZoneCursor};
+pub use trash::{TrashOutcome, TrashTarget};
 pub use wire::{Record, SyncToken, Zone, ZoneId, ZoneKind};
