@@ -79,6 +79,12 @@ pub struct ListParams {
     pub has_location: Option<String>,
     /// An annotation namespace.
     pub annotation_source: Option<String>,
+    /// The viewer's offset from UTC in minutes east (`-new
+    /// Date().getTimezoneOffset()` in a browser), -1080 to 1080: the days
+    /// of `order=removed` and `order=left` (their groups, `from` and
+    /// `until`) begin at its midnight. Without it, the server's local
+    /// time. Capture days are the items' own.
+    pub utc_offset: Option<String>,
 }
 
 /// A list's parameters, read and checked.
@@ -101,6 +107,7 @@ pub struct OwnedList {
     pub place: Option<String>,
     pub has_location: Option<bool>,
     pub annotation_namespace: Option<String>,
+    pub utc_offset_min: Option<i32>,
 }
 
 impl OwnedList {
@@ -123,6 +130,7 @@ impl OwnedList {
             place: self.place.as_deref(),
             has_location: self.has_location,
             annotation_namespace: self.annotation_namespace.as_deref(),
+            utc_offset_min: self.utc_offset_min,
         }
     }
 }
@@ -286,6 +294,15 @@ impl ListParams {
             place: text(&self.place, "place")?,
             has_location: parse_bool("hasLocation", &self.has_location)?,
             annotation_namespace: text(&self.annotation_source, "annotationSource")?,
+            utc_offset_min: match non_empty(&self.utc_offset) {
+                None => None,
+                Some(v) => Some(
+                    v.parse::<i32>()
+                        .ok()
+                        .filter(|m| (-1080..=1080).contains(m))
+                        .ok_or_else(|| invalid("utcOffset"))?,
+                ),
+            },
         })
     }
 }

@@ -28,8 +28,9 @@ backend, which the website relies on:
   with its `offset`);
 - lists in other orders: by when items went to the trash (`order=removed`)
   and by when they left iCloud (`order=left`);
-- grouping those orders by local day (buckets of the server's local day for
-  removal and leaving iCloud; capture days are the items' own local days);
+- grouping those orders by local day (buckets of the viewer's day for
+  removal and leaving iCloud, given as `utcOffset`, or the server's local
+  day without it; capture days are the items' own local days);
 - the summary's `color`, `trashedAt`, `trashedBy`, `purgeAt` and
   `leftIcloudAt`, and the day buckets' `place`.
 
@@ -67,6 +68,7 @@ Every grid lists through the same two endpoints with the same parameters:
 | `favorite`      | `true` or `false`                                                                                                                            |
 | `inIcloud`      | `true` or `false`                                                                                                                            |
 | `from`, `until` | Local days `YYYY-MM-DD` of the order's date, inclusive and exclusive                                                                         |
+| `utcOffset`     | Minutes east of UTC, -1080 to 1080 (`-new Date().getTimezoneOffset()`): where the days of `removed` and `left` begin. Server addition       |
 
 Albums and search add their own parameters to the same endpoints
 ([albums.md](albums.md)): `album` (an album, in its order), `library` (a
@@ -97,9 +99,17 @@ BucketList = {
 
 Buckets group by the day of the list's order (capture, removal, leaving
 iCloud). Capture days are the items' own local days; removal and leaving
-iCloud are moments, grouped by the server's local day (its time zone; the
-mock uses the browser's), so an item's `trashedAt` or `leftIcloudAt` falls
-on its bucket's day in the server's zone. `none` gives one bucket (an album
+iCloud are moments, grouped by the day they fall on at `utcOffset` (the
+browser's offset from UTC now; the mock uses the browser's time zone), so
+an item's `trashedAt` or `leftIcloudAt` falls on its bucket's day in the
+browser. `from` and `until` of these orders are days at the same offset.
+Without `utcOffset` the server uses its own time zone (the container's
+`TZ`), and a browser elsewhere can see a day that has not begun for it.
+The offset is fixed: a moment from before a daylight-saving change is
+placed by today's offset, so within an hour of midnight it can land on
+the next or the previous day. An offset outside -1080 to 1080 or not a
+whole number answers `422 validation.failed` (`fields.utcOffset.code`
+`value.invalid`). `none` gives one bucket (an album
 in its own order). A bucket's `start` is a cursor: `after=<start>` lists
 the bucket from its newest item, and `before=<start>` lists the items just
 newer than it, so the next bucket's `start` also ends a bucket. The counts

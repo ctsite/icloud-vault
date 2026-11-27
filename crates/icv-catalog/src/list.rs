@@ -88,7 +88,8 @@ pub struct ListQuery<'a> {
     /// `Some(false)`: only items kept only in the vault.
     pub in_icloud: Option<bool>,
     /// Days of the order's time, inclusive: the local capture day, or the
-    /// server's local day of the removal or the departure.
+    /// day of the removal or the departure at [`ListQuery::utc_offset_min`]
+    /// (the server's local day without it).
     pub from: Option<Day>,
     /// Exclusive, like `from`.
     pub until: Option<Day>,
@@ -102,6 +103,10 @@ pub struct ListQuery<'a> {
     pub has_location: Option<bool>,
     /// Only items annotated in this namespace.
     pub annotation_namespace: Option<&'a str>,
+    /// Where the days of the removal and the departure begin: this many
+    /// minutes east of UTC (the viewer's offset). `None`: the server's
+    /// local time. Capture days are the items' own and ignore it.
+    pub utc_offset_min: Option<i32>,
 }
 
 impl Default for ListQuery<'_> {
@@ -124,6 +129,7 @@ impl Default for ListQuery<'_> {
             place: None,
             has_location: None,
             annotation_namespace: None,
+            utc_offset_min: None,
         }
     }
 }
@@ -301,9 +307,13 @@ fn like_escape(text: &str) -> String {
     out
 }
 
-/// The UTC milliseconds at which a day of the server's local time starts
-/// (SQLite's `localtime` follows the process's time zone).
-fn local_day_start_utc(conn: &Connection, day: Day) -> Result<i64> {
+/// The UTC milliseconds at which a day starts: at a fixed offset from UTC
+/// (minutes east), or in the server's local time (SQLite's `localtime`
+/// follows the process's time zone).
+fn local_day_start_utc(conn: &Connection, day: Day, offset_min: Option<i32>) -> Result<i64> {
+    if let Some(m) = offset_min {
+        return Ok(day.start_ms() - i64::from(m) * 60_000);
+    }
     let v: Option<i64> = conn
         .prepare_cached("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER) * 1000")?
         .query_row([day.to_string()], |r| r.get(0))?;
@@ -399,7 +409,9 @@ fn plan(
     let bound = |day: Day| -> Result<i64> {
         match order {
             ListOrder::Taken | ListOrder::Album => Ok(day.start_ms()),
-            ListOrder::Removed | ListOrder::Left => local_day_start_utc(conn, day),
+            ListOrder::Removed | ListOrder::Left => {
+                local_day_start_utc(conn, day, q.utc_offset_min)
+            }
         }
     };
     if let Some(from) = q.from {
@@ -881,6 +893,7 @@ fn read_buckets(
     plan: &Plan,
     order: ListOrder,
     granularity: ListGranularity,
+    utc_offset_min: Option<i32>,
 ) -> Result<BucketList> {
     let album = matches!(plan.source, Source::Album { .. });
     if album || granularity == ListGranularity::None {
@@ -926,6 +939,30 @@ fn read_buckets(
                     count: r.get(1)?,
                     day_end: day.end_ms(),
                     month_end: day.month().end_ms(),
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        }
+        ListOrder::Removed | ListOrder::Left if utc_offset_min.is_some() => {
+            let key = match order {
+                ListOrder::Removed => "a.trashed_at",
+                _ => "a.left_icloud_at",
+            };
+            // Days at a fixed offset: plain arithmetic on the moment.
+            let off = i64::from(utc_offset_min.unwrap_or(0)) * 60_000;
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT (({key} + ?) - ((({key} + ?) % 86400000) + 86400000) % 86400000)
+                        / 86400000 AS d, count(*) {from} GROUP BY d ORDER BY d DESC"
+            ))?;
+            let mut all: Vec<Sql> = vec![Sql::Integer(off), Sql::Integer(off)];
+            all.extend(args.iter().cloned());
+            stmt.query_map(params_from_iter(all.iter()), |r| {
+                let day = Day::from_number(r.get(0)?);
+                Ok(DayRow {
+                    key: day.to_string(),
+                    count: r.get(1)?,
+                    day_end: day.end_ms() - off,
+                    month_end: day.month().end_ms() - off,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?
@@ -1078,8 +1115,9 @@ impl Reader<'_> {
     }
 
     /// The groups of a list: days or months of the order's time (the local
-    /// capture day; for removals and departures the server's local day),
-    /// newest first, or one group. An album in its own order is always one
+    /// capture day; for removals and departures the day at the query's
+    /// offset from UTC, or the server's local day without one), newest
+    /// first, or one group. An album in its own order is always one
     /// group. The counts add up to the list's length.
     pub fn list_buckets(
         &self,
@@ -1099,7 +1137,13 @@ impl Reader<'_> {
                     total: 0,
                 });
             };
-            read_buckets(c, &plan, effective_order(query), granularity)
+            read_buckets(
+                c,
+                &plan,
+                effective_order(query),
+                granularity,
+                query.utc_offset_min,
+            )
         })
     }
 

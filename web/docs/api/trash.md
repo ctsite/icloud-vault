@@ -52,7 +52,9 @@ account's period.
 The trash is a list like any other ([library.md](library.md)):
 `GET /library/buckets?area=trash&order=removed&granularity=day` and
 `GET /library/assets?area=trash&order=removed`, newest removal first,
-grouped by the local day of removal. `accounts` (or `account`) narrows it to
+grouped by the local day of removal: the website sends its offset from UTC
+as `utcOffset` (minutes east, [library.md](library.md)) with both, so the
+days are the browser's; without it they are the server's. `accounts` (or `account`) narrows it to
 some accounts; the page takes `?account=<id>` in its own address for that.
 
 Items in the trash carry, besides `trashedAt` (server additions):
@@ -151,8 +153,9 @@ the trash period like any other and can be restored.
 `/left-icloud` lists the photos that left iCloud in the last 30 days and
 are still in the vault (not in the trash), the last to leave first, grouped
 by the local day they left, naming the iCloud account. It is the library's
-list with `order=left&inIcloud=false&from=<29 days before today>` (and
-`accounts` for `?account=<id>`, which the account pages link with). Hidden
+list with `order=left&inIcloud=false&from=<29 days before today>&utcOffset=<the
+browser's>` (and `accounts` for `?account=<id>`, which the account pages
+link with); `from` and the day groups are then the browser's days. Hidden
 photos are not listed there. Chosen photos are removed from the vault with
 `POST /library/remove`; whatever is left stays for good. No count of these
 photos is shown anywhere (navigation, albums, Me): it is for tidying up when

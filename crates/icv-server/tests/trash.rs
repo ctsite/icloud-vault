@@ -532,3 +532,87 @@ async fn mirror_mode_sends_what_left_icloud_to_the_trash_without_a_person() {
         events.seen
     );
 }
+
+#[tokio::test]
+async fn removal_days_follow_the_viewers_offset_from_utc() {
+    use icv_catalog::time::Day;
+    let l = library().await;
+    let all = list(&l.ann, "").await;
+    let pick = ids(&all[..2]);
+    let r = l
+        .ann
+        .post("/api/v1/library/remove", json!({"ids": pick}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let trashed = list(&l.ann, "area=trash").await;
+    let at: Vec<i64> = trashed
+        .iter()
+        .map(|i| icv_server::util::parse_rfc3339(i["trashedAt"].as_str().unwrap()).unwrap())
+        .collect();
+    // Fourteen hours east and twelve west are always on different days.
+    for offset in [840i64, -720, 0] {
+        let off_ms = offset * 60_000;
+        let mut want: Vec<String> = at
+            .iter()
+            .map(|t| Day::of_local_ms(t + off_ms).to_string())
+            .collect();
+        want.sort();
+        want.dedup();
+        want.reverse();
+        let r = l
+            .ann
+            .get(&format!(
+                "/api/v1/library/buckets?area=trash&granularity=day&utcOffset={offset}"
+            ))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text);
+        let buckets = r.body["buckets"].as_array().unwrap();
+        let keys: Vec<&str> = buckets.iter().map(|b| b["key"].as_str().unwrap()).collect();
+        assert_eq!(keys, want, "{offset}: {}", r.text);
+        // A day's start lists it from its newest item.
+        let start = buckets[0]["start"].as_str().unwrap();
+        let page = list(
+            &l.ann,
+            &format!("area=trash&utcOffset={offset}&after={start}"),
+        )
+        .await;
+        assert_eq!(page.len(), 2, "{offset}");
+        // The days bound the list at the same offset.
+        let day = &want[0];
+        let from = list(&l.ann, &format!("area=trash&utcOffset={offset}&from={day}")).await;
+        assert_eq!(from.len(), 2, "{offset}");
+        let later = Day::from_number(Day::of_local_ms(at[0] + off_ms).number() + 1).to_string();
+        let none = list(
+            &l.ann,
+            &format!("area=trash&utcOffset={offset}&from={later}"),
+        )
+        .await;
+        assert!(none.is_empty(), "{offset}");
+        let before = list(
+            &l.ann,
+            &format!("area=trash&utcOffset={offset}&until={day}"),
+        )
+        .await;
+        assert!(before.is_empty(), "{offset}");
+    }
+    let months = l
+        .ann
+        .get("/api/v1/library/buckets?area=trash&granularity=month&utcOffset=840")
+        .await;
+    assert_eq!(
+        months.body["buckets"][0]["key"],
+        Day::of_local_ms(at[0] + 840 * 60_000).to_string()[..7],
+        "{}",
+        months.text
+    );
+    for bad in ["1081", "-1081", "8h", "1.5"] {
+        let r = l
+            .ann
+            .get(&format!(
+                "/api/v1/library/buckets?area=trash&granularity=day&utcOffset={bad}"
+            ))
+            .await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.text);
+        assert_eq!(r.body["fields"]["utcOffset"]["code"], "value.invalid");
+    }
+}
