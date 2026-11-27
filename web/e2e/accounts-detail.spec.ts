@@ -26,15 +26,20 @@ async function api(page: Page, method: string, path: string, body?: unknown) {
   )
 }
 
-/** A date as the website writes a day (this year without the year), in Traditional Chinese. */
-function dayText(iso: string): string {
-  const date = new Date(iso)
-  const sameYear = date.getFullYear() === new Date().getFullYear()
-  return new Intl.DateTimeFormat('zh-TW', {
-    year: sameYear ? undefined : 'numeric',
-    month: 'long',
-    day: 'numeric',
-  }).format(date)
+/**
+ * A date as the website writes a day (this year without the year), in
+ * Traditional Chinese and in the page's time zone, which the runner's need
+ * not share.
+ */
+function dayText(page: Page, iso: string): Promise<string> {
+  return page.evaluate((iso) => {
+    const date = new Date(iso)
+    return new Intl.DateTimeFormat('zh-TW', {
+      year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+      month: 'long',
+      day: 'numeric',
+    }).format(date)
+  }, iso)
 }
 
 /** Presses Tab until the element has focus (a keyboard user's way there). */
@@ -339,7 +344,7 @@ test.describe('an iCloud account', () => {
       return account.lastVerifiedAt
     })
     await expect(signIn.getByText(zhT('Last verified'), { exact: true })).toBeVisible()
-    await expect(signIn.getByText(dayText(lastVerified), { exact: true })).toBeVisible()
+    await expect(signIn.getByText(await dayText(page, lastVerified), { exact: true })).toBeVisible()
     await expect(signIn).not.toContainText(zhT('Expired', {}, 'trust'))
     // An account imported from the command line never was.
     await open(page, '/settings/accounts/a_ming/sign-in', 'super-admin', 'ming-never-verified')

@@ -9,15 +9,24 @@ export type Tr = (
   context?: string,
 ) => string
 
-/** A day some days ago, as the website writes a day (this year without the year). */
-export function daysAgoText(days: number, locale: string): string {
-  const date = new Date(Date.now() - days * 86_400_000)
-  const sameYear = date.getFullYear() === new Date().getFullYear()
-  return new Intl.DateTimeFormat(locale, {
-    year: sameYear ? undefined : 'numeric',
-    month: locale.startsWith('zh') ? 'long' : 'short',
-    day: 'numeric',
-  }).format(date)
+/**
+ * A day some days ago as the website writes a day (this year without the
+ * year): by the page's clock and in the page's time zone, which the
+ * runner's need not share.
+ */
+export function daysAgoText(page: Page, days: number, locale: string): Promise<string> {
+  return page.evaluate(
+    ([days, locale]) => {
+      const now = new Date()
+      const date = new Date(now.getTime() - days * 86_400_000)
+      return new Intl.DateTimeFormat(locale, {
+        year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
+        month: locale.startsWith('zh') ? 'long' : 'short',
+        day: 'numeric',
+      }).format(date)
+    },
+    [days, locale] as const,
+  )
 }
 
 /** The row (or phone card) of an account in the list, found by its Apple ID. */
@@ -41,7 +50,7 @@ export async function listFlow(page: Page, tr: Tr, locale: string) {
   const ming = accountRow(page, 'ming.wang@example.com')
   await expect(ming.getByText(tr('OK', {}, 'status'), { exact: true })).toBeVisible()
   // When it was last verified with a code (27 days ago in the mock).
-  await expect(ming.getByText(daysAgoText(27, locale), { exact: true })).toBeVisible()
+  await expect(ming.getByText(await daysAgoText(page, 27, locale), { exact: true })).toBeVisible()
   await expect(ming.getByText('Meiling Chen')).toBeVisible()
 
   const hua = accountRow(page, 'hua.wang@example.com')
@@ -63,7 +72,7 @@ export async function listFlow(page: Page, tr: Tr, locale: string) {
 
   const dad = accountRow(page, 'qiang.wang@example.com')
   await expect(dad.getByText(tr('Paused after repeated failures'))).toBeVisible()
-  await expect(dad.getByText(daysAgoText(84, locale), { exact: true })).toBeVisible()
+  await expect(dad.getByText(await daysAgoText(page, 84, locale), { exact: true })).toBeVisible()
 
   const old = accountRow(page, 'ming.old@example.com')
   await expect(old.getByText(tr('Not scheduled'))).toBeVisible()
@@ -179,7 +188,7 @@ export async function detailFlow(page: Page, tr: Tr, locale: string) {
   ).toBeVisible()
   const signIn = page.getByRole('region', { name: tr('Apple sign-in') })
   await expect(signIn.getByText(tr('Valid'))).toBeVisible()
-  await expect(signIn.getByText(daysAgoText(27, locale), { exact: true })).toBeVisible()
+  await expect(signIn.getByText(await daysAgoText(page, 27, locale), { exact: true })).toBeVisible()
   await expect(signIn.getByText(tr('Stored, encrypted'))).toBeVisible()
   await scan(page)
   await page.getByRole('tab', { name: tr('Photos', {}, 'account') }).click()
