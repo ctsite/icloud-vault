@@ -10,7 +10,7 @@
 //! drive_probe ... download --snapshot FILE --pick N [--max-bytes N] [--range-test]
 //!                 [--resume-test] [--relist] [--thumbnail]
 //! drive_probe ... raw --service docws --path /ws/...      (GET only)
-//! drive_probe ... cloudkit                                 (zones and tokens)
+//! drive_probe ... cloudkit [--rebaseline]                  (zones; changed since the baseline)
 //! drive_probe ... changes --zone NAME [--fresh | --from-listed] [--no-store] [--max-pages N]
 //! drive_probe ... ck-item --snapshot FILE --pick N [--download fileContent]
 //! drive_probe ... errors
@@ -162,8 +162,12 @@ enum Command {
         label: Option<String>,
     },
     /// `zones/list` and `changes/database` of iCloud Drive's CloudKit
-    /// container; stores every token as a baseline.
-    Cloudkit,
+    /// container. The first run stores every token as the baseline; later
+    /// runs show what changed since it and keep it, unless `--rebaseline`.
+    Cloudkit {
+        #[arg(long)]
+        rebaseline: bool,
+    },
     /// `changes/zone` of a zone of iCloud Drive's CloudKit container, from
     /// the stored token, the baseline (`--from-listed`) or the start.
     Changes {
@@ -289,7 +293,7 @@ fn command_name(c: &Command) -> &'static str {
         Command::Tree { .. } => "tree",
         Command::Download { .. } => "download",
         Command::Raw { .. } => "raw",
-        Command::Cloudkit => "cloudkit",
+        Command::Cloudkit { .. } => "cloudkit",
         Command::Changes { .. } => "changes",
         Command::Errors => "errors",
         Command::CkItem { .. } => "ck-item",
@@ -312,9 +316,9 @@ async fn run_command(
     }
     report_services(&login);
     match &args.command {
-        Command::Cloudkit => {
+        Command::Cloudkit { rebaseline } => {
             let tokens_path = args.capture_dir.join("tokens.json");
-            return cloudkit(auth, &login, capture, &tokens_path).await;
+            return cloudkit(auth, &login, capture, &tokens_path, *rebaseline).await;
         }
         Command::CkItem { pick, download } => {
             let item = resolve_item(pick)?;
@@ -356,7 +360,7 @@ async fn run_command(
             let (id, share) = resolve(pick)?;
             let folders = stop(
                 drive
-                    .folders(&[FolderRequest {
+                    .folders_json(&[FolderRequest {
                         drivewsid: id,
                         share_id: share,
                     }])
@@ -380,7 +384,7 @@ async fn run_command(
                 }
             }
             let refs: Vec<&str> = all.iter().map(String::as_str).collect();
-            let items = stop(drive.details(&refs).await)?;
+            let items = stop(drive.details_json(&refs).await)?;
             println!("details: asked {}, got {}", refs.len(), items.len());
             for (i, it) in items.iter().enumerate() {
                 println!("  [{i}] {}", item_line(it));
@@ -444,7 +448,7 @@ async fn run_command(
             Ok(())
         }
         Command::Errors => errors(&drive).await,
-        Command::Cloudkit
+        Command::Cloudkit { .. }
         | Command::CkItem { .. }
         | Command::Changes { .. }
         | Command::Show { .. }
@@ -503,13 +507,14 @@ fn report_services(login: &AccountLogin) {
 async fn discover(drive: &DriveClient) -> Result<()> {
     for id in [ROOT_ID, TRASH_ID] {
         println!("== {id}");
-        if let Some(folders) = stop_or_report(drive.folders(&[FolderRequest::new(id)]).await)? {
+        if let Some(folders) = stop_or_report(drive.folders_json(&[FolderRequest::new(id)]).await)?
+        {
             folders.iter().for_each(describe_folder);
         }
         pause().await;
     }
     println!("== retrieveAppLibraries");
-    if let Some(v) = stop_or_report(drive.app_libraries().await)? {
+    if let Some(v) = stop_or_report(drive.app_libraries_json().await)? {
         let items = v.get("items").and_then(Value::as_array);
         println!(
             "  top keys {:?}, items {}",
@@ -752,7 +757,7 @@ async fn tree(
     }
     let mut seen: BTreeSet<String> = BTreeSet::new();
     if apps {
-        let libs = stop(drive.app_libraries().await)?;
+        let libs = stop(drive.app_libraries_json().await)?;
         snap.requests += 1;
         for it in libs
             .get("items")
@@ -784,7 +789,7 @@ async fn tree(
         let n = batch.min(queue.len());
         let group: Vec<(FolderRequest, usize)> = queue.drain(..n).collect();
         let asked: Vec<FolderRequest> = group.iter().map(|(f, _)| f.clone()).collect();
-        let folders = stop(drive.folders(&asked).await)?;
+        let folders = stop(drive.folders_json(&asked).await)?;
         snap.requests += 1;
         if n > 1 && !multi_checked {
             multi_checked = true;
@@ -1046,13 +1051,17 @@ async fn download(
         owner.is_some()
     );
     let before = if relist {
-        let d = stop(drive.details(&[&id]).await)?;
+        let d = stop(drive.details_json(&[&id]).await)?;
         pause().await;
         d.into_iter().next()
     } else {
         None
     };
-    let token = stop(drive.download_token(&zone, &doc, owner.as_deref()).await)?;
+    let token = stop(
+        drive
+            .download_token_json(&zone, &doc, owner.as_deref())
+            .await,
+    )?;
     println!("token: {}", shape(&token, None, 0));
     let (which, tok) = match (token.get("data_token"), token.get("package_token")) {
         (Some(t), _) => ("data_token", t),
@@ -1179,7 +1188,7 @@ async fn download(
     }
     if let Some(before) = before {
         pause().await;
-        let after = stop(drive.details(&[&id]).await)?;
+        let after = stop(drive.details_json(&[&id]).await)?;
         if let Some(after) = after.first() {
             let changed: Vec<&str> = ["etag", "lastOpenTime", "dateChanged", "dateModified"]
                 .into_iter()
@@ -1276,12 +1285,12 @@ async fn errors(drive: &DriveClient) -> Result<()> {
     let bogus_file = "FILE::com.apple.CloudDocs::00000000-0000-4000-8000-000000000000";
     let bogus_folder = "FOLDER::com.apple.CloudDocs::00000000-0000-4000-8000-000000000000";
     println!("== details of an unknown file");
-    report_error(drive.details(&[bogus_file]).await.map(|v| json!(v)))?;
+    report_error(drive.details_json(&[bogus_file]).await.map(|v| json!(v)))?;
     pause().await;
     println!("== listing of an unknown folder");
     report_error(
         drive
-            .folders(&[FolderRequest::new(bogus_folder)])
+            .folders_json(&[FolderRequest::new(bogus_folder)])
             .await
             .map(|v| json!(v)),
     )?;
@@ -1289,7 +1298,7 @@ async fn errors(drive: &DriveClient) -> Result<()> {
     println!("== listing of a malformed id");
     report_error(
         drive
-            .folders(&[FolderRequest::new("not-a-drivewsid")])
+            .folders_json(&[FolderRequest::new("not-a-drivewsid")])
             .await
             .map(|v| json!(v)),
     )?;
@@ -1297,7 +1306,7 @@ async fn errors(drive: &DriveClient) -> Result<()> {
     println!("== download token of an unknown document");
     report_error(
         drive
-            .download_token(
+            .download_token_json(
                 "com.apple.CloudDocs",
                 "00000000-0000-4000-8000-000000000000",
                 None,
@@ -1325,11 +1334,16 @@ async fn cloudkit(
     login: &AccountLogin,
     capture: &Capture,
     tokens_path: &Path,
+    rebaseline: bool,
 ) -> Result<()> {
     let ck = auth
         .drive_records_client(login)?
         .with_observer(capture.observer());
     let mut tokens: Tokens = read_json(tokens_path)?.unwrap_or_default();
+    if rebaseline {
+        tokens.listed.clear();
+        tokens.databases.clear();
+    }
     for db in [Database::Private, Database::Shared] {
         println!("== {CLOUDKIT_CONTAINER} {} zones/list", db.as_str());
         match ck.list_zones(db).await {
@@ -1341,11 +1355,12 @@ async fn cloudkit(
                         zone_shape(&z.zone_id),
                         token_shape(z.sync_token.as_ref())
                     );
+                    // A zone first seen now gets its baseline now.
                     if let Some(t) = &z.sync_token {
-                        tokens.listed.insert(
-                            format!("{}/{}", db.as_str(), z.zone_id.zone_name),
-                            t.clone(),
-                        );
+                        tokens
+                            .listed
+                            .entry(format!("{}/{}", db.as_str(), z.zone_id.zone_name))
+                            .or_insert_with(|| t.clone());
                     }
                 }
             }
@@ -1363,7 +1378,7 @@ async fn cloudkit(
                 println!(
                     "  from {}: zones {}, moreComing {}, token {}",
                     if start.is_some() {
-                        "the stored token"
+                        "the baseline"
                     } else {
                         "the start"
                     },
@@ -1375,7 +1390,7 @@ async fn cloudkit(
                     println!("  zone {}", zone_shape(&z.zone_id));
                 }
                 if let Some(t) = c.sync_token {
-                    tokens.databases.insert(key, t);
+                    tokens.databases.entry(key).or_insert(t);
                 }
             }
             Err(e) => {

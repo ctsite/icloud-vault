@@ -799,7 +799,11 @@ impl Identity {
             "iCDPEnabled": account.adp,
             "isRepairNeeded": account.repair_needed,
             "isExtendedLogin": true,
-            "webservices": {"ckdatabasews": {"url": base, "status": "active", "pcsRequired": true}},
+            "webservices": {
+                "ckdatabasews": {"url": base, "status": "active", "pcsRequired": true},
+                "drivews": {"url": format!("{base}/drivews"), "status": "active", "pcsRequired": true},
+                "docws": {"url": format!("{base}/docws"), "status": "active", "pcsRequired": true},
+            },
         });
         if account.other_realm {
             body["domainToUse"] = json!("iCloud.com.cn");

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::error::DriveError;
+use super::items::{DownloadToken, DriveItem, Listing};
 use crate::auth::{Exchange, Observer, USER_AGENT};
 use crate::photos::{ByteRange, Download, RequestParams};
 
@@ -118,9 +119,26 @@ impl DriveClient {
         self
     }
 
-    /// `retrieveItemDetailsInFolders`: each folder with its children
-    /// (`items`), in the order asked.
-    pub async fn folders(&self, folders: &[FolderRequest]) -> Result<Vec<Value>, DriveError> {
+    /// `retrieveItemDetailsInFolders`: each folder with its children, paired
+    /// with what was asked (Apple answers in the order asked, but leaves the
+    /// id out for a folder that is not there).
+    pub async fn folders(&self, folders: &[FolderRequest]) -> Result<Vec<Listing>, DriveError> {
+        let answers = self.folders_json(folders).await?;
+        if answers.len() != folders.len() {
+            return Err(DriveError::Protocol {
+                step: "folders",
+                detail: format!("asked for {} folders, got {}", folders.len(), answers.len()),
+            });
+        }
+        Ok(folders
+            .iter()
+            .zip(answers)
+            .map(|(f, v)| Listing::from_value(f.drivewsid.clone(), v))
+            .collect())
+    }
+
+    /// `retrieveItemDetailsInFolders` as Apple answers it.
+    pub async fn folders_json(&self, folders: &[FolderRequest]) -> Result<Vec<Value>, DriveError> {
         let body: Vec<Value> = folders
             .iter()
             .map(|f| {
@@ -142,8 +160,19 @@ impl DriveClient {
         array(v, "folders")
     }
 
-    /// `retrieveItemDetails`: items without their children.
-    pub async fn details(&self, ids: &[&str]) -> Result<Vec<Value>, DriveError> {
+    /// `retrieveItemDetails`: items without their children. Apple answers in
+    /// its own order and leaves out ids it does not know.
+    pub async fn details(&self, ids: &[&str]) -> Result<Vec<DriveItem>, DriveError> {
+        Ok(self
+            .details_json(ids)
+            .await?
+            .into_iter()
+            .map(DriveItem::from_value)
+            .collect())
+    }
+
+    /// `retrieveItemDetails` as Apple answers it.
+    pub async fn details_json(&self, ids: &[&str]) -> Result<Vec<Value>, DriveError> {
         let items: Vec<Value> = ids
             .iter()
             .map(|id| json!({"drivewsid": id, "partialData": false, "includeHierarchy": false}))
@@ -165,8 +194,28 @@ impl DriveClient {
         }
     }
 
-    /// `retrieveAppLibraries`: the folders apps keep in iCloud Drive.
-    pub async fn app_libraries(&self) -> Result<Value, DriveError> {
+    /// `retrieveAppLibraries`: every app's folder in iCloud Drive, also the
+    /// hidden ones (the root lists only those with something to show).
+    pub async fn app_libraries(&self) -> Result<Vec<DriveItem>, DriveError> {
+        match self.app_libraries_json().await? {
+            Value::Object(mut o) => match o.remove("items") {
+                Some(Value::Array(items)) => {
+                    Ok(items.into_iter().map(DriveItem::from_value).collect())
+                }
+                _ => Err(DriveError::Protocol {
+                    step: "app libraries",
+                    detail: "no items in the response".into(),
+                }),
+            },
+            _ => Err(DriveError::Protocol {
+                step: "app libraries",
+                detail: "expected an object".into(),
+            }),
+        }
+    }
+
+    /// `retrieveAppLibraries` as Apple answers it.
+    pub async fn app_libraries_json(&self) -> Result<Value, DriveError> {
         let url = format!("{}/retrieveAppLibraries", self.drivews);
         self.send::<()>("app libraries", Method::GET, &url, None)
             .await
@@ -177,6 +226,30 @@ impl DriveClient {
     /// a folder someone else shares live in the owner's zone: pass the
     /// owner's record name.
     pub async fn download_token(
+        &self,
+        zone: &str,
+        document_id: &str,
+        owner: Option<&str>,
+    ) -> Result<DownloadToken, DriveError> {
+        Ok(DownloadToken::from_value(
+            self.download_token_json(zone, document_id, owner).await?,
+        ))
+    }
+
+    /// The download token of a listed file (in its zone, with its owner for
+    /// a shared folder's file).
+    pub async fn token_for(&self, item: &DriveItem) -> Result<DownloadToken, DriveError> {
+        let (Some(zone), Some(doc)) = (item.zone_name(), item.document_id()) else {
+            return Err(DriveError::Protocol {
+                step: "download token",
+                detail: "the item has no zone or document id".into(),
+            });
+        };
+        self.download_token(&zone, &doc, item.shared_owner()).await
+    }
+
+    /// `download/by_id` as Apple answers it.
+    pub async fn download_token_json(
         &self,
         zone: &str,
         document_id: &str,
@@ -197,6 +270,8 @@ impl DriveClient {
 
     /// Starts downloading from a token's URL, optionally a range of it. See
     /// [`crate::photos::PhotosClient::download`] for how ranges come back.
+    /// The URL of an empty file answers HTTP 400 (seen on a real account):
+    /// make an empty file instead of downloading one whose size is 0.
     pub async fn download(
         &self,
         url: &str,

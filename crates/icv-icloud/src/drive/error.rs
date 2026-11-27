@@ -30,6 +30,13 @@ pub enum DriveError {
     /// HTTP 404, or an item the service reports as unknown.
     #[error("{step}: not found")]
     NotFound { step: &'static str },
+    /// Apple refused a CloudKit sync token: drop it and read the zone again
+    /// from the start.
+    #[error("{step}: the sync token was rejected ({reason:?})")]
+    InvalidSyncToken {
+        step: &'static str,
+        reason: Option<String>,
+    },
     /// A download URL has expired (HTTP 410). Ask for a new one.
     #[error("the download URL has expired")]
     UrlExpired,
@@ -62,12 +69,9 @@ impl From<PhotosError> for DriveError {
             }
             PhotosError::Throttled { step, retry_after } => Self::Throttled { step, retry_after },
             PhotosError::ZoneNotFound { step } => Self::NotFound { step },
-            PhotosError::InvalidSyncToken { step, reason } => Self::Server {
-                step,
-                status: 200,
-                code: Some("BAD_REQUEST".into()),
-                reason,
-            },
+            PhotosError::InvalidSyncToken { step, reason } => {
+                Self::InvalidSyncToken { step, reason }
+            }
             PhotosError::UrlExpired => Self::UrlExpired,
             PhotosError::Server {
                 step,

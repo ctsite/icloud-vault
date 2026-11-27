@@ -60,6 +60,7 @@ of the Apple IDs and the password the JSON line names. The code to type:
 | `--failure KIND` | none | A failure scenario (repeatable, below) |
 | `--release VERSION` | none | GitHub lists release `VERSION` of the service and of the QNAP package |
 | `--github MODE` | `normal` | `failing` (500) or `rate-limited` (403 with the rate-limit headers) |
+| `--drive` | off | iCloud Drive holds a small sample (below) |
 
 Failure scenarios:
 
@@ -103,6 +104,18 @@ The pictures are small (640×480 and 480×640, thumbnails 320×240, large enough
 item's copy is unique, so no two items share an original. Without libvips
 and ffmpeg on the machine that runs the server, what would be made there
 (previews of the HEIC stand-ins) is not; everything else shows.
+
+## The sample drive
+
+With `--drive`, iCloud Drive (`icv_testkit::drive`, `Fake::drive_sample`)
+holds the folders `Documents`, `Documents/Trips`,
+`Documents/Trips/Lisbon 2024` and `Empty`; a PDF, a text file, an empty
+text file, a CSV, two JPEG photos whose names are the same accented word
+in its composed and decomposed forms (one with a preview), a QuickTime
+video, a ZIP archive and a file without an extension; and the app
+libraries Pages and Numbers with one document each. The folder service,
+the download tokens and the drive's CloudKit zones all show the same
+tree; Recently Deleted is empty and nothing is shared.
 
 ## Every test override
 

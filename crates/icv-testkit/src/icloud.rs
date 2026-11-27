@@ -3,7 +3,7 @@
 //! CloudKit's `zones/list`, `changes/database`, `changes/zone`,
 //! `records/lookup`, `records/modify` and two `records/query` indexes (the
 //! library and Recently Deleted, one page) for the photo container, and a
-//! download host.
+//! download host. iCloud Drive's services are in [`crate::drive`].
 //!
 //! Seen on a real account and copied here:
 //! * records are `{"type", "value"}` field maps; masters are named after
@@ -63,7 +63,7 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
 const SALT: &[u8] = b"com.apple.XattrObjectSalt\0com.apple.DataObjectSalt\0";
-const OWNER: &str = "_0123456789abcdef0123456789abcdef";
+pub(crate) const OWNER: &str = "_0123456789abcdef0123456789abcdef";
 
 /// iCloud's `fileChecksum` of some content.
 pub fn file_checksum(content: &[u8]) -> String {
@@ -205,6 +205,21 @@ pub enum Endpoint {
     Modify,
     Query,
     Download,
+    /// `drivews` `retrieveItemDetailsInFolders`.
+    DriveFolders,
+    /// `drivews` `retrieveItemDetails`.
+    DriveDetails,
+    /// `drivews` `retrieveAppLibraries`.
+    DriveAppLibraries,
+    /// `docws` `download/by_id`.
+    DriveToken,
+    /// The download host, for iCloud Drive's files.
+    DriveDownload,
+    /// CloudKit of `com.apple.clouddocs`.
+    DriveZones,
+    DriveDbChanges,
+    DriveZoneChanges,
+    DriveLookup,
 }
 
 #[derive(Default)]
@@ -235,7 +250,7 @@ pub struct State {
     pub file_uti: HashMap<String, String>,
     faults: VecDeque<(Endpoint, Fault)>,
     /// Faults for every download of a file.
-    file_faults: HashMap<String, Fault>,
+    pub(crate) file_faults: HashMap<String, Fault>,
     token_generation: u64,
     pub session_valid: bool,
     /// Insert an empty page every N pages of a walk.
@@ -255,6 +270,8 @@ pub struct State {
     pub refuse_records: HashMap<String, &'static str>,
     /// Bodies of the `records/modify` requests, as received.
     pub modify_requests: Vec<Value>,
+    /// iCloud Drive.
+    pub drive: crate::drive::DriveState,
 }
 
 #[derive(Clone)]
@@ -264,7 +281,7 @@ pub struct Fake {
     pub addr: SocketAddr,
 }
 
-fn now_s() -> i64 {
+pub(crate) fn now_s() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -279,7 +296,7 @@ fn b64(s: &str) -> Value {
     t("ENCRYPTED_BYTES", json!(B64.encode(s.as_bytes())))
 }
 
-fn uuid(n: u64) -> String {
+pub(crate) fn uuid(n: u64) -> String {
     let h = format!(
         "{:032X}",
         (n as u128).wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835)
@@ -338,7 +355,7 @@ impl State {
     }
 
     /// Stores given bytes as a file.
-    fn put_file(&mut self, uti: &str, bytes: Vec<u8>) -> String {
+    pub(crate) fn put_file(&mut self, uti: &str, bytes: Vec<u8>) -> String {
         self.next_file += 1;
         let key = format!("f{}", self.next_file);
         self.files.insert(key.clone(), Arc::new(bytes));
@@ -603,6 +620,7 @@ impl Fake {
             identity: crate::apple::Identity::default(),
             refuse_records: HashMap::new(),
             modify_requests: Vec::new(),
+            drive: crate::drive::DriveState::new(),
         }));
         {
             let mut s = state.lock().unwrap();
@@ -984,12 +1002,12 @@ impl Fake {
     }
 }
 
-fn take_fault(s: &mut State, e: Endpoint) -> Option<Fault> {
+pub(crate) fn take_fault(s: &mut State, e: Endpoint) -> Option<Fault> {
     let i = s.faults.iter().position(|(x, _)| *x == e)?;
     s.faults.remove(i).map(|(_, f)| f)
 }
 
-fn json_response(status: u16, v: Value) -> Response<Body> {
+pub(crate) fn json_response(status: u16, v: Value) -> Response<Body> {
     Response::builder()
         .status(status)
         .header("content-type", "application/json")
@@ -997,7 +1015,7 @@ fn json_response(status: u16, v: Value) -> Response<Body> {
         .unwrap()
 }
 
-fn ck_error(status: u16, code: &str, retry_after: Option<u64>) -> Response<Body> {
+pub(crate) fn ck_error(status: u16, code: &str, retry_after: Option<u64>) -> Response<Body> {
     let mut v = json!({"serverErrorCode": code, "reason": code, "uuid": "x"});
     if let Some(r) = retry_after {
         v["retryAfter"] = json!(r);
@@ -1075,7 +1093,15 @@ async fn handle(
         }
     }
     let strict = state.lock().unwrap().identity.strict;
-    let mut res = handle_icloud(state, counters, path, base, range, body).await;
+    let drive = path.starts_with("/drivews/")
+        || path.starts_with("/docws/")
+        || path.starts_with("/ddl/")
+        || path.contains("/com.apple.clouddocs/");
+    let mut res = if drive {
+        crate::drive::handle(state, counters, &path, &query, &base, range, body).await
+    } else {
+        handle_icloud(state, counters, path, base, range, body).await
+    };
     if !strict && res.status().is_success() {
         // Without the sign-in stand-in, every session counts as signed in.
         res.headers_mut().append(
@@ -1163,7 +1189,11 @@ async fn handle_icloud(
                     "dsInfo": {"dsid": "1234567", "hsaVersion": 2, "isWebAccessAllowed": true},
                     "hsaTrustedBrowser": true,
                     "hsaChallengeRequired": false,
-                    "webservices": {"ckdatabasews": {"url": base, "status": "active", "pcsRequired": true}},
+                    "webservices": {
+                        "ckdatabasews": {"url": base, "status": "active", "pcsRequired": true},
+                        "drivews": {"url": format!("{base}/drivews"), "status": "active", "pcsRequired": true},
+                        "docws": {"url": format!("{base}/docws"), "status": "active", "pcsRequired": true},
+                    },
                 }),
             )
         }
@@ -1363,70 +1393,93 @@ async fn handle_icloud(
         Endpoint::Download => {
             let rest = &path[4..];
             let key = rest.split('/').next().unwrap_or_default().to_owned();
-            let Some(bytes) = s.files.get(&key).cloned() else {
-                return Response::builder()
-                    .status(400)
-                    .body(Body::full(vec![]))
-                    .unwrap();
-            };
-            if matches!(fault, Some(Fault::Gone)) {
-                return Response::builder()
-                    .status(410)
-                    .body(Body::full(vec![]))
-                    .unwrap();
-            }
+            let bytes = s.files.get(&key).cloned();
             let file_fault = s.file_faults.get(&key).cloned();
-            let fault = fault.or(file_fault);
             drop(s);
-            let len = bytes.len();
-            let start = range
-                .as_deref()
-                .and_then(|r| r.strip_prefix("bytes="))
-                .and_then(|r| r.strip_suffix('-'))
-                .and_then(|r| r.parse::<usize>().ok());
-            let (status, from) = match start {
-                Some(0) => (200, 0),
-                Some(x) if x < len => {
-                    counters.ranges.fetch_add(1, Ordering::Relaxed);
-                    (206, x)
-                }
-                Some(_) => {
-                    return Response::builder()
-                        .status(416)
-                        .body(Body::full(vec![]))
-                        .unwrap();
-                }
-                None => (200, 0),
-            };
-            let mut data = bytes[from..].to_vec();
-            if matches!(fault, Some(Fault::Corrupt)) && !data.is_empty() {
-                let last = data.len() - 1;
-                data[last] ^= 0xFF;
-            }
-            let mut b = Response::builder()
-                .status(StatusCode::from_u16(status).unwrap())
-                .header("content-type", "application/octet-stream")
-                .header("accept-ranges", "bytes")
-                .header("content-length", data.len().to_string());
-            if start.is_some() {
-                b = b.header("content-range", format!("bytes {from}-{}/{len}", len - 1));
-            }
-            let body = match fault {
-                Some(Fault::Truncate(n)) => {
-                    let n = n.min(data.len());
-                    counters.bytes.fetch_add(n as u64, Ordering::Relaxed);
-                    Body::broken(data[..n].to_vec())
-                }
-                _ => {
-                    counters
-                        .bytes
-                        .fetch_add(data.len() as u64, Ordering::Relaxed);
-                    Body::full(data)
-                }
-            };
-            b.body(body).unwrap()
+            serve_file(bytes, fault.or(file_fault), range.as_deref(), &counters)
         }
+        Endpoint::DriveFolders
+        | Endpoint::DriveDetails
+        | Endpoint::DriveAppLibraries
+        | Endpoint::DriveToken
+        | Endpoint::DriveDownload
+        | Endpoint::DriveZones
+        | Endpoint::DriveDbChanges
+        | Endpoint::DriveZoneChanges
+        | Endpoint::DriveLookup => unreachable!("routed to the drive"),
     }
+}
+
+/// Serves a stored file (or a part of it) as the download host does:
+/// `bytes=0-` answers 200 with `Content-Range`, a later start 206.
+pub(crate) fn serve_file(
+    bytes: Option<Arc<Vec<u8>>>,
+    fault: Option<Fault>,
+    range: Option<&str>,
+    counters: &Counters,
+) -> Response<Body> {
+    let Some(bytes) = bytes else {
+        return Response::builder()
+            .status(400)
+            .body(Body::full(vec![]))
+            .unwrap();
+    };
+    if matches!(fault, Some(Fault::Gone)) {
+        return Response::builder()
+            .status(410)
+            .body(Body::full(vec![]))
+            .unwrap();
+    }
+    let len = bytes.len();
+    let spec = range.and_then(|r| r.strip_prefix("bytes="));
+    let (start, end) = match spec.and_then(|r| r.split_once('-')) {
+        Some((a, b)) => (
+            a.parse::<usize>().ok(),
+            (!b.is_empty()).then(|| b.parse::<usize>().ok()).flatten(),
+        ),
+        None => (None, None),
+    };
+    let (status, from, to) = match start {
+        Some(0) if end.is_none() => (200, 0, len),
+        Some(x) if x < len => {
+            counters.ranges.fetch_add(1, Ordering::Relaxed);
+            (206, x, end.map_or(len, |e| (e + 1).min(len)))
+        }
+        Some(_) => {
+            return Response::builder()
+                .status(416)
+                .body(Body::full(vec![]))
+                .unwrap();
+        }
+        None => (200, 0, len),
+    };
+    let mut data = bytes[from..to].to_vec();
+    if matches!(fault, Some(Fault::Corrupt)) && !data.is_empty() {
+        let last = data.len() - 1;
+        data[last] ^= 0xFF;
+    }
+    let mut b = Response::builder()
+        .status(StatusCode::from_u16(status).unwrap())
+        .header("content-type", "application/octet-stream")
+        .header("accept-ranges", "bytes")
+        .header("content-length", data.len().to_string());
+    if start.is_some() && len > 0 {
+        b = b.header("content-range", format!("bytes {from}-{}/{len}", to - 1));
+    }
+    let body = match fault {
+        Some(Fault::Truncate(n)) => {
+            let n = n.min(data.len());
+            counters.bytes.fetch_add(n as u64, Ordering::Relaxed);
+            Body::broken(data[..n].to_vec())
+        }
+        _ => {
+            counters
+                .bytes
+                .fetch_add(data.len() as u64, Ordering::Relaxed);
+            Body::full(data)
+        }
+    };
+    b.body(body).unwrap()
 }
 
 /// `records/modify`: moves assets to Recently Deleted, and nothing else.
@@ -1522,7 +1575,7 @@ pub struct Body {
 }
 
 impl Body {
-    fn full(v: Vec<u8>) -> Self {
+    pub(crate) fn full(v: Vec<u8>) -> Self {
         Self {
             data: Some(Bytes::from(v)),
             broken: false,
@@ -1530,7 +1583,7 @@ impl Body {
         }
     }
 
-    fn broken(v: Vec<u8>) -> Self {
+    pub(crate) fn broken(v: Vec<u8>) -> Self {
         Self {
             data: Some(Bytes::from(v)),
             broken: true,
