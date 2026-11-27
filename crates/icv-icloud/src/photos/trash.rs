@@ -9,10 +9,15 @@
 //! `isDeleted` to 1, each with the asset's own current `recordChangeTag`,
 //! `atomic: true`, and the zone. The master (`CPLMaster`) is not touched.
 //!
-//! What the answer looks like is known for one record (a PNG screenshot,
-//! 2026-11-27); several records in one request, the shape of a refusal
-//! inside the list and of an atomic failure are taken from CloudKit's
-//! documented conventions and not yet seen.
+//! The answer to this request has not been seen on a real account yet:
+//! its shape (each record back with the field asked for, a refusal as a
+//! record with `serverErrorCode`, an atomic failure as `ATOMIC_ERROR` on
+//! the others) follows CloudKit's conventions and the two projects above.
+//! What was seen (2026-11-27) is a deletion made on an Apple device: the
+//! asset gets `isDeleted` 1, `isExpunged` 0, `trashReason` 1 and
+//! `dateExpunged` (30 days after the change), and its master shows
+//! `isDeleted` and the same `dateExpunged` while its `modified` time stays
+//! as it was, which suggests iCloud derives them from the asset.
 
 use std::collections::HashSet;
 use std::fmt;

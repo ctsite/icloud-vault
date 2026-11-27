@@ -372,9 +372,11 @@ impl Reader<'_> {
     /// The account's items in iCloud's library and the vault's (not
     /// hidden, not in the trash) that `filter` covers, oldest first, each
     /// with whether it can be moved. Favourites and shared-library items
-    /// are included and marked: the server decides about them.
+    /// are included and marked: the server decides about them. For the
+    /// account's owner only (`owner`; anyone else: not found).
     pub fn free_space_items(
         &self,
+        owner: UserId,
         account: AccountId,
         filter: &FreeSpaceFilter,
         rules: FreeSpaceRules,
@@ -404,6 +406,9 @@ impl Reader<'_> {
         }
         sql.push_str(" GROUP BY a.id ORDER BY a.sort_key, a.id");
         self.snapshot(|c| {
+            if owner_of(c, account)? != Some(owner) {
+                return Err(Error::NotFound("account"));
+            }
             Ok(c.prepare(&sql)?
                 .query_map(params_from_iter(args.iter()), item_from_row)?
                 .collect::<rusqlite::Result<_>>()?)
@@ -411,8 +416,8 @@ impl Reader<'_> {
     }
 
     /// Items of the account by id, wherever they are now (for the checks
-    /// right before a batch). Ids of other accounts or of no item are left
-    /// out.
+    /// right before a batch, by the engine). Ids of other accounts or of no
+    /// item are left out.
     pub fn free_space_items_by_id(
         &self,
         account: AccountId,
@@ -443,7 +448,8 @@ impl Reader<'_> {
         Ok(out)
     }
 
-    /// The files in the backup folder the items keep (written ones).
+    /// The files in the backup folder the items keep (written ones), for
+    /// the engine's checks.
     pub fn kept_files(&self, ids: &[AssetId]) -> Result<Vec<KeptFile>> {
         let mut out = Vec::new();
         self.snapshot(|c| {
@@ -539,18 +545,22 @@ impl Reader<'_> {
         self.snapshot(|c| active_run(c, account))
     }
 
-    /// The grid thumbnails of some items (for the choice; the server has
-    /// checked that the user owns their account).
+    /// The grid thumbnails of some items of the accounts `owner` owns
+    /// (for the choice); other ids are left out.
     pub fn free_space_thumbs(
         &self,
+        owner: UserId,
         ids: &[AssetId],
     ) -> Result<Vec<(AssetId, Option<crate::query::ThumbRef>)>> {
         let raw: Vec<i64> = ids.iter().map(|a| a.get()).collect();
         self.snapshot(|c| {
-            Ok(crate::query::summaries(c, &raw)?
-                .into_iter()
-                .map(|s| (s.id, s.thumb))
-                .collect())
+            let mut out = Vec::new();
+            for s in crate::query::summaries(c, &raw)? {
+                if owner_of(c, s.account)? == Some(owner) {
+                    out.push((s.id, s.thumb));
+                }
+            }
+            Ok(out)
         })
     }
 

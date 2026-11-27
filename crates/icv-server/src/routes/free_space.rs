@@ -221,11 +221,12 @@ pub async fn free_space_candidates(
             .parse()
             .map_err(|_| ApiError::validation("cursor", "value.invalid"))?,
     };
-    let e: Evaluation = fs::evaluate(&state, account.id, criteria).await?;
+    let e: Evaluation = fs::evaluate(&state, s.user.id, account.id, criteria).await?;
     let page: Vec<&icv_catalog::FreeSpaceItem> = e.items.iter().skip(start).take(limit).collect();
     let ids: Vec<icv_catalog::AssetId> = page.iter().map(|i| i.asset).collect();
+    let me = s.user.id;
     let thumbs: HashMap<icv_catalog::AssetId, Option<icv_catalog::ThumbRef>> = state
-        .db(move |c| c.reader()?.free_space_thumbs(&ids))
+        .db(move |c| c.reader()?.free_space_thumbs(me, &ids))
         .await?
         .into_iter()
         .collect();

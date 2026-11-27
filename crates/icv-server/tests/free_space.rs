@@ -29,21 +29,34 @@ struct World {
 }
 
 fn quick(o: &mut icv_server::state::ServerOptions, countdown_ms: u64, batch: usize) {
+    waits(o, countdown_ms, batch, Duration::from_millis(50));
+}
+
+fn waits(
+    o: &mut icv_server::state::ServerOptions,
+    countdown_ms: u64,
+    batch: usize,
+    busy: Duration,
+) {
     o.free_space.countdown = Duration::from_millis(countdown_ms);
     o.free_space.batch_size = batch;
-    o.free_space.busy_waits = [Duration::from_millis(50), Duration::from_millis(100)];
+    o.free_space.busy_waits = [busy, busy * 2];
 }
 
 /// Ann owns an account of six photos and a Live Photo; Bob views it; Ada
 /// is an administrator, Cat a user who sees nothing of it.
 async fn world(countdown_ms: u64, batch: usize) -> World {
+    world_with(countdown_ms, batch, Duration::from_millis(50)).await
+}
+
+async fn world_with(countdown_ms: u64, batch: usize, busy: Duration) -> World {
     let fake = Fake::start();
     let photos = fake.add_photos(0, 6);
     let mut live = NewItem::photo(40);
     live.live = true;
     fake.add(40, live);
     fake.add_apple_account(AppleAccount::new("ann@example.invalid", PW));
-    let t = TestServer::with_fake(&fake, |o| quick(o, countdown_ms, batch)).await;
+    let t = TestServer::with_fake(&fake, |o| waits(o, countdown_ms, batch, busy)).await;
     let root = t.setup().await;
     let (ada, _) = t.user(&root, "ada", "admin").await;
     let (ann, _) = t.user(&root, "ann", "user").await;
@@ -334,10 +347,12 @@ async fn a_run_counts_down_then_moves_its_batches() {
     for c in [&w.bob, &w.ada, &w.root] {
         let r = c.get(&format!("/api/v1/free-space/runs/{run}")).await;
         assert_eq!(r.status, 404);
-        let r = c
-            .post_empty(&format!("/api/v1/free-space/runs/{run}/stop"))
-            .await;
-        assert_eq!(r.status, 404);
+        for action in ["stop", "cancel", "dismiss"] {
+            let r = c
+                .post_empty(&format!("/api/v1/free-space/runs/{run}/{action}"))
+                .await;
+            assert_eq!(r.status, 404, "{action}");
+        }
         let r = c.get("/api/v1/free-space/runs").await;
         assert_eq!(r.body["items"].as_array().unwrap().len(), 0);
     }
@@ -594,4 +609,81 @@ async fn items_of_other_accounts_never_join_a_choice() {
         )
         .await;
     assert_eq!(r.status, 404);
+}
+
+#[tokio::test]
+async fn a_run_stopped_by_a_restart_is_finished_by_trying_again() {
+    // A busy batch waits half a minute before it is sent again.
+    let w = world_with(100, 2, Duration::from_secs(30)).await;
+    w.fake.refuse_record(&w.photos[2], Some("TRY_AGAIN_LATER"));
+    w.fake.refuse_record(&w.photos[3], Some("TRY_AGAIN_LATER"));
+    let r = start(&w, all(), 6).await;
+    let run = r.body["id"].as_str().unwrap().to_owned();
+    run_until(&w.ann, &run, |v| v["batches"][1]["state"] == "retrying").await;
+    // The service stops while the second batch waits: the run ends there.
+    let World {
+        mut t,
+        fake,
+        photos,
+        ..
+    } = w;
+    t.stop().await;
+    let t = t.restart(&fake, |o| quick(o, 100, 2)).await;
+    let ann = t.client();
+    ann.sign_in("ann", PASSWORD).await;
+    let done = ann
+        .get(&format!("/api/v1/free-space/runs/{run}"))
+        .await
+        .body;
+    assert_eq!(done["state"], "finished", "{done}");
+    assert_eq!(done["outcome"], "partial", "{done}");
+    assert_eq!(done["moved"], 2);
+    assert_eq!(done["notMoved"][0]["reason"], "stopped", "{done}");
+    assert_eq!(done["notMoved"][0]["count"], 4);
+    assert_eq!(done["notMoved"][0]["batch"], 1);
+    assert_eq!(fake.moved(), 2);
+    // Trying again moves the rest.
+    fake.refuse_record(&photos[2], None);
+    fake.refuse_record(&photos[3], None);
+    let account = done["account"]["id"].as_str().unwrap().to_owned();
+    let r = ann
+        .post(
+            &format!("/api/v1/accounts/{account}/free-space/runs"),
+            json!({"selection": {"retryOf": run}, "count": 4, "password": PASSWORD}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let again = r.body["id"].as_str().unwrap().to_owned();
+    let done = run_until(&ann, &again, ended).await;
+    assert_eq!(done["outcome"], "done", "{done}");
+    assert_eq!(done["moved"], 4);
+    assert_eq!(fake.moved(), 6);
+    assert_eq!(fake.forbidden_writes(), 0);
+}
+
+#[tokio::test]
+async fn a_new_owner_ends_the_run_before_its_next_batch() {
+    // The first batch stays busy for a while; meanwhile Bob becomes the owner.
+    let w = world_with(100, 2, Duration::from_millis(500)).await;
+    w.fake.refuse_record(&w.photos[0], Some("TRY_AGAIN_LATER"));
+    w.fake.refuse_record(&w.photos[1], Some("TRY_AGAIN_LATER"));
+    let r = start(&w, all(), 6).await;
+    let run = r.body["id"].as_str().unwrap().to_owned();
+    run_until(&w.ann, &run, |v| v["batches"][0]["state"] == "retrying").await;
+    w.fake.refuse_record(&w.photos[0], None);
+    w.fake.refuse_record(&w.photos[1], None);
+    let bob = my_id(&w.bob).await;
+    let r = w
+        .root
+        .put(
+            &format!("/api/v1/accounts/{}/owner", w.account),
+            json!({"userId": bob}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let done = run_until(&w.ann, &run, ended).await;
+    // The batch in flight finishes; nothing after it is sent.
+    assert!(done["moved"].as_i64().unwrap() <= 2, "{done}");
+    assert_eq!(done["outcome"], "partial", "{done}");
+    assert!(w.fake.moved() <= 2);
 }

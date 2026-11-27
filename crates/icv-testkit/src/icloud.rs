@@ -25,12 +25,13 @@
 //! of `CPLAsset` records that set `isDeleted` to 1 with the record's
 //! current change tag. Anything else is refused with HTTP 400 and counted
 //! in [`Counters::forbidden_writes`], so a test can prove nothing else was
-//! written. Seen on a real account (2026-11-27, one record): the answer
-//! lists the record with only the field asked back. Guessed: several
+//! written. Guessed (no answer to it seen on a real account yet): the
+//! answer listing each record with only the field asked back, several
 //! records in one request, a stale tag refused as `CONFLICT` in the list,
 //! `atomic` failing the others with `ATOMIC_ERROR`, a busy zone as
-//! `TRY_AGAIN_LATER` (icloudpd reports "Sync zone CAS Op-Lock failed"), and
-//! the master following its asset into Recently Deleted.
+//! `TRY_AGAIN_LATER` (icloudpd reports "Sync zone CAS Op-Lock failed"). The
+//! master following its asset into Recently Deleted matches a deletion
+//! made on an Apple device (2026-11-27).
 //!
 //! Guessed (not seen): an expired URL answering 410; the page limit of
 //! 200 and empty pages with `moreComing` in the middle of a walk (other

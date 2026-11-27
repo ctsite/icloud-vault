@@ -82,6 +82,7 @@ struct Control {
 #[derive(Default)]
 pub struct FreeSpaceHub {
     runs: Mutex<HashMap<FreeSpaceRunId, Arc<Control>>>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 impl FreeSpaceHub {
@@ -108,6 +109,21 @@ impl FreeSpaceHub {
         if let Some(c) = self.control(run) {
             c.cancel.store(true, Ordering::SeqCst);
             c.wake.notify_one();
+        }
+    }
+
+    /// Waits (a little) for the runs to end after a shutdown: each lets
+    /// its batch in flight finish and records how it ended.
+    pub(crate) async fn wait_for_runs(&self, grace: Duration) {
+        let handles: Vec<_> = std::mem::take(
+            &mut *self
+                .tasks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let all = futures_util::future::join_all(handles);
+        if tokio::time::timeout(grace, all).await.is_err() {
+            tracing::warn!("free-space runs did not end in time");
         }
     }
 }
@@ -279,6 +295,7 @@ pub(crate) fn rules(state: &AppState) -> FreeSpaceRules {
 /// Works out a choice over the account's items now.
 pub async fn evaluate(
     state: &AppState,
+    owner: UserId,
     account: AccountId,
     criteria: Criteria,
 ) -> Result<Evaluation, ApiError> {
@@ -303,7 +320,7 @@ pub async fn evaluate(
     };
     let rules = rules(state);
     let all = state
-        .db(move |c| c.reader()?.free_space_items(account, &filter, rules))
+        .db(move |c| c.reader()?.free_space_items(owner, account, &filter, rules))
         .await?;
     let mut e = Evaluation {
         criteria: criteria.clone(),
@@ -415,7 +432,7 @@ pub async fn resolve(
         return Ok((now, Some(id)));
     }
     let criteria = selection.criteria.clone().unwrap_or_default().read()?;
-    let e = evaluate(state, account, criteria).await?;
+    let e = evaluate(state, user, account, criteria).await?;
     let exclude: std::collections::HashSet<&str> =
         selection.exclude.iter().map(String::as_str).collect();
     Ok((
@@ -706,7 +723,7 @@ pub(crate) fn spawn(state: &AppState, id: FreeSpaceRunId, account: AccountId) {
     let control = Arc::new(Control::default());
     state.inner.free_space.lock().insert(id, control.clone());
     let st = state.clone();
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         if let Err(e) = drive(&st, id, account, &control).await {
             tracing::error!(run = id.get(), error = ?e, "a free-space run failed");
             // Whatever it was, it ends as it is; the rest can be tried again.
@@ -730,6 +747,14 @@ pub(crate) fn spawn(state: &AppState, id: FreeSpaceRunId, account: AccountId) {
         }
         st.inner.free_space.lock().remove(&id);
     });
+    let mut tasks = state
+        .inner
+        .free_space
+        .tasks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    tasks.retain(|h| !h.is_finished());
+    tasks.push(handle);
 }
 
 /// Waits up to `d`, or until the run is woken. Returns whether it was
@@ -881,12 +906,27 @@ async fn run_batches(
 ) -> Result<(), ApiError> {
     let id = p.id;
     let n = p.batches.len();
+    let run_user = state
+        .db(move |c| c.reader()?.free_space_run(id))
+        .await?
+        .and_then(|r| r.user);
     for bi in 0..n {
         let number = p.batches[bi].number;
         let stopping = control.stop.load(Ordering::SeqCst)
             || session.cancelled()
             || state.inner.stop.is_cancelled();
         if stopping {
+            skip_from(p, bi);
+            return Ok(());
+        }
+        // Still its owner's, still allowed (an administrator may have
+        // given the account another owner, turned it off or switched it
+        // to mirror mode meanwhile).
+        let acct = state.db(move |c| c.reader()?.account(account)).await?;
+        let allowed = acct
+            .as_ref()
+            .is_some_and(|a| run_user.is_some_and(|u| refusal(a, u, None).is_none()));
+        if !allowed {
             skip_from(p, bi);
             return Ok(());
         }

@@ -149,6 +149,11 @@ impl RunningServer {
             tracing::warn!("the running syncs did not stop in time");
         }
         self.state.stop_manual_runs(Duration::from_secs(30)).await;
+        self.state
+            .inner
+            .free_space
+            .wait_for_runs(Duration::from_secs(30))
+            .await;
         for t in self.tasks {
             t.abort();
         }

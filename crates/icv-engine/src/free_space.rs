@@ -250,6 +250,11 @@ impl FreeSpaceSession {
         self.cancel.is_cancelled()
     }
 
+    /// Records per `records/lookup` (the engine's setting).
+    fn lookup_batch(&self) -> usize {
+        self.engine.inner.config.lookup_batch.max(1)
+    }
+
     /// Requests sent so far.
     pub fn requests(&self) -> u64 {
         self.api.counter.snapshot().total
@@ -399,10 +404,13 @@ impl FreeSpaceSession {
     ) -> Result<std::result::Result<Vec<(i64, ItemOutcome)>, Failed>> {
         let mut out: Vec<(i64, ItemOutcome)> = Vec::new();
         let names: Vec<&str> = group.iter().map(|(_, k)| k.record_name.as_str()).collect();
-        let found = match self.api.client.lookup(db, zone, &names, None).await {
-            Ok(r) => r,
-            Err(e) => return Ok(Err(self.failed(e).await)),
-        };
+        let mut found: Vec<Record> = Vec::with_capacity(names.len());
+        for chunk in names.chunks(self.lookup_batch()) {
+            match self.api.client.lookup(db, zone, chunk, None).await {
+                Ok(r) => found.extend(r),
+                Err(e) => return Ok(Err(self.failed(e).await)),
+            }
+        }
         let mut seen: Vec<Record> = Vec::new();
         let mut targets: Vec<(TrashTarget, i64)> = Vec::new();
         for (item, k) in group {
@@ -560,7 +568,7 @@ impl FreeSpaceSession {
         names: &[String],
     ) -> std::result::Result<Vec<Record>, PhotosError> {
         let mut out = Vec::new();
-        for chunk in names.chunks(icv_icloud::photos::trash::MAX_PER_REQUEST) {
+        for chunk in names.chunks(self.lookup_batch()) {
             let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
             let assets = self.api.client.lookup(db, zone, &refs, None).await?;
             let masters: Vec<String> = assets
@@ -568,7 +576,7 @@ impl FreeSpaceSession {
                 .filter_map(|r| r.reference("masterRef").map(str::to_owned))
                 .collect();
             out.extend(assets);
-            for m in masters.chunks(icv_icloud::photos::trash::MAX_PER_REQUEST) {
+            for m in masters.chunks(self.lookup_batch()) {
                 let refs: Vec<&str> = m.iter().map(String::as_str).collect();
                 out.extend(self.api.client.lookup(db, zone, &refs, None).await?);
             }

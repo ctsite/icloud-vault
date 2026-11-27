@@ -18,12 +18,55 @@ fn rules() -> FreeSpaceRules {
     FreeSpaceRules { checked_since: 0 }
 }
 
+/// The items as their owner sees them (the harness's account gets one).
 fn items(h: &Harness) -> Vec<FreeSpaceItem> {
-    h.catalog()
-        .reader()
+    items_with(h, &FreeSpaceFilter::default(), rules())
+}
+
+fn items_with(h: &Harness, filter: &FreeSpaceFilter, rules: FreeSpaceRules) -> Vec<FreeSpaceItem> {
+    let cat = h.catalog();
+    let owner = owner(&cat, h.account);
+    cat.reader()
         .unwrap()
-        .free_space_items(h.account, &FreeSpaceFilter::default(), rules())
+        .free_space_items(owner, h.account, filter, rules)
         .unwrap()
+}
+
+fn owner(cat: &icv_catalog::Catalog, account: icv_catalog::AccountId) -> icv_catalog::UserId {
+    let r = cat.reader().unwrap();
+    if let Some(u) = r
+        .users()
+        .unwrap()
+        .into_iter()
+        .find(|u| u.username == "owner")
+    {
+        return u.id;
+    }
+    drop(r);
+    let mut w = cat.writer().unwrap();
+    let id = w
+        .create_user(
+            &icv_catalog::Actor::system(),
+            &icv_catalog::NewUser {
+                username: "owner",
+                display_name: "Owner",
+                password_hash: None,
+                role: icv_catalog::Role::User,
+                locale: None,
+                must_change_password: false,
+            },
+            0,
+        )
+        .unwrap();
+    w.grant_access(
+        &icv_catalog::Actor::system(),
+        account,
+        id,
+        icv_catalog::AccessRole::Owner,
+        0,
+    )
+    .unwrap();
+    id
 }
 
 fn by_record(h: &Harness) -> HashMap<String, FreeSpaceItem> {
@@ -85,12 +128,7 @@ fn offers_only_what_is_safely_backed_up() {
     let later = FreeSpaceRules {
         checked_since: icv_catalog::time::now_ms() + 60_000,
     };
-    let stale = h
-        .catalog()
-        .reader()
-        .unwrap()
-        .free_space_items(h.account, &FreeSpaceFilter::default(), later)
-        .unwrap();
+    let stale = items_with(&h, &FreeSpaceFilter::default(), later);
     assert!(
         stale
             .iter()
@@ -98,19 +136,14 @@ fn offers_only_what_is_safely_backed_up() {
             .all(|i| i.readiness == Readiness::NotRechecked)
     );
     // Videos only: none.
-    let videos = h
-        .catalog()
-        .reader()
-        .unwrap()
-        .free_space_items(
-            h.account,
-            &FreeSpaceFilter {
-                kind: Some(icv_catalog::MediaKind::Video),
-                ..FreeSpaceFilter::default()
-            },
-            rules(),
-        )
-        .unwrap();
+    let videos = items_with(
+        &h,
+        &FreeSpaceFilter {
+            kind: Some(icv_catalog::MediaKind::Video),
+            ..FreeSpaceFilter::default()
+        },
+        rules(),
+    );
     assert!(videos.is_empty());
 }
 
