@@ -47,9 +47,10 @@ import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
 import { StatusPill } from '@/components/ui/status'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
-import { formatNumber } from '@/lib/format'
+import { formatBytes, formatNumber } from '@/lib/format'
 import { features } from '@/lib/features'
 import { useIsDesktop } from '@/lib/hooks'
+import { cn } from '@/lib/utils'
 
 /** The account's tabs, each at its own address (paths.account); Files waits for its feature. */
 const tabs: readonly AccountTab[] = features.files
@@ -228,6 +229,44 @@ function Header({ account, onDialog }: { account: AccountDetail; onDialog: OpenD
   )
 }
 
+/**
+ * The account in figures: its photos and videos, those kept only here, and
+ * the iCloud space they freed. (Its files join them once Files exists.)
+ */
+function Figures({ account }: { account: AccountDetail }) {
+  const { t } = useTranslation()
+  const figure = (value: string, label: string, className?: string, tone?: 'primary') => (
+    <div className={cn('flex min-w-0 flex-col gap-1 px-5 py-4', className)}>
+      <dd
+        className={cn(
+          'order-1 m-0 text-figure font-bold tabular-nums',
+          tone === 'primary' && 'text-primary',
+        )}
+      >
+        {value}
+      </dd>
+      <dt className="order-2 text-cap text-muted-foreground">{label}</dt>
+    </div>
+  )
+  return (
+    <section aria-label={t('{account} in figures', { account: account.name })}>
+      <dl className="m-0 grid h-full grid-cols-2 overflow-hidden rounded-2xl border border-border bg-card [&>div]:border-border">
+        {figure(
+          t('{n} items', {
+            count: account.itemCount,
+            n: formatNumber(account.itemCount),
+            defaultValue_one: '{n} item',
+          }),
+          t('Photos and videos'),
+          'col-span-2 border-b',
+        )}
+        {figure(formatNumber(account.vault.onlyInVaultCount), t('Kept only here'), 'border-r')}
+        {figure(formatBytes(account.vault.freedBytes), t('Freed in iCloud'), undefined, 'primary')}
+      </dl>
+    </section>
+  )
+}
+
 function Overview({
   account,
   showAll,
@@ -243,7 +282,10 @@ function Overview({
     <div className="flex flex-col gap-6">
       {account.held ? <HeldNotice account={account} held={account.held} /> : null}
       <StatusNotice account={account} />
-      <CurrentSyncCard account={account} />
+      <div className="grid gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,0.72fr)]">
+        <CurrentSyncCard account={account} />
+        <Figures account={account} />
+      </div>
       <SyncHistory
         account={account}
         limit={showAll ? undefined : desktop ? 5 : 3}

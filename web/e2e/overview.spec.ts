@@ -22,9 +22,14 @@ test.describe('administration overview', () => {
       attention.getByText(zhT('{account} needs sign-in', { account: "Meiling's iCloud" })),
     ).toBeVisible()
     const backups = page.getByRole('region', { name: zhT('iCloud account backups') })
-    await expect(backups.getByRole('link')).toHaveCount(6) // five cards and "All accounts"
-    await expect(backups.getByText(zhT('After sign-in'))).toBeVisible()
-    await expect(backups.getByText(zhT('Not scheduled'))).toBeVisible()
+    await expect(backups.getByRole('link')).toHaveCount(6) // five rows and "All accounts"
+    // Each row: the photos (the first sync's progress), the state and the last success.
+    const hua = backups.getByRole('link', { name: /Hua's iCloud/ })
+    await expect(hua).toContainText('1,284 / 3,208')
+    await expect(hua).toContainText(zhT('First sync'))
+    await expect(backups.getByRole('link', { name: /Ming's old iCloud/ })).toContainText(
+      zhT('Disabled', {}, 'status'),
+    )
     await expect(page.getByText(zhT('Freed in iCloud'))).toBeVisible()
     await expect(page.getByRole('heading', { name: zhT('Storage') })).toBeVisible()
     await expect(
@@ -75,10 +80,10 @@ test.describe('administration overview', () => {
   test('the live progress of the first sync moves on its own', async ({ page }) => {
     await page.clock.install()
     await open(page, '/settings/overview', 'admin')
-    const card = page.getByRole('link', { name: new RegExp("Hua's iCloud") })
-    await expect(card.getByText(/1,284 \/ 3,208/)).toBeVisible()
+    const row = page.getByRole('link', { name: new RegExp("Hua's iCloud") })
+    await expect(row).toContainText('1,284 / 3,208')
     await page.clock.fastForward('02:00')
-    await expect(card.getByText(/1,284 \/ 3,208/)).toBeHidden()
+    await expect(row).not.toContainText('1,284 / 3,208')
   })
 
   test('retrying a failed account starts a sync', async ({ page }) => {

@@ -67,18 +67,16 @@ export function Component() {
   return (
     <PageBody>
       <PageHeader title={t('Overview')} description={summary} />
-      <div className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-7">
-        <div className="flex min-w-0 flex-col gap-8">
-          <AttentionSection />
-          <BackupSection accounts={accounts} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-7">
+      <div className="flex min-w-0 flex-col gap-8">
+        <AttentionSection />
+        <BackupSection accounts={accounts} />
+        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-6">
           {/* Before any account there is nothing in the vault to show. */}
           {items.length > 0 ? <VaultCard /> : null}
-          <UpdateCard />
           <StorageCard accounts={items} />
-          <ActivitySection />
         </div>
+        <UpdateCard />
+        <ActivitySection />
       </div>
     </PageBody>
   )
@@ -280,10 +278,10 @@ function BackupSection({ accounts }: { accounts: ReturnType<typeof useManagedAcc
           {t('Add the first one; its photos start backing up right away.')}
         </EmptyState>
       ) : (
-        <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 lg:grid-cols-2">
+        <ul className="m-0 flex list-none flex-col overflow-hidden rounded-2xl border border-border bg-card p-0 [&>li+li]:border-t [&>li+li]:border-border">
           {accounts.data.items.map((account) => (
             <li key={account.id} className="flex min-w-0">
-              <BackupCard account={account} />
+              <BackupRow account={account} />
             </li>
           ))}
         </ul>
@@ -298,85 +296,60 @@ function lastSuccessText(t: T, account: AccountSummary): string {
   return formatWhen(account.lastSuccessAt)
 }
 
-function nextRunText(t: T, account: AccountSummary): string {
-  switch (account.status) {
-    case 'needs_reauth':
-      return t('After sign-in')
-    case 'error':
-      return t('Paused', { context: 'schedule' })
-    case 'disabled':
-      return t('Not scheduled')
-    case 'syncing':
-    case 'new':
-      return account.lastSuccessAt && account.nextRunAt
-        ? formatWhen(account.nextRunAt)
-        : t('After this sync', { context: 'card' })
-    case 'ok':
-      return account.nextRunAt ? formatWhen(account.nextRunAt) : t('Not scheduled')
-  }
-}
-
-function BackupCard({ account }: { account: AccountSummary }) {
+/**
+ * One account's backup on a row: who it is, its photos (or the first sync's
+ * progress), its state and when it last succeeded (phones: the photos and
+ * the state).
+ */
+function BackupRow({ account }: { account: AccountSummary }) {
   const { t } = useTranslation()
   const sync = account.sync
-  const total = sync?.total ?? null
-  const percent = sync && total ? Math.round((sync.done / total) * 100) : 0
+  const first = !account.lastSuccessAt && sync?.total
+  const photos = first
+    ? t('{done} / {total}', {
+        done: formatNumber(sync.done),
+        total: formatNumber(sync.total ?? 0),
+      })
+    : t('{n} items', {
+        count: account.itemCount,
+        n: formatNumber(account.itemCount),
+        defaultValue_one: '{n} item',
+      })
+  const label = 'text-cap text-muted-foreground'
   return (
     <Link
       to={paths.account(account.id)}
-      className="flex min-w-0 flex-1 flex-col gap-3.5 rounded-xl border border-border bg-card p-5 hover:bg-muted"
+      className="grid min-h-[60px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-muted md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(110px,auto)_minmax(0,0.8fr)]"
     >
-      <span className="flex items-start gap-3">
+      <span className="flex min-w-0 items-center gap-3">
         <PersonAvatar person={account.owner} />
-        <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 flex-col">
           <span className="truncate font-semibold">{account.name}</span>
-          <span className="text-cap text-muted-foreground tabular-nums">
-            {t('{n} items', {
-              count: account.itemCount,
-              n: formatNumber(account.itemCount),
-              defaultValue_one: '{n} item',
-            })}
+          <span className="truncate text-cap text-muted-foreground max-md:hidden">
+            {account.appleId}
+          </span>
+          <span className="truncate text-cap text-muted-foreground tabular-nums md:hidden">
+            {photos}
           </span>
         </span>
+      </span>
+      <span className="flex min-w-0 flex-col max-md:hidden">
+        <span className={label}>{t('Photos')}</span>
+        <span className="text-sm tabular-nums">{photos}</span>
+      </span>
+      <span className="flex justify-end md:justify-start">
         <StatusPill status={account.status} />
       </span>
-      {sync ? (
-        <span className="flex flex-col gap-2">
-          <Progress value={percent} tone="sync" />
-          <span className="text-cap text-muted-foreground tabular-nums">
-            {total === null
-              ? t('Listing what changed in iCloud…')
-              : sync.secondsLeft !== null && sync.secondsLeft > 60
-                ? t('Downloading {done} / {total}, about {minutes} minutes', {
-                    done: formatNumber(sync.done),
-                    total: formatNumber(total),
-                    minutes: formatNumber(Math.round(sync.secondsLeft / 60)),
-                  })
-                : t('Downloading {done} / {total}', {
-                    done: formatNumber(sync.done),
-                    total: formatNumber(total),
-                  })}
-          </span>
-        </span>
-      ) : null}
-      <span className="mt-auto grid grid-cols-2 gap-3 border-t border-border pt-3.5">
-        <span className="flex flex-col gap-0.5">
-          <span className="text-cap text-muted-foreground">
-            {t('Last success', { context: 'card' })}
-          </span>
-          <span
-            className={cn(
-              'text-sm font-semibold tabular-nums',
-              account.status === 'needs_reauth' && 'text-st-warn',
-              account.status === 'error' && 'text-st-err',
-            )}
-          >
-            {lastSuccessText(t, account)}
-          </span>
-        </span>
-        <span className="flex flex-col gap-0.5">
-          <span className="text-cap text-muted-foreground">{t('Next run')}</span>
-          <span className="text-sm font-semibold tabular-nums">{nextRunText(t, account)}</span>
+      <span className="flex min-w-0 flex-col max-md:hidden">
+        <span className={label}>{t('Last success', { context: 'card' })}</span>
+        <span
+          className={cn(
+            'text-sm tabular-nums',
+            account.status === 'needs_reauth' && 'text-st-warn',
+            account.status === 'error' && 'text-st-err',
+          )}
+        >
+          {lastSuccessText(t, account)}
         </span>
       </span>
     </Link>

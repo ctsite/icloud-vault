@@ -57,7 +57,7 @@ describe('search dates', () => {
     expect(rangeText({ from: '2025-06-01', to: '2026-11-30' }, 'en-US', words)).toBe(
       'June 2025 – November 2026',
     )
-    expect(rangeText({ from: '2025-06-01', to: '' }, 'zh-TW', words)).toBe('from 2025年6月')
+    expect(rangeText({ from: '2025-06-01', to: '' }, 'de-DE', words)).toBe('from Juni 2025')
     expect(rangeText({ from: '2025-06-14', to: '2025-06-20' }, 'en-US', words)).toBe(
       '06/14/2025 – 06/20/2025',
     )

@@ -124,6 +124,13 @@ export async function detailFlow(page: Page, tr: Tr, locale: string) {
     'href',
     '/accounts/a_ming/verify',
   )
+  // Beside the current sync, the account in figures.
+  const figures = page.getByRole('region', {
+    name: tr('{account} in figures', { account: "Ming's iCloud" }),
+  })
+  await expect(figures).toContainText(tr('Photos and videos'))
+  await expect(figures).toContainText(tr('Kept only here'))
+  await expect(figures).toContainText(tr('Freed in iCloud'))
   const now = page.getByRole('region', { name: tr('Current sync') })
   await expect(
     now.getByRole('listitem').filter({ hasText: tr('Downloading', {}, 'stage') }),
