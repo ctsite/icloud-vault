@@ -622,7 +622,8 @@ async fn secrets_never_appear_in_logs_or_answers() {
             json!({"currentPassword": PASSWORD, "newPassword": new_password}),
         )
         .await;
-    assert_eq!(r.status, 204, "{}", r.text);
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["passkeys"], 0);
     let r = root
         .post(&format!("/api/v1/users/{ann_id}/password"), json!({}))
         .await;

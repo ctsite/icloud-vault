@@ -457,6 +457,10 @@ pub struct PasswordReset {
 pub struct PasswordResetResult {
     /// The password that was made, when none was given. Shown only now.
     pub generated_password: Option<String>,
+    /// The passkeys that still sign in as the user: a new password does
+    /// not remove them (`DELETE /users/{id}/passkeys` does, or the user in
+    /// Me › Sign-in and security). The user is notified when there are any.
+    pub passkeys: usize,
 }
 
 /// Sets a user's password and signs them out everywhere. Not for the
@@ -491,16 +495,19 @@ pub async fn reset_user_password(
     let keep = (admin.user.id == target.id).then_some(admin.session.id);
     let must = req.must_change_password;
     let now = state.now_ms();
-    state
+    let passkeys = state
         .db(move |c| {
-            let mut w = c.writer()?;
-            w.set_password_hash(&actor, target.id, &hash, must, now)?;
-            w.delete_user_sessions(target.id, keep)?;
-            Ok(())
+            {
+                let mut w = c.writer()?;
+                w.set_password_hash(&actor, target.id, &hash, must, now)?;
+                w.delete_user_sessions(target.id, keep)?;
+            }
+            crate::notify::after_password_change(c, &target, true, now)
         })
         .await?;
     Ok(Json(PasswordResetResult {
         generated_password: generated,
+        passkeys,
     }))
 }
 

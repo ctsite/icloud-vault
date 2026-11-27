@@ -992,3 +992,152 @@ async fn administrators_remove_a_users_passkeys_but_not_the_super_administrators
         .await;
     assert_eq!((r.status, r.body["count"].clone()), (200, json!(1)));
 }
+
+/// The person hears of every passkey added to their sign-in (also on their
+/// outside channels, whatever they chose there), and a new password,
+/// their own or one an administrator set, says how many passkeys still
+/// sign in and where to remove them, to them and in the answer.
+#[tokio::test]
+async fn new_passkeys_are_told_and_new_passwords_say_which_stay() {
+    let ntfy = icv_testkit::Capture::start();
+    let t = TestServer::start().await;
+    let root = t.setup().await;
+    let (ada, _) = localhost_user(&t, &root, "ada", "admin").await;
+    let (ann, ann_id) = localhost_user(&t, &root, "ann", "user").await;
+    let r = root
+        .post(
+            "/api/v1/settings/notification-channels",
+            json!({"name": "Phones", "settings": {"kind": "ntfy", "serverUrl": ntfy.base(),
+                   "topic": "family"}}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let channel = r.body["id"].as_str().unwrap().to_owned();
+    ann.patch(
+        &format!("/api/v1/me/notification-channels/{channel}"),
+        json!({"address": "ann-phone"}),
+    )
+    .await;
+    // Ann wants no account problems outside; security notices still go.
+    ann.patch(
+        "/api/v1/me/preferences",
+        json!({"notifications": {"accountProblems": false, "syncReports": false, "system": false}}),
+    )
+    .await;
+
+    let mut a = authenticator(&ann);
+    let r = add(&ann, &mut a, Alg::Es256, "Mac (Chrome)").await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let n = ann.get("/api/v1/notifications").await;
+    let item = &n.body["items"][0];
+    assert_eq!(item["code"], "security.passkey_added");
+    assert_eq!(item["severity"], "warning");
+    assert_eq!(item["title"], "New passkey for {user}");
+    assert_eq!(
+        (
+            item["args"]["user"].as_str(),
+            item["args"]["name"].as_str(),
+            item["args"]["host"].as_str()
+        ),
+        (Some("ann"), Some("Mac (Chrome)"), Some("localhost"))
+    );
+    assert!(item["link"].is_null());
+    assert!(
+        eventually(PATIENCE, || async {
+            ntfy.requests().iter().any(|q| q.path == "/ann-phone")
+        })
+        .await
+    );
+    let got = ntfy
+        .requests()
+        .into_iter()
+        .find(|q| q.path == "/ann-phone")
+        .unwrap();
+    assert_eq!(got.header("title"), Some("New passkey for ann"));
+    assert!(got.body.contains("Mac (Chrome)") && got.body.contains("Sign-in and security"));
+    // Nobody else hears of it.
+    let others = root.get("/api/v1/notifications").await;
+    assert!(!others.text.contains("security.passkey_added"));
+    add(&ann, &mut a, Alg::EdDsa, "iPhone (Safari)").await;
+
+    // Her own new password: the passkeys stay, the answer and a notice
+    // say so.
+    let r = ann
+        .post(
+            "/api/v1/me/password",
+            json!({"currentPassword": PASSWORD, "newPassword": "a brand new password"}),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.body["passkeys"].clone()),
+        (200, json!(2)),
+        "{}",
+        r.text
+    );
+    let n = ann.get("/api/v1/notifications").await;
+    let item = &n.body["items"][0];
+    assert_eq!(item["code"], "security.password_changed");
+    assert_eq!(item["title"], "Password changed for {user}");
+    assert_eq!(
+        item["body"],
+        "{count} passkeys still sign in as {user}. Remove any you don't recognise in Me › Sign-in and security."
+    );
+    assert_eq!(item["args"]["count"], 2);
+    assert_eq!(
+        ann.get("/api/v1/me/passkeys").await.body["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // An administrator sets it: they read the count, Ann is told.
+    let r = ada
+        .post(&format!("/api/v1/users/{ann_id}/password"), json!({}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["passkeys"], 2);
+    assert!(r.body["generatedPassword"].is_string());
+    let fresh = t.localhost_client();
+    let generated = r.body["generatedPassword"].as_str().unwrap().to_owned();
+    fresh.sign_in("ann", &generated).await;
+    let n = fresh
+        .raw(fresh.request(reqwest::Method::GET, "/api/v1/me"))
+        .await;
+    assert_eq!(n.status, 200);
+    let rows = t
+        .catalog
+        .reader()
+        .unwrap()
+        .notifications(icv_catalog::UserId::new(ann_id), false, None, 10)
+        .unwrap();
+    assert_eq!(rows[0].kind, "security.password_reset");
+    assert_eq!(rows[0].payload["title"], "New password for {user}");
+    // Without passkeys there is nothing to remind of.
+    ada.delete(&format!("/api/v1/users/{ann_id}/passkeys"))
+        .await;
+    let r = ada
+        .post(&format!("/api/v1/users/{ann_id}/password"), json!({}))
+        .await;
+    assert_eq!(r.body["passkeys"], 0);
+    let rows = t
+        .catalog
+        .reader()
+        .unwrap()
+        .notifications(icv_catalog::UserId::new(ann_id), false, None, 10)
+        .unwrap();
+    assert_eq!(rows[0].kind, "security.password_reset");
+    assert_eq!(
+        rows.iter()
+            .filter(|n| n.kind == "security.password_reset")
+            .count(),
+        1
+    );
+    // One passkey is said in the singular.
+    let kept = icv_server::notify::passkeys_kept("ann", 1, true);
+    assert_eq!(
+        kept.body.as_deref(),
+        Some(
+            "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Me › Sign-in and security."
+        )
+    );
+}

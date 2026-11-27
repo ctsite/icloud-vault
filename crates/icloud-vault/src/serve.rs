@@ -279,9 +279,14 @@ pub fn user(settings: &Settings, c: UserCommand) -> Result<u8> {
             };
             let hash = icv_server::password::hash_now(PasswordParams::default(), &password)
                 .map_err(|e| anyhow!(e))?;
-            let mut w = catalog.writer()?;
-            w.set_password_hash(&Actor::system(), u.id, &hash, !keep, now)?;
-            let n = w.delete_user_sessions(u.id, None)?;
+            let n = {
+                let mut w = catalog.writer()?;
+                w.set_password_hash(&Actor::system(), u.id, &hash, !keep, now)?;
+                w.delete_user_sessions(u.id, None)?
+            };
+            // Passkeys are not removed with the password: say so, here and
+            // to the user.
+            let passkeys = icv_server::notify::after_password_change(&catalog, &u, true, now)?;
             if shown {
                 println!("{}", password.as_str());
             }
@@ -294,6 +299,14 @@ pub fn user(settings: &Settings, c: UserCommand) -> Result<u8> {
                     " (a new one is asked for at the next sign-in)"
                 }
             );
+            if passkeys > 0 {
+                eprintln!(
+                    "{} still has {passkeys} passkey(s), which sign in without the password; \
+                     remove them with `icloud-vault user remove-passkeys {}`, or the user \
+                     removes them in Me > Sign-in and security (they were notified)",
+                    u.username, u.username
+                );
+            }
         }
         UserCommand::RemoveTotp { username } => {
             let u = find_user(&catalog, &username)?;

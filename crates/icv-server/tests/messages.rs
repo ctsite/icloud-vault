@@ -231,6 +231,12 @@ fn the_servers_translations_are_complete_and_agree_with_the_website() {
         messages::SYNC_WRITE_FAILED,
         messages::SYNC_CONFIG_INVALID,
         messages::SYNC_SESSION_REJECTED,
+        messages::NOTE_PASSKEY_ADDED_TITLE,
+        messages::NOTE_PASSKEY_ADDED_BODY,
+        messages::NOTE_PASSWORD_CHANGED_TITLE,
+        messages::NOTE_PASSWORD_RESET_TITLE,
+        messages::NOTE_PASSKEYS_KEPT_BODY,
+        messages::NOTE_PASSKEY_KEPT_BODY,
     ];
     for k in needed {
         assert_ne!(

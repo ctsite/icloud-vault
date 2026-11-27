@@ -257,8 +257,59 @@ fn serve_and_the_rescue_commands() {
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("root"));
 
     // A forgotten password, reset from the host: signed out everywhere.
+    // Passkeys are not removed with it: the command says so, and root is
+    // notified.
+    let catalog = icv_catalog::Catalog::open(data.join("icloud-vault.db")).unwrap();
+    let root_user = catalog
+        .reader()
+        .unwrap()
+        .user_credentials("root")
+        .unwrap()
+        .unwrap()
+        .id;
+    catalog
+        .writer()
+        .unwrap()
+        .ensure_webauthn_user_handle(root_user, &[7; 32])
+        .unwrap();
+    catalog
+        .writer()
+        .unwrap()
+        .add_passkey(
+            &icv_catalog::Actor::system(),
+            root_user,
+            &icv_catalog::NewPasskey {
+                credential_id: b"a credential id for the test",
+                public_key: b"not a real key",
+                alg: -7,
+                sign_count: 0,
+                transports: &[],
+                backup_eligible: false,
+                backed_up: false,
+                aaguid: None,
+                rp_id: "localhost",
+                name: "Test key",
+            },
+            20,
+            0,
+        )
+        .unwrap()
+        .unwrap();
     let out = run(&data, &["user", "reset-password", "root"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("root still has 1 passkey(s)")
+            && text(&out).contains("icloud-vault user remove-passkeys root"),
+        "{}",
+        text(&out)
+    );
+    let notes = catalog
+        .reader()
+        .unwrap()
+        .notifications(root_user, false, None, 10)
+        .unwrap();
+    assert_eq!(notes[0].kind, "security.password_reset");
+    assert_eq!(notes[0].payload["args"]["count"], 1);
     let password = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     assert_eq!(password.len(), 19);
     assert_eq!(
@@ -277,7 +328,7 @@ fn serve_and_the_rescue_commands() {
     let out = run(&data, &["user", "remove-passkeys", "root"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     assert!(
-        text(&out).contains("removed 0 passkey(s) of root"),
+        text(&out).contains("removed 1 passkey(s) of root"),
         "{}",
         text(&out)
     );

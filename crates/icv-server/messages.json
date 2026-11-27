@@ -333,6 +333,18 @@
     "message": "Network settings could not be applied"
   },
   {
+    "args": [
+      "user"
+    ],
+    "message": "New passkey for {user}"
+  },
+  {
+    "args": [
+      "user"
+    ],
+    "message": "New password for {user}"
+  },
+  {
     "args": [],
     "message": "No Apple sign-in is kept for this account. Sign in to Apple again."
   },
@@ -411,6 +423,12 @@
   {
     "args": [],
     "message": "Passkeys work only when this site is opened by its host name over HTTPS, or at localhost."
+  },
+  {
+    "args": [
+      "user"
+    ],
+    "message": "Password changed for {user}"
   },
   {
     "args": [
@@ -650,6 +668,14 @@
   {
     "args": [],
     "message": "The passkey request timed out. Try again."
+  },
+  {
+    "args": [
+      "name",
+      "user",
+      "host"
+    ],
+    "message": "The passkey {name} can now sign in as {user} at {host}. If you didn't add it, remove it in Me › Sign-in and security and change your password."
   },
   {
     "args": [],
@@ -1633,6 +1659,20 @@
       "days"
     ],
     "message": "{count} items of {account} were deleted from the NAS after {days} days in the trash."
+  },
+  {
+    "args": [
+      "count",
+      "user"
+    ],
+    "message": "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Me › Sign-in and security."
+  },
+  {
+    "args": [
+      "count",
+      "user"
+    ],
+    "message": "{count} passkeys still sign in as {user}. Remove any you don't recognise in Me › Sign-in and security."
   },
   {
     "args": [

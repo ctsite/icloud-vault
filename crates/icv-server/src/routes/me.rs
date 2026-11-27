@@ -123,12 +123,21 @@ pub struct ChangePasswordRequest {
     pub new_password: String,
 }
 
+/// What changing the password left as it was.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PasswordChanged {
+    /// The passkeys that still sign in as this user (a new password does
+    /// not remove them; they are removed in Me › Sign-in and security).
+    pub passkeys: usize,
+}
+
 /// Changes the own password. Signs out every other session and gives this
 /// one a new cookie (so the CSRF token changes too: read `GET /session`
-/// again).
+/// again). Passkeys stay; the answer says how many, and the user is
+/// notified when there are any.
 #[utoipa::path(post, path = "/api/v1/me/password", tag = "me", request_body = ChangePasswordRequest,
     responses(
-        (status = 204, description = "Changed; the session cookie is renewed"),
+        (status = 200, body = PasswordChanged, description = "Changed; the session cookie is renewed"),
         (status = 422, body = Problem, description = "`validation.failed`: `currentPassword` `auth.password_incorrect`; `newPassword` `password.required`, `password.too_long`, `password.same_as_current`"),
         (status = 429, body = Problem, description = "`auth.locked`"),
     ), security(("session" = []), ("csrf" = [])))]
@@ -150,18 +159,22 @@ pub async fn change_password(
     let actor = s.actor();
     let (user, keep) = (s.user.id, s.session.id);
     let now = state.now_ms();
-    state
+    let who = s.user.clone();
+    let passkeys = state
         .db(move |c| {
-            let mut w = c.writer()?;
-            w.set_password_hash(&actor, user, &hash, false, now)?;
-            w.delete_user_sessions(user, Some(keep))?;
-            Ok(())
+            {
+                let mut w = c.writer()?;
+                w.set_password_hash(&actor, user, &hash, false, now)?;
+                w.delete_user_sessions(user, Some(keep))?;
+            }
+            crate::notify::after_password_change(c, &who, false, now)
         })
         .await?;
     let token = rotate(&state, &s, false, None).await?;
     Ok((
-        StatusCode::NO_CONTENT,
+        StatusCode::OK,
         [(header::SET_COOKIE, cookie(&state, &s.meta, &token, false))],
+        Json(PasswordChanged { passkeys }),
     )
         .into_response())
 }

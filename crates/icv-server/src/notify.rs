@@ -30,6 +30,66 @@ use crate::state::{AppState, Audience, ServerEvent};
 /// Where the dispatcher is.
 const CURSOR: &str = "notify.cursor";
 
+/// A passkey was added to a person's sign-in (to them).
+pub const PASSKEY_ADDED: &str = "security.passkey_added";
+/// A person changed their own password and still has passkeys.
+pub const PASSWORD_CHANGED: &str = "security.password_changed";
+/// An administrator or the host set a person's password, and they still
+/// have passkeys.
+pub const PASSWORD_RESET: &str = "security.password_reset";
+
+/// The notice of a passkey added for `user` (their display name).
+pub fn passkey_added(user: &str, name: &str, host: &str) -> Notice {
+    Notice::new(
+        m::NOTE_PASSKEY_ADDED_TITLE,
+        Some(m::NOTE_PASSKEY_ADDED_BODY),
+    )
+    .arg("user", user)
+    .arg("name", name)
+    .arg("host", host)
+}
+
+/// The notice that `count` passkeys still sign in as `user` after their
+/// password was changed (or, with `reset`, set by someone else).
+pub fn passkeys_kept(user: &str, count: usize, reset: bool) -> Notice {
+    let title = if reset {
+        m::NOTE_PASSWORD_RESET_TITLE
+    } else {
+        m::NOTE_PASSWORD_CHANGED_TITLE
+    };
+    let body = if count == 1 {
+        m::NOTE_PASSKEY_KEPT_BODY
+    } else {
+        m::NOTE_PASSKEYS_KEPT_BODY
+    };
+    Notice::new(title, Some(body))
+        .arg("user", user)
+        .arg("count", count)
+}
+
+/// After a password was changed or set: tells the person, when passkeys
+/// still sign in as them, how many and where to remove them. Returns how
+/// many there are.
+pub fn after_password_change(
+    c: &icv_catalog::Catalog,
+    user: &icv_catalog::User,
+    reset: bool,
+    now: i64,
+) -> icv_catalog::Result<usize> {
+    let count = c.reader()?.passkeys(user.id)?.len();
+    if count > 0 {
+        let mut w = c.writer()?;
+        let notice = passkeys_kept(&user.display_name, count, reset);
+        let kind = if reset {
+            PASSWORD_RESET
+        } else {
+            PASSWORD_CHANGED
+        };
+        w.notify_user(user.id, kind, "info", &notice.to_value(), now)?;
+    }
+    Ok(count)
+}
+
 /// What a notification is about, for people's choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {

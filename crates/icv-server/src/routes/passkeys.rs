@@ -521,6 +521,10 @@ pub async fn add_passkey(
         .take(8)
         .collect();
     let (actor, user, now, rp_id) = (s.actor(), s.user.id, state.now_ms(), challenge.rp.id);
+    // The person hears of every passkey added to their sign-in, here and
+    // on their outside channels: someone with a stolen session could add
+    // one to come back later.
+    let notice = crate::notify::passkey_added(&s.user.display_name, &name, &rp_id).to_value();
     let stored = state
         .db(move |c| {
             let mut w = c.writer()?;
@@ -542,6 +546,9 @@ pub async fn add_passkey(
                 MAX_PER_USER,
                 now,
             )?;
+            if r.is_ok() {
+                w.notify_user(user, crate::notify::PASSKEY_ADDED, "warning", &notice, now)?;
+            }
             drop(w);
             Ok(match r {
                 Ok(()) => Ok(c.reader()?.passkey(&made.credential_id)?),

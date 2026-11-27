@@ -679,7 +679,8 @@ async fn changing_the_password_signs_out_the_other_sessions() {
             json!({"currentPassword": PASSWORD, "newPassword": new}),
         )
         .await;
-    assert_eq!(r.status, 204, "{}", r.text);
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["passkeys"], 0);
     assert!(r.header("set-cookie").unwrap().starts_with("icv_session="));
     // This browser goes on (its next change refreshes the CSRF token).
     assert_eq!(ann.get("/api/v1/me").await.status, 200);
@@ -718,7 +719,7 @@ async fn new_users_change_their_password_first_and_a_required_second_factor_come
             json!({"currentPassword": made, "newPassword": PASSWORD}),
         )
         .await;
-    assert_eq!(r.status, 204, "{}", r.text);
+    assert_eq!(r.status, 200, "{}", r.text);
     assert!(bob.refresh().await.body["restriction"].is_null());
     assert_eq!(bob.get("/api/v1/notifications").await.status, 200);
 
