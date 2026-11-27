@@ -52,7 +52,7 @@ export interface ServerOptions {
    * Runs before `serve` starts, with the data folder free: commands that
    * take the data folder's lock, such as `account add`.
    */
-  prepare?: (server: Pick<RunningServer, 'command' | 'dataDir' | 'photos'>) => void
+  prepare?: (server: Pick<RunningServer, 'command' | 'dataDir' | 'backups'>) => void
 }
 
 export interface RunningServer {
@@ -60,8 +60,8 @@ export interface RunningServer {
   url: string
   httpPort: number
   dataDir: string
-  /** The allowed backup root (`ICV_PHOTO_ROOTS`), inside the data folder. */
-  photos: string
+  /** The allowed backup root (`ICV_BACKUP_ROOTS`, `/icloud` in the container), inside the data folder. */
+  backups: string
   /** Everything the server has logged so far. */
   log: () => string
   /** The first-run setup code, read from the log. */
@@ -105,8 +105,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   // The real path (macOS's temporary folder is behind a symbolic link), so
   // paths the server reports compare equal to the test's.
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'icv-fullstack-')))
-  const photos = join(dataDir, 'photos')
-  mkdirSync(photos)
+  const backups = join(dataDir, 'icloud')
+  mkdirSync(backups)
   const httpPort = await freePort()
   const env = {
     ...inherited(),
@@ -115,7 +115,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     ...options.env,
     ICV_DATA_DIR: dataDir,
     ICV_CACHE_DIR: join(dataDir, 'cache'),
-    ICV_PHOTO_ROOTS: photos,
+    ICV_BACKUP_ROOTS: backups,
     ICV_BIND: '127.0.0.1',
     ICV_LOG: 'info',
     ICV_LOG_FORMAT: 'text',
@@ -126,7 +126,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   // The port goes into the stored settings (not the environment, which would
   // override the settings page), so the network page can change it.
   command('network', 'set', '--http-port', String(httpPort))
-  options.prepare?.({ command, dataDir, photos })
+  options.prepare?.({ command, dataDir, backups })
   let output = ''
   const child = spawn(binary, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()))
@@ -140,7 +140,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     url: `http://127.0.0.1:${httpPort}`,
     httpPort,
     dataDir,
-    photos,
+    backups,
     log: () => output,
     setupCode: () => {
       const match = /first-run setup code: ([A-Z0-9-]+)/.exec(output)

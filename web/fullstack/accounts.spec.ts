@@ -116,7 +116,7 @@ test('the list and an account as the super administrator', async ({ page, server
   await page.getByRole('tab', { name: zhT('Sign-in and schedule') }).click()
   await expect(region(page, zhT('Apple sign-in'))).toContainText(zhT('Expired', {}, 'trust'))
   await page.getByRole('tab', { name: zhT('Photos', {}, 'account') }).click()
-  await expect(region(page, zhT('Backup folder'))).toContainText(join(server.photos, hua.folder))
+  await expect(region(page, zhT('Backup folder'))).toContainText(join(server.backups, hua.folder))
   await scan(page)
 })
 
@@ -214,7 +214,7 @@ test('the file layout preview shows where files would go, and refuses a layout i
   server,
 }) => {
   await setUpServer(page, server)
-  const folder = join(server.photos, hua.folder)
+  const folder = join(server.backups, hua.folder)
   const preview = await callApi<{ template: string; examples: string[] }>(
     page,
     'POST',
@@ -398,8 +398,8 @@ test('removing an account keeps its files; erasing deletes only what the service
 }) => {
   api.expect(/^404 GET \/api\/v1\/accounts\/\d+ not_found/)
   await setUpServer(page, server)
-  const huaFolder = join(server.photos, hua.folder)
-  const mingFolder = join(server.photos, ming.folder)
+  const huaFolder = join(server.backups, hua.folder)
+  const mingFolder = join(server.backups, ming.folder)
   // Files someone put there themselves.
   writeFileSync(join(huaFolder, 'notes.txt'), 'kept by hand')
   writeFileSync(join(mingFolder, 'notes.txt'), 'kept by hand')

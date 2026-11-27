@@ -294,9 +294,9 @@ export interface SeedAccount {
  * starts (as an operator could): no owner, no Apple session, never synced.
  */
 export function seedAccounts(...accounts: SeedAccount[]): NonNullable<ServerOptions['prepare']> {
-  return ({ command, photos }) => {
+  return ({ command, backups }) => {
     for (const account of accounts) {
-      const dir = join(photos, account.folder)
+      const dir = join(backups, account.folder)
       mkdirSync(dir, { recursive: true })
       command(
         'account',
@@ -432,7 +432,7 @@ export async function linkAccount(
     expect(verified.body.state).toBe('verified')
   }
   const me = await callApi<{ id: string }>(page, 'GET', '/me')
-  const folder = join(server.photos, account.folder)
+  const folder = join(server.backups, account.folder)
   const created = await callApi<{ id: string }>(page, 'POST', '/accounts', {
     session: started.body.id,
     name: account.name,

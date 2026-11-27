@@ -47,7 +47,7 @@ test('the overview: the summary, each backup, the vault, storage and activity', 
   // The vault and the storage of the allowed root.
   await expect(page.getByText(zhT('Freed in iCloud'))).toBeVisible()
   await expect(page.getByRole('heading', { name: zhT('Storage') })).toBeVisible()
-  await expect(page.getByText(server.photos).first()).toBeVisible()
+  await expect(page.getByText(server.backups).first()).toBeVisible()
 
   // Activity: the start-up runs that found no Apple session.
   const activity = page.getByRole('region', { name: zhT('Recent activity') })

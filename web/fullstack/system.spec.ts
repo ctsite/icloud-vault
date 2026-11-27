@@ -98,7 +98,7 @@ test.describe('backup folders', () => {
     const inside = join(server.dataDir, 'more-photos')
     mkdirSync(inside)
     await page.goto('/settings/system/storage')
-    await expect(page.getByText(server.photos, { exact: true })).toBeVisible()
+    await expect(page.getByText(server.backups, { exact: true })).toBeVisible()
     await scan(page)
 
     // A system folder is refused, with the reason on the field.
@@ -128,12 +128,12 @@ test.describe('backup folders', () => {
     await expect(page.getByText(more, { exact: true })).toBeVisible()
     await expect(input).toHaveValue('')
     const roots = await callApi<{ items: { path: string }[] }>(page, 'GET', '/settings/roots')
-    expect(roots.body.items.map((r) => r.path)).toEqual([server.photos, more])
+    expect(roots.body.items.map((r) => r.path)).toEqual([server.backups, more])
 
     // The folder an account uses cannot be removed; it says which account.
-    await page.getByRole('button', { name: zhT('Remove {path}', { path: server.photos }) }).click()
+    await page.getByRole('button', { name: zhT('Remove {path}', { path: server.backups }) }).click()
     const blocked = page.getByRole('dialog', {
-      name: zhT("{path} can't be removed yet", { path: server.photos }),
+      name: zhT("{path} can't be removed yet", { path: server.backups }),
     })
     await expect(blocked.getByRole('link', { name: "Hua's iCloud" })).toBeVisible()
     await scan(page)
@@ -150,7 +150,7 @@ test.describe('backup folders', () => {
       .click()
     await expect(page.getByText(more, { exact: true })).toHaveCount(0)
     const after = await callApi<{ items: { path: string }[] }>(page, 'GET', '/settings/roots')
-    expect(after.body.items.map((r) => r.path)).toEqual([server.photos])
+    expect(after.body.items.map((r) => r.path)).toEqual([server.backups])
     rmSync(more, { recursive: true, force: true })
   })
 })

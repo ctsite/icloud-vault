@@ -621,6 +621,23 @@ export type ChannelConfigList = {
   items: ChannelConfig[]
 }
 
+export type ChannelDeliveryList = {
+  items: ChannelDeliveryView[]
+}
+
+/** A message sent (or not) through a channel. */
+export type ChannelDeliveryView = {
+  id: string
+  notificationId?: string | null
+  userId?: string | null
+  test: boolean
+  /** `sent` or `failed`. */
+  status: string
+  /** Why it failed (technical English, never a secret). */
+  error?: string | null
+  createdAt: string
+}
+
 /** A channel's settings as sent: the kind and its fields. A secret given
  * as a string is set, as null is cleared, and left out is kept.
  *
@@ -783,37 +800,6 @@ export type CurrentVersion = {
   /** The commit (short hash), or `unknown`. */
   commit: string
   release?: null | Release
-}
-
-export type DeliveryList = {
-  items: DeliveryView[]
-  /** Pass as `before` for older ones; null at the end. */
-  next?: string | null
-}
-
-/** One try at sending an event to a webhook, or the latest of several. */
-export type DeliveryView = {
-  id: string
-  /** The event's unique id (the `webhook-id` header). */
-  eventId: string
-  /** An event kind, or `webhook.test`. */
-  eventKind: string
-  /** `pending`, `delivering`, `delivered` or `failed`. */
-  state: string
-  /** Tries so far; 0 before the first. */
-  attempts: number
-  /** While pending after a failure: when it is tried again. */
-  nextAttemptAt?: string | null
-  /** The HTTP status of the latest try. */
-  lastStatus?: number | null
-  /** No answer: `timeout`, `connect`, `tls`, `request`; `withheld` when
-   * the account or the photo is no longer the webhook's to receive. */
-  lastError?: string | null
-  /** The first characters of the latest answer. */
-  responseExcerpt?: string | null
-  durationMs?: number | null
-  createdAt: string
-  deliveredAt?: string | null
 }
 
 export type DerivativeView = {
@@ -2540,6 +2526,37 @@ export type VideoView = {
  * list, `UserList`, so the description keeps both.) */
 export type ViewerCandidateList = {
   items: UserSummary[]
+}
+
+export type WebhookDeliveryList = {
+  items: WebhookDeliveryView[]
+  /** Pass as `before` for older ones; null at the end. */
+  next?: string | null
+}
+
+/** One try at sending an event to a webhook, or the latest of several. */
+export type WebhookDeliveryView = {
+  id: string
+  /** The event's unique id (the `webhook-id` header). */
+  eventId: string
+  /** An event kind, or `webhook.test`. */
+  eventKind: string
+  /** `pending`, `delivering`, `delivered` or `failed`. */
+  state: string
+  /** Tries so far; 0 before the first. */
+  attempts: number
+  /** While pending after a failure: when it is tried again. */
+  nextAttemptAt?: string | null
+  /** The HTTP status of the latest try. */
+  lastStatus?: number | null
+  /** No answer: `timeout`, `connect`, `tls`, `request`; `withheld` when
+   * the account or the photo is no longer the webhook's to receive. */
+  lastError?: string | null
+  /** The first characters of the latest answer. */
+  responseExcerpt?: string | null
+  durationMs?: number | null
+  createdAt: string
+  deliveredAt?: string | null
 }
 
 export type WebhookList = {

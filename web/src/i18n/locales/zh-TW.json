@@ -282,7 +282,7 @@
   "Choose a date in the future.": "請選擇未來的日期。",
   "Choose a folder inside one of the allowed backup folders: {roots}.": "請選擇允許的備份資料夾之下的資料夾：{roots}。",
   "Choose a folder inside one of the allowed folders.": "請選擇允許的根目錄底下的資料夾。",
-  "Choose a folder inside the photo folders mounted into the container: {roots}.": "請選擇掛載進容器的照片資料夾之下的資料夾：{roots}。",
+  "Choose a folder inside the backup folders mounted into the container: {roots}.": "請選擇掛載進容器的備份資料夾之下的資料夾：{roots}。",
   "Choose a new password": "設定新密碼",
   "Choose a new password before you continue.": "繼續之前，請先設定新密碼。",
   "Choose a topic for this channel first.": "請先替這個管道選一個主題。",
