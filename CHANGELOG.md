@@ -11,7 +11,7 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
-## 0.1.0 - Unreleased
+## 0.1.0 - 2026-11-28
 
 The first release: back up the photo libraries and iCloud Drive of several
 iCloud accounts to your own storage, and browse them in a web album of your
@@ -53,6 +53,9 @@ own.
   verification, recovery codes, passkeys and an audit log.
 - Linking an Apple ID from the website, with the code from a trusted device,
   and signing in to Apple again when Apple asks.
+- Each account's sync in the website's top bar: its progress, what needs
+  someone, Sync now and Retry for those who manage it, and how long to wait
+  when Apple asks to slow down (manual syncs wait for it too).
 - Thumbnails, previews and web versions of videos, made with libvips and
   FFmpeg, or taken from Apple's own renditions.
 - Notifications by ntfy, email, Telegram, Discord and webhook.
