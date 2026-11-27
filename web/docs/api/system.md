@@ -263,8 +263,11 @@ Where each kind sends a person's messages:
 | `webhook`  | its address                | none                                   | the address                        |
 
 The same message for several people at one shared place (a topic, a chat,
-the Discord channel) goes there once. The webhook gets each person's copy,
-which says whose it is.
+the Discord channel) goes there once when the notifications are written
+together (as an account's notice for its owner and the administrators); the
+webhook gets each person's copy, which says whose it is. By default everyone
+receives a channel's shared address, security notices included, until they
+turn it off on Me.
 
 `GET /settings/notification-channels` → `200 { items: ChannelConfig[] }`
 

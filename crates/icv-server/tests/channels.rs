@@ -450,8 +450,10 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
     .await;
     let root = t.setup().await;
     let (ann, ann_id) = t.user(&root, "ann", "user").await;
-    let (bob, bob_id) = t.user(&root, "bob", "user").await;
-    let root_id: i64 = my_id(&root).await.parse().unwrap();
+    // Bob is an administrator: an account's notice reaches its owner and
+    // every administrator, written together (one round of the dispatcher).
+    let (bob, _) = t.user(&root, "bob", "admin").await;
+    let family = t.account(ann_id, "family");
     let discord_url = format!("{}/api/webhooks/42/discord-secret-part", discord.base());
     let secret = "whsec_c2VjcmV0LWtleS1mb3ItdGhlLXdlYmhvb2stdGVzdA==";
 
@@ -567,10 +569,22 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
         (Some(false), Value::Null, Some(true))
     );
 
-    // The same notice for all three.
-    let notice = Notice::new(m::NOTE_SYNC_STOPPED_TITLE, Some(m::SYNC_WRITE_FAILED))
-        .arg("account", "Family *pics*");
-    notify(&t, &[ann_id, bob_id, root_id], "sync.failed", &notice);
+    // The same notice for all three, written together.
+    let notice =
+        Notice::new(m::NOTE_TEST_TITLE, Some(m::NOTE_TEST_BODY)).arg("instance", "Family *pics*");
+    let told = t
+        .catalog
+        .writer()
+        .unwrap()
+        .notify_account(
+            icv_catalog::AccountId::new(family),
+            "sync.failed",
+            "warning",
+            &notice.to_value(),
+            0,
+        )
+        .unwrap();
+    assert_eq!(told, 3);
     // Telegram: Ann at her chat, Root and Bob at the shared one (once).
     assert!(eventually(PATIENCE, || async { telegram.requests().len() == 2 }).await);
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -594,7 +608,7 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
         .unwrap()
         .to_owned();
     assert!(
-        text.starts_with("Family *pics* could not sync\n\n"),
+        text.starts_with("Test message from Family *pics*\n\n"),
         "{text}"
     );
     // Discord: one post for the place (Bob is off), mentions off, the
@@ -609,7 +623,7 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
         body["content"]
             .as_str()
             .unwrap()
-            .starts_with("**Family \\*pics\\* could not sync**\n")
+            .starts_with("**Test message from Family \\*pics\\***\n")
     );
     // The webhook: each person's copy, signed, worded and with the keys.
     assert!(eventually(PATIENCE, || async { hook.requests().len() == 3 }).await);
@@ -621,9 +635,12 @@ async fn telegram_discord_and_webhooks_get_what_they_should() {
         assert_eq!(b["notification"]["code"], "sync.failed");
         assert_eq!(
             b["notification"]["message"]["title"],
-            "{account} could not sync"
+            "Test message from {instance}"
         );
-        assert_eq!(b["notification"]["title"], "Family *pics* could not sync");
+        assert_eq!(
+            b["notification"]["title"],
+            "Test message from Family *pics*"
+        );
         assert_eq!(q.header("webhook-id"), b["id"].as_str());
         users.push(b["user"]["username"].as_str().unwrap().to_owned());
     }

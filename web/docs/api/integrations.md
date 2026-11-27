@@ -122,14 +122,16 @@ tried: `ok` if it was delivered, `failing` if it failed or waits for a retry,
 - `url`: `http://` or `https://`, no user name or password in it, no
   fragment; addresses in the local network are fine (self-hosted analysis
   services live there). Redirects are not followed.
-- `mediaKinds`: `[]` or both is every asset event; one of them only asset
-  events of items of that kind (`asset.*`, `annotation.changed` are asset
-  events; runs and accounts are not filtered).
+- `mediaKinds`: `[]` or both is every asset event; one of them only the
+  `asset.*` events of items of that kind (`annotation.changed`, runs and
+  accounts are not filtered).
 - `batch`: only `sync.completed`, `sync.failed` and the account events; each
   run's event lists the items it added (`addedAssets`), so a service that
   works in batches is not flooded during a large sync.
 - A new webhook starts after the newest event; so does one turned on again
-  (what happened while it was off is not sent).
+  (what happened while it was off is not sent; deliveries queued before it
+  was turned off still go out). Its secret cannot be shown again or
+  replaced: to change it, add a new webhook and remove the old one.
 - `POST …/test` queues an event of kind `webhook.test` for this webhook
   only, also while it is turned off, and sends it at once; it is tried once.
   `…/resend` queues the delivery's event again as **the same delivery**: its
