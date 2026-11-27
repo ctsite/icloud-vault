@@ -10,7 +10,6 @@ import { http, HttpResponse, type HttpHandler } from 'msw'
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { areaState, type MockKit } from '../kit'
 
-import { viewerSeesFiles } from './files'
 import { confirmPasskey, passkeyCount } from './passkeys'
 
 import { userMessages } from '@/api/model/users'
@@ -144,7 +143,6 @@ function grantOf(db: MockDb, account: MockAccount, userId: string): GrantView {
   return {
     accountId: account.id,
     role: 'viewer',
-    files: viewerSeesFiles(db, account, userId),
     grantedBy,
     grantedAt: new Date(grantedAt).toISOString(),
   }
@@ -163,7 +161,6 @@ function userDetail(db: MockDb, user: MockUser): UserDetail {
       grants.push({
         accountId: account.id,
         role: 'owner',
-        files: true,
         grantedBy: null,
         grantedAt: new Date(account.detail.createdAt).toISOString(),
       })

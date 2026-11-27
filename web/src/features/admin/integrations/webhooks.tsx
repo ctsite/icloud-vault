@@ -249,6 +249,11 @@ function WebhookDialog({
               ))}
             </div>
             {eventsError ? <p className={errorClass}>{eventsError}</p> : null}
+            <p className={hintClass}>
+              {t(
+                'The file.* events (iCloud Drive) are sent only when chosen here, and only for accounts whose files you see.',
+              )}
+            </p>
           </fieldset>
           <fieldset className="m-0 flex min-w-0 flex-col gap-0.5 border-0 p-0">
             <legend className={cn(labelClass, 'mb-1 p-0')}>{t('iCloud accounts')}</legend>

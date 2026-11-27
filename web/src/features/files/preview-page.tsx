@@ -111,7 +111,16 @@ function TextView({ detail }: { detail: FileDetail }) {
 }
 
 /** Anything the website can't show: its icon, name, kind and size, Download and Info. */
-function NoPreview({ detail, onInfo }: { detail: FileDetail; onInfo: () => void }) {
+function NoPreview({
+  detail,
+  failed,
+  onInfo,
+}: {
+  detail: FileDetail
+  /** The file should show but could not (a damaged PDF, a codec the browser lacks). */
+  failed: boolean
+  onInfo: () => void
+}) {
   const { t } = useTranslation()
   const line = useItemLine()
   const waiting = isWaiting(detail)
@@ -125,12 +134,14 @@ function NoPreview({ detail, onInfo }: { detail: FileDetail; onInfo: () => void 
         <p className="text-sm">
           {waiting
             ? t("This file hasn't been downloaded yet; it can be opened once it is on the NAS.")
-            : app
-              ? t(
-                  "This kind of file can't be previewed on the website. Download it and open it with {app}.",
-                  { app },
-                )
-              : t("This kind of file can't be previewed on the website.")}
+            : failed
+              ? t("This file couldn't be shown here. Download it to open it.")
+              : app
+                ? t(
+                    "This kind of file can't be previewed on the website. Download it and open it with {app}.",
+                    { app },
+                  )
+                : t("This kind of file can't be previewed on the website.")}
         </p>
         <div className="flex gap-2">
           <Button
@@ -259,7 +270,7 @@ export function Component() {
     isWaiting(data) ||
     (!data.viewUrl && !data.textUrl)
   ) {
-    stage = <NoPreview detail={data} onInfo={() => setInfoOpen(true)} />
+    stage = <NoPreview detail={data} failed={failed} onInfo={() => setInfoOpen(true)} />
   } else if (data.preview === 'image' && data.viewUrl) {
     stage = (
       <div className="grid min-h-0 flex-1 place-items-center p-4 pt-[76px] pb-24 md:px-20">

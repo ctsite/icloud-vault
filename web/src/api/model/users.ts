@@ -42,8 +42,6 @@ export interface UserList {
 export interface GrantView {
   accountId: string
   role: 'owner' | 'viewer'
-  /** Sees the account's files too (always true for the owner; docs/api/files.md). */
-  files: boolean
   /** The id of the user who gave it, when known. */
   grantedBy: string | null
   grantedAt: string

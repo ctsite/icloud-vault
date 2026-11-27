@@ -261,6 +261,12 @@ function AccessRow({
       : t('Granted {date}', { date: day })
     trailing = (
       <>
+        {/* What the viewer sees: the files are given on their own (account.fileViewers). */}
+        <span className="text-cap text-muted-foreground max-md:hidden">
+          {account.fileViewers.includes(user.id)
+            ? t('Photos and files')
+            : t('Photos', { context: 'scope' })}
+        </span>
         <Badge>{t('Viewer')}</Badge>
         <Button
           ref={removeRef}

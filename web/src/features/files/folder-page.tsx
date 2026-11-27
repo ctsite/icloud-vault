@@ -167,7 +167,8 @@ export function Component() {
   })
   const mayRemove = canRemove(account?.access, user.role)
   const current = items.find((item) => item.id === currentId) ?? null
-  const panelItem = current ?? folder ?? null
+  // A drive's top level is named after its drive.
+  const panelItem = current ?? (folder ? (top ? { ...folder, name: title } : folder) : null)
   const detail = useFileItem(panelItem && panelItem.id !== drive?.rootId ? panelItem.id : null)
 
   const chosen = [...selection.items.values()]

@@ -208,7 +208,8 @@ SyncFailure = {
 }
 ```
 
-A failure of the backup of files (`stage` `files`) names the file only for
+A failure of the backup of files (`stage` `files`: one file; `files_phase`:
+reading the drive failed as a whole, the run itself still succeeds) names the file only for
 those who see the account's files: anyone else gets an empty `fileName`
 and a null `detail`, as for photos they may not see. `files_phase`: the
 backup of files as a whole failed in that run (the photos' part went on);

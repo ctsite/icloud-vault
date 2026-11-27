@@ -4,7 +4,7 @@ import { accountsApi } from '@/api/accounts'
 import { api, apiRequest } from '@/api/client'
 import { ApiError } from '@/api/errors'
 import { filesApi } from '@/api/files'
-import type { AccountList, FolderPage, UserDetail, VaultSummary } from '@/api/types'
+import type { AccountList, FolderPage, VaultSummary } from '@/api/types'
 import { setupMockApi } from '@/test/server'
 
 const mock = setupMockApi()
@@ -263,8 +263,6 @@ describe('the files settings', () => {
     await as('super-admin')
     const detail = await accountsApi.addViewer('a_ming', 'u_meiling', true)
     expect(detail.fileViewers).toEqual(['u_meiling'])
-    const user = await apiRequest<UserDetail>('GET', '/users/u_meiling')
-    expect(user.grants.find((g) => g.accountId === 'a_ming')?.files).toBe(true)
     // A new viewer without a body sees the photos only.
     const hua = await accountsApi.addViewer('a_ming', 'u_hua')
     expect(hua.fileViewers).toEqual(['u_meiling'])

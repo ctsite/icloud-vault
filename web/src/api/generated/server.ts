@@ -46,9 +46,24 @@ export type AccountDetail = AccountSummary & {
   canManage: boolean
 }
 
+/** The backup of an account's iCloud Drive, in short. */
+export type AccountFilesView = {
+  enabled: boolean
+  /** `off`, `first_sync`, `ok`, `needs_reauth`, `unavailable`. */
+  state: string
+  fileCount: number
+  bytes: number
+  onlyInVaultCount: number
+}
+
 /** A list of accounts. */
 export type AccountList = {
   items: AccountSummary[]
+}
+
+export type AccountRef = {
+  id: string
+  name: string
 }
 
 /** An account in a list. */
@@ -79,6 +94,9 @@ export type AccountSummary = {
   lastVerifiedAt?: string | null
   sync?: null | SyncProgress
   heldCount?: number | null
+  files?: null | AccountFilesView
+  /** The ids of the viewers who see the files too. */
+  fileViewers: string[]
 }
 
 /** One account's share of the vault. */
@@ -708,6 +726,10 @@ export type Count = {
   count: number
 }
 
+export type CountView = {
+  count: number
+}
+
 /** A token just made: the only time the token itself is shown. */
 export type CreatedToken = {
   token: ApiTokenView
@@ -778,6 +800,11 @@ export type CriteriaInput = {
   largeOnly?: boolean | null
   includeFavorites?: boolean | null
   includeShared?: boolean | null
+}
+
+export type CrumbView = {
+  id: string
+  name: string
 }
 
 /** The signed-in user. */
@@ -871,6 +898,18 @@ export type DownloadView = {
   seconds?: number | null
 }
 
+export type DriveLocationView = {
+  accountId: string
+  name: string
+  owner?: null | UserSummary
+  /** `off`, `first_sync`, `ok`, `needs_reauth`, `unavailable`. */
+  state: string
+  rootId?: string | null
+  fileCount: number
+  bytes: number
+  canManage: boolean
+}
+
 /** A selection to work out. */
 export type DryRunRequest = {
   selection: Selection
@@ -899,11 +938,23 @@ export type EmailSettingsView = {
   from: string
 }
 
+export type EmptyRequest = {
+  accounts?: string[] | null
+}
+
 /** Which trash to empty. */
 export type EmptyTrash = {
   /** Only these accounts' trash; without it, every account the user may
    * clear (owned; every account for the super administrator). */
   accounts?: string[] | null
+}
+
+export type EstimateFolderView = {
+  key: string
+  name: string
+  appFolder: boolean
+  items?: number | null
+  bytes?: number | null
 }
 
 /** Items to download. */
@@ -955,6 +1006,34 @@ export type FieldError = {
   args: Record<string, unknown>
 }
 
+/** What a run did to the account's files. */
+export type FileCounts = {
+  added: number
+  updated: number
+  leftIcloud: number
+  failed: number
+}
+
+export type FileDetailView = FileItemView & {
+  path: CrumbView[]
+  account: AccountRef
+  backupPath?: string | null
+  /** `present`, `recently_deleted`, `gone`. */
+  icloudState: string
+  leftIcloudAt?: string | null
+  /** `matched` or `unchecked`; null while not on the NAS. */
+  checksum?: string | null
+  sha256?: string | null
+  trashedAt?: string | null
+  trashedBy?: null | UserSummary
+  purgeAt?: string | null
+  versions: FileVersionView[]
+  contentUrl?: string | null
+  viewUrl?: string | null
+  textUrl?: string | null
+  canRemove: boolean
+}
+
 /** One entry of a folder. */
 export type FileEntry = {
   name: string
@@ -965,6 +1044,29 @@ export type FileEntry = {
   sizeBytes?: number | null
   /** Files only. */
   modifiedAt?: string | null
+}
+
+/** A folder or a file. */
+export type FileItemView = {
+  id: string
+  accountId: string
+  /** `folder` or `file`. */
+  kind: string
+  name: string
+  extension?: string | null
+  contentType?: string | null
+  appFolder: boolean
+  size?: number | null
+  itemCount?: number | null
+  modifiedAt?: string | null
+  createdAt?: string | null
+  inIcloud: boolean
+  /** `ready` (folders), `pending`, `downloading`, `verified`,
+   * `downloaded`, `failed`, `skipped`. */
+  state: string
+  /** `image`, `pdf`, `video`, `audio`, `text`, `none`. */
+  preview: string
+  thumb?: null | ThumbLink
 }
 
 /** A folder's entries, for choosing a certificate or key file. */
@@ -978,6 +1080,79 @@ export type FileListing = {
   roots: string[]
   /** Folders first, then files, by name. */
   entries: FileEntry[]
+}
+
+export type FilesEstimateView = {
+  folders: EstimateFolderView[]
+  looseFiles: LooseFilesView
+  total: TotalView
+  approximate: boolean
+  freeBytes?: number | null
+}
+
+export type FilesFiguresView = {
+  files: number
+  bytes: number
+  onlyInVault: number
+  onlyInVaultBytes: number
+  trash: number
+}
+
+/** The backup of files in a run. */
+export type FilesProgress = {
+  /** Files of iCloud Drive downloaded in this run. */
+  done: number
+  /** Files this run will download, once the drive was read. */
+  total?: number | null
+  bytesDone: number
+  bytesTotal?: number | null
+}
+
+export type FilesSelectionView = {
+  /** Keys of the top-level folders; null: every one. */
+  folders?: string[] | null
+  newFolders: boolean
+  exclude: string[]
+  maxFileBytes?: number | null
+}
+
+export type FilesSettingsView = {
+  enabled: boolean
+  state: string
+  folder?: string | null
+  defaultFolder: string
+  selection: FilesSelectionView
+  figures: FilesFiguresView
+  lastSyncAt?: string | null
+  firstSyncAt?: string | null
+  canManage: boolean
+}
+
+/** A file or folder among the search suggestions. */
+export type FileSuggestion = {
+  id: string
+  accountId: string
+  name: string
+  /** `folder` or `file`. */
+  kind: string
+  path: string[]
+  size?: number | null
+}
+
+export type FilesUpdateRequest = {
+  enabled: boolean
+  folder?: string | null
+  selection?: null | FilesSelectionView
+  startSync?: boolean | null
+}
+
+export type FileVersionView = {
+  id: string
+  size: number
+  modifiedAt?: string | null
+  replacedAt: string
+  purgeAt: string
+  url: string
 }
 
 /** What to download (everything is recorded); empty means everything. */
@@ -1006,6 +1181,17 @@ export type FolderList = {
   /** The folder listed; null for the roots. */
   path?: string | null
   items: FolderEntry[]
+}
+
+export type FolderPageView = {
+  folder: FolderView
+  items: FileItemView[]
+  next?: string | null
+  total: number
+}
+
+export type FolderView = FileItemView & {
+  path: CrumbView[]
 }
 
 export type FreeSpaceView = {
@@ -1060,6 +1246,10 @@ export type HeldView = {
 /** Items to change. */
 export type IdList = {
   /** 1 to 10,000 item ids. */
+  ids: string[]
+}
+
+export type IdsRequest = {
   ids: string[]
 }
 
@@ -1157,6 +1347,17 @@ export type LeftOut = {
   shared: number
 }
 
+export type LeftPageView = {
+  items: LeftRowView[]
+  next?: string | null
+}
+
+export type LeftRowView = FileItemView & {
+  path: CrumbView[]
+  leftIcloudAt: string
+  nested: number
+}
+
 /** How many items each area and smart album holds. */
 export type LibraryCounts = {
   library: number
@@ -1251,10 +1452,21 @@ export type ListFacets = {
   media: MediaCounts
 }
 
+export type LocationsView = {
+  drives: DriveLocationView[]
+  leftIcloud: CountView
+  trash: CountView
+}
+
 export type LocationView = {
   latitude: number
   longitude: number
   altitude?: number | null
+}
+
+export type LooseFilesView = {
+  count: number
+  bytes: number
 }
 
 export type MasterView = {
@@ -1761,6 +1973,10 @@ export type ProfileUpdate = {
   displayName: string
 }
 
+export type PurgedView = {
+  purged: number
+}
+
 /** How many were deleted from the NAS. */
 export type PurgeResult = {
   purged: number
@@ -1811,6 +2027,10 @@ export type RemovalPreview = {
   items: number
   files: number
   backupBytes: number
+  /** The files folder of the backup of iCloud Drive, if it was set. */
+  filesFolder?: string | null
+  driveFiles: number
+  driveBytes: number
 }
 
 /** What removing did. */
@@ -1829,10 +2049,25 @@ export type RemoveAccount = {
   confirmName?: string | null
 }
 
+export type RemovePreviewView = {
+  items: number
+  folders: number
+  nested: number
+  bytes: number
+  vaultOnly: number
+  vaultOnlyNames: string[]
+}
+
 /** What went to the trash. */
 export type RemoveResult = {
   removed: number
   /** Of those, how many were kept only in the vault. */
+  vaultOnly: number
+}
+
+export type RemoveResultView = {
+  removed: number
+  nested: number
   vaultOnly: number
 }
 
@@ -1843,6 +2078,10 @@ export type RenditionsView = {
   video?: null | VideoView
   liveVideo?: null | VideoView
   poster?: null | PosterView
+}
+
+export type RestoredView = {
+  restored: number
 }
 
 /** How many came back from the trash. */
@@ -1893,6 +2132,7 @@ export type RunCounts = {
   leftIcloud: number
   failed: number
   bytesDownloaded: number
+  files?: null | FileCounts
 }
 
 /** The user's runs. */
@@ -1965,6 +2205,16 @@ export type SearchOptions = {
   sources: SourceCount[]
 }
 
+export type SearchPageView = {
+  items: SearchRowView[]
+  total: number
+  next?: string | null
+}
+
+export type SearchRowView = FileItemView & {
+  path: CrumbView[]
+}
+
 /** Up to five of each, those with the most items first. */
 export type SearchSuggestions = {
   albums: AlbumSuggestion[]
@@ -1972,6 +2222,8 @@ export type SearchSuggestions = {
   places: NamedCount[]
   cameras: CameraCount[]
   labels: LabelSuggestionView[]
+  /** Files and folders of the drives the caller sees. */
+  files: FileSuggestion[]
 }
 
 /** Who would be affected by requiring two-step verification. */
@@ -2131,7 +2383,10 @@ export type StillView = {
 export type StorageAccount = {
   id: string
   name: string
+  /** `photosBytes` plus `filesBytes` under this root. */
   usedBytes: number
+  photosBytes: number
+  filesBytes: number
   disabled: boolean
 }
 
@@ -2153,6 +2408,14 @@ export type StorageRoot = {
 export type StorageSummary = {
   roots: StorageRoot[]
   cache: StorageCache
+  totals: StorageTotals
+}
+
+/** Everything in three parts: photos, files, the cache. */
+export type StorageTotals = {
+  photosBytes: number
+  filesBytes: number
+  cacheBytes: number
 }
 
 /** What the strength estimate says about a password (advice only). */
@@ -2240,6 +2503,7 @@ export type SyncProgress = {
   currentFile?: string | null
   /** Files that failed in this run so far. */
   failed: number
+  files?: null | FilesProgress
 }
 
 /** One run, with what a dry run found. */
@@ -2285,8 +2549,18 @@ export type TestResult = {
   sent: boolean
 }
 
+export type TextView = {
+  text: string
+  truncated: boolean
+  size: number
+}
+
 /** Light, dark, or as the system. */
 export type Theme = 'system' | 'light' | 'dark'
+
+export type ThumbLink = {
+  url: string
+}
 
 /** A thumbnail: `url` with `?w=` set to one of `widths`. */
 export type ThumbView = {
@@ -2304,6 +2578,11 @@ export type TokenView = {
   scopes: string[]
   namespace?: string | null
   expiresAt?: string | null
+}
+
+export type TotalView = {
+  items?: number | null
+  bytes?: number | null
 }
 
 /** A code from the authenticator app. */
@@ -2340,6 +2619,22 @@ export type TransferRequest = {
   /** The caller's password, or */
   password?: string | null
   passkey?: null | AssertionResponse
+}
+
+export type TrashPageView = {
+  items: TrashRowView[]
+  next?: string | null
+  total: number
+  trashDays: number
+}
+
+export type TrashRowView = FileItemView & {
+  originalPath: CrumbView[]
+  trashedAt: string
+  trashedBy?: null | UserSummary
+  purgeAt: string
+  nested: number
+  bytes: number
 }
 
 /** How the service looks for new versions (the check itself comes later). */
@@ -2470,6 +2765,13 @@ export type VaultFigures = {
   trashCount: number
 }
 
+/** The files of the user's own accounts in the vault. */
+export type VaultFiles = {
+  onlyInVaultCount: number
+  onlyInVaultBytes: number
+  trashCount: number
+}
+
 /** The vault in numbers. */
 export type VaultSummary = {
   /** Of the accounts the user owns: bytes of the photos kept here that
@@ -2489,6 +2791,9 @@ export type VaultSummary = {
    * them (hidden photos count only after the password was entered
    * again). */
   accounts: AccountVault[]
+  /** The files (the backup of iCloud Drive) of the accounts the user
+   * owns. */
+  files: VaultFiles
 }
 
 /** A version. */
@@ -2631,6 +2936,26 @@ export type YearPlan = {
   bytes: number
 }
 
+export type ZipEstimateView = {
+  files: number
+  folders: number
+  bytes: number
+  missing: number
+  confirmRequired: boolean
+}
+
+export type ZipRequest = {
+  ids: string[]
+  /** Required (true) for archives over 2 GB or 1,000 files. */
+  confirm?: boolean | null
+}
+
+export type ZipTicketView = {
+  url: string
+  filename: string
+  expiresAt: string
+}
+
 /** Every method and path the server answers. */
 export const serverOperations = [
   'GET /api/v1/accounts',
@@ -2640,6 +2965,9 @@ export const serverOperations = [
   'PATCH /api/v1/accounts/{id}',
   'GET /api/v1/accounts/{id}/failures',
   'POST /api/v1/accounts/{id}/failures/retry',
+  'GET /api/v1/accounts/{id}/files',
+  'PUT /api/v1/accounts/{id}/files',
+  'GET /api/v1/accounts/{id}/files/estimate',
   'GET /api/v1/accounts/{id}/free-space/candidates',
   'POST /api/v1/accounts/{id}/free-space/dry-run',
   'POST /api/v1/accounts/{id}/free-space/runs',
@@ -2685,6 +3013,25 @@ export const serverOperations = [
   'GET /api/v1/backup-folders',
   'GET /api/v1/downloads/{token}',
   'GET /api/v1/events',
+  'GET /api/v1/files/folders/{id}',
+  'GET /api/v1/files/items/{id}',
+  'GET /api/v1/files/items/{id}/content',
+  'GET /api/v1/files/items/{id}/text',
+  'GET /api/v1/files/items/{id}/thumb',
+  'GET /api/v1/files/items/{id}/versions/{versionId}',
+  'GET /api/v1/files/items/{id}/view',
+  'GET /api/v1/files/left-icloud',
+  'GET /api/v1/files/locations',
+  'POST /api/v1/files/remove',
+  'POST /api/v1/files/remove/preview',
+  'GET /api/v1/files/search',
+  'GET /api/v1/files/trash',
+  'POST /api/v1/files/trash/empty',
+  'POST /api/v1/files/trash/purge',
+  'POST /api/v1/files/trash/restore',
+  'POST /api/v1/files/zip',
+  'GET /api/v1/files/zip/{token}',
+  'POST /api/v1/files/zip/estimate',
   'GET /api/v1/free-space/limits',
   'GET /api/v1/free-space/runs',
   'GET /api/v1/free-space/runs/{runId}',

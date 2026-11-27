@@ -8,6 +8,7 @@
 import type * as Server from './server'
 
 import type * as Albums from '@/api/model/albums'
+import type * as Files from '@/api/model/files'
 import type * as FreeSpace from '@/api/model/free-space'
 import type * as Library from '@/api/model/library'
 import type * as Trash from '@/api/model/trash'
@@ -39,23 +40,6 @@ type Widen<T> = T extends string
 /** Fails to compile unless `From` can be used where `To` is expected. */
 type Fits<From, To> = [Present<From>] extends [Widen<To>] ? true : false
 
-/**
- * The additions of the backup of files (docs/api/files.md) that the server
- * does not send yet: checked without them until it does, then these go.
- */
-type NoFiles<T> = T extends readonly (infer U)[]
-  ? NoFiles<U>[]
-  : T extends object
-    ? { [K in Exclude<keyof T, 'files' | 'fileViewers'>]: NoFiles<T[K]> }
-    : T
-type AccountListBefore = NoFiles<Web.AccountList>
-type AccountDetailBefore = NoFiles<Web.AccountDetail>
-type SyncRunListBefore = NoFiles<Web.SyncRunList>
-type RemovalPreviewBefore = Omit<Web.RemovalPreview, 'filesFolder' | 'driveFiles' | 'driveBytes'>
-type UserDetailBefore = Omit<Web.UserDetail, 'grants'> & {
-  grants: Omit<Web.GrantView, 'files'>[]
-}
-
 // What the server sends, as the website reads it.
 export const responses: {
   session: Fits<Server.SessionView, Web.Session>
@@ -73,15 +57,15 @@ export const responses: {
   // until that lands this stays as it is.
   userList: Fits<{ items: Server.UserListItem[] }, Web.UserList>
   viewerCandidates: Fits<Server.UserList, Web.ViewerCandidates>
-  accountList: Fits<Server.AccountList, AccountListBefore>
-  accountDetail: Fits<Server.AccountDetail, AccountDetailBefore>
-  syncRunList: Fits<Server.SyncRunList, SyncRunListBefore>
+  accountList: Fits<Server.AccountList, Web.AccountList>
+  accountDetail: Fits<Server.AccountDetail, Web.AccountDetail>
+  syncRunList: Fits<Server.SyncRunList, Web.SyncRunList>
   syncFailureList: Fits<Server.SyncFailureList, Web.SyncFailureList>
-  removalPreview: Fits<Server.RemovalPreview, RemovalPreviewBefore>
+  removalPreview: Fits<Server.RemovalPreview, Web.RemovalPreview>
   removalResult: Fits<Server.RemovalResult, Web.RemovalResult>
   // The vault summary's trashDays is an addition the server does not send yet.
-  vaultSummary: Fits<Server.VaultSummary, Omit<Web.VaultSummary, 'trashDays' | 'files'>>
-  userDetail: Fits<Server.UserDetail, UserDetailBefore>
+  vaultSummary: Fits<Server.VaultSummary, Omit<Web.VaultSummary, 'trashDays'>>
+  userDetail: Fits<Server.UserDetail, Web.UserDetail>
   userView: Fits<Server.UserView, Web.UserView>
   createdUser: Fits<Server.CreatedUser, Web.CreatedUser>
   passwordResetResult: Fits<Server.PasswordResetResult, Web.PasswordResetResult>
@@ -110,7 +94,7 @@ export const responses: {
   // `smart` is described as a free object (its values are counts by name).
   libraryCounts: Fits<Omit<Server.LibraryCounts, 'smart'>, Omit<Albums.LibraryCounts, 'smart'>>
   listFacets: Fits<Server.ListFacets, Albums.ListFacets>
-  searchSuggestions: Fits<Server.SearchSuggestions, Omit<Albums.SearchSuggestions, 'files'>>
+  searchSuggestions: Fits<Server.SearchSuggestions, Albums.SearchSuggestions>
   searchOptions: Fits<Server.SearchOptions, Albums.SearchOptions>
   downloadEstimate: Fits<Server.DownloadEstimate, Library.DownloadEstimate>
   downloadTicket: Fits<Server.DownloadTicket, Library.DownloadTicket>
@@ -136,6 +120,22 @@ export const responses: {
   freeSpaceRuns: Fits<Server.RunList, FreeSpace.FreeSpaceRunList>
   deliveries: Fits<Server.WebhookDeliveryList, Web.DeliveryList>
   channelDeliveries: Fits<Server.ChannelDeliveryList, Web.ChannelDeliveryList>
+  // Files, the backup of iCloud Drive (docs/api/files.md).
+  fileLocations: Fits<Server.LocationsView, Files.FileLocations>
+  folderPage: Fits<Server.FolderPageView, Files.FolderPage>
+  fileDetail: Fits<Server.FileDetailView, Files.FileDetail>
+  fileText: Fits<Server.TextView, Files.FileText>
+  zipEstimate: Fits<Server.ZipEstimateView, Files.ZipEstimate>
+  zipStart: Fits<Server.ZipTicketView, Files.ZipStart>
+  fileRemovePreview: Fits<Server.RemovePreviewView, Files.FileRemovePreview>
+  fileRemoveResult: Fits<Server.RemoveResultView, Files.FileRemoveResult>
+  fileRestoreResult: Fits<Server.RestoredView, Files.FileRestoreResult>
+  filePurgeResult: Fits<Server.PurgedView, Files.FilePurgeResult>
+  fileTrashPage: Fits<Server.TrashPageView, Files.FileTrashPage>
+  fileLeftPage: Fits<Server.LeftPageView, Files.FileLeftPage>
+  fileSearchPage: Fits<Server.SearchPageView, Files.FileSearchPage>
+  filesSettings: Fits<Server.FilesSettingsView, Files.FilesSettings>
+  filesEstimate: Fits<Server.FilesEstimateView, Files.FilesEstimate>
 } = {
   session: true,
   currentUser: true,
@@ -202,6 +202,21 @@ export const responses: {
   freeSpaceRuns: true,
   deliveries: true,
   channelDeliveries: true,
+  fileLocations: true,
+  folderPage: true,
+  fileDetail: true,
+  fileText: true,
+  zipEstimate: true,
+  zipStart: true,
+  fileRemovePreview: true,
+  fileRemoveResult: true,
+  fileRestoreResult: true,
+  filePurgeResult: true,
+  fileTrashPage: true,
+  fileLeftPage: true,
+  fileSearchPage: true,
+  filesSettings: true,
+  filesEstimate: true,
 }
 
 // What the website sends, as the server reads it.
@@ -235,6 +250,7 @@ export const requests: {
   removeAccount: Fits<Web.RemoveAccountRequest, Server.RemoveAccount>
   retryFailures: Fits<Web.RetryFailuresRequest, Server.RetryRequest>
   layoutPreview: Fits<Web.LayoutPreviewRequest, Server.LayoutPreviewRequest>
+  filesUpdate: Fits<Files.FilesUpdate, Server.FilesUpdateRequest>
 } = {
   idList: true,
   downloadRequest: true,
@@ -265,4 +281,5 @@ export const requests: {
   removeAccount: true,
   retryFailures: true,
   layoutPreview: true,
+  filesUpdate: true,
 }

@@ -36,6 +36,8 @@ export interface ICloudOptions {
   failures?: string[]
   /** More items: PNG screenshots (the kind freeing iCloud storage offers). */
   png?: number
+  /** iCloud Drive holds the stand-in's small sample (folders, files of several kinds, two apps). */
+  drive?: boolean
 }
 
 export interface ICloudStandIn {
@@ -84,6 +86,7 @@ export function startICloud(options: ICloudOptions = {}): Promise<ICloudStandIn>
   for (const id of options.appleIds ?? []) args.push('--apple-id', id)
   if (options.gone) args.push('--gone', String(options.gone))
   if (options.png) args.push('--png', String(options.png))
+  if (options.drive) args.push('--drive')
   for (const failure of options.failures ?? []) args.push('--failure', failure)
   const child = spawn(standInBinary(), args, { stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''

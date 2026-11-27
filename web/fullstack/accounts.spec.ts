@@ -249,7 +249,8 @@ test('who can see it: a viewer added and removed, and a new owner', async ({ pag
   const who = page.getByRole('main')
   await who.getByRole('button', { name: zhT('Add viewer') }).click()
   const add = page.getByRole('dialog', { name: zhT('Add a viewer') })
-  await expect(add.getByRole('radio')).toHaveCount(2)
+  // The people to choose from (the segmented choice below is what they see).
+  await expect(add.getByRole('group', { name: zhT('Who') }).getByRole('radio')).toHaveCount(2)
   await add.getByRole('radio', { name: meilingUser.displayName }).check()
   await scan(page)
   await add.getByRole('button', { name: zhT('Give access') }).click()

@@ -117,7 +117,7 @@ yet. An empty file (0 bytes) is `verified` without a download.
 | `preview` | Shown with                                                                        |
 | --------- | --------------------------------------------------------------------------------- |
 | `image`   | `GET …/view` (an image the browser can show; for HEIC and the like, a JPEG of it) |
-| `pdf`     | `GET …/view` (the PDF, for the browser's own viewer: pages and zoom)              |
+| `pdf`     | `GET …/view` (the PDF; the website draws its pages, with page and zoom controls)  |
 | `video`   | `GET …/view` (Range supported); the browser may still not play every codec        |
 | `audio`   | `GET …/view` (Range supported)                                                    |
 | `text`    | `GET …/text` (the first 1 MiB)                                                    |
@@ -257,6 +257,10 @@ files.no_preview`; a file not on the NAS (yet) answers `404 not_found`.
 - `content`, `view`, and the versions are cached `private,
 max-age=31536000, immutable` (their URLs carry the content's version);
   `text` `private, no-cache`.
+- Like every answer, `view` carries `X-Frame-Options: DENY` and
+  `frame-ancestors 'none'`, and the website's policy has `object-src
+'none'`: a PDF is never shown in a frame or an object. The website
+  fetches it and draws its pages itself (PDF.js, loaded only for PDFs).
 
 ## Archives (ZIP)
 
