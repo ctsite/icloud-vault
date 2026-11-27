@@ -261,10 +261,21 @@ test('plays a video and seeks in it', async ({ page }) => {
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.playbackRate)).toBe(1.5)
   await bar.getByRole('button', { name: zhT('Turn the sound on') }).click()
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(false)
-  // M from the keyboard (with nothing focused) turns the sound off again.
-  await page.locator('body').click({ position: { x: 5, y: 450 } })
+  // M and Space from the keyboard (with nothing focused): the sound off again, then play and pause.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.keyboard.press('m')
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(true)
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false)
+  await page.keyboard.press(' ')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
+  // Full screen takes the viewer with its controls, not the bare video.
+  await bar.getByRole('button', { name: zhT('Full screen') }).click()
+  await expect
+    .poll(() => page.evaluate(() => document.fullscreenElement?.tagName ?? ''))
+    .toBe('MAIN')
+  await expect(bar).toBeVisible()
+  await page.evaluate(() => document.exitFullscreen())
   await scan(page)
   const landed = await video.evaluate(
     (v: HTMLVideoElement) =>

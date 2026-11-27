@@ -413,6 +413,21 @@
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
   color: var(--on-media);
 }
+/*
+ * Thick glass without its blur, for a window inside another piece of glass
+ * (the search suggestions under the top bar's capsule): a blur inside a
+ * blur does not take effect, so it gets the solid colour instead.
+ */
+@utility thick-solid {
+  border: 1px solid var(--glass-stroke);
+  background-clip: padding-box;
+  background-color: var(--glass-solid);
+  box-shadow:
+    var(--glass-shadow-lg),
+    inset 0 1px 0 var(--glass-edge);
+  color: var(--foreground);
+}
+
 /* Hover on glass: a layer over the tint, never instead of it. */
 @utility glass-hover {
   background-image: linear-gradient(var(--glass-hover), var(--glass-hover));

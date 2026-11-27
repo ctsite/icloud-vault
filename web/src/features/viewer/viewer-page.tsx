@@ -397,7 +397,7 @@ export function Component() {
       ? t('Arrow keys to move, Esc to close')
       : live
         ? t(
-            'Arrow keys to move, the wheel to zoom, Esc to close; hover over the photo to play the Live Photo',
+            'Arrow keys to move, the wheel to zoom, Esc to close; hover over the Live Photo button to play it',
           )
         : t('Arrow keys to move, the wheel to zoom, Esc to close')
 

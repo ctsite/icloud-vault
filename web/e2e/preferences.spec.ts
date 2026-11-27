@@ -126,12 +126,14 @@ test.describe('preferences', () => {
     await dialog.getByRole('button', { name: zhT('Change password') }).click()
     await expect(dialog).toBeHidden()
     await expect(
-      page.getByText(
-        zhT(
-          '{count} passkeys still sign in as you. Remove any you don’t recognise in Sign-in and security.',
-          { count: 2 },
-        ),
-      ),
+      page
+        .getByText(
+          zhT(
+            '{count} passkeys still sign in as you. Remove any you don’t recognise in Sign-in and security.',
+            { count: 2 },
+          ),
+        )
+        .first(),
     ).toBeVisible()
   })
 

@@ -208,7 +208,7 @@ function TopZone({
             </nav>
           </GlassCapsule>
         </div>
-        <GlassCapsule className="pointer-events-auto min-w-[200px] flex-[0_1_480px] p-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+        <GlassCapsule className="pointer-events-auto relative z-20 min-w-[200px] flex-[0_1_480px] p-0 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
           {onSearchPage ? (
             <div ref={setSearchSlot} className="flex min-w-0 flex-1 items-center" />
           ) : (
@@ -342,7 +342,7 @@ export function LibraryShell() {
               aria-hidden="true"
               className="edge-fade-down pointer-events-none absolute inset-x-0 top-0 -bottom-6 -z-10"
             />
-            <div className="pointer-events-none flex min-h-12 items-center gap-2">
+            <div className="pointer-events-none relative z-20 flex min-h-12 items-center gap-2">
               <div
                 ref={setPhoneLeft}
                 className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2"

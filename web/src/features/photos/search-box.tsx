@@ -215,7 +215,7 @@ export function SearchBox({
         role="listbox"
         aria-label={t('Search suggestions')}
         hidden={!expanded}
-        className="glass-thick absolute inset-x-0 top-[56px] z-30 flex max-h-[min(70dvh,520px)] flex-col overflow-y-auto rounded-[22px] p-2 text-popover-foreground"
+        className="thick-solid absolute inset-x-0 top-[56px] z-30 flex max-h-[min(70dvh,520px)] flex-col overflow-y-auto rounded-[22px] p-2 text-popover-foreground"
       >
         {groups.map(({ group, options: groupOptions }, g) => (
           <div key={group} role="group" aria-labelledby={`${id}-${group}`}>

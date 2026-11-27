@@ -98,10 +98,11 @@ export function setSpeed(video: HTMLVideoElement | null, rate: number): void {
   if (video) video.playbackRate = rate
 }
 
+/** The viewer full screen, with its own controls (the video alone would have none). */
 export function toggleFullScreen(video: HTMLVideoElement | null): void {
   if (!video) return
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
-  else void video.requestFullscreen().catch(() => undefined)
+  else void (video.closest('main') ?? video).requestFullscreen().catch(() => undefined)
 }
 
 /**

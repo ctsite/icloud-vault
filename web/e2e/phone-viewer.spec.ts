@@ -128,6 +128,29 @@ function phoneFlows(tr: Translate) {
     await expect.poll(() => livePlaying(page)).toBe(false)
   })
 
+  test('plays a video from the large button, with the short bar of a phone', async ({ page }) => {
+    await openFromList(page, 'super-admin', 'accounts=a_ming&kind=video')
+    const video = page.locator('[data-testid="viewer-photo"] video')
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.duration), { timeout: 15_000 })
+      .toBeGreaterThan(0)
+    await video.evaluate((v: HTMLVideoElement) => {
+      v.muted = true
+    })
+    await page
+      .getByRole('button', { name: tr('Play the video') })
+      .first()
+      .tap()
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false)
+    const bar = page.getByRole('group', { name: tr('Video controls') })
+    await expect(bar.getByRole('button', { name: tr('Pause the video') })).toBeVisible()
+    await expect(bar.getByRole('slider', { name: tr('Position in the video') })).toBeVisible()
+    await expect(bar.getByRole('button', { name: tr('Turn the sound on') })).toBeVisible()
+    // Phones leave speed and full screen out.
+    await expect(bar.getByRole('button')).toHaveCount(2)
+    await expectNoHorizontalScroll(page)
+  })
+
   test('downloads from the sheet and from More actions', async ({ page }) => {
     await open(page, '/', 'super-admin', 'viewer-showcase')
     await page.waitForLoadState('networkidle')

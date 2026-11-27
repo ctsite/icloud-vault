@@ -85,6 +85,21 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     ['search-results', results, 'super-admin'],
     [
+      // Over the results: the suggestions are solid, inside the top bar's glass.
+      'search-suggestions-results',
+      results,
+      'super-admin',
+      async (page) => {
+        await page.getByRole('combobox', { name: tr('Search photos') }).fill('ta')
+        await expect(
+          page
+            .getByRole('listbox', { name: tr('Search suggestions') })
+            .getByRole('option')
+            .first(),
+        ).toBeVisible()
+      },
+    ],
+    [
       'search-filters',
       results,
       'super-admin',
@@ -147,6 +162,7 @@ export const albumsShots: ShotList = {
   // Search results can be thousands of photos: their screen is the window.
   overlays: [
     'search-suggestions',
+    'search-suggestions-results',
     'search-filters',
     'search-date',
     'album-select',
