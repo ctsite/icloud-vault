@@ -70,7 +70,7 @@ export function Component() {
       <div className="flex min-w-0 flex-col gap-8">
         <AttentionSection />
         <BackupSection accounts={accounts} />
-        <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-6">
+        <div className="grid grid-cols-1 items-start gap-8 min-[1100px]:grid-cols-2 min-[1100px]:gap-6">
           {/* Before any account there is nothing in the vault to show. */}
           {items.length > 0 ? <VaultCard /> : null}
           <StorageCard accounts={items} />
@@ -252,7 +252,7 @@ function BackupSection({ accounts }: { accounts: ReturnType<typeof useManagedAcc
         {t('iCloud account backups')}
       </SectionTitle>
       {accounts.isPending ? (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 min-[1100px]:grid-cols-2">
           <Skeleton className="h-36 rounded-xl" />
           <Skeleton className="h-36 rounded-xl" />
         </div>

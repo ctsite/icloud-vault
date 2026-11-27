@@ -48,7 +48,7 @@ import {
 } from '@/features/library/list-source'
 import { RemoveFromVaultDialog } from '@/features/library/remove-dialog'
 import { formatNumber } from '@/lib/format'
-import { useIsDesktop } from '@/lib/hooks'
+import { useIsDesktop, useMediaQuery } from '@/lib/hooks'
 import { setThemeColorOverride } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
@@ -109,6 +109,8 @@ export function Component() {
   const source = useMemo(() => sourceFromKey(inKey), [inKey])
   const navigate = useNavigate()
   const desktop = useIsDesktop()
+  // 768–1099 px: the info lies over the photo rather than pushing it aside.
+  const narrow = useMediaQuery('(max-width: 1099.98px)')
   const client = useQueryClient()
   useBlackThemeColor()
 
@@ -429,6 +431,7 @@ export function Component() {
           shownBoxes={shownIds}
           onShowBoxes={onShowBoxes}
           onClose={() => setInfoOpen(false)}
+          overlay={narrow}
         />
       ) : (
         <InfoSheet
@@ -798,8 +801,9 @@ export function Component() {
           </div>
         </div>
         <p className="sr-only">{hint}</p>
+        {narrow ? info : null}
       </main>
-      {info}
+      {narrow ? null : info}
       {removeDialog}
     </div>
   )

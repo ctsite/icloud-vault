@@ -315,7 +315,12 @@ export function InfoPanel({
   shownBoxes,
   onShowBoxes,
   onClose,
-}: InfoProps & { onClose: () => void }) {
+  overlay = false,
+}: InfoProps & {
+  onClose: () => void
+  /** Narrower windows (768–1099 px): over the photo instead of beside it. */
+  overlay?: boolean
+}) {
   const { t, i18n } = useTranslation()
   const headingId = useId()
   const storedText = useStoredText()
@@ -326,7 +331,12 @@ export function InfoPanel({
   return (
     <aside
       aria-labelledby={headingId}
-      className="flex max-h-dvh max-w-full min-w-0 flex-[1_1_360px] flex-col overflow-y-auto border-l border-border bg-card"
+      className={cn(
+        'flex max-h-dvh max-w-full min-w-0 flex-col overflow-y-auto border-l border-border bg-card',
+        overlay
+          ? 'absolute inset-y-0 right-0 z-20 w-[360px] max-w-[85%] shadow-e3'
+          : 'flex-[1_1_360px]',
+      )}
       data-testid="viewer-info"
     >
       <div className="flex items-center justify-between pt-4 pr-3 pb-2 pl-5">

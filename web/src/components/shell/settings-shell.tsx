@@ -17,7 +17,7 @@ import { Count } from '@/components/ui/badge'
 import { Dot } from '@/components/ui/status'
 import { adminDescription, navLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
-import { useIsDesktop } from '@/lib/hooks'
+import { useIsDesktop, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 /** Whether a page is shown inside the settings space (its pages leave the way back to it). */
@@ -81,16 +81,53 @@ const itemClass = cn(
   'aria-[current=page]:bg-primary-soft aria-[current=page]:font-semibold aria-[current=page]:text-primary-soft-foreground aria-[current=page]:[&>svg]:text-current',
 )
 
-/** The list on the left (desktops): the only side list of the site. */
-function SettingsList() {
+/**
+ * The list on the left (desktops): the only side list of the site. Where
+ * the content would be narrower than 560 px beside it, it moves above the
+ * content as rows of links (`row`).
+ */
+function SettingsList({ row = false }: { row?: boolean }) {
   const { t } = useTranslation()
   const { pathname } = useLocation()
   const user = useCurrentUser()
   const admin = user.role === 'admin' || user.role === 'super_admin'
   const marks = useMarks()
+  const name = useSettingsName()
+  if (row) {
+    return (
+      <nav aria-label={name} className="px-5 pt-1 pb-3">
+        <ul className="m-0 flex list-none flex-wrap gap-1 p-0">
+          {settingsNav(admin)
+            .flatMap((group) => group.entries)
+            .map((entry) => {
+              const Icon = entry.icon
+              const mark = marks[entry.key]
+              return (
+                <li key={entry.key}>
+                  <Link
+                    to={entry.to}
+                    aria-current={isNavCurrent(entry, pathname) ? 'page' : undefined}
+                    className={cn(itemClass, 'h-11 rounded-full border border-border')}
+                  >
+                    <Icon />
+                    <span>{navLabel(t, entry.key)}</span>
+                    {mark ? (
+                      <>
+                        <span className="sr-only">{`, ${mark.sr}`}</span>
+                        {mark.node}
+                      </>
+                    ) : null}
+                  </Link>
+                </li>
+              )
+            })}
+        </ul>
+      </nav>
+    )
+  }
   return (
     <nav
-      aria-label={useSettingsName()}
+      aria-label={name}
       className="sticky top-[76px] flex w-[252px] shrink-0 flex-col gap-0.5 self-start pt-1 pr-3 pb-6 pl-5"
     >
       {settingsNav(admin).map((group) => (
@@ -201,6 +238,8 @@ export function SettingsShell() {
   const desktop = useIsDesktop()
   const { pathname } = useLocation()
   const name = useSettingsName()
+  // Beside the list, the content would be narrower than 560 px: the list goes above it.
+  const stacked = useMediaQuery('(max-width: 811.98px)')
   const atList = pathname === paths.settings || pathname === `${paths.settings}/`
   return (
     <InSettings.Provider value={true}>
@@ -249,8 +288,9 @@ export function SettingsShell() {
             <AvatarMenu className="pointer-events-auto size-12" />
           </header>
         )}
+        {desktop && stacked ? <SettingsList row /> : null}
         <div className="flex flex-1 items-start">
-          {desktop ? <SettingsList /> : null}
+          {desktop && !stacked ? <SettingsList /> : null}
           <main
             id="main"
             tabIndex={-1}
