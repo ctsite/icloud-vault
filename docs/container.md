@@ -149,8 +149,9 @@ location / {
 }
 ```
 
-and list the proxy's address in `ICV_TRUSTED_PROXIES` (or System settings),
-so that sign-in limits see the real client and cookies get `Secure`. The
+and list the proxy's address or network in `ICV_TRUSTED_PROXIES`
+(comma-separated), so that sign-in limits see the real client, cookies get
+`Secure` and passkeys see the site's host name. The
 service sends no HSTS header: it would also bind other services on the same
 host name to HTTPS.
 
