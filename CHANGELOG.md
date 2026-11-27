@@ -1,0 +1,50 @@
+# Changelog
+
+Every release of Vault for iCloud, newest first. Versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0, a new minor version
+(0.2.0 after 0.1.x) may change settings or the container's interface
+([docs/container.md](docs/container.md)) in ways that need something done by
+hand; such changes are listed under "Before you upgrade".
+
+Each section is also the release's notes on GitHub and in the website's
+About and updates page, so it keeps this form ([docs/releasing.md](docs/releasing.md)):
+a heading `## <version> - <date>`, one paragraph that says what is new, then
+the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
+
+## 0.1.0 - Unreleased
+
+The first release: back up the photo libraries of several iCloud accounts to
+your own storage, and browse them in a web album of your own.
+
+### Added
+
+- Syncs the photo libraries of one or more Apple IDs, each into its own
+  backup folder: incremental, with every download checked against iCloud's
+  checksum and written atomically.
+- Keeps what iCloud knows about each photo: albums, favourites, hidden
+  photos, titles, captions, keywords, places and edits, in a searchable
+  catalog.
+- A vault: photos deleted in iCloud stay in the backup and on the website.
+  Remove photos yourself with a 30-day trash; see what left iCloud recently;
+  or choose mirror mode, which follows deletions and pauses for unusually
+  large ones.
+- A photo website: timeline, albums, search, a viewer with the photo's
+  details, downloads, hidden photos behind your password, and the vault's
+  trash. It works on phones and can be installed as an app.
+- Users and permissions: a super administrator, administrators and users;
+  each person sees the iCloud accounts they own or were given. Two-step
+  verification, recovery codes, passkeys and an audit log.
+- Linking an Apple ID from the website, with the code from a trusted device,
+  and signing in to Apple again when Apple asks.
+- Thumbnails, previews and web versions of videos, made with libvips and
+  FFmpeg, or taken from Apple's own renditions.
+- Notifications by ntfy, email, Telegram, Discord and webhook.
+- Integrations: API tokens, signed webhooks, an event feed, and annotations
+  that analysis services write back and the search finds; an example service
+  in `examples/webhook-tagger`.
+- Network settings with built-in HTTPS, and certificates that are picked up
+  again when their files change.
+- Update checks, and upgrades from the website (when the QNAP package or the
+  Docker socket allows them) that switch back to the previous version when
+  the new one does not start.
+- A container image for linux/amd64 and linux/arm64.
