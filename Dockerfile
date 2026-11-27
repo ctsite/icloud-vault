@@ -2,6 +2,10 @@
 # builder of Docker 23 and later).
 #
 #   docker build -t icloud-vault .                 everything from source
+#   docker buildx build --platform linux/amd64,linux/arm64 .
+#                                                  both platforms (arm64 on an
+#                                                  amd64 builder needs QEMU for
+#                                                  runtime-base's commands only)
 #   scripts/build-image.sh --prebuilt              from a binary built elsewhere
 #
 # Stages, in this order on purpose:
@@ -10,7 +14,9 @@
 #                 notices: everything the image is, except the program.
 #   prebuilt      runtime-base plus a binary built elsewhere (target/image/).
 #   web           builds the website (Node).
-#   build         builds the program with the website embedded (Rust, musl).
+#   build         builds the program with the website embedded (Rust, musl),
+#                 on the builder's platform for the target's architecture
+#                 (docker/build-program.sh).
 #   runtime       runtime-base plus that program. The default target.
 #
 # Both images that are published or tested (`runtime` and `prebuilt`) are
@@ -90,8 +96,13 @@ COPY web/ ./
 RUN npm run build
 
 # The program, statically linked against musl, with the website embedded.
-FROM ${RUST} AS build
-RUN apk add --no-cache musl-dev gcc g++ make cmake perl pkgconf linux-headers
+# It is compiled on the builder's own platform: natively for the same
+# architecture, cross-compiled (clang, lld) for the other one, so an arm64
+# image built on amd64 runs no compiler under emulation.
+FROM --platform=$BUILDPLATFORM ${RUST} AS build
+ARG TARGETARCH
+COPY --chmod=0755 docker/build-program.sh /usr/local/bin/build-program
+RUN build-program setup "$TARGETARCH"
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
@@ -105,10 +116,11 @@ ENV ICV_WEB_DIST=/web-dist \
     ICV_BUILD_COMMIT=${REVISION} \
     ICV_BUILD_DATE=${CREATED} \
     CARGO_TERM_COLOR=never
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p icloud-vault --bin icloud-vault \
-    && cp target/release/icloud-vault /icloud-vault
+# One cache per architecture: the two builds of a multi-platform image run
+# at the same time.
+RUN --mount=type=cache,id=icloud-vault-registry-${TARGETARCH},target=/usr/local/cargo/registry \
+    --mount=type=cache,id=icloud-vault-target-${TARGETARCH},target=/src/target \
+    build-program build "$TARGETARCH" /icloud-vault
 
 FROM runtime-base AS runtime
 COPY --from=build --chmod=0755 /icloud-vault /usr/local/lib/icloud-vault/icloud-vault
