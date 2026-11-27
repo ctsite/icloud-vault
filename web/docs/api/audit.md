@@ -2,7 +2,7 @@
 
 Administrative actions and sign-ins, newest first, for administrators. The
 server implements `GET /audit` (`crates/icv-server`, `src/routes/activity.rs`);
-this document follows it and marks the **additions**. Types:
+this document follows it. Types:
 `src/api/model/audit.ts` (checked against the server's in
 `src/api/generated/compat.ts`); calls: `src/api/audit.ts`; mock:
 `src/mocks/areas/audit.ts`; page: `/admin/audit`. Conventions and errors are
@@ -30,18 +30,19 @@ AuditEntry = {
 }
 ```
 
-| Parameter | Meaning                                                                                                                                          |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `account` | Only entries about this iCloud account.                                                                                                          |
-| `action`  | Only this action. **Addition**: several, comma-separated, each exact or a prefix ending in `.*` (`token.*,integration.*`), for the kind filters. |
-| `actor`   | Only what this user did.                                                                                                                         |
-| `since`   | **Addition**: only entries at or after this time (RFC 3339), for the time filter.                                                                |
-| `before`  | Entries older than this id: the `nextBefore` of the previous page.                                                                               |
-| `limit`   | 1 to 500, default 100.                                                                                                                           |
+| Parameter | Meaning                                                                                                                                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account` | Only entries about this iCloud account.                                                                                                                                                                   |
+| `action`  | Only these actions: up to 50, comma-separated, each exact (`user.create`) or a prefix ending in `.*` (`token.*,integration.*`), for the kind filters. `auth.*` keeps `auth.sign_in`, not `authx.sign_in`. |
+| `actor`   | Only what this user did.                                                                                                                                                                                  |
+| `since`   | Only entries at or after this time (RFC 3339), for the time filter.                                                                                                                                       |
+| `before`  | Entries older than this id: the `nextBefore` of the previous page.                                                                                                                                        |
+| `limit`   | 1 to 500, default 100.                                                                                                                                                                                    |
 
 Errors: `401 auth.unauthenticated`, `403 auth.forbidden` (not an
-administrator). The server refuses unknown parameters, so without the
-additions the page must not send `since` and must send one action at a time.
+administrator), `422 validation.failed` with `value.invalid` on `action` (an
+empty item, a `*` anywhere but in a `.*` end, more than 50) or on `since` (not
+RFC 3339). The server refuses unknown parameters.
 
 ## The page's filters
 

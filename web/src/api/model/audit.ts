@@ -2,7 +2,6 @@
  * The audit log (docs/api/audit.md): administrative actions and sign-ins,
  * newest first. The server implements `GET /audit`; the types follow its
  * `AuditEntryView` and `AuditPage` (checked in src/api/generated/compat.ts).
- * The time filter and the lists of actions are additions.
  */
 import type { MessageArgs } from '../types'
 
@@ -40,13 +39,13 @@ export interface AuditQuery {
   /** Only entries about this iCloud account. */
   account?: string
   /**
-   * An action (`user.create`). Addition: several, comma-separated, each
-   * exact or a prefix ending in `.*` (`token.*,integration.*`).
+   * Actions: up to 50, comma-separated, each exact (`user.create`) or a
+   * prefix ending in `.*` (`token.*,integration.*`).
    */
   action?: string
   /** Only what this user did. */
   actor?: string
-  /** Addition: only entries at or after this time (RFC 3339). */
+  /** Only entries at or after this time (RFC 3339). */
   since?: string
   before?: string
   /** 1 to 500, default 100. */
