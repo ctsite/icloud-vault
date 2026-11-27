@@ -400,6 +400,8 @@ messages! {
     AUDIT_ACCOUNT_SIGN_IN = "{actor} signed in to Apple for an iCloud account.";
     AUDIT_DELETIONS_CONFIRM = "{actor} let the photos held for an iCloud account go to the trash.";
     AUDIT_DELETIONS_DISMISS = "{actor} kept the photos held for an iCloud account.";
+    AUDIT_FILES_HELD_CONFIRM = "{actor} let the files held for an iCloud account go to the trash.";
+    AUDIT_FILES_HELD_DISMISS = "{actor} kept the files held for an iCloud account.";
     AUDIT_CHANNEL_CREATE = "{actor} added the notification channel {name}.";
     AUDIT_CHANNEL_UPDATE = "{actor} changed the notification channel {name}.";
     AUDIT_CHANNEL_DELETE = "{actor} removed the notification channel {name}.";

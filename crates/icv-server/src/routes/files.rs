@@ -1971,11 +1971,25 @@ pub struct FileSuggestion {
 // ---------------------------------------------------------------------------
 // An account's files settings
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct FilesSelectionView {
     /// Keys of the top-level folders; null: every one.
     pub folders: Option<Vec<String>>,
+    pub new_folders: bool,
+    pub exclude: Vec<String>,
+    pub max_file_bytes: Option<u64>,
+}
+
+/// What the backup of files takes, as a change asks for it.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilesSelectionUpdate {
+    /// Keys of the top-level folders; null: every one; left out: as they
+    /// are. Only those who see the account's files may change them.
+    #[serde(default, deserialize_with = "crate::routes::views::double_option")]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub folders: Option<Option<Vec<String>>>,
     pub new_folders: bool,
     pub exclude: Vec<String>,
     pub max_file_bytes: Option<u64>,
@@ -2112,7 +2126,7 @@ pub async fn get_files_settings(
 pub struct FilesUpdateRequest {
     pub enabled: bool,
     pub folder: Option<String>,
-    pub selection: Option<FilesSelectionView>,
+    pub selection: Option<FilesSelectionUpdate>,
     pub start_sync: Option<bool>,
 }
 
@@ -2131,20 +2145,22 @@ pub async fn put_files_settings(
 ) -> ApiResult<Json<FilesSettingsView>> {
     let l = crate::routes::accounts::load_managed(&state, &s, &id).await?;
     let account = l.account.id;
-    // Choosing folders by name is for those who see the account's files
-    // (an administrator grants themself first, as for photos).
-    if req
-        .selection
-        .as_ref()
-        .is_some_and(|sel| sel.folders.is_some())
-        && !l.standing.sees_files()
-    {
-        return Err(ApiError::forbidden().detail("see the account's files first"));
-    }
     let current = state
         .db(move |c| c.reader()?.files_config(account))
         .await?
         .ok_or_else(ApiError::not_found)?;
+    let mut stored = FilesOptions::parse(&current.options).unwrap_or_default();
+    // Choosing folders by name is for those who see the account's files
+    // (an administrator grants themself first, as for photos). Others may
+    // change the rest: the folders left out, or sent as they are, stay.
+    let folders = req
+        .selection
+        .as_ref()
+        .and_then(|sel| sel.folders.clone())
+        .filter(|f| *f != stored.folders);
+    if folders.is_some() && !l.standing.sees_files() {
+        return Err(ApiError::forbidden().detail("see the account's files first"));
+    }
     // The folder: checked like a photos folder, set once.
     let folder = match req.folder.as_deref() {
         Some(f) => {
@@ -2178,16 +2194,17 @@ pub async fn put_files_settings(
                         ),
                 );
             }
-            let mut o = FilesOptions::parse(&current.options).unwrap_or_default();
-            // Top-level folders iCloud creates after this choice are new.
-            if sel.folders.is_some() && sel.folders != o.folders {
-                o.chosen_at = Some(now_ms());
+            if let Some(folders) = folders {
+                // Top-level folders iCloud creates after this choice are new.
+                if folders.is_some() {
+                    stored.chosen_at = Some(now_ms());
+                }
+                stored.folders = folders;
             }
-            o.folders = sel.folders.clone();
-            o.new_folders = sel.new_folders;
-            o.exclude = sel.exclude.clone();
-            o.max_file_bytes = sel.max_file_bytes;
-            Some(serde_json::to_value(o).map_err(ApiError::internal)?)
+            stored.new_folders = sel.new_folders;
+            stored.exclude = sel.exclude.clone();
+            stored.max_file_bytes = sel.max_file_bytes;
+            Some(serde_json::to_value(&stored).map_err(ApiError::internal)?)
         }
         None => None,
     };

@@ -206,6 +206,17 @@ fn audit_message(r: &AuditRecord, names: &Names) -> Message {
                 pick(m::AUDIT_FILES_EXPIRED, m::AUDIT_FILES_EXPIRED_ONE)
             }
             "files.purge" => pick(m::AUDIT_FILES_CLEAR, m::AUDIT_FILES_CLEAR_ONE),
+            // Mirror mode's holds of files share the photos' actions,
+            // told apart by the detail.
+            "deletions.confirm" | "deletions.dismiss"
+                if r.detail.get("what").and_then(Value::as_str) == Some("files") =>
+            {
+                if r.action == "deletions.confirm" {
+                    m::AUDIT_FILES_HELD_CONFIRM
+                } else {
+                    m::AUDIT_FILES_HELD_DISMISS
+                }
+            }
             "free_space.run" => pick(m::AUDIT_FREE_SPACE_RUN, m::AUDIT_FREE_SPACE_RUN_ONE),
             "free_space.cancel" => m::AUDIT_FREE_SPACE_CANCEL,
             "auth.elevate" if r.detail.get("method").and_then(Value::as_str) == Some("passkey") => {
@@ -686,4 +697,59 @@ pub async fn get_attention(
         update,
         held,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(action: &str, detail: Value) -> AuditRecord {
+        AuditRecord {
+            id: AuditId::new(1),
+            at: 0,
+            actor_user: Some(UserId::new(1)),
+            actor_token: None,
+            actor_name: Some("ann".into()),
+            action: action.into(),
+            target_type: Some("account".into()),
+            target_id: Some(1),
+            account: Some(AccountId::new(1)),
+            ip: None,
+            detail,
+        }
+    }
+
+    #[test]
+    fn held_files_are_worded_as_files() {
+        let names = Names::new();
+        let cases = [
+            (
+                "deletions.dismiss",
+                json!({"kept": 3}),
+                m::AUDIT_DELETIONS_DISMISS,
+            ),
+            (
+                "deletions.confirm",
+                json!({"kept": 0}),
+                m::AUDIT_DELETIONS_CONFIRM,
+            ),
+            (
+                "deletions.dismiss",
+                json!({"kept": 3, "what": "files"}),
+                m::AUDIT_FILES_HELD_DISMISS,
+            ),
+            (
+                "deletions.confirm",
+                json!({"kept": 0, "what": "files"}),
+                m::AUDIT_FILES_HELD_CONFIRM,
+            ),
+        ];
+        for (action, detail, want) in cases {
+            let msg = audit_message(&entry(action, detail.clone()), &names);
+            assert_eq!(msg.message, want.text(), "{action} {detail}");
+            assert_eq!(msg.args["actor"], "ann");
+            assert!(msg.missing().is_empty(), "{action}: {:?}", msg.missing());
+        }
+    }
 }

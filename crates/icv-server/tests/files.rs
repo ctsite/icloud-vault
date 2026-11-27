@@ -569,6 +569,49 @@ async fn nobody_without_the_files_reaches_them() {
         )
         .await;
     assert_eq!((r.status, r.code()), (403, "auth.forbidden"), "{}", r.text);
+    // Ann chooses a folder; Ada may still change the rest, leaving the
+    // folders out or sending them as they are, but not change them.
+    let key = mine_est.body["folders"][0]["key"].clone();
+    let selection = |folders: Option<Value>, exclude: &str| {
+        let mut sel = json!({"newFolders": false, "exclude": [exclude], "maxFileBytes": null});
+        if let Some(f) = folders {
+            sel["folders"] = f;
+        }
+        json!({"enabled": true, "selection": sel})
+    };
+    let path = format!("/api/v1/accounts/{a}/files");
+    let r = w
+        .ann
+        .put(&path, selection(Some(json!([key])), "*.tmp"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["selection"]["folders"], json!([key]));
+    let r = w.ada.put(&path, selection(None, "*.bak")).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["selection"]["folders"], json!([key]));
+    assert_eq!(r.body["selection"]["exclude"], json!(["*.bak"]));
+    let r = w
+        .ada
+        .put(&path, selection(Some(json!([key])), "*.old"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["selection"]["folders"], json!([key]));
+    for other in [Value::Null, json!([])] {
+        let r = w.ada.put(&path, selection(Some(other), "*.old")).await;
+        assert_eq!((r.status, r.code()), (403, "auth.forbidden"), "{}", r.text);
+    }
+    let r = w.ann.put(&path, selection(Some(Value::Null), "")).await;
+    assert_eq!(r.status, 422, "an empty pattern: {}", r.text);
+    let r = w
+        .ann
+        .put(
+            &path,
+            json!({"enabled": true, "selection": {"folders": null, "newFolders": true,
+                   "exclude": [], "maxFileBytes": null}}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["selection"]["folders"], Value::Null);
     // Bob sees the account (its photos) but not its files' settings.
     assert_eq!(
         w.bob

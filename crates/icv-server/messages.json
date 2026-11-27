@@ -1509,7 +1509,19 @@
     "args": [
       "actor"
     ],
+    "message": "{actor} kept the files held for an iCloud account."
+  },
+  {
+    "args": [
+      "actor"
+    ],
     "message": "{actor} kept the photos held for an iCloud account."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} let the files held for an iCloud account go to the trash."
   },
   {
     "args": [
