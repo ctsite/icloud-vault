@@ -14,10 +14,16 @@ export type AccountFilter = 'all' | 'attention' | 'syncing' | 'disabled'
 
 export const accountFilters: readonly AccountFilter[] = ['all', 'attention', 'syncing', 'disabled']
 
-/** Needs someone: Apple's sign-in, repeated failures, or deletions held in mirror mode. */
+/**
+ * Needs someone: Apple's sign-in, repeated failures, or deletions held in
+ * mirror mode, of photos or of files.
+ */
 export function needsAttention(account: AccountSummary): boolean {
   return (
-    account.status === 'needs_reauth' || account.status === 'error' || (account.heldCount ?? 0) > 0
+    account.status === 'needs_reauth' ||
+    account.status === 'error' ||
+    (account.heldCount ?? 0) > 0 ||
+    Boolean(account.files?.heldAt)
   )
 }
 

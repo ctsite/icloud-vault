@@ -462,9 +462,11 @@ FilesSelection = {
 FilesUpdate = {
   enabled: boolean,
   folder?: string,                // required the first time it is turned on (the website sends defaultFolder)
-  selection?: FilesSelection,
+  selection?: FilesSelectionUpdate,
   startSync?: boolean             // with enabled: start a sync now (the last step's "Start the first sync")
 }
+
+FilesSelectionUpdate = FilesSelection, except `folders?: string[] | null`   // left out: the folders stay as they are
 ```
 
 - Nothing is downloaded before the backup is turned on. Turning it on
@@ -477,9 +479,11 @@ FilesUpdate = {
   `fields.folder.code` `files.folder_fixed`).
 - Turning it off stops reading the drive; what the vault holds stays,
   browsable, and is still cleared from the trash on time.
-- Choosing folders (`selection.folders` other than null) is for those who
-  see the account's files: an administrator without a grant gets `403
-auth.forbidden` (grant yourself the files first, as for photos).
+- Changing the folders (`selection.folders` other than they are) is for
+  those who see the account's files: an administrator without a grant gets
+  `403 auth.forbidden` (grant yourself the files first, as for photos). They
+  may change the rest of the selection: the folders left out, or sent as
+  they are, stay (the website leaves them out unless they changed).
 - Errors: `422 validation.failed` with `folder`: a `backup.*` code of the
   folder check, as for the photos folder ([link.md](link.md); `backup.in_use`
   when it overlaps another backup), or `files.folder_fixed`;
@@ -539,7 +543,9 @@ lists the account among the held ones.
 
 Administrators and the owner. Errors: `409 account.nothing_held`, `403
 auth.forbidden` (viewers), `404 not_found`. Audited as `deletions.confirm`
-or `deletions.dismiss` with `detail.what: 'files'`. The hold also ends by
+("{actor} let the files held for an iCloud account go to the trash.") or
+`deletions.dismiss` ("{actor} kept the files held for an iCloud account.")
+with `detail.what: 'files'`. The hold also ends by
 itself when nothing is due any more, and when the account goes back to
 vault mode.
 

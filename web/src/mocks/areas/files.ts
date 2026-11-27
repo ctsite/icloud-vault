@@ -50,6 +50,7 @@ import {
   type FilesEstimate,
   type FilesProgress,
   type FilesSelection,
+  type FilesSelectionUpdate,
   type FilesSettings,
   type FilesUpdate,
   type FileTrashRow,
@@ -1588,7 +1589,13 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const body = await kit.readJson<FilesUpdate>(request)
         const drive = driveOf(state, account)
         // Choosing folders names them: for those who see the files only.
-        if (Array.isArray(body.selection?.folders) && !seesFiles(db, user, account)) {
+        // Left out, or sent as they are, the folders stay.
+        const asked = body.selection?.folders
+        const foldersChange =
+          asked !== undefined &&
+          JSON.stringify(Array.isArray(asked) ? asked.map(String) : null) !==
+            JSON.stringify(drive.selection.folders)
+        if (foldersChange && !seesFiles(db, user, account)) {
           return kit.problem(403, 'auth.forbidden')
         }
         const enabled = body.enabled === true
@@ -1612,7 +1619,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (enabled && folder === null && !fields.folder) {
           fields.folder = { code: 'folder.outside_roots', message: linkMessages.folderOutsideRoots }
         }
-        const selection = body.selection ? normalSelection(body.selection, fields) : drive.selection
+        const selection = body.selection
+          ? normalSelection(body.selection, drive.selection.folders, fields)
+          : drive.selection
         if (Object.keys(fields).length > 0) return kit.validation(fields)
         const now = Date.now()
         const wasOn = drive.enabled
@@ -1690,9 +1699,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
           actor: user,
           action: decision === 'confirm' ? 'deletions.confirm' : 'deletions.dismiss',
           message:
-            decision === 'confirm'
-              ? '{actor} let the photos held for an iCloud account go to the trash.'
-              : '{actor} kept the photos held for an iCloud account.',
+            decision === 'confirm' ? filesAuditMessages.heldConfirmed : filesAuditMessages.heldKept,
           args: { actor: user.displayName },
           accountId: account.id,
           targetType: 'account',
@@ -1829,9 +1836,13 @@ export function handlers(kit: MockKit): HttpHandler[] {
   }
 }
 
-/** A selection as sent, checked: patterns at most 100 of up to 200 characters; a positive size. */
+/**
+ * A selection as sent, checked: patterns at most 100 of up to 200
+ * characters; a positive size. Folders left out stay as they were.
+ */
 function normalSelection(
-  selection: Partial<FilesSelection>,
+  selection: Partial<FilesSelectionUpdate>,
+  folders: string[] | null,
   fields: Record<string, { code: string; message: string }>,
 ): FilesSelection {
   const exclude = Array.isArray(selection.exclude) ? selection.exclude.map(String) : []
@@ -1849,7 +1860,12 @@ function normalSelection(
     }
   }
   return {
-    folders: Array.isArray(selection.folders) ? selection.folders.map(String) : null,
+    folders:
+      selection.folders === undefined
+        ? folders
+        : Array.isArray(selection.folders)
+          ? selection.folders.map(String)
+          : null,
     newFolders: selection.newFolders !== false,
     exclude: exclude.map((p) => p.trim()),
     maxFileBytes: max,
@@ -1943,6 +1959,11 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
   'files-held': (db) => {
     const drive = filesState(db).drives.a_ming
     if (drive) drive.held = { count: 128, at: Date.now() - 2 * hour }
+  },
+  /** Ming chose two of the top-level folders of the drive. */
+  'files-folders-chosen': (db) => {
+    const drive = filesState(db).drives.a_ming
+    if (drive) drive.selection = { ...drive.selection, folders: ['Documents', 'Scans'] }
   },
   /** iCloud throttles the estimate of the first turning on. */
   'files-estimate-busy': (db) => {

@@ -1122,6 +1122,16 @@ export type FilesProgress = {
   bytesTotal?: number | null
 }
 
+/** What the backup of files takes, as a change asks for it. */
+export type FilesSelectionUpdate = {
+  /** Keys of the top-level folders; null: every one; left out: as they
+   * are. Only those who see the account's files may change them. */
+  folders?: string[] | null
+  newFolders: boolean
+  exclude: string[]
+  maxFileBytes?: number | null
+}
+
 export type FilesSelectionView = {
   /** Keys of the top-level folders; null: every one. */
   folders?: string[] | null
@@ -1157,7 +1167,7 @@ export type FileSuggestion = {
 export type FilesUpdateRequest = {
   enabled: boolean
   folder?: string | null
-  selection?: null | FilesSelectionView
+  selection?: null | FilesSelectionUpdate
   startSync?: boolean | null
 }
 

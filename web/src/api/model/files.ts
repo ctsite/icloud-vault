@@ -273,12 +273,21 @@ export interface FilesSettings {
   held: { count: number; heldAt: string } | null
 }
 
+/**
+ * What a change asks the backup of files to take. `folders` left out keeps
+ * the folders as they are; only those who see the account's files may
+ * change them (`403 auth.forbidden`).
+ */
+export type FilesSelectionUpdate = Omit<FilesSelection, 'folders'> & {
+  folders?: string[] | null
+}
+
 /** `PUT /accounts/{id}/files`. */
 export interface FilesUpdate {
   enabled: boolean
   /** Required the first time it is turned on. */
   folder?: string
-  selection?: FilesSelection
+  selection?: FilesSelectionUpdate
   /** With enabled: start a sync now. */
   startSync?: boolean
 }
@@ -394,4 +403,6 @@ export const filesAuditMessages = {
   ),
   filesGrant: msg('{actor} let {target} see the files of an iCloud account.'),
   filesRevoke: msg('{actor} stopped {target} seeing the files of an iCloud account.'),
+  heldConfirmed: msg('{actor} let the files held for an iCloud account go to the trash.'),
+  heldKept: msg('{actor} kept the files held for an iCloud account.'),
 }

@@ -85,14 +85,27 @@ describe('the accounts filter', () => {
     account({ id: 'e', status: 'new' }),
     account({ id: 'f', status: 'disabled' }),
     account({ id: 'g', status: 'ok', heldCount: 1_240 }),
+    account({
+      id: 'h',
+      status: 'ok',
+      files: {
+        enabled: true,
+        state: 'ok',
+        fileCount: 900,
+        bytes: 4_000_000_000,
+        onlyInVaultCount: 0,
+        heldAt: '2026-11-24T02:05:00Z',
+      },
+    }),
   ]
 
-  it('counts what needs attention: sign-in, failures and held deletions', () => {
-    expect(countByFilter(accounts)).toEqual({ all: 7, attention: 3, syncing: 2, disabled: 1 })
+  it('counts what needs attention: sign-in, failures and held deletions of photos or files', () => {
+    expect(countByFilter(accounts)).toEqual({ all: 8, attention: 4, syncing: 2, disabled: 1 })
     expect(accounts.filter((a) => inFilter(a, 'attention')).map((a) => a.id)).toEqual([
       'b',
       'c',
       'g',
+      'h',
     ])
   })
 

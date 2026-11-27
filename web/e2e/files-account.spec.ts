@@ -189,4 +189,22 @@ test.describe('mirror mode and files', () => {
     ).toBeVisible()
     await expect(page.getByRole('checkbox', { name: 'Scans' })).toHaveCount(0)
   })
+
+  test('an administrator without the files changes the rest, and the chosen folders stay', async ({
+    page,
+  }) => {
+    await open(page, '/settings/accounts/a_ming/files', 'admin', 'files-folders-chosen')
+    const some = page.getByText(
+      zhT('Backed up now: some of the top-level folders, chosen by someone who sees the files.'),
+    )
+    await expect(some).toBeVisible()
+    await page.getByLabel(zhT('Leave out items with these names')).fill('*.tmp')
+    const bar = page.getByRole('region', { name: zhT('Changes not applied') })
+    await expect(bar).toContainText(zhT('the names left out'))
+    await expect(bar).not.toContainText(zhT('the folders to back up'))
+    await bar.getByRole('button', { name: zhT('Apply') }).click()
+    await expect(toast(page, zhT('The files settings are saved.'))).toBeVisible()
+    await expect(bar).toHaveCount(0)
+    await expect(some).toBeVisible()
+  })
 })

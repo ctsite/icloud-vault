@@ -496,6 +496,8 @@ for the account, also its removal.
 | `account.sign_in`                               | signed in to Apple again ([link.md](link.md))                                | {actor} signed in to Apple for an iCloud account.                  |
 | `deletions.confirm`                             | held deletions confirmed                                                     | {actor} let the photos held for an iCloud account go to the trash. |
 | `deletions.dismiss`                             | held photos kept                                                             | {actor} kept the photos held for an iCloud account.                |
+| `deletions.confirm` (`detail.what: 'files'`)    | held files confirmed ([files.md](files.md))                                  | {actor} let the files held for an iCloud account go to the trash.  |
+| `deletions.dismiss` (`detail.what: 'files'`)    | held files kept                                                              | {actor} kept the files held for an iCloud account.                 |
 | `access.grant`                                  | a viewer added                                                               | {actor} gave {target} access to an iCloud account.                 |
 | `access.grant` (`detail.role: 'owner'`)         | another owner                                                                | {actor} made {target} the owner of an iCloud account.              |
 | `access.self_grant`                             | an administrator added themself                                              | {actor} gave themself access to an iCloud account.                 |

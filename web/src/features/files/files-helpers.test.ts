@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { appFor, glyphOf, isWaiting, kindLabel } from './kinds'
 import { choose, chooseAll, emptySelection, keepListed } from './selection'
+import { selectionUpdate } from './settings'
 
 import '@/i18n'
 
@@ -49,5 +50,24 @@ describe('choosing files', () => {
     const all = chooseAll(list)
     expect(all.items.size).toBe(4)
     expect([...keepListed(all, list.slice(0, 2)).items.keys()]).toEqual(['a', 'b'])
+  })
+})
+
+describe('the files settings a change sends', () => {
+  const saved = { folders: ['k1'], newFolders: true, exclude: [], maxFileBytes: null }
+
+  it('leaves the folders out when they did not change', () => {
+    const update = selectionUpdate({ ...saved, exclude: ['*.tmp'] }, saved)
+    expect(update).toEqual({ newFolders: true, exclude: ['*.tmp'], maxFileBytes: null })
+    expect('folders' in update).toBe(false)
+  })
+
+  it('sends the folders when they changed, null for every one', () => {
+    expect(selectionUpdate({ ...saved, folders: ['k1', 'k2'] }, saved).folders).toEqual([
+      'k1',
+      'k2',
+    ])
+    const all = selectionUpdate({ ...saved, folders: null }, saved)
+    expect('folders' in all && all.folders).toBe(null)
   })
 })

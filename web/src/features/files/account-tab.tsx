@@ -14,6 +14,7 @@ import { Link } from 'react-router'
 import { EnableFlow } from './enable-flow'
 import { FilesHeldNotice } from './held-notice'
 import { FolderChoice, type FolderDraft } from './folder-choice'
+import { sameFolders, selectionUpdate } from './settings'
 
 import { useViewerChange } from '@/api/accounts'
 import { errorMessage, fieldMessage, hasCode } from '@/api/errors'
@@ -213,7 +214,7 @@ function TurnedOn({ account, settings }: { account: AccountDetail; settings: Fil
     ([userId, files]) => account.fileViewers.includes(userId) !== files,
   )
   const changes: string[] = []
-  if (JSON.stringify(selection.folders) !== JSON.stringify(settings.selection.folders)) {
+  if (!sameFolders(selection, settings.selection)) {
     changes.push(t('the folders to back up'))
   }
   if (selection.newFolders !== settings.selection.newFolders) {
@@ -237,7 +238,12 @@ function TurnedOn({ account, settings }: { account: AccountDetail; settings: Fil
 
   async function apply() {
     try {
-      if (selectionChanged) await update.mutateAsync({ enabled: true, selection })
+      if (selectionChanged) {
+        await update.mutateAsync({
+          enabled: true,
+          selection: selectionUpdate(selection, settings.selection),
+        })
+      }
       for (const [userId, files] of viewerChanges) {
         await viewerChange.mutateAsync({ userId, add: true, files })
       }
