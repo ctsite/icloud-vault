@@ -209,6 +209,10 @@ impl Engine {
             return Ok(None);
         };
         if !config.enabled {
+            // Turned off: what the vault holds still leaves the trash on time.
+            if config.dir.is_some() {
+                vault::after_sync(self, acct).await?;
+            }
             return Ok(None);
         }
         let dir = config
@@ -224,7 +228,7 @@ impl Engine {
         progress(Counters::default());
 
         if api.drive.is_none() || api.drive_records.is_none() {
-            return self.files_unavailable(account, report).await;
+            return self.files_unavailable(acct, report).await;
         }
         // 1. The top level: which app folders are shown.
         let top = match api
@@ -235,7 +239,7 @@ impl Engine {
         {
             Ok(l) => l,
             Err(EngineError::Drive(DriveError::ConsentRequired { .. } | DriveError::NoService)) => {
-                return self.files_unavailable(account, report).await;
+                return self.files_unavailable(acct, report).await;
             }
             Err(e) => return Err(e),
         };
@@ -255,7 +259,7 @@ impl Engine {
         {
             Ok(z) => z,
             Err(EngineError::Drive(DriveError::ConsentRequired { .. })) => {
-                return self.files_unavailable(account, report).await;
+                return self.files_unavailable(acct, report).await;
             }
             Err(e) => return Err(e),
         };
@@ -503,9 +507,10 @@ impl Engine {
 
     async fn files_unavailable(
         &self,
-        account: icv_catalog::AccountId,
+        acct: &Account,
         mut report: FilesReport,
     ) -> Result<Option<FilesReport>> {
+        let account = acct.id;
         tracing::warn!(
             account = account.get(),
             "iCloud Drive cannot be read on the web for this account (Advanced Data Protection?)"
@@ -518,6 +523,8 @@ impl Engine {
             })
             .await?;
         report.unavailable = true;
+        // The vault's part goes on: the trash and kept versions expire.
+        report.vault = vault::after_sync(self, acct).await?;
         Ok(Some(report))
     }
 

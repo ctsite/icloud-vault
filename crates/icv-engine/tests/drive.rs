@@ -215,3 +215,118 @@ fn a_full_sync_after_a_refused_token_changes_nothing() {
     assert_eq!(f.downloads.downloaded, 0);
     assert_eq!(tree(&dir), before);
 }
+
+#[test]
+fn only_the_chosen_top_level_folders_and_new_ones_are_downloaded() {
+    let h = Harness::new();
+    let s = h.fake.drive_sample();
+    let dir = h.dir.path().join("photos").join("family-files");
+    let documents = s.folders[0].rsplit("::").next().unwrap().to_owned();
+    // Chosen after the sample was made (iCloud's times are whole seconds).
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let options = serde_json::json!({
+        "folders": [format!("d:{documents}")],
+        "new_folders": true,
+        "chosen_at": icv_catalog::time::now_ms(),
+    });
+    h.catalog()
+        .writer()
+        .unwrap()
+        .set_files_settings(
+            &Actor::system(),
+            h.account,
+            &FilesUpdate {
+                enabled: true,
+                dir: Some(dir.to_str().unwrap()),
+                options: Some(&options),
+            },
+            0,
+        )
+        .unwrap();
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!(f.downloads.failed, 0, "{f:?}");
+    let t = tree(&dir);
+    assert!(t.iter().any(|p| p == "Documents/Report.pdf"), "{t:?}");
+    assert!(t.iter().any(|p| p == "README"), "loose files always: {t:?}");
+    assert!(!t.iter().any(|p| p.starts_with("Pages")), "{t:?}");
+    assert!(!t.iter().any(|p| p.starts_with("Numbers")), "{t:?}");
+    let skipped: Vec<String> = h
+        .catalog()
+        .reader()
+        .unwrap()
+        .drive_tree(h.account)
+        .unwrap()
+        .into_iter()
+        .filter(|r| !r.selected)
+        .map(|r| r.display_name())
+        .collect();
+    assert!(skipped.iter().any(|n| n == "Letter.pages"), "{skipped:?}");
+
+    // A top-level folder made in iCloud after the choice is new: taken.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let later = h
+        .fake
+        .drive_folder("FOLDER::com.apple.CloudDocs::root", "Later");
+    h.fake
+        .drive_file(&later, "note", Some("txt"), b"new\n".to_vec());
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!(f.downloads.downloaded, 1, "{f:?}");
+    assert!(dir.join("Later/note.txt").is_file());
+    assert!(!dir.join("Pages").exists());
+}
+
+#[test]
+fn the_files_trash_still_expires_once_the_backup_is_turned_off() {
+    let h = Harness::new();
+    h.fake.drive_sample();
+    let dir = enable(&h);
+    h.sync(SyncMode::Auto);
+    let cat = h.catalog();
+    let report = cat
+        .reader()
+        .unwrap()
+        .drive_tree(h.account)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.display_name() == "Report.pdf")
+        .unwrap()
+        .id;
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    rt.block_on(engine.trash_files(&Actor::system(), h.account, vec![report]))
+        .unwrap();
+    // A trash period of no days, and the backup turned off.
+    cat.writer()
+        .unwrap()
+        .set_vault_policy(
+            &Actor::system(),
+            h.account,
+            &icv_catalog::VaultPolicy {
+                trash_days: 0,
+                ..icv_catalog::VaultPolicy::default()
+            },
+            0,
+        )
+        .unwrap();
+    cat.writer()
+        .unwrap()
+        .set_files_settings(
+            &Actor::system(),
+            h.account,
+            &FilesUpdate {
+                enabled: false,
+                dir: None,
+                options: None,
+            },
+            0,
+        )
+        .unwrap();
+    assert!(dir.join("Documents/Report.pdf").is_file());
+    let r = h.sync(SyncMode::Auto);
+    assert!(r.files.is_none(), "the drive is not read");
+    assert!(
+        !dir.join("Documents/Report.pdf").exists(),
+        "cleared on time"
+    );
+    assert!(dir.join("Documents/Notes.txt").is_file(), "the rest stays");
+}

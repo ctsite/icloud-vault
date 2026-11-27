@@ -436,6 +436,25 @@ async fn nobody_without_the_files_reaches_them() {
         format!("/api/v1/files/items/{notes_id}/text"),
         format!("/api/v1/files/items/{report}/versions/1"),
     ];
+    // Something in Ann's trash and something that left iCloud, so the
+    // lists below have rows of her account to keep from others.
+    let r = w
+        .ann
+        .post("/api/v1/files/remove", json!({"ids": [notes_id]}))
+        .await;
+    assert_eq!(r.body["removed"], 1, "{}", r.text);
+    w.fake.drive_delete(&w.sample.files[7]);
+    sync_and_settle(&w.ann, a).await;
+    let mine = |v: &Value| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["accountId"] == *a)
+            .count()
+    };
+    assert_eq!(mine(&w.ann.get("/api/v1/files/trash").await.body), 1);
+    assert_eq!(mine(&w.ann.get("/api/v1/files/left-icloud").await.body), 1);
     // Bob views Ann's photos, not her files; Ada administers without a
     // grant; Dee owns another account.
     for (who, c) in [("bob", &w.bob), ("ada", &w.ada), ("dee", &w.dee)] {
@@ -495,9 +514,31 @@ async fn nobody_without_the_files_reaches_them() {
             );
         }
         let t = c.get("/api/v1/files/trash").await;
+        assert_eq!(t.status, 200, "{who}: {}", t.text);
+        assert_eq!(mine(&t.body), 0, "{who}: {}", t.text);
+        let t = c.get(&format!("/api/v1/files/trash?accounts={a}")).await;
+        assert_eq!(mine(&t.body), 0, "{who}: {}", t.text);
+        let l = c.get("/api/v1/files/left-icloud").await;
+        assert_eq!(l.status, 200, "{who}: {}", l.text);
+        assert_eq!(mine(&l.body), 0, "{who}: {}", l.text);
+        let e = c
+            .post("/api/v1/files/trash/empty", json!({"accounts": [a]}))
+            .await;
+        assert_eq!(
+            (e.status, e.code()),
+            (404, "not_found"),
+            "{who}: {}",
+            e.text
+        );
+        let loc = c.get("/api/v1/files/locations").await;
         assert!(
-            t.body["items"].as_array().unwrap().is_empty() || who == "dee",
-            "{who}"
+            loc.body["drives"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["accountId"] != *a),
+            "{who}: {}",
+            loc.text
         );
         let acc = c.get(&format!("/api/v1/accounts/{a}")).await;
         if acc.status == 200 {
@@ -556,8 +597,24 @@ async fn nobody_without_the_files_reaches_them() {
     );
     // Tokens: without drive:read, refused; with it, its accounts only.
     let photos = token(&w.root, &["catalog:read", "files:read"], a).await;
-    let r = bearer(&w.ann, &photos, "/api/v1/files/locations").await;
-    assert_eq!((r.status, r.code()), (403, "auth.forbidden"), "{}", r.text);
+    for p in [
+        "/api/v1/files/locations",
+        "/api/v1/files/trash",
+        "/api/v1/files/left-icloud",
+        "/api/v1/files/search?q=report",
+    ] {
+        let r = bearer(&w.ann, &photos, p).await;
+        assert_eq!(
+            (r.status, r.code()),
+            (403, "auth.forbidden"),
+            "{p}: {}",
+            r.text
+        );
+    }
+    let r = bearer(&w.ann, &photos, &format!("/api/v1/files/items/{report}")).await;
+    assert_eq!(r.status, 403, "{}", r.text);
+    let s = bearer(&w.ann, &photos, "/api/v1/search/suggestions?q=report").await;
+    assert_eq!(s.body["files"], json!([]), "{}", s.text);
     let ev = bearer(&w.ann, &photos, "/api/v1/integrations/events?limit=1000").await;
     assert!(
         ev.body["items"]

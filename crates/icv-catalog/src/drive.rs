@@ -209,6 +209,8 @@ pub struct DriveTreeRow {
     pub first_seen_at: i64,
     pub checksum: Option<String>,
     pub content_tag: Option<String>,
+    /// When iCloud says it was created.
+    pub birth_ms: Option<i64>,
 }
 
 impl DriveTreeRow {
@@ -1316,7 +1318,7 @@ impl Reader<'_> {
                 "SELECT i.id, i.zone_id, z.zone_name, z.app_name, i.doc, i.parent_doc, i.kind,
                         i.name, i.extension, i.size, i.local_path, i.area, i.icloud_state,
                         i.in_tree, i.selected, i.announced, i.first_seen_at, i.checksum,
-                        i.content_tag
+                        i.content_tag, i.birth_ms
                  FROM drive_items i JOIN drive_zones z ON z.id = i.zone_id
                  WHERE i.account_id = ?1 ORDER BY i.first_seen_at, i.id",
             )?;
@@ -1343,6 +1345,7 @@ impl Reader<'_> {
                         first_seen_at: r.get(16)?,
                         checksum: r.get(17)?,
                         content_tag: r.get(18)?,
+                        birth_ms: r.get(19)?,
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?)

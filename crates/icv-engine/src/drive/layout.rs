@@ -29,9 +29,9 @@ use crate::layout::{collision_name, fold, sanitize_component, sanitize_file_name
 pub struct FilesOptions {
     /// Keys of the top-level folders to back up; `None`: every one.
     pub folders: Option<Vec<String>>,
-    /// The keys shown when the choice was made: a top-level folder not
-    /// among them is new.
-    pub known: Vec<String>,
+    /// When the choice was made (ms): a top-level folder iCloud created
+    /// later is new.
+    pub chosen_at: Option<i64>,
     /// Back up top-level folders added later.
     pub new_folders: bool,
     /// Name patterns (`*` for any text), case aside.
@@ -44,7 +44,7 @@ impl Default for FilesOptions {
     fn default() -> Self {
         Self {
             folders: None,
-            known: Vec::new(),
+            chosen_at: None,
             new_folders: true,
             exclude: Vec::new(),
             max_file_bytes: None,
@@ -61,12 +61,17 @@ impl FilesOptions {
             .map_err(|e| EngineError::Config(format!("files options: {e}")))
     }
 
-    fn folder_wanted(&self, key: &str) -> bool {
+    /// Whether a top-level folder is backed up: chosen, or created in
+    /// iCloud after the choice while new folders are taken too.
+    pub fn folder_wanted(&self, key: &str, birth_ms: Option<i64>) -> bool {
         match &self.folders {
             None => true,
             Some(list) => {
                 list.iter().any(|k| k == key)
-                    || (self.new_folders && !self.known.iter().any(|k| k == key))
+                    || (self.new_folders
+                        && birth_ms
+                            .zip(self.chosen_at)
+                            .is_some_and(|(born, chosen)| born > chosen))
             }
         }
     }
@@ -238,7 +243,8 @@ pub fn plan(rows: &[DriveTreeRow], options: &FilesOptions, root: &Path) -> Resul
                     // The top-level choice, the exclusions, the size limit.
                     let wanted_top = if Some(i) == drive_root {
                         row.kind == DriveKind::File
-                            || options.folder_wanted(&top_key(&row.zone_name, &row.doc))
+                            || options
+                                .folder_wanted(&top_key(&row.zone_name, &row.doc), row.birth_ms)
                     } else {
                         top_selected[i]
                     };
@@ -403,18 +409,19 @@ mod tests {
     fn choices_of_top_level_folders() {
         let o = FilesOptions {
             folders: Some(vec!["d:A".into()]),
-            known: vec!["d:A".into(), "d:B".into()],
+            chosen_at: Some(1_000),
             new_folders: true,
             ..FilesOptions::default()
         };
-        assert!(o.folder_wanted("d:A"));
-        assert!(!o.folder_wanted("d:B"));
-        assert!(o.folder_wanted("d:C"), "new since the choice");
+        assert!(o.folder_wanted("d:A", Some(500)));
+        assert!(!o.folder_wanted("d:B", Some(500)));
+        assert!(!o.folder_wanted("d:B", None), "unknown age: not new");
+        assert!(o.folder_wanted("d:C", Some(2_000)), "new since the choice");
         let o = FilesOptions {
             new_folders: false,
             ..o
         };
-        assert!(!o.folder_wanted("d:C"));
+        assert!(!o.folder_wanted("d:C", Some(2_000)));
         assert_eq!(
             top_key("com.apple.Pages", "documents"),
             "app:com.apple.Pages"

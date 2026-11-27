@@ -2146,16 +2146,9 @@ pub async fn put_files_settings(
                 );
             }
             let mut o = FilesOptions::parse(&current.options).unwrap_or_default();
-            // The folders shown now count as known: a later one is new.
-            if sel.folders.is_some() {
-                o.known = sel.folders.clone().unwrap_or_default();
-                if let Some(f) = &o.folders {
-                    for k in f {
-                        if !o.known.contains(k) {
-                            o.known.push(k.clone());
-                        }
-                    }
-                }
+            // Top-level folders iCloud creates after this choice are new.
+            if sel.folders.is_some() && sel.folders != o.folders {
+                o.chosen_at = Some(now_ms());
             }
             o.folders = sel.folders.clone();
             o.new_folders = sel.new_folders;
