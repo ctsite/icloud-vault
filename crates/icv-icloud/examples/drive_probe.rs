@@ -1243,8 +1243,8 @@ async fn fetch_to(
         dl.offset,
         dl.total_size,
         dl.content_length,
-        dl.content_type,
-        dl.headers
+        dl.content_type(),
+        dl.headers()
             .iter()
             .map(|(k, v)| match k.as_str() {
                 "accept-ranges" | "content-range" | "cache-control" => {
@@ -1262,7 +1262,7 @@ async fn fetch_to(
         .mode(0o600)
         .open(file)?;
     let mut got: u64 = 0;
-    while let Some(chunk) = dl.chunk().await.map_err(DriveError::from)? {
+    while let Some(chunk) = dl.chunk().await? {
         let take = match stop_after {
             Some(limit) => (limit - got).min(chunk.len() as u64) as usize,
             None => chunk.len(),
@@ -1490,7 +1490,7 @@ async fn ck_item(
         }
     };
     let mut bytes = Vec::new();
-    while let Some(chunk) = dl.chunk().await.map_err(DriveError::from)? {
+    while let Some(chunk) = dl.chunk().await? {
         bytes.extend_from_slice(&chunk);
     }
     write_file(&path, &bytes)?;
@@ -1498,7 +1498,7 @@ async fn ck_item(
         "{field}: HTTP {}, {} bytes (record says {size:?}), type {:?}, first bytes {}, fileChecksum matches {:?}",
         dl.status,
         bytes.len(),
-        dl.content_type,
+        dl.content_type(),
         hex(&bytes[..bytes.len().min(8)]),
         sum.as_ref().and_then(|c| c.matches(&bytes))
     );

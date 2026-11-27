@@ -52,6 +52,21 @@ pub struct SyncProgress {
     pub current_file: Option<String>,
     /// Files that failed in this run so far.
     pub failed: u64,
+    /// The backup of iCloud Drive in this run; only for those who see the
+    /// account's files (`null` for anyone else).
+    pub files: Option<FilesProgress>,
+}
+
+/// The backup of files in a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesProgress {
+    /// Files of iCloud Drive downloaded in this run.
+    pub done: u64,
+    /// Files this run will download, once the drive was read.
+    pub total: Option<u64>,
+    pub bytes_done: u64,
+    pub bytes_total: Option<u64>,
 }
 
 /// What is known of a run in progress.
@@ -95,6 +110,7 @@ fn stage_of(p: Phase) -> &'static str {
         Phase::Downloading => "downloading",
         Phase::Deletions | Phase::Done => "organizing",
         Phase::Media => "previews",
+        Phase::Files => "files",
     }
 }
 
@@ -304,7 +320,15 @@ impl AppState {
             match live.get_mut(&account) {
                 Some(l) if l.run == run => {
                     let now = Instant::now();
-                    if phase == Phase::Downloading || c.files_downloaded > 0 {
+                    if phase == Phase::Files {
+                        // The files' own figures; the photos' stay.
+                        if c.drive_total.is_some() || c.drive_done > 0 {
+                            l.counters.drive_done = c.drive_done;
+                            l.counters.drive_total = c.drive_total;
+                            l.counters.drive_bytes = c.drive_bytes;
+                            l.counters.drive_bytes_total = c.drive_bytes_total;
+                        }
+                    } else if phase == Phase::Downloading || c.files_downloaded > 0 {
                         // The listing phases report no counters: keep the
                         // download's.
                         l.counters = c;
@@ -397,7 +421,22 @@ fn progress_view(l: &Live, paused: bool) -> SyncProgress {
         seconds_left,
         current_file: None,
         failed: l.counters.files_failed,
+        files: (l.phase == Phase::Files || l.counters.drive_total.is_some()).then(|| {
+            FilesProgress {
+                done: l.counters.drive_done,
+                total: l.counters.drive_total,
+                bytes_done: l.counters.drive_bytes,
+                bytes_total: l.counters.drive_bytes_total,
+            }
+        }),
     }
+}
+
+/// Takes the files' figures out of a progress for those who do not see
+/// the account's files.
+pub fn without_files(mut p: SyncProgress) -> SyncProgress {
+    p.files = None;
+    p
 }
 
 /// Forwards the engine's events to the event stream until shutdown.
@@ -429,6 +468,16 @@ pub(crate) async fn forward_engine_events(state: AppState) {
             }
             Ok(EngineEvent::LibraryChanged { account, reason }) => {
                 state.library_changed(account, reason.as_str());
+            }
+            Ok(EngineEvent::FilesChanged { account, reason }) => {
+                state.publish(ServerEvent {
+                    audience: Audience::AccountFiles(account),
+                    event: "files.changed".into(),
+                    data: serde_json::json!({
+                        "accountId": account.to_string(),
+                        "reason": reason.as_str(),
+                    }),
+                });
             }
             Ok(EngineEvent::NeedsReauth { account }) => {
                 state.account_updated(account);

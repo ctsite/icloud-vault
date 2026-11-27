@@ -1211,6 +1211,7 @@ async fn progress_or_run(state: &AppState, account: AccountId, run: SyncRunId) -
         seconds_left: None,
         current_file: None,
         failed: 0,
+        files: None,
     }
 }
 

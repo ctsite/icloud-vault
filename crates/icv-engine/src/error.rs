@@ -21,6 +21,9 @@ pub enum EngineError {
     #[error("iCloud: {0}")]
     Photos(#[from] PhotosError),
 
+    #[error("iCloud Drive: {0}")]
+    Drive(#[from] icv_icloud::drive::DriveError),
+
     #[error("sign-in service: {0}")]
     Auth(#[from] AuthError),
 
@@ -85,7 +88,7 @@ impl EngineError {
             }
             Self::Io { .. } => ("sync.write_failed", json!({})),
             Self::Config(_) | Self::Invalid(_) => ("sync.config_invalid", json!({})),
-            Self::Photos(_) | Self::Auth(_) => ("sync.icloud_error", json!({})),
+            Self::Photos(_) | Self::Auth(_) | Self::Drive(_) => ("sync.icloud_error", json!({})),
             Self::Catalog(_) | Self::Task(_) => ("sync.failed", json!({})),
         }
     }

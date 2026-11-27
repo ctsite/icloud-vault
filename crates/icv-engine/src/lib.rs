@@ -31,6 +31,7 @@ pub mod api;
 pub mod config;
 pub mod deletions;
 pub mod download;
+pub mod drive;
 mod error;
 pub mod free_space;
 pub mod fsx;
@@ -60,11 +61,15 @@ pub use config::{
 };
 pub use deletions::{DeletionReport, PURGE_EMPTY, PURGE_EXPIRED, PURGE_NOW, PurgeSelection};
 pub use download::DownloadReport;
+pub use drive::{
+    EstimateError, EstimateFolder, FILES_UNAVAILABLE, FilesEstimate, FilesOptions, FilesPurge,
+    FilesReport, FilesVaultReport, top_key,
+};
 pub use error::{EngineError, Result};
 pub use free_space::{BatchAnswer, BatchItem, FreeSpaceSession, ItemOutcome};
 pub use layout::{DEFAULT_TEMPLATE, Template};
 pub use media::MediaReport;
-pub use progress::{Cancel, Counters, EngineEvent, LibraryChange, Phase};
+pub use progress::{Cancel, Counters, EngineEvent, FilesChange, LibraryChange, Phase};
 pub use rearrange::RearrangeReport;
 pub use schedule::{Cron, Schedule, Window};
 pub use scheduler::Scheduler;

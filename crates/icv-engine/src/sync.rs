@@ -140,6 +140,11 @@ pub struct SyncReport {
     /// Planning the media work failed (recorded with the run's failures;
     /// the sync itself succeeded and the next run plans again).
     pub media_error: Option<String>,
+    /// The backup of iCloud Drive (when the account has it on).
+    pub files: Option<crate::drive::FilesReport>,
+    /// The files phase failed (recorded with the run's failures; the
+    /// photos' part succeeded).
+    pub files_error: Option<String>,
     pub elapsed_ms: u64,
 }
 
@@ -207,6 +212,8 @@ struct Body {
     dry_run: Option<DryRunPlan>,
     media: Option<crate::media::MediaReport>,
     media_error: Option<String>,
+    files: Option<crate::drive::FilesReport>,
+    files_error: Option<String>,
 }
 
 enum Walk {
@@ -355,6 +362,8 @@ impl Engine {
             dry_run: None,
             media: None,
             media_error: None,
+            files: None,
+            files_error: None,
             elapsed_ms,
         };
         if let Some(b) = body {
@@ -364,6 +373,8 @@ impl Engine {
             report.dry_run = b.dry_run;
             report.media = b.media;
             report.media_error = b.media_error;
+            report.files = b.files;
+            report.files_error = b.files_error;
         }
         if needs_reauth {
             let now = icv_catalog::time::now_ms();
@@ -389,6 +400,14 @@ impl Engine {
             "requests": report.requests.total,
             "bytes": report.requests.bytes_downloaded,
             "dry_run": report.dry_run,
+            "files": report.files.as_ref().map(|f| serde_json::json!({
+                "added": f.apply.added,
+                "updated": f.downloads.updated,
+                "left_icloud": f.apply.left_icloud,
+                "failed": f.downloads.failed,
+                "downloaded": f.downloads.downloaded,
+                "unavailable": f.unavailable,
+            })),
         });
         let now = icv_catalog::time::now_ms();
         let e2 = error.clone();
@@ -482,6 +501,26 @@ impl Engine {
             Ok(c) => c.with_observer(counter.observer()),
             Err(e) => return (Err(e.into()), Some(auth.state())),
         };
+        // iCloud Drive, when the account backs up its files and the login
+        // offers it (an account without it is marked so by the phase).
+        let account = acct.id;
+        let files_on = inner
+            .db(move |c| c.reader()?.files_config(account))
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|f| f.enabled);
+        let drive = if files_on && req.mode != SyncMode::DryRun {
+            match (auth.drive_client(&login), auth.drive_records_client(&login)) {
+                (Ok(d), Ok(r)) => Some((
+                    d.with_observer(counter.observer()),
+                    r.with_observer(counter.observer()),
+                )),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let concurrency = settings
             .options
             .concurrency
@@ -501,7 +540,8 @@ impl Engine {
                 cancel,
                 paused,
             )
-            .counting(requests),
+            .counting(requests)
+            .with_drive(drive),
         );
         let body = self.run_with_api(acct, settings, run, req, &api).await;
         let state = api.session_state().await;
@@ -687,6 +727,54 @@ impl Engine {
                 }
             }
         }
+        // The backup of files, after the photos. A failure of its own is
+        // recorded and does not fail the photos' part; a stop (session,
+        // throttling, cancelling) stops the run as usual.
+        let mut files = None;
+        let mut files_error = None;
+        if !dry {
+            self.progress(account, run, Phase::Files, Counters::default());
+            match self
+                .sync_files(api, acct, run, req.mode == SyncMode::Full)
+                .await
+            {
+                Ok(f) => {
+                    let now = icv_catalog::time::now_ms();
+                    inner
+                        .db(move |c| {
+                            c.writer()?
+                                .resolve_sync_failures(account, "files_phase", now)
+                        })
+                        .await?;
+                    files = f;
+                }
+                Err(
+                    e @ (EngineError::Cancelled
+                    | EngineError::NeedsReauth
+                    | EngineError::SessionRejected
+                    | EngineError::Throttled { .. }),
+                ) => return Err(e),
+                Err(e) => {
+                    tracing::warn!(account = account.get(), error = %e, "backing up files failed");
+                    let msg = e.to_string();
+                    let m = msg.clone();
+                    let now = icv_catalog::time::now_ms();
+                    inner
+                        .db(move |c| {
+                            c.writer()?.record_sync_failure(
+                                Some(run),
+                                account,
+                                "files_phase",
+                                &m,
+                                true,
+                                now,
+                            )
+                        })
+                        .await?;
+                    files_error = Some(msg);
+                }
+            }
+        }
         let downloads = downloader.map(|d| d.report()).unwrap_or_default();
         // Plan the media work of what landed; the jobs run on their own. A
         // failure here is recorded and does not fail the sync: the next run
@@ -734,6 +822,8 @@ impl Engine {
             dry_run: plan,
             media,
             media_error,
+            files,
+            files_error,
         })
     }
 

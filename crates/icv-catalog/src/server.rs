@@ -469,6 +469,8 @@ impl Reader<'_> {
             for f in failures {
                 let file_name: Option<String> = match f.file {
                     Some(file) => stmt.query_row([file], |r| r.get(0)).optional()?.flatten(),
+                    // A file of iCloud Drive is named by the failure itself.
+                    None if f.stage == "files" => f.record_name.clone(),
                     None => None,
                 };
                 out.push(FailureDetail {

@@ -27,6 +27,6 @@ mod walk;
 pub use client::{CLOUD_DOCS_ZONE, DriveClient, FolderRequest, ROOT_ID, Service, TRASH_ID};
 pub use cloudkit::{CONTAINER as CLOUDKIT_CONTAINER, DriveRecordsClient};
 pub use error::DriveError;
-pub use items::{DownloadToken, DriveId, DriveItem, FileToken, ItemKind, Listing};
+pub use items::{DownloadToken, DriveDownload, DriveId, DriveItem, FileToken, ItemKind, Listing};
 pub use records::{Asset, DriveRecord, RecordKind};
 pub use walk::{TreeWalk, WalkPage, Walked};

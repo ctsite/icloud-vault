@@ -837,7 +837,11 @@ impl Writer<'_> {
             let [old] = olds.as_slice() else { continue };
             let old = *old;
             tx.execute(
-                "UPDATE drive_files SET item_id = ?2 WHERE item_id = ?1",
+                "UPDATE drive_files SET item_id = ?2,
+                     content_tag = CASE WHEN superseded_at IS NULL
+                                        THEN (SELECT content_tag FROM drive_items WHERE id = ?2)
+                                        ELSE content_tag END
+                 WHERE item_id = ?1",
                 params![old, new],
             )?;
             tx.execute(
@@ -1120,6 +1124,23 @@ impl Writer<'_> {
         Ok(state)
     }
 
+    /// A content on the NAS whose file iCloud now names with another tag
+    /// but the same size and checksum (the same bytes, for example an item
+    /// put back from Recently Deleted) is taken as the current one: nothing
+    /// to download. Returns how many.
+    pub fn keep_same_drive_contents(&mut self, account: AccountId) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE drive_files SET content_tag = (SELECT i.content_tag FROM drive_items i
+                                                   WHERE i.id = drive_files.item_id)
+             WHERE account_id = ?1 AND superseded_at IS NULL
+               AND state IN ('verified', 'downloaded') AND checksum IS NOT NULL
+               AND EXISTS (SELECT 1 FROM drive_items i WHERE i.id = drive_files.item_id
+                           AND i.content_tag IS NOT drive_files.content_tag
+                           AND i.checksum = drive_files.checksum AND i.size = drive_files.size)",
+            [account],
+        )?)
+    }
+
     /// Files given up on (`failed`) become wanted again, for a manual retry.
     pub fn retry_failed_drive_files(&mut self, account: AccountId) -> Result<usize> {
         Ok(self.conn().execute(
@@ -1153,6 +1174,52 @@ impl Writer<'_> {
                 .execute([f])?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// A failure of the backup of files, named by the file (shown only to
+    /// those who see the account's files).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_sync_failure_named(
+        &mut self,
+        run: Option<SyncRunId>,
+        account: AccountId,
+        stage: &str,
+        name: &str,
+        error: &str,
+        retryable: bool,
+        now: i64,
+    ) -> Result<()> {
+        let error: String = error.chars().take(1000).collect();
+        // One open failure per file: the latest.
+        self.conn().execute(
+            "UPDATE sync_failures SET resolved_at = ?4
+             WHERE account_id = ?1 AND stage = ?2 AND record_name = ?3 AND resolved_at IS NULL
+               AND file_id IS NULL",
+            params![account, stage, name, now],
+        )?;
+        self.conn().execute(
+            "INSERT INTO sync_failures (run_id, account_id, record_name, stage, error, retryable,
+                                        created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![run, account, name, stage, error, retryable, now],
+        )?;
+        Ok(())
+    }
+
+    /// Marks the failures of a named file as resolved (it downloaded).
+    pub fn resolve_sync_failures_named(
+        &mut self,
+        account: AccountId,
+        stage: &str,
+        name: &str,
+        now: i64,
+    ) -> Result<()> {
+        self.conn().execute(
+            "UPDATE sync_failures SET resolved_at = ?4
+             WHERE account_id = ?1 AND stage = ?2 AND record_name = ?3 AND resolved_at IS NULL",
+            params![account, stage, name, now],
+        )?;
         Ok(())
     }
 

@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use icv_icloud::AuthClient;
 use icv_icloud::auth::{Exchange, Observer};
+use icv_icloud::drive::{DriveClient, DriveError, DriveRecordsClient};
 use icv_icloud::photos::{PhotosClient, PhotosError};
 use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -85,6 +86,10 @@ pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub(crate) struct Api {
     pub client: PhotosClient,
+    /// iCloud Drive's folder service and its CloudKit container, when the
+    /// account backs up its files (and the login offers them).
+    pub drive: Option<DriveClient>,
+    pub drive_records: Option<DriveRecordsClient>,
     auth: tokio::sync::Mutex<AuthClient>,
     permits: Arc<Semaphore>,
     limits: ApiLimits,
@@ -123,6 +128,8 @@ impl Api {
     ) -> Self {
         Self {
             client,
+            drive: None,
+            drive_records: None,
             auth: tokio::sync::Mutex::new(auth),
             permits: Arc::new(Semaphore::new(limits.concurrency.max(1))),
             limits,
@@ -140,6 +147,16 @@ impl Api {
     /// the run).
     pub fn counting(mut self, under_way: Arc<std::sync::atomic::AtomicUsize>) -> Self {
         self.under_way = under_way;
+        self
+    }
+
+    /// Adds iCloud Drive's clients: requests to them share the account's
+    /// limits with the photos' (one budget of requests per account).
+    pub fn with_drive(mut self, drive: Option<(DriveClient, DriveRecordsClient)>) -> Self {
+        if let Some((d, r)) = drive {
+            self.drive = Some(d);
+            self.drive_records = Some(r);
+        }
         self
     }
 
@@ -243,6 +260,62 @@ impl Api {
         match auth.validate().await? {
             Some(login) if login.is_trusted() => Ok(()),
             _ => Err(EngineError::NeedsReauth),
+        }
+    }
+
+    /// Runs one call to iCloud Drive with the account's rules. A refusal
+    /// for want of device consent (HTTP 423, Advanced Data Protection) is
+    /// returned as it is, without checking the session: it concerns the
+    /// drive only.
+    pub async fn call_drive<T: Send>(
+        &self,
+        f: impl for<'c> Fn(&'c DriveClient) -> BoxFuture<'c, Result<T, DriveError>> + Send + Sync,
+    ) -> Result<T> {
+        let client = self
+            .drive
+            .as_ref()
+            .ok_or(EngineError::Drive(DriveError::NoService))?;
+        loop {
+            let permit = self.permit().await?;
+            let r = f(client).await;
+            drop(permit);
+            match r {
+                Ok(v) => {
+                    self.throttle_waits.store(0, Ordering::SeqCst);
+                    return Ok(v);
+                }
+                Err(DriveError::Throttled { retry_after, .. }) => self.on_throttle(retry_after)?,
+                Err(e @ DriveError::ConsentRequired { .. }) => return Err(EngineError::Drive(e)),
+                Err(e) if e.is_session_problem() => self.on_session_rejected().await?,
+                Err(e) => return Err(EngineError::Drive(e)),
+            }
+        }
+    }
+
+    /// Runs one call to iCloud Drive's CloudKit container with the
+    /// account's rules.
+    pub async fn call_records<T: Send>(
+        &self,
+        f: impl for<'c> Fn(&'c DriveRecordsClient) -> BoxFuture<'c, Result<T, DriveError>> + Send + Sync,
+    ) -> Result<T> {
+        let client = self
+            .drive_records
+            .as_ref()
+            .ok_or(EngineError::Drive(DriveError::NoService))?;
+        loop {
+            let permit = self.permit().await?;
+            let r = f(client).await;
+            drop(permit);
+            match r {
+                Ok(v) => {
+                    self.throttle_waits.store(0, Ordering::SeqCst);
+                    return Ok(v);
+                }
+                Err(DriveError::Throttled { retry_after, .. }) => self.on_throttle(retry_after)?,
+                Err(e @ DriveError::ConsentRequired { .. }) => return Err(EngineError::Drive(e)),
+                Err(e) if e.is_session_problem() => self.on_session_rejected().await?,
+                Err(e) => return Err(EngineError::Drive(e)),
+            }
         }
     }
 

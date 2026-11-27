@@ -12,9 +12,10 @@
 //! reachable through [`DriveRecordsClient`].
 
 use super::error::DriveError;
+use super::items::DriveDownload;
+use crate::photos::wire::{ZoneChanges, ZoneChangesQuery};
 use crate::photos::{
-    ByteRange, Database, DatabaseChanges, Download, PhotosClient, Record, SyncToken, Zone,
-    ZoneCursor, ZoneId,
+    ByteRange, Database, DatabaseChanges, PhotosClient, Record, SyncToken, Zone, ZoneCursor, ZoneId,
 };
 
 /// The CloudKit container of iCloud Drive.
@@ -66,6 +67,17 @@ impl DriveRecordsClient {
         Ok(self.inner.next_changes(db, cursor).await?)
     }
 
+    /// One `changes/zone` page for a query a [`ZoneCursor`] made (so the
+    /// caller can retry the same page and then hand the answer to the
+    /// cursor).
+    pub async fn zone_changes(
+        &self,
+        db: Database,
+        query: ZoneChangesQuery,
+    ) -> Result<ZoneChanges, DriveError> {
+        Ok(self.inner.zone_changes(db, query).await?)
+    }
+
     /// `records/lookup` by record name (for example
     /// `documentContent/<docwsid>`), for fresh download URLs.
     pub async fn lookup(
@@ -82,7 +94,7 @@ impl DriveRecordsClient {
         &self,
         url: &str,
         range: Option<ByteRange>,
-    ) -> Result<Download, DriveError> {
-        Ok(self.inner.download(url, range).await?)
+    ) -> Result<DriveDownload, DriveError> {
+        Ok(DriveDownload::new(self.inner.download(url, range).await?))
     }
 }

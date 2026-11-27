@@ -58,6 +58,8 @@ pub enum Phase {
     Downloading,
     Deletions,
     Media,
+    /// The backup of iCloud Drive: reading the drive, downloading files.
+    Files,
     Done,
 }
 
@@ -69,6 +71,7 @@ impl Phase {
             Self::Downloading => "downloading",
             Self::Deletions => "deletions",
             Self::Media => "media",
+            Self::Files => "files",
             Self::Done => "done",
         }
     }
@@ -87,6 +90,12 @@ pub struct Counters {
     pub bytes_downloaded: u64,
     pub files_failed: u64,
     pub files_adopted: u64,
+    /// The backup of iCloud Drive in this run: files downloaded and to
+    /// download (once the drive was read), and their bytes.
+    pub drive_done: u64,
+    pub drive_total: Option<u64>,
+    pub drive_bytes: u64,
+    pub drive_bytes_total: Option<u64>,
 }
 
 /// An event for live displays.
@@ -127,6 +136,33 @@ pub enum EngineEvent {
         account: AccountId,
         reason: LibraryChange,
     },
+    /// The account's files (the backup of iCloud Drive) changed: a sync
+    /// took something in, or items were removed, restored or cleared.
+    FilesChanged {
+        account: AccountId,
+        reason: FilesChange,
+    },
+}
+
+/// How an account's files changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilesChange {
+    Synced,
+    Removed,
+    Restored,
+    Purged,
+}
+
+impl FilesChange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Synced => "synced",
+            Self::Removed => "removed",
+            Self::Restored => "restored",
+            Self::Purged => "purged",
+        }
+    }
 }
 
 /// How the items of an account changed outside a sync.

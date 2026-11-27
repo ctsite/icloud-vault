@@ -1,0 +1,217 @@
+//! The backup of iCloud Drive against the fake iCloud: the first sync
+//! lays the drive out under the files folder and downloads it; later syncs
+//! follow renames, moves, edits, deletions, Recently Deleted and moves to
+//! another app's folder without downloading again what did not change.
+
+mod common;
+
+use common::*;
+use icv_catalog::{Actor, FilesUpdate, IcloudState};
+use icv_engine::SyncMode;
+
+fn enable(h: &Harness) -> std::path::PathBuf {
+    let dir = h.dir.path().join("photos").join("family-files");
+    h.catalog()
+        .writer()
+        .unwrap()
+        .set_files_settings(
+            &Actor::system(),
+            h.account,
+            &FilesUpdate {
+                enabled: true,
+                dir: Some(dir.to_str().unwrap()),
+                options: None,
+            },
+            0,
+        )
+        .unwrap();
+    dir
+}
+
+fn tree(dir: &std::path::Path) -> Vec<String> {
+    let mut out: Vec<String> = walk(dir)
+        .into_iter()
+        .map(|p| p.strip_prefix(dir).unwrap().to_string_lossy().into_owned())
+        .filter(|p| !p.starts_with(".icloud-vault"))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn the_first_sync_lays_out_and_downloads_the_drive() {
+    let h = Harness::new();
+    let sample = h.fake.drive_sample();
+    let dir = enable(&h);
+    let report = h.sync(SyncMode::Auto);
+    assert_eq!(
+        report.status,
+        icv_catalog::RunStatus::Succeeded,
+        "{:?}",
+        report.error
+    );
+    assert!(report.files_error.is_none(), "{:?}", report.files_error);
+    let files = report.files.expect("the files phase ran");
+    assert!(!files.unavailable);
+    assert_eq!(files.downloads.failed, 0, "{files:?}");
+    assert_eq!(files.downloads.downloaded, sample.files.len() as u64);
+    let t = tree(&dir);
+    for want in [
+        "Documents/Report.pdf",
+        "Documents/Notes.txt",
+        "Documents/Empty.txt",
+        "Documents/Trips/Itinerary.csv",
+        "Documents/Trips/Lisbon 2024/Clip.mov",
+        "Archive.zip",
+        "README",
+        "Pages/Letter.pages",
+        "Numbers/Budget.numbers",
+    ] {
+        assert!(t.iter().any(|p| p == want), "{want} missing from {t:?}");
+    }
+    // The composed and decomposed accents are two names on disk, in NFC.
+    assert!(
+        t.iter()
+            .any(|p| p == "Documents/Trips/Lisbon 2024/Caf\u{e9}.jpg"),
+        "{t:?}"
+    );
+    assert!(
+        t.iter()
+            .any(|p| p == "Documents/Trips/Lisbon 2024/Caf\u{e9} 2.jpg"),
+        "{t:?}"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("Documents/Report.pdf")).unwrap(),
+        h.fake.drive_content(&sample.files[0])
+    );
+    assert_eq!(
+        std::fs::metadata(dir.join("Documents/Empty.txt"))
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // Nothing changed: nothing downloaded again.
+    let again = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!(again.downloads.downloaded, 0);
+    assert_eq!(again.moved, 0);
+}
+
+#[test]
+fn later_syncs_follow_iclouds_changes_and_keep_what_left() {
+    let h = Harness::new();
+    let s = h.fake.drive_sample();
+    let dir = enable(&h);
+    h.sync(SyncMode::Auto);
+    let (report_pdf, notes, itinerary, archive, readme) = (
+        &s.files[0],
+        &s.files[1],
+        &s.files[3],
+        &s.files[7],
+        &s.files[8],
+    );
+    let (documents, trips) = (&s.folders[0], &s.folders[1]);
+
+    h.fake.drive_rename(report_pdf, "Annual report");
+    h.fake.drive_move(readme, documents);
+    h.fake
+        .drive_edit(notes, b"Things to pack:\n- passport\n- charger\n".to_vec());
+    h.fake.drive_delete(archive);
+    h.fake.drive_trash(trips);
+    let r = h.sync(SyncMode::Auto);
+    assert!(r.files_error.is_none(), "{:?}", r.files_error);
+    let f = r.files.unwrap();
+    assert_eq!(f.downloads.downloaded, 1, "only the edited file: {f:?}");
+    assert!(f.moved >= 2, "{f:?}");
+    let t = tree(&dir);
+    assert!(
+        t.iter().any(|p| p == "Documents/Annual report.pdf"),
+        "{t:?}"
+    );
+    assert!(!t.iter().any(|p| p == "Documents/Report.pdf"), "{t:?}");
+    assert!(t.iter().any(|p| p == "Documents/README"), "{t:?}");
+    assert_eq!(
+        std::fs::read(dir.join("Documents/Notes.txt")).unwrap(),
+        b"Things to pack:\n- passport\n- charger\n"
+    );
+    // The content before is kept aside.
+    let versions = walk(&dir.join(".icloud-vault/versions"));
+    assert_eq!(versions.len(), 1, "{versions:?}");
+    assert_eq!(
+        std::fs::read(&versions[0]).unwrap(),
+        b"Things to pack:\n- passport\n"
+    );
+    // Deleted in iCloud, and in Recently Deleted: both stay in the vault.
+    assert!(t.iter().any(|p| p == "Archive.zip"), "{t:?}");
+    assert!(
+        t.iter().any(|p| p == "Documents/Trips/Itinerary.csv"),
+        "{t:?}"
+    );
+    let cat = h.catalog();
+    let states: Vec<(String, IcloudState)> = cat
+        .reader()
+        .unwrap()
+        .drive_tree(h.account)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.display_name(), r.icloud_state))
+        .collect();
+    let state_of = |n: &str| states.iter().find(|(x, _)| x == n).map(|(_, s)| *s);
+    assert_eq!(state_of("Archive.zip"), Some(IcloudState::Gone));
+    assert_eq!(state_of("Trips"), Some(IcloudState::RecentlyDeleted));
+    assert_eq!(state_of("Itinerary.csv"), Some(IcloudState::Gone));
+
+    // Put back from Recently Deleted: in iCloud again, nothing downloaded.
+    h.fake.drive_put_back(trips);
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!(f.downloads.downloaded, 0, "{f:?}");
+    let states: Vec<(String, IcloudState)> = cat
+        .reader()
+        .unwrap()
+        .drive_tree(h.account)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.display_name(), r.icloud_state))
+        .collect();
+    assert!(
+        states
+            .iter()
+            .filter(|(n, _)| n == "Trips" || n == "Itinerary.csv")
+            .all(|(_, s)| *s == IcloudState::Present),
+        "{states:?}"
+    );
+    let _ = itinerary;
+}
+
+#[test]
+fn a_file_moved_to_an_apps_folder_is_renamed_not_downloaded_again() {
+    let h = Harness::new();
+    let s = h.fake.drive_sample();
+    let dir = enable(&h);
+    h.sync(SyncMode::Auto);
+    let pages = &s.apps[0];
+    h.fake.drive_move_across(&s.files[0], pages);
+    let f = h.sync(SyncMode::Auto).files.unwrap();
+    assert_eq!(f.adopted, 1, "{f:?}");
+    assert_eq!(f.downloads.downloaded, 0, "{f:?}");
+    let t = tree(&dir);
+    assert!(t.iter().any(|p| p == "Pages/Report.pdf"), "{t:?}");
+    assert!(!t.iter().any(|p| p == "Documents/Report.pdf"), "{t:?}");
+}
+
+#[test]
+fn a_full_sync_after_a_refused_token_changes_nothing() {
+    let h = Harness::new();
+    h.fake.drive_sample();
+    let dir = enable(&h);
+    h.sync(SyncMode::Auto);
+    let before = tree(&dir);
+    h.fake.drive_reject_tokens();
+    let r = h.sync(SyncMode::Auto);
+    assert!(r.files_error.is_none(), "{:?}", r.files_error);
+    let f = r.files.unwrap();
+    assert!(f.full_listings >= 1, "{f:?}");
+    assert_eq!(f.apply.left_icloud, 0, "{f:?}");
+    assert_eq!(f.downloads.downloaded, 0);
+    assert_eq!(tree(&dir), before);
+}

@@ -33,9 +33,13 @@
 //! Guessed (not seen): a folder's tag changing with everything below it;
 //! the keys of a listed `FOLDER` (only app libraries and files were seen
 //! as children); `fileCount` and `assetQuota` of a folder counting what is
-//! below it; rename, move and delete as record changes; Recently Deleted
-//! (always empty here), shared folders and packages (not modelled);
-//! throttling answers.
+//! below it; rename, move and delete as record changes; Recently Deleted:
+//! an item moved there leaves its zone in CloudKit (deletion records, the
+//! record type kept) and is listed in `TRASH_ROOT` under its own id with a
+//! `restorePath`; put back, it returns with the same id and new tags; a
+//! move to another app's folder: the item leaves its zone and comes back
+//! in the other zone under a new id with the same content; shared folders
+//! and packages (not modelled); throttling answers.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -101,6 +105,9 @@ pub struct DriveZone {
 #[derive(Debug)]
 pub struct DriveState {
     pub zones: BTreeMap<String, DriveZone>,
+    /// Recently Deleted: by the top item's `drivewsid`, the items taken out
+    /// of their zone (the top one first) and the folder they came from.
+    trashed: BTreeMap<String, (Vec<DriveNode>, String)>,
     next_doc: u64,
     db_seq: u64,
     generation: u64,
@@ -153,6 +160,7 @@ impl DriveState {
     pub fn new() -> Self {
         let mut s = Self {
             zones: BTreeMap::new(),
+            trashed: BTreeMap::new(),
             next_doc: 0,
             db_seq: 0,
             generation: 1,
@@ -373,7 +381,28 @@ impl DriveState {
 
     fn listing(&self, id: &str, files: &std::collections::HashMap<String, Arc<Vec<u8>>>) -> Value {
         if id.ends_with("::TRASH_ROOT") {
-            return json!({"drivewsid": "TRASH_ROOT", "items": [], "numberOfItems": 0});
+            let items: Vec<Value> = self
+                .trashed
+                .iter()
+                .map(|(id, (nodes, from))| {
+                    let n = &nodes[0];
+                    let mut v = json!({
+                        "drivewsid": id,
+                        "docwsid": n.doc,
+                        "zone": n.zone,
+                        "name": n.name,
+                        "etag": Self::etag(n),
+                        "dateCreated": iso(n.birth),
+                        "restorePath": from,
+                        "type": if n.kind == NodeKind::Folder { "FOLDER" } else { "FILE" },
+                    });
+                    if let Some(e) = &n.ext {
+                        v["extension"] = json!(e);
+                    }
+                    v
+                })
+                .collect();
+            return json!({"drivewsid": "TRASH_ROOT", "numberOfItems": items.len(), "items": items});
         }
         let Some(n) = self.find(id).filter(|n| n.kind == NodeKind::Folder) else {
             return json!({"items": [], "numberOfItems": 0, "status": "ID_INVALID"});
@@ -1027,6 +1056,121 @@ impl Fake {
                 s.drive.touch(&zone, &p, true);
             }
         });
+    }
+
+    /// Takes an item (with everything below it) out of its zone: what a
+    /// deletion and a move to Recently Deleted have in common.
+    fn take_out(s: &mut State, zone: &str, doc: &str) -> Vec<DriveNode> {
+        let parent = s.drive.zones[zone].nodes[doc].parent.clone();
+        let mut out = Vec::new();
+        let mut stack = vec![doc.to_owned()];
+        while let Some(d) = stack.pop() {
+            let z = s.drive.zones.get_mut(zone).unwrap();
+            stack.extend(
+                z.nodes
+                    .values()
+                    .filter(|c| c.parent.as_deref() == Some(d.as_str()))
+                    .map(|c| c.doc.clone()),
+            );
+            let n = z.nodes.remove(&d).unwrap();
+            let names: Vec<(&'static str, String)> = match n.kind {
+                NodeKind::Folder => vec![("structure", format!("directory/{d}"))],
+                NodeKind::File => vec![
+                    ("structure", format!("documentStructure/{d}")),
+                    ("content", format!("documentContent/{d}")),
+                ],
+            };
+            for (t, name) in names {
+                z.seq += 1;
+                let seq = z.seq;
+                z.gone.insert(name, (t, seq));
+            }
+            out.push(n);
+        }
+        if let Some(p) = parent {
+            s.drive.touch(zone, &p, true);
+        }
+        out
+    }
+
+    /// Moves an item to Recently Deleted (see the module's notes for the
+    /// guessed shape).
+    pub fn drive_trash(&self, id: &str) {
+        self.with_node(id, |s, zone, doc| {
+            let from = {
+                let n = &s.drive.zones[&zone].nodes[&doc];
+                s.drive.parent_id(n).unwrap_or_default()
+            };
+            let nodes = Self::take_out(s, &zone, &doc);
+            s.drive.trashed.insert(id.to_owned(), (nodes, from));
+        });
+    }
+
+    /// Puts an item back from Recently Deleted, with the same id and new
+    /// tags.
+    pub fn drive_put_back(&self, id: &str) {
+        let mut s = self.state.lock().unwrap();
+        let (nodes, _) = s
+            .drive
+            .trashed
+            .remove(id)
+            .unwrap_or_else(|| panic!("{id} is not in Recently Deleted"));
+        let zone = nodes[0].zone.clone();
+        for n in &nodes {
+            let z = s.drive.zones.get_mut(&zone).unwrap();
+            z.gone.remove(&format!("directory/{}", n.doc));
+            z.gone.remove(&format!("documentStructure/{}", n.doc));
+            z.gone.remove(&format!("documentContent/{}", n.doc));
+            z.nodes.insert(n.doc.clone(), n.clone());
+        }
+        for n in &nodes {
+            s.drive.touch(&zone, &n.doc, true);
+            if n.kind == NodeKind::File {
+                s.drive.touch(&zone, &n.doc, false);
+            }
+        }
+    }
+
+    /// Deletes an item from Recently Deleted for good.
+    pub fn drive_empty_trash_item(&self, id: &str) {
+        self.state.lock().unwrap().drive.trashed.remove(id);
+    }
+
+    /// Moves a file into a folder of another zone (an app's folder): it
+    /// leaves its zone and comes back there under a new id with the same
+    /// content. Returns its new `drivewsid`.
+    pub fn drive_move_across(&self, id: &str, parent: &str) -> String {
+        let (pzone, pdoc) = Self::parent_of(&self.state.lock().unwrap(), parent);
+        let node = self.with_node(id, |s, zone, doc| {
+            assert_ne!(zone, pzone, "use drive_move within a zone");
+            Self::take_out(s, &zone, &doc).remove(0)
+        });
+        assert_eq!(
+            node.kind,
+            NodeKind::File,
+            "only files are moved across here"
+        );
+        let mut s = self.state.lock().unwrap();
+        let doc = s.drive.new_doc();
+        let n = DriveNode {
+            zone: pzone.clone(),
+            doc: doc.clone(),
+            parent: Some(pdoc),
+            structure_tag: 0,
+            content_tag: 0,
+            structure_seq: 0,
+            content_seq: 0,
+            ..node
+        };
+        s.drive
+            .zones
+            .get_mut(&pzone)
+            .unwrap()
+            .nodes
+            .insert(doc.clone(), n);
+        s.drive.touch(&pzone, &doc, true);
+        s.drive.touch(&pzone, &doc, false);
+        format!("FILE::{pzone}::{doc}")
     }
 
     /// An item of the fake drive, by `drivewsid`.

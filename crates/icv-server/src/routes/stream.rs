@@ -98,12 +98,14 @@ struct Feed {
     /// The accounts this user may see or manage, and the access
     /// generation they were read at.
     accounts: HashSet<AccountId>,
+    /// The accounts whose files this user sees.
+    file_accounts: HashSet<AccountId>,
     generation: u64,
 }
 
-/// The accounts a user may see or manage (administrators: all), and
-/// whether they are an administrator now.
-async fn reach(state: &AppState, user: UserId) -> (bool, HashSet<AccountId>) {
+/// The accounts a user may see or manage (administrators: all), whether
+/// they are an administrator now, and the accounts whose files they see.
+async fn reach(state: &AppState, user: UserId) -> (bool, HashSet<AccountId>, HashSet<AccountId>) {
     state
         .db(move |c| {
             let r = c.reader()?;
@@ -118,10 +120,31 @@ async fn reach(state: &AppState, user: UserId) -> (bool, HashSet<AccountId>) {
                     .map(|g| g.account)
                     .collect()
             };
-            Ok((admin, accounts))
+            let files = match r.viewer_for_user(user)? {
+                Some(v) => r.visible_drive_accounts(&v)?.into_iter().collect(),
+                None => HashSet::new(),
+            };
+            Ok((admin, accounts, files))
         })
         .await
         .unwrap_or_default()
+}
+
+/// The files' figures leave a `sync.progress` for those who do not see the
+/// account's files.
+fn redact_progress(files: &HashSet<AccountId>, event: &str, data: &mut serde_json::Value) {
+    if event != "sync.progress" {
+        return;
+    }
+    let account = data["accountId"]
+        .as_str()
+        .and_then(|a| a.parse::<i64>().ok())
+        .map(AccountId::new);
+    if account.is_none_or(|a| !files.contains(&a))
+        && let Some(p) = data.get_mut("progress").and_then(|p| p.as_object_mut())
+    {
+        p.insert("files".into(), serde_json::Value::Null);
+    }
 }
 
 impl Feed {
@@ -131,6 +154,7 @@ impl Feed {
             Audience::Administrators => self.admin,
             Audience::Everyone => true,
             Audience::Account(a) => self.accounts.contains(a),
+            Audience::AccountFiles(a) => self.file_accounts.contains(a),
         }
     }
 
@@ -141,9 +165,10 @@ impl Feed {
             .access_generation
             .load(std::sync::atomic::Ordering::SeqCst);
         if g != self.generation {
-            let (admin, accounts) = reach(&self.state, self.user).await;
+            let (admin, accounts, files) = reach(&self.state, self.user).await;
             self.admin = admin;
             self.accounts = accounts;
+            self.file_accounts = files;
             self.generation = g;
         }
     }
@@ -159,15 +184,17 @@ impl Feed {
                         if id <= self.replayed_to {
                             continue;
                         }
-                        if matches!(ev.audience, Audience::Account(_)) {
+                        if matches!(ev.audience, Audience::Account(_) | Audience::AccountFiles(_)) {
                             self.refresh_reach().await;
                         }
                         if self.mine(&ev.audience) {
+                            let mut data = ev.data;
+                            redact_progress(&self.file_accounts, &ev.event, &mut data);
                             return Some(
                                 Event::default()
                                     .id(id.to_string())
                                     .event(ev.event)
-                                    .data(ev.data.to_string()),
+                                    .data(data.to_string()),
                             );
                         }
                     }
@@ -233,7 +260,7 @@ pub async fn open_stream(
         .inner
         .access_generation
         .load(std::sync::atomic::Ordering::SeqCst);
-    let (admin, accounts) = reach(&state, s.user.id).await;
+    let (admin, accounts, file_accounts) = reach(&state, s.user.id).await;
     let (latest, evicted, buffered): (u64, u64, Vec<(u64, ServerEvent)>) = {
         let recent = state
             .inner
@@ -263,6 +290,7 @@ pub async fn open_stream(
         queued: VecDeque::new(),
         replayed_to: 0,
         accounts,
+        file_accounts,
         generation,
         state: state.clone(),
     };
@@ -278,11 +306,13 @@ pub async fn open_stream(
         if last >= evicted && last >= state.inner.first_event_id {
             for (id, ev) in buffered.into_iter().filter(|(id, _)| *id > last) {
                 if feed.mine(&ev.audience) {
+                    let mut data = ev.data;
+                    redact_progress(&feed.file_accounts, &ev.event, &mut data);
                     feed.queued.push_back(
                         Event::default()
                             .id(id.to_string())
                             .event(ev.event)
-                            .data(ev.data.to_string()),
+                            .data(data.to_string()),
                     );
                 }
             }
@@ -307,6 +337,11 @@ pub async fn open_stream(
         if feed.accounts.contains(&account)
             && let Some(p) = state.progress(account)
         {
+            let p = if feed.file_accounts.contains(&account) {
+                p
+            } else {
+                crate::sync::without_files(p)
+            };
             feed.queued
                 .push_back(
                     Event::default().event("sync.progress").data(

@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::error::DriveError;
-use super::items::{DownloadToken, DriveItem, Listing};
+use super::items::{DownloadToken, DriveDownload, DriveItem, Listing};
 use crate::auth::{Exchange, Observer, USER_AGENT};
-use crate::photos::{ByteRange, Download, RequestParams};
+use crate::photos::{ByteRange, RequestParams};
 
 /// The zone of the user's own iCloud Drive (as opposed to an app's).
 pub const CLOUD_DOCS_ZONE: &str = "com.apple.CloudDocs";
@@ -276,11 +276,11 @@ impl DriveClient {
         &self,
         url: &str,
         range: Option<ByteRange>,
-    ) -> Result<Download, DriveError> {
-        Ok(
+    ) -> Result<DriveDownload, DriveError> {
+        Ok(DriveDownload::new(
             crate::photos::client::fetch(&self.downloads, self.observer.as_ref(), url, range)
                 .await?,
-        )
+        ))
     }
 
     /// A GET on the folder service (`drivews`) or the document service

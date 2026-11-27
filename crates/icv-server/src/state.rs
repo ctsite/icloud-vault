@@ -354,6 +354,9 @@ pub enum Audience {
     /// Those who may see or manage the account: its owner and viewers,
     /// the administrators.
     Account(icv_catalog::AccountId),
+    /// Those who see the account's files: its owner, its viewers with
+    /// files, the super administrator.
+    AccountFiles(icv_catalog::AccountId),
 }
 
 pub(crate) struct Limits {

@@ -12,7 +12,59 @@
 use serde_json::Value;
 
 use super::client::{CLOUD_DOCS_ZONE, FolderRequest};
-use crate::photos::FileChecksum;
+use super::error::DriveError;
+use crate::photos::{Download, FileChecksum};
+
+/// A download of a file of iCloud Drive (from a token's URL or a CloudKit
+/// asset's): its body arrives in pieces with [`DriveDownload::chunk`].
+pub struct DriveDownload {
+    inner: Download,
+    /// The HTTP status: 200 for the whole file, 206 for a range.
+    pub status: u16,
+    /// Where the returned bytes start in the file.
+    pub offset: u64,
+    /// The file's total size, from `Content-Range` or `Content-Length`.
+    pub total_size: Option<u64>,
+    /// How many bytes this response carries.
+    pub content_length: Option<u64>,
+}
+
+impl DriveDownload {
+    pub(crate) fn new(inner: Download) -> Self {
+        Self {
+            status: inner.status,
+            offset: inner.offset,
+            total_size: inner.total_size,
+            content_length: inner.content_length,
+            inner,
+        }
+    }
+
+    /// The next piece of the body, or `None` at the end.
+    pub async fn chunk(&mut self) -> Result<Option<bytes::Bytes>, DriveError> {
+        Ok(self.inner.chunk().await?)
+    }
+
+    /// The response's headers.
+    pub fn headers(&self) -> &reqwest::header::HeaderMap {
+        &self.inner.headers
+    }
+
+    /// The response's media type, if it said.
+    pub fn content_type(&self) -> Option<&str> {
+        self.inner.content_type.as_deref()
+    }
+}
+
+impl std::fmt::Debug for DriveDownload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DriveDownload")
+            .field("status", &self.status)
+            .field("offset", &self.offset)
+            .field("total_size", &self.total_size)
+            .finish_non_exhaustive()
+    }
+}
 
 /// A `drivewsid` taken apart.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
