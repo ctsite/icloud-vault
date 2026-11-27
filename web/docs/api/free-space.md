@@ -84,13 +84,13 @@ master the vault last saw. An item that fails is not sent (`changed`, or
 Items that match the conditions but fail one of these are counted, not
 offered, in three groups:
 
-| Group           | In the catalog                                                                                                    | The website says                                                              |
-| --------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Group           | In the catalog                                                                                                                                           | The website says                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `notDownloaded` | a wanted file is `pending`, `downloading`, `failed`, or written but not verified (`downloaded`); or the original has no match with iCloud's checksum yet | the next sync downloads them; once downloaded and verified they can be chosen |
-| `verifyFailed`  | a file whose last check failed (`checksum_ok = 0`, or a check's `last_error`, "verification: …")                  | the vault's files differ from iCloud's and will be downloaded again           |
-| `notRechecked`  | `verified_at` older than the re-check window                                                                      | when they were last confirmed (`oldestCheckAt`); the next sync checks         |
-| `unsupported`   | **server**: a Live Photo, a RAW + JPEG pair or part of a burst                                                    | not offered yet: they stay in iCloud; the vault keeps them                    |
-| `notKept`       | **server**: the account does not keep the original                                                                | the account's versions do not include originals                              |
+| `verifyFailed`  | a file whose last check failed (`checksum_ok = 0`, or a check's `last_error`, "verification: …")                                                         | the vault's files differ from iCloud's and will be downloaded again           |
+| `notRechecked`  | `verified_at` older than the re-check window                                                                                                             | when they were last confirmed (`oldestCheckAt`); the next sync checks         |
+| `unsupported`   | **server**: a Live Photo, a RAW + JPEG pair or part of a burst                                                                                           | not offered yet: they stay in iCloud; the vault keeps them                    |
+| `notKept`       | **server**: the account does not keep the original                                                                                                       | the account's versions do not include originals                               |
 
 An item is counted in the first group that applies, in the order
 `unsupported`, `notKept`, `verifyFailed`, `notDownloaded`, `notRechecked`.
@@ -110,7 +110,7 @@ FreeSpaceCriteria = {
   largeOnly: boolean, // only items larger than limits.largeBytes (100 MB)
   includeFavorites: boolean, // default false: favourites are left out
   includeShared: boolean, // default false: shared-library items are left out
-                          // (server: never offered yet; true changes nothing, see limits.sharedLibrary)
+  // (server: never offered yet; true changes nothing, see limits.sharedLibrary)
 }
 ```
 
@@ -351,12 +351,12 @@ before sending.
 
 ## Events
 
-| Event                 | `data`                             | Who gets it  | The website                                 |
-| --------------------- | ---------------------------------- | ------------ | ------------------------------------------- |
+| Event                 | `data`                             | Who gets it  | The website                                                                                           |
+| --------------------- | ---------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------- |
 | `free_space.progress` | `{ accountId, run: FreeSpaceRun }` | the owner    | shows it in place (server: at each change of a batch, not on a timer; not replayed after a reconnect) |
-| `free_space.finished` | `{ accountId, runId }`             | the owner    | reloads the run, the accounts and the vault |
-| `account.updated`     | `{ accountId }`                    | as in api.md | also sent when a run starts moving and when it ends |
-| `library.changed`     | `{ reason: 'freed' }`              | as in api.md | server addition: when a run moved something; the lists reload |
+| `free_space.finished` | `{ accountId, runId }`             | the owner    | reloads the run, the accounts and the vault                                                           |
+| `account.updated`     | `{ accountId }`                    | as in api.md | also sent when a run starts moving and when it ends                                                   |
+| `library.changed`     | `{ reason: 'freed' }`              | as in api.md | server addition: when a run moved something; the lists reload                                         |
 
 ## Notifications (server addition)
 
@@ -364,40 +364,40 @@ When a run finishes, its owner gets one in the notification centre (and on
 their channels: `free_space.finished` with the sync reports, `free_space.partial`
 with the account problems):
 
-| Code                  | Severity  | Title                                            | Body                                                                                                      |
-| --------------------- | --------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Code                  | Severity  | Title                                            | Body                                                                                                                                                           |
+| --------------------- | --------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `free_space.finished` | `success` | iCloud storage freed for {account}               | {count} photos are in Recently Deleted in iCloud, which clears them after {days} days. The vault keeps them. (one: "{count} photo is … clears it … keeps it.") |
-| `free_space.partial`  | `warning` | Freeing iCloud storage for {account} ended early | {moved} of {total} photos are in Recently Deleted in iCloud. Try the rest again on the account's page.    |
+| `free_space.partial`  | `warning` | Freeing iCloud storage for {account} ended early | {moved} of {total} photos are in Recently Deleted in iCloud. Try the rest again on the account's page.                                                         |
 
 While a run is active the page also reads `GET /free-space/runs/{runId}`
 every few seconds, so it keeps up when the stream drops.
 
 ## Audit
 
-| Action                         | Message                                                                       | `detail`                               |
-| ------------------------------ | ----------------------------------------------------------------------------- | -------------------------------------- |
+| Action                         | Message                                                                       | `detail`                                                         |
+| ------------------------------ | ----------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | `free_space.run`               | {actor} freed iCloud storage: {count} photos from {account}.                  | `runId`, `count`, `moved`, `notMoved`, `assets` (every moved id) |
-|                                | (one item) {actor} freed iCloud storage: {count} photo from {account}.        |                                        |
-| `free_space.cancel`            | {actor} cancelled freeing iCloud storage for {account} before anything moved. | `runId`, `total`                       |
-| `auth.password_confirm_failed` | {target} entered a wrong password to confirm an action.                       |                                        |
+|                                | (one item) {actor} freed iCloud storage: {count} photo from {account}.        |                                                                  |
+| `free_space.cancel`            | {actor} cancelled freeing iCloud storage for {account} before anything moved. | `runId`, `total`                                                 |
+| `auth.password_confirm_failed` | {target} entered a wrong password to confirm an action.                       |                                                                  |
 
 ## Messages
 
-| Code                          | Message                                                                                                  |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `free_space.not_owner`        | Only the owner, {owner}, can free iCloud space; the photos stay in the vault.                            |
-| `free_space.mirror_mode`      | Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.                      |
-| `free_space.account_disabled` | This account is turned off. Turn it on first.                                                            |
-| `free_space.needs_reauth`     | Sign in to Apple again before this account can sync.                                                     |
-| `free_space.range_invalid`    | The end date is before the start date.                                                                   |
-| `free_space.count_mismatch`   | The choice now has {count} photos, not the number you typed. Check the choice and type the number again. |
-| `free_space.empty`            | Choose at least one photo.                                                                               |
-| `free_space.too_many`         | At most {max} photos can be moved in one run. Narrow the conditions.                                     |
-| `free_space.run_active`       | iCloud storage is already being freed for this account.                                                  |
-| `free_space.retry_nothing`    | Nothing is left to try again from that run.                                                              |
-| `free_space.started`          | The countdown is over and photos are moving. Stop the run instead.                                       |
-| `free_space.counting_down`    | The run hasn't started yet. Cancel it instead.                                                           |
-| `free_space.not_running`      | This run has already ended.                                                                              |
+| Code                          | Message                                                                                                                                                              |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `free_space.not_owner`        | Only the owner, {owner}, can free iCloud space; the photos stay in the vault.                                                                                        |
+| `free_space.mirror_mode`      | Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.                                                                                  |
+| `free_space.account_disabled` | This account is turned off. Turn it on first.                                                                                                                        |
+| `free_space.needs_reauth`     | Sign in to Apple again before this account can sync.                                                                                                                 |
+| `free_space.range_invalid`    | The end date is before the start date.                                                                                                                               |
+| `free_space.count_mismatch`   | The choice now has {count} photos, not the number you typed. Check the choice and type the number again.                                                             |
+| `free_space.empty`            | Choose at least one photo.                                                                                                                                           |
+| `free_space.too_many`         | At most {max} photos can be moved in one run. Narrow the conditions.                                                                                                 |
+| `free_space.run_active`       | iCloud storage is already being freed for this account.                                                                                                              |
+| `free_space.retry_nothing`    | Nothing is left to try again from that run.                                                                                                                          |
+| `free_space.started`          | The countdown is over and photos are moving. Stop the run instead.                                                                                                   |
+| `free_space.counting_down`    | The run hasn't started yet. Cancel it instead.                                                                                                                       |
+| `free_space.not_running`      | This run has already ended.                                                                                                                                          |
 | `account.freeing_space`       | This account is freeing up iCloud storage. Turn on mirror mode once that has finished. (the server sends this, not `free_space.running`, for `PATCH /accounts/{id}`) |
 
 ## Server notes (2026-11-27)

@@ -476,6 +476,33 @@ export type BackupView = {
   sizeBytes: number
 }
 
+/** A batch as the website shows it. */
+export type BatchView = {
+  number: number
+  size: number
+  /** `pending`, `sending`, `retrying`, `done`, `busy`, `skipped`. */
+  state: string
+  moved: number
+  gone: number
+  /** Answers so far, busy ones included. */
+  attempts: number
+  retryAt?: string | null
+  startedAt?: string | null
+  finishedAt?: string | null
+}
+
+/** Items matching the conditions that are not safely backed up. */
+export type Blocked = {
+  notDownloaded: number
+  verifyFailed: number
+  notRechecked: number
+  oldestCheckAt?: string | null
+  /** Addition: kinds not offered yet (`limits.unsupportedKinds`). */
+  unsupported: number
+  /** Addition: the account does not keep their original. */
+  notKept: number
+}
+
 export type BucketList = {
   /** `day`, `month` or `none`. */
   granularity: string
@@ -500,6 +527,33 @@ export type BucketView = {
 export type CameraCount = {
   model: string
   count: number
+}
+
+/** One item that can be chosen. */
+export type Candidate = {
+  id: string
+  fileName: string
+  takenAt?: string | null
+  /** `photo` or `video`. */
+  kind: string
+  bytes: number
+  durationMs?: number | null
+  favorite: boolean
+  shared: boolean
+  /** The album's grid thumbnail; null until there is one. */
+  thumbnail?: string | null
+}
+
+/** A page of the choice. */
+export type CandidatePage = {
+  criteria: Criteria
+  takenBefore?: string | null
+  matching: Matching
+  leftOut: LeftOut
+  blocked: Blocked
+  /** Oldest first. */
+  items: Candidate[]
+  next?: string | null
 }
 
 /** A certificate and key to check. */
@@ -681,6 +735,34 @@ export type CredentialParameter = {
   alg: number
 }
 
+/** The conditions of a choice. */
+export type Criteria = {
+  /** `year`, `two_years` or `range`. */
+  taken: string
+  /** `range` only, inclusive; null: no lower bound. */
+  from?: string | null
+  /** `range` only, inclusive; null: up to today. */
+  to?: string | null
+  /** `all`, `videos` or `photos`. */
+  kind: string
+  largeOnly: boolean
+  includeFavorites: boolean
+  /** Accepted, but the shared library is not offered yet (see
+   * `FreeSpaceLimits.sharedLibrary`). */
+  includeShared: boolean
+}
+
+/** Criteria as they come, from a query or a body. */
+export type CriteriaInput = {
+  taken?: string | null
+  from?: string | null
+  to?: string | null
+  kind?: string | null
+  largeOnly?: boolean | null
+  includeFavorites?: boolean | null
+  includeShared?: boolean | null
+}
+
 /** The signed-in user. */
 export type CurrentUser = {
   id: string
@@ -801,6 +883,11 @@ export type DownloadView = {
   doneBytes: number
   totalBytes: number
   seconds?: number | null
+}
+
+/** A selection to work out. */
+export type DryRunRequest = {
+  selection: Selection
 }
 
 /** What runs now. */
@@ -1078,6 +1165,12 @@ export type LayoutPreviewRequest = {
   accountId?: string | null
 }
 
+/** Items left out by the favourites and shared-library switches. */
+export type LeftOut = {
+  favorites: number
+  shared: number
+}
+
 /** How many items each area and smart album holds. */
 export type LibraryCounts = {
   library: number
@@ -1097,6 +1190,28 @@ export type LibraryCounts = {
 export type LibraryEstimate = {
   itemCount?: number | null
   approxBytes?: number | null
+}
+
+/** The limits of freeing iCloud space. */
+export type LimitsView = {
+  /** Items in one run. */
+  maxPerRun: number
+  /** Items per request to iCloud; each waits for iCloud's answer. */
+  batchSize: number
+  /** Before anything moves; the run can be cancelled meanwhile. */
+  countdownSeconds: number
+  /** How long iCloud keeps Recently Deleted. */
+  recentlyDeletedDays: number
+  /** "Only larger than". */
+  largeBytes: number
+  /** Every file an item keeps must have been confirmed this recently. */
+  recheckDays: number
+  /** Addition: whether items of a shared library can be chosen (not yet:
+   * `includeShared` changes nothing). */
+  sharedLibrary: boolean
+  /** Addition: kinds never offered yet, while what moving them does is
+   * checked: `live_photo`, `raw` (RAW + JPEG pairs), `burst`. */
+  unsupportedKinds: string[]
 }
 
 /** What the link flow needs before it starts. */
@@ -1161,6 +1276,14 @@ export type MasterView = {
   itemType?: string | null
   width?: number | null
   height?: number | null
+}
+
+/** What can be chosen with these conditions. */
+export type Matching = {
+  count: number
+  bytes: number
+  takenFrom?: string | null
+  takenTo?: string | null
 }
 
 /** How many of each media type a list holds. */
@@ -1424,6 +1547,20 @@ export type NotificationView = {
   link?: null | NotificationLink
 }
 
+/** Items a finished run did not move, by why. */
+export type NotMoved = {
+  /** `busy`, `stopped`, `gone`; additions: `changed` (no longer safe to
+   * move: changed in iCloud or in the vault since it was chosen),
+   * `signed_out` (the Apple sign-in expired). */
+  reason: string
+  count: number
+  bytes: number
+  /** Busy, stopped and signed out: "try the remaining again". */
+  retryable: boolean
+  /** Busy: the batch that stayed busy; stopped: the last one sent. */
+  batch?: number | null
+}
+
 /** ntfy's settings as administrators see them. */
 export type NtfySettingsView = {
   /** `ntfy`. */
@@ -1554,6 +1691,17 @@ export type PasswordResetResult = {
 export type PausedAccountView = {
   id: string
   name: string
+}
+
+/** What a run would do. */
+export type Plan = {
+  count: number
+  bytes: number
+  batches: number
+  takenFrom?: string | null
+  takenTo?: string | null
+  /** Newest first. */
+  byYear: YearPlan[]
 }
 
 /** A sync mode to set. */
@@ -1745,6 +1893,13 @@ export type RpEntity = {
   name: string
 }
 
+/** The account a run is about. */
+export type RunAccount = {
+  id: string
+  name: string
+  appleId: string
+}
+
 export type RunCounts = {
   added: number
   updated: number
@@ -1754,8 +1909,42 @@ export type RunCounts = {
   bytesDownloaded: number
 }
 
+/** The user's runs. */
+export type RunList = {
+  items: RunView[]
+}
+
 /** Who replaces the container. */
 export type Runner = 'qpkg' | 'docker_socket'
+
+/** A run (`FreeSpaceRun` of the contract). */
+export type RunView = {
+  id: string
+  account: RunAccount
+  /** `countdown`, `running`, `stopping`, `finished`, `cancelled`. */
+  state: string
+  /** Finished runs: `done` or `partial`. */
+  outcome?: string | null
+  createdAt: string
+  startsAt: string
+  finishedAt?: string | null
+  startedBy?: null | UserSummary
+  total: number
+  bytes: number
+  takenFrom?: string | null
+  takenTo?: string | null
+  moved: number
+  movedBytes: number
+  batchSize: number
+  batches: BatchView[]
+  stopRequested: boolean
+  notMoved: NotMoved[]
+  /** When iCloud empties them from Recently Deleted (an estimate). */
+  clearsAt?: string | null
+  dismissed: boolean
+  /** Addition: the run whose remaining items this one tries again. */
+  retryOf?: string | null
+}
 
 /** The scheduler's view of one account. */
 export type ScheduledAccount = {
@@ -1804,6 +1993,14 @@ export type SecuritySummary = {
   userCount: number
   /** Enabled users without two-step verification. */
   withoutTotp: UserSummary[]
+}
+
+/** What was chosen. */
+export type Selection = {
+  criteria?: null | CriteriaInput
+  exclude?: string[]
+  /** The retryable items of that run (instead of conditions). */
+  retryOf?: string | null
 }
 
 /** One of the own sessions. */
@@ -1924,6 +2121,15 @@ export type StartLink = {
   /** Keep the password (sealed) with the account, so the service can
    * sign in again by itself while Apple's trust lasts. Default true. */
   keepPassword?: boolean | null
+}
+
+/** Starting a run: the selection, the number typed, and the password (or
+ * a passkey's answer instead). */
+export type StartRun = {
+  selection: Selection
+  count: number
+  password?: string | null
+  passkey?: null | AssertionResponse
 }
 
 /** The steps the website shows. */
@@ -2400,6 +2606,14 @@ export type WindowView = {
   end: string
 }
 
+/** One year of a plan. */
+export type YearPlan = {
+  /** Null: no date. */
+  year?: number | null
+  count: number
+  bytes: number
+}
+
 /** Every method and path the server answers. */
 export const serverOperations = [
   'GET /api/v1/accounts',
@@ -2409,6 +2623,9 @@ export const serverOperations = [
   'PATCH /api/v1/accounts/{id}',
   'GET /api/v1/accounts/{id}/failures',
   'POST /api/v1/accounts/{id}/failures/retry',
+  'GET /api/v1/accounts/{id}/free-space/candidates',
+  'POST /api/v1/accounts/{id}/free-space/dry-run',
+  'POST /api/v1/accounts/{id}/free-space/runs',
   'POST /api/v1/accounts/{id}/held/confirm',
   'GET /api/v1/accounts/{id}/held/items',
   'POST /api/v1/accounts/{id}/held/keep',
@@ -2451,6 +2668,12 @@ export const serverOperations = [
   'GET /api/v1/backup-folders',
   'GET /api/v1/downloads/{token}',
   'GET /api/v1/events',
+  'GET /api/v1/free-space/limits',
+  'GET /api/v1/free-space/runs',
+  'GET /api/v1/free-space/runs/{runId}',
+  'POST /api/v1/free-space/runs/{runId}/cancel',
+  'POST /api/v1/free-space/runs/{runId}/dismiss',
+  'POST /api/v1/free-space/runs/{runId}/stop',
   'GET /api/v1/health',
   'GET /api/v1/instance',
   'GET /api/v1/integrations/events',
