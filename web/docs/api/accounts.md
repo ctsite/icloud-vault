@@ -40,7 +40,8 @@ AccountDetail = AccountSummary & {
   // AccountSummary.owner is null for an account without one (its user was
   // deleted, or never set): the website then says "No owner" and offers
   // administrators to choose one.
-  statusDetail: Message | null,        // why: needs_reauth, error
+  // statusDetail and syncWait are on the summary (so the list carries
+  // them too); see "Why an account is in its state" below.
   createdAt: string,
   enabled: boolean,                    // (the website reads `status: 'disabled'`)
   concurrency: number | null,          // requests to iCloud at a time; null: the service's default
@@ -111,11 +112,44 @@ promises no reminder before an expiry. Signing in again with a code sets it;
 the trust token or a stored web session leaves it as it was
 ([link.md](link.md)).
 
+## Why an account is in its state
+
+The summary (so `GET /accounts` and the detail alike) carries why an account
+needs someone, and how long manual syncs wait after Apple asked to slow down,
+so a list of accounts needs no detail of each:
+
+```ts
+AccountSummary += {
+  statusDetail: Message | null, // why: needs_reauth, error; null in any other state
+  syncWait: SyncWait | null, // Apple asked to slow down: manual syncs wait until then
+}
+
+SyncWait = {
+  until: string, // manual syncs (and retrying failures) are refused until then
+  fromApple: boolean, // Apple said how long; false: it did not, and the service waits 15 minutes
+}
+```
+
 `statusDetail` codes: `account.session_expired` (args `expiredAt`, `owner`;
 "?" without an owner), `sync.disk_full` (args `freeBytes`, `failures`),
-`sync.throttled`, `sync.session_rejected`, `sync.paused_failures` (args
-`failures`), `sync.write_failed`, `sync.config_invalid`, `sync.icloud_error`,
+`sync.throttled` (args `retryAfterSeconds`: the seconds Apple asked for when
+the run stopped, null when it gave none; the time left is in `syncWait`),
+`sync.session_rejected`, `sync.paused_failures` (args `failures`),
+`sync.write_failed`, `sync.config_invalid`, `sync.icloud_error`,
 `sync.cancelled`, `sync.interrupted`, and `sync.failed` for anything else.
+
+`syncWait` is set while the account is in `error` with `sync.throttled`: a
+run stopped because Apple kept asking to slow down. It lasts as long as Apple
+asked for (as it said, without a cap), or 15 minutes when Apple gave no time
+(as after a sign-in Apple slowed down, [link.md](link.md)), counted from when
+the run stopped (`statusSince`). Once the time has passed it is null again,
+though the account stays in `error` until a run succeeds. No event marks the
+end of the wait: the website compares `until` with its own clock. While it
+lasts, `POST /accounts/{id}/sync` (also a dry run) and `POST
+/accounts/{id}/failures/retry` answer `429 sync.too_soon` and send nothing to
+Apple; trying sooner would only make Apple wait longer. Scheduled runs are not
+held back: the next one tries again at its usual time (`nextRunAt`), and a run
+that succeeds clears the error and the wait.
 
 ## The sync in progress
 
@@ -134,6 +168,7 @@ SyncProgress = {
   secondsLeft: number | null, // server addition
   currentFile: string | null, // server addition: relative to the backup folder; photos only
   files: FilesProgress | null, // the backup of files in this run (files.md); null for those who do not see the account's files
+  waitingUntil: string | null, // Apple asked to slow down: no request goes out before then, and the run goes on by itself
 }
 
 FileCounts = { added, updated, leftIcloud, failed }
@@ -159,12 +194,23 @@ is a server addition too (the engine can only cancel today).
 While a run goes on, the stream sends `sync.progress` about once a second and
 `sync.finished` at the end (see the events in [../api.md](../api.md)).
 
-| Request                           | Answer                             | Errors                                                                                |
-| --------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------- |
-| `POST /accounts/{id}/sync`        | `202 SyncProgress` (a manual run)  | `409 sync.already_running`, `409 account.needs_reauth`, `409 account.disabled`, `403` |
-| `POST /accounts/{id}/sync/pause`  | `200 SyncProgress`                 | `409 sync.not_running`, `403`                                                         |
-| `POST /accounts/{id}/sync/resume` | `200 SyncProgress`                 | `409 sync.not_running`, `403`                                                         |
-| `POST /accounts/{id}/sync/cancel` | `204`; the run ends as `cancelled` | `409 sync.not_running`, `403`                                                         |
+When Apple asks to slow down during a run (HTTP 429 or 503, or a throttling
+code in an answer), the run waits as long as Apple asked (at most 10 minutes
+at a time; a growing backoff when Apple gave no time) and goes on by itself:
+it stays `running`, and `waitingUntil` says until when nothing moves. The
+stream sends `sync.progress` when the wait starts and again when it ends
+(with `waitingUntil` null); the website also drops a `waitingUntil` that has
+passed by its own clock. After five waits in a row without an answer that
+went through, the run stops and the account is in `error` with
+`sync.throttled` (see `syncWait` above); Apple slowing down the check of the
+session at the start of a run stops it at once.
+
+| Request                           | Answer                             | Errors                                                                                                     |
+| --------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `POST /accounts/{id}/sync`        | `202 SyncProgress` (a manual run)  | `409 sync.already_running`, `409 account.needs_reauth`, `409 account.disabled`, `429 sync.too_soon`, `403` |
+| `POST /accounts/{id}/sync/pause`  | `200 SyncProgress`                 | `409 sync.not_running`, `403`                                                                              |
+| `POST /accounts/{id}/sync/resume` | `200 SyncProgress`                 | `409 sync.not_running`, `403`                                                                              |
+| `POST /accounts/{id}/sync/cancel` | `204`; the run ends as `cancelled` | `409 sync.not_running`, `403`                                                                              |
 
 Each sends `account.updated`. An account in `error` is retried with `POST
 /accounts/{id}/sync` (the website's "Retry"); the run clears the error when it
@@ -230,7 +276,9 @@ the failures list; when no run is going on, a run with cause `retry` starts
 at once and downloads them (it shows through `sync.progress` like any run),
 otherwise the next run takes them. Failures that are not retryable, or not
 found, are skipped. Errors: `409 account.needs_reauth`, `409
-account.disabled`, `403` (viewers), `404`.
+account.disabled`, `429 sync.too_soon` (while `syncWait` lasts: nothing is
+queued, so the failures stay listed for a retry after it), `403` (viewers),
+`404`.
 
 ## Files
 
@@ -465,6 +513,7 @@ starts; `notified` lists who was told.
 | `sync.size_mismatch`          | Verify: the size differs from iCloud's, so the file was not written.                                                                                |
 | `sync.already_running`        | A sync is already running for this account.                                                                                                         |
 | `sync.not_running`            | No sync is running for this account.                                                                                                                |
+| `sync.too_soon`               | Apple asked to slow down. Wait {minutes} minutes before syncing this account again; trying sooner only makes the wait longer.                       |
 | `account.needs_reauth`        | Sign in to Apple again before this account can sync.                                                                                                |
 | `account.disabled`            | This account is turned off. Turn it on first.                                                                                                       |
 | `free_space.not_owner`        | Only the owner, {owner}, can free iCloud space; the photos stay in the vault.                                                                       |
@@ -477,6 +526,13 @@ starts; `notified` lists who was told.
 | `account.nothing_held`        | Nothing is waiting for a decision on this account.                                                                                                  |
 
 Every one is the server's.
+
+`429 sync.too_soon` carries the time left as `retryAfterSeconds` (also in
+`Retry-After`) and `minutes`, and the end of the wait as `retryAt` (RFC 3339,
+the same as the account's `syncWait.until`). Like `apple.throttled`, its
+message is worded for the time: "{minutes} minute" for one, "{hours} hour" and
+"{hours} hours" over an hour, "{days} days" from two days (`hours`, `days` are
+then set too).
 
 ## Events
 

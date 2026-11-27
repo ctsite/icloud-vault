@@ -427,6 +427,8 @@ those whose photos they cannot see (`access: 'none'`); for anyone else that is
   owner: UserSummary, viewers: UserSummary[],
   access: 'owner' | 'viewer' | 'all' | 'none',
   status, statusSince: string | null,
+  statusDetail: Message | null,      // why: needs_reauth, error (docs/api/accounts.md)
+  syncWait: SyncWait | null,         // Apple asked to slow down: manual syncs wait until then (docs/api/accounts.md)
   itemCount: number, lastSuccessAt: string | null, nextRunAt: string | null,
   mode: 'vault' | 'mirror',
   lastVerifiedAt: string | null,     // the last verification with a code from a trusted device; null: never
