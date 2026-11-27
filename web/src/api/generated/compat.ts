@@ -7,6 +7,10 @@
  */
 import type * as Server from './server'
 
+import type * as Albums from '@/api/model/albums'
+import type * as Library from '@/api/model/library'
+import type * as Trash from '@/api/model/trash'
+import type * as Viewer from '@/api/model/viewer'
 import type * as Web from '@/api/types'
 
 /** Optional server fields are always written (as null when empty). */
@@ -79,6 +83,22 @@ export const responses: {
   updateStatus: Fits<Server.UpdateStatus, Web.UpdateStatus>
   upgrade: Fits<Server.UpgradeAnswer, Web.UpgradeView>
   upgradeLog: Fits<Server.UpgradeLog, Web.UpgradeLog>
+  // The photo library (docs/api/library.md, albums.md, viewer.md, trash.md).
+  assetPage: Fits<Server.AssetPage, Library.AssetPage>
+  bucketList: Fits<Server.BucketList, Library.BucketList>
+  assetDetail: Fits<Server.AssetDetailView, Viewer.AssetDetail>
+  albumList: Fits<Server.AlbumList, Albums.AlbumList>
+  album: Fits<Server.AlbumSummaryView, Albums.AlbumSummary>
+  // `smart` is described as a free object (its values are counts by name).
+  libraryCounts: Fits<Omit<Server.LibraryCounts, 'smart'>, Omit<Albums.LibraryCounts, 'smart'>>
+  listFacets: Fits<Server.ListFacets, Albums.ListFacets>
+  searchSuggestions: Fits<Server.SearchSuggestions, Albums.SearchSuggestions>
+  searchOptions: Fits<Server.SearchOptions, Albums.SearchOptions>
+  downloadEstimate: Fits<Server.DownloadEstimate, Library.DownloadEstimate>
+  downloadTicket: Fits<Server.DownloadTicket, Library.DownloadTicket>
+  removeResult: Fits<Server.RemoveResult, Library.RemoveResult>
+  restoreResult: Fits<Server.RestoreResult, Trash.RestoreResult>
+  purgeResult: Fits<Server.PurgeResult, Trash.PurgeResult>
 } = {
   session: true,
   currentUser: true,
@@ -117,10 +137,28 @@ export const responses: {
   updateStatus: true,
   upgrade: true,
   upgradeLog: true,
+  assetPage: true,
+  bucketList: true,
+  assetDetail: true,
+  albumList: true,
+  album: true,
+  libraryCounts: true,
+  listFacets: true,
+  searchSuggestions: true,
+  searchOptions: true,
+  downloadEstimate: true,
+  downloadTicket: true,
+  removeResult: true,
+  restoreResult: true,
+  purgeResult: true,
 }
 
 // What the website sends, as the server reads it.
 export const requests: {
+  idList: Fits<Library.IdList, Server.IdList>
+  downloadRequest: Fits<Library.DownloadRequest, Server.DownloadRequest>
+  estimateRequest: Fits<Library.IdList, Server.EstimateRequest>
+  emptyTrash: Fits<Library.EmptyTrashRequest, Server.EmptyTrash>
   signIn: Fits<Web.SignInRequest, Server.SignInRequest>
   totp: Fits<Web.TotpRequest, Server.TotpRequest>
   setupCode: Fits<Web.SetupCodeRequest, Server.SetupCodeRequest>
@@ -146,6 +184,10 @@ export const requests: {
   retryFailures: Fits<Web.RetryFailuresRequest, Server.RetryRequest>
   layoutPreview: Fits<Web.LayoutPreviewRequest, Server.LayoutPreviewRequest>
 } = {
+  idList: true,
+  downloadRequest: true,
+  estimateRequest: true,
+  emptyTrash: true,
   signIn: true,
   totp: true,
   setupCode: true,

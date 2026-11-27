@@ -262,7 +262,7 @@ function OptionContent({ option }: { option: SearchOption }) {
     case 'album':
       return row(
         <CoverImage cover={option.cover} sizes="28px" className="size-7 shrink-0 rounded-md" />,
-        option.name,
+        option.name ?? t('Untitled album'),
         count(option.count),
       )
     case 'keyword':

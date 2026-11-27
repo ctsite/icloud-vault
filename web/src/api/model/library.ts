@@ -69,7 +69,7 @@ export interface AssetSummary {
   /** The thumbnail's dominant colour (`#rrggbb`), for the placeholder. Server addition. */
   color: string
   /** When it went to the trash (ISO), in the trash only. Server addition (the catalog has it on the detail). */
-  trashedAt?: string
+  trashedAt?: string | null
   /**
    * In the trash only: who removed it from the vault; null when the
    * account's mirror mode put it there. Server addition (the catalog's
@@ -80,9 +80,9 @@ export interface AssetSummary {
    * In the trash only: when it will be deleted from the NAS (`trashedAt`
    * plus the account's trash days). Server addition.
    */
-  purgeAt?: string
+  purgeAt?: string | null
   /** When it left iCloud's library (ISO), when it did. Server addition (the catalog has it on the detail). */
-  leftIcloudAt?: string
+  leftIcloudAt?: string | null
 }
 
 /**
@@ -133,7 +133,7 @@ export interface AssetPage {
    * the newest), so a page can say where it is ("item N of M", M from the
    * buckets). Addition.
    */
-  offset?: number
+  offset?: number | null
 }
 
 /**
@@ -152,6 +152,24 @@ export interface ListFilters {
   from?: string
   until?: string
   inIcloud?: boolean
+}
+
+/** The items a change or a download is about (`POST /library/remove`, `restore`, `purge`, `downloads/estimate`). */
+export interface IdList {
+  ids: readonly string[]
+}
+
+/** `POST /library/downloads`: an archive of items. */
+export interface DownloadRequest extends IdList {
+  /** `original` (default) or `web`. */
+  variant?: ArchiveVariant
+  /** With the Live Photo videos (default true). */
+  liveVideos?: boolean
+}
+
+/** `POST /library/empty-trash`: only these accounts' trash; without it, every account the user may clear. */
+export interface EmptyTrashRequest {
+  accounts?: readonly string[]
 }
 
 /** `POST /library/remove`: what went to the trash. */

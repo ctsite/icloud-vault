@@ -14,7 +14,8 @@ export type SearchOption =
   | {
       kind: 'album'
       id: string
-      name: string
+      /** Null when iCloud gave the album no name. */
+      name: string | null
       count: number
       cover: SearchSuggestions['albums'][number]['cover']
     }

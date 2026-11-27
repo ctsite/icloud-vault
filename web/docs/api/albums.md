@@ -9,9 +9,7 @@ endpoints of [library.md](library.md), with the parameters below. Types:
 
 The shapes follow the catalog's read API (`crates/icv-catalog/src/query.rs`:
 `AlbumSummary`, `Reader::albums`, `Reader::album`, `Reader::album_assets`,
-`Counts`, `SearchQuery`; `model.rs`: `SmartAlbum`). None of these endpoints
-is on the server yet: all of them are additions. Fields and parameters the
-catalog cannot supply today are marked **server addition**.
+`Counts`, `SearchQuery`; `model.rs`: `SmartAlbum`). The server has all of them (the album API); the website's types are checked against its description (`src/api/generated/compat.ts`) and `fullstack/library.spec.ts` drives the pages against it with a synced library. Fields and parameters marked **server addition** are what was added beyond the catalog's first read API.
 
 ## Who sees what
 
@@ -212,7 +210,7 @@ five of each, those with the most items first:
 
 ```ts
 SearchSuggestions = {
-  albums:   { id, accountId, name, count, cover: AlbumCover | null }[],
+  albums:   { id, accountId, name: string | null, count, cover: AlbumCover | null }[],   // name: null when iCloud gave none
   keywords: { text, count }[],
   places:   { name, count }[],
   cameras:  { model, count }[],

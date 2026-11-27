@@ -12,6 +12,8 @@ import type {
   AccountAccess,
   AccountSummary,
   AssetSummary,
+  EmptyTrashRequest,
+  IdList,
   PurgeResult,
   RemoveResult,
   RestoreResult,
@@ -19,13 +21,19 @@ import type {
 } from './types'
 
 export const trashApi = {
-  remove: (ids: readonly string[]) => apiRequest<RemoveResult>('POST', '/library/remove', { ids }),
+  remove: (ids: readonly string[]) =>
+    apiRequest<RemoveResult>('POST', '/library/remove', { ids } satisfies IdList),
   restore: (ids: readonly string[]) =>
-    apiRequest<RestoreResult>('POST', '/library/restore', { ids }),
-  purge: (ids: readonly string[]) => apiRequest<PurgeResult>('POST', '/library/purge', { ids }),
+    apiRequest<RestoreResult>('POST', '/library/restore', { ids } satisfies IdList),
+  purge: (ids: readonly string[]) =>
+    apiRequest<PurgeResult>('POST', '/library/purge', { ids } satisfies IdList),
   /** Every account the user may clear, or only those named. */
   empty: (accounts?: readonly string[]) =>
-    apiRequest<PurgeResult>('POST', '/library/empty-trash', accounts ? { accounts } : {}),
+    apiRequest<PurgeResult>(
+      'POST',
+      '/library/empty-trash',
+      (accounts ? { accounts } : {}) satisfies EmptyTrashRequest,
+    ),
 }
 
 /** A change to the library: every list, the vault figures and the accounts' counts reload. */

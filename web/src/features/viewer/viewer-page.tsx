@@ -82,7 +82,9 @@ function useBlackThemeColor(): void {
  */
 function usePosition(
   source: ListSource,
-  pages: readonly { prev: string | null; offset?: number; items: readonly unknown[] }[] | undefined,
+  pages:
+    | readonly { prev: string | null; offset?: number | null; items: readonly unknown[] }[]
+    | undefined,
   index: number,
 ): { n: number; total: number } | null {
   const total = useBuckets(source, 'none').data?.total
@@ -90,7 +92,7 @@ function usePosition(
   if (pages[0]?.prev === null) return { n: index + 1, total }
   let before = 0
   for (const page of pages) {
-    if (page.offset !== undefined) return { n: page.offset - before + index + 1, total }
+    if (typeof page.offset === 'number') return { n: page.offset - before + index + 1, total }
     before += page.items.length
   }
   return null

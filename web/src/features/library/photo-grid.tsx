@@ -441,7 +441,7 @@ function GridView({
       let index = findLoaded(id)
       const page =
         index === null ? await libraryApi.page(source, { around: id }, 1).catch(() => null) : null
-      if (index === null && page?.offset !== undefined) {
+      if (index === null && typeof page?.offset === 'number') {
         // The page says where the item is: load its block.
         await loadBlocks(page.offset, page.offset)
         index = findLoaded(id)

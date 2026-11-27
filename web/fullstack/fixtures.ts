@@ -17,6 +17,7 @@ import { enT, expect, test as base, zhT } from '../e2e/fixtures'
 
 import { startServer, type RunningServer, type ServerOptions } from './server'
 import { startGithub, type GithubStandIn } from './standins/github'
+import { startICloud, type ICloudOptions, type ICloudStandIn } from './standins/icloud'
 import { startApple, startNtfy, type AppleStandIn, type NtfyStandIn } from './standins/services'
 
 export { expect, zhT }
@@ -103,6 +104,8 @@ export const test = base.extend<{
   github: GithubStandIn
   ntfy: NtfyStandIn
   apple: AppleStandIn
+  icloudOptions: ICloudOptions
+  icloud: ICloudStandIn
   api: ApiProblems
 }>({
   /**
@@ -177,6 +180,13 @@ export const test = base.extend<{
     const apple = await startApple()
     await provide(apple)
     await apple.close()
+  },
+  /** The library and the Apple IDs of the test kit's stand-in; `test.use` it. */
+  icloudOptions: [{}, { option: true }],
+  icloud: async ({ icloudOptions }, provide) => {
+    const icloud = await startICloud(icloudOptions)
+    await provide(icloud)
+    await icloud.stop()
   },
   api: [
     async ({ page }, provide, testInfo) => {
@@ -369,4 +379,96 @@ export function totpCode(secret: string, at = Date.now()): string {
  */
 export function ageSessions(server: RunningServer): void {
   server.sql('UPDATE user_sessions SET created_at = created_at - 1200000')
+}
+
+/** An account linked through the API with an Apple ID of the iCloud stand-in. */
+export interface LinkedAccount {
+  id: string
+  name: string
+  appleId: string
+  folder: string
+}
+
+/**
+ * Links an iCloud account as the signed-in user, through the API the link
+ * flow uses (a sign-in to the stand-in's Apple, its code, the new account),
+ * and waits until its first sync has finished.
+ */
+export async function linkAccount(
+  page: Page,
+  server: RunningServer,
+  icloud: ICloudStandIn,
+  account: { name: string; folder: string; appleId?: string; ownerId?: string },
+): Promise<LinkedAccount> {
+  const appleId = account.appleId ?? icloud.appleIds[0] ?? ''
+  const started = await callApi<{ id: string; state: string }>(page, 'POST', '/apple/sessions', {
+    appleId,
+    password: icloud.password,
+    realm: 'global',
+    keepPassword: true,
+  })
+  expect(started.status, JSON.stringify(started.body)).toBe(201)
+  let state = started.body.state
+  for (let i = 0; state === 'signing_in' && i < 100; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    state = (await callApi<{ state: string }>(page, 'GET', `/apple/sessions/${started.body.id}`))
+      .body.state
+  }
+  if (state === 'code_sent') {
+    const verified = await callApi<{ state: string }>(
+      page,
+      'POST',
+      `/apple/sessions/${started.body.id}/verify`,
+      { code: icloud.code },
+    )
+    expect(verified.status, JSON.stringify(verified.body)).toBe(200)
+    expect(verified.body.state).toBe('verified')
+  }
+  const me = await callApi<{ id: string }>(page, 'GET', '/me')
+  const folder = join(server.photos, account.folder)
+  const created = await callApi<{ id: string }>(page, 'POST', '/accounts', {
+    session: started.body.id,
+    name: account.name,
+    ownerId: account.ownerId ?? me.body.id,
+    backupFolder: folder,
+    firstRun: 'sync',
+  })
+  expect(created.status, JSON.stringify(created.body)).toBe(201)
+  const id = created.body.id
+  await expect
+    .poll(
+      async () => {
+        const detail = await callApi<{ status: string; lastSuccessAt: string | null }>(
+          page,
+          'GET',
+          `/accounts/${id}`,
+        )
+        return detail.body.lastSuccessAt !== null && detail.body.status === 'ok'
+      },
+      { timeout: 60_000, intervals: [250, 500, 1_000] },
+    )
+    .toBe(true)
+  return { id, name: account.name, appleId, folder }
+}
+
+/** Starts a sync of the account now and waits until it has finished. */
+export async function syncNow(page: Page, id: string): Promise<void> {
+  const before = await callApi<{ lastSuccessAt: string | null }>(page, 'GET', `/accounts/${id}`)
+  const started = await callApi(page, 'POST', `/accounts/${id}/sync`)
+  expect(started.status, JSON.stringify(started.body)).toBe(202)
+  await expect
+    .poll(
+      async () => {
+        const detail = await callApi<{ status: string; lastSuccessAt: string | null }>(
+          page,
+          'GET',
+          `/accounts/${id}`,
+        )
+        return (
+          detail.body.status === 'ok' && detail.body.lastSuccessAt !== before.body.lastSuccessAt
+        )
+      },
+      { timeout: 60_000, intervals: [250, 500, 1_000] },
+    )
+    .toBe(true)
 }

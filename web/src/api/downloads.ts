@@ -6,7 +6,14 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { apiRequest } from './client'
-import type { DownloadEstimate, DownloadOption, DownloadTicket, ArchiveVariant } from './types'
+import type {
+  ArchiveVariant,
+  DownloadEstimate,
+  DownloadOption,
+  DownloadRequest,
+  DownloadTicket,
+  IdList,
+} from './types'
 
 /** The original file of an item (sent as an attachment). */
 export function originalUrl(id: string): string {
@@ -74,7 +81,7 @@ export async function downloadArchive(
   const ticket = await apiRequest<DownloadTicket>('POST', '/library/downloads', {
     ids,
     ...options,
-  })
+  } satisfies DownloadRequest)
   saveFrom(ticket.url, ticket.filename)
 }
 
@@ -83,7 +90,12 @@ export function useDownloadEstimate(ids: readonly string[], enabled: boolean) {
   return useQuery({
     queryKey: ['library', 'download-estimate', [...ids].sort().join(',')],
     queryFn: ({ signal }) =>
-      apiRequest<DownloadEstimate>('POST', '/library/downloads/estimate', { ids }, { signal }),
+      apiRequest<DownloadEstimate>(
+        'POST',
+        '/library/downloads/estimate',
+        { ids } satisfies IdList,
+        { signal },
+      ),
     enabled: enabled && ids.length > 0,
     staleTime: 60_000,
   })

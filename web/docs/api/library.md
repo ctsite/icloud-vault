@@ -16,13 +16,12 @@ The other parts of the album site have their own documents:
 The shapes follow the catalog's read API (`crates/icv-catalog/src/query.rs`:
 `AssetSummary`, `Bucket`, `Cursor`, `AssetFilter`, `SearchQuery`) and model
 (`model.rs`: `Area`, `IcloudState`, `MediaKind`, `MediaFlags`,
-`SmartAlbum`). Ids and cursors are opaque strings. None of these endpoints
-is on the server yet: all of them are additions.
+`SmartAlbum`). Ids and cursors are opaque strings. The server has all of them (the album API); the website's types are checked against its description (`src/api/generated/compat.ts`) and `fullstack/library.spec.ts` drives the pages against it with a synced library. The **addition** marks below record what was added beyond the catalog's first read API.
 
-**What the server will have to add beyond the catalog.** The catalog pages
+**What the server adds beyond the catalog.** The catalog pages
 **forward only** (from the newest item, `after` a cursor) and **sorts by
 capture time** only. So these are server additions, settled with the
-backend, which the website relies on:
+backend, which the website relies on (the server has them):
 
 - paging backwards (`before=<cursor>`) and around an item (`around=<id>`,
   with its `offset`);
@@ -162,7 +161,7 @@ AssetPage = {
   items: AssetSummary[],
   next: string | null,
   prev: string | null,
-  offset?: number,   // around pages: the list index of the first item (addition)
+  offset?: number,   // around pages: the list index of the first item (addition); left out otherwise
 }
 
 AssetSummary = {

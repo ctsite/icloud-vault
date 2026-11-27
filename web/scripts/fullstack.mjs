@@ -4,8 +4,9 @@
 //
 //   npm run test:fullstack [-- <playwright arguments>]
 //
-// Needs Rust (cargo) and Google Chrome. The server is built in debug mode in
-// CARGO_TARGET_DIR (default: the repository's target/).
+// Needs Rust (cargo) and Google Chrome. The server and the test kit's
+// stand-in for Apple and iCloud are built in debug mode in CARGO_TARGET_DIR
+// (default: the repository's target/).
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,6 +28,11 @@ run('npm', ['run', 'build'], { cwd: web })
 run('cargo', ['build', '-p', 'icloud-vault', '--bin', 'icloud-vault'], {
   cwd: repository,
   env: { ...process.env, CARGO_TARGET_DIR: targetDir, ICV_WEB_DIST: join(web, 'dist') },
+})
+// The test kit's stand-in for Apple and iCloud Photos (docs/testing-stand-in.md).
+run('cargo', ['build', '-p', 'icv-testkit', '--bin', 'icv-stand-in'], {
+  cwd: repository,
+  env: { ...process.env, CARGO_TARGET_DIR: targetDir },
 })
 
 // The committed server types must match the server being tested.
@@ -53,6 +59,10 @@ run(
   ['playwright', 'test', '-c', 'playwright.fullstack.config.ts', ...process.argv.slice(2)],
   {
     cwd: web,
-    env: { ...process.env, ICV_SERVER_BIN: binary },
+    env: {
+      ...process.env,
+      ICV_SERVER_BIN: binary,
+      ICV_STANDIN_BIN: join(targetDir, 'debug', 'icv-stand-in'),
+    },
   },
 )

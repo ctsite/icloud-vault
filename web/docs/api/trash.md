@@ -3,8 +3,7 @@
 Conventions are in [../api.md](../api.md); the lists in
 [library.md](library.md). Types: `src/api/model/library.ts` and
 `src/api/model/trash.ts`; calls: `src/api/trash.ts`; mock:
-`src/mocks/areas/trash.ts`; pages: `/trash` and `/left-icloud`. All of it is
-an **addition**: the server has none of these endpoints yet. They follow the
+`src/mocks/areas/trash.ts`; pages: `/trash` and `/left-icloud`. The server has all of them (the album API); the website's types are checked against its description (`src/api/generated/compat.ts`) and `fullstack/library.spec.ts` drives the pages against it with a synced library. The **addition** marks below record what was added beyond the catalog's first read API. They follow the
 catalog's vault (`crates/icv-catalog/src/vault.rs`: `trash_assets`,
 `restore_assets`, `purge_assets`, `trash_due`, `left_icloud`).
 

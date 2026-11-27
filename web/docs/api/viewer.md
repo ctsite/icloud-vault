@@ -3,8 +3,7 @@
 Conventions are in [../api.md](../api.md); the lists the viewer moves
 through in [library.md](library.md). Types: `src/api/model/viewer.ts`;
 calls: `src/api/viewer.ts` and `src/api/downloads.ts`; mock:
-`src/mocks/areas/viewer.ts` and `src/mocks/areas/downloads.ts`. None of these
-endpoints is on the server yet: all of them are additions.
+`src/mocks/areas/viewer.ts` and `src/mocks/areas/downloads.ts`. The server has all of them (the album API); the website's types are checked against its description (`src/api/generated/compat.ts`) and `fullstack/library.spec.ts` drives the pages against it with a synced library. The **addition** marks below record what was added beyond the catalog's first read API.
 
 ## Who sees what
 

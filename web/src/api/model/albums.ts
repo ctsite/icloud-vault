@@ -108,7 +108,14 @@ export interface AnnotationSource {
 
 /** `GET /search/suggestions`: what the typed words could mean, up to five of each. */
 export interface SearchSuggestions {
-  albums: { id: string; accountId: string; name: string; count: number; cover: AlbumCover | null }[]
+  /** `name` is null for an album iCloud gave no name. */
+  albums: {
+    id: string
+    accountId: string
+    name: string | null
+    count: number
+    cover: AlbumCover | null
+  }[]
   keywords: { text: string; count: number }[]
   places: { name: string; count: number }[]
   cameras: { model: string; count: number }[]
