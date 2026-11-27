@@ -10,9 +10,12 @@ what is left to you. To report a vulnerability, see
 - **Photos and videos**: as plain files in the backup folders (`/icloud`),
   unencrypted, as iCloud delivers them. Thumbnails and previews are in
   `/cache`.
+- **iCloud Drive files**, for accounts whose files are backed up: as plain
+  files in each account's files folder, also under `/icloud`, with their
+  earlier versions for 30 days ([files.md](files.md#in-the-backup-folder)).
 - **The catalog** (`/data/icloud-vault.db`): users, accounts, everything
-  iCloud says about each photo (places included), annotations from
-  integrations, the audit log.
+  iCloud says about each photo (places included) and each file (names,
+  paths, dates), annotations from integrations, the audit log.
 - **Apple sign-ins**: the session and trust tokens Apple hands out, and the
   Apple password if **Keep the password** was on when linking, encrypted
   (XChaCha20-Poly1305) with the **master key**. Without a kept password, it
@@ -28,8 +31,9 @@ what is left to you. To report a vulnerability, see
 
 ## The vault keeps what iCloud deletes
 
-A photo deleted in iCloud **stays** in the vault, on purpose
-([accounts.md](accounts.md#when-photos-are-deleted-in-icloud)). Deleting
+A photo or file deleted in iCloud **stays** in the vault, on purpose
+([accounts.md](accounts.md#when-photos-are-deleted-in-icloud),
+[files.md](files.md#when-files-are-deleted-or-changed-in-icloud)). Deleting
 something in iCloud is therefore not enough to have it gone: remove it from
 the vault too. It then waits 30 days in the vault's trash (or until the
 trash is emptied) before its files are deleted from the backup folder.
@@ -45,11 +49,15 @@ them. Limit who can read the backup folders accordingly.
 
 ## Who sees what
 
-| Role | Photos it sees | What else |
+| Role | Photos (and files) it sees | What else |
 | --- | --- | --- |
 | Super administrator (one, the first administrator) | Every account's | Everything an administrator does; can hand the role on |
 | Administrator | Only accounts it owns or was added to as a viewer; adding itself as a viewer is written to the audit log | Users, accounts, integrations, system settings, upgrades |
 | User | Accounts it owns or was added to as a viewer | Its own settings; linking its own Apple IDs, if allowed |
+
+An account's iCloud Drive files are shared on their own: a viewer sees them
+only when given the photos and files, not the photos only
+([files.md](files.md#who-sees-the-files)).
 
 Everyone is told that the super administrator sees all photos. Other
 administrators cannot reset the super administrator's password or remove
@@ -58,7 +66,8 @@ its second factor; the commands on the host can
 the host controls the vault.
 
 API tokens and webhooks reach only accounts their creator could see, and
-lose an account as soon as the creator does.
+lose an account as soon as the creator does; files need the token
+permission `drive:read` and the creator's sight of the files.
 
 ## Signing in
 
@@ -70,7 +79,8 @@ lose an account as soon as the creator does.
 - Five wrong passwords lock a user out for 15 minutes; sign-in attempts
   are also limited per address.
 - Sessions end after 7 days without use and after 30 days at the latest.
-  **Me** lists where you are signed in, and signs devices out.
+  **Sign-in and security** in your settings lists the signed-in browsers,
+  and signs them out.
 
 ## On the network
 
@@ -90,7 +100,7 @@ lose an account as soon as the creator does.
   uses.
 - **GitHub's API**, to check for new releases: anonymously, with no
   information about your installation besides your address; it can be
-  turned off on **About and updates**.
+  turned off on **About and updates** (in **Settings and administration**).
 - The **notification channels** and **webhooks** you set up.
 - The **QNAP package's manager**, when the QNAP package installed it.
 

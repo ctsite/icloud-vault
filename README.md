@@ -1,6 +1,6 @@
 # Vault for iCloud
 
-Back up the photos of one or more iCloud accounts to your own storage, keep everything iCloud knows about them, and browse them in a self-hosted web album.
+Back up the photos and the iCloud Drive files of one or more iCloud accounts to your own storage, keep everything iCloud knows about them, and browse them in a self-hosted web album.
 
 > **Not affiliated with Apple.** Vault for iCloud is an independent project. It is not affiliated with, endorsed by or sponsored by Apple Inc. iCloud is a trademark of Apple Inc., registered in the U.S. and other countries.
 
@@ -9,6 +9,7 @@ Vault for iCloud (`icloud-vault`) is a single Docker service:
 - **Backup.** Syncs the photo libraries of several Apple IDs, each into its own folder, with incremental updates and downloads checked against iCloud's checksums.
 - **A vault, not a mirror.** Photos deleted in iCloud stay here, so you can free up iCloud storage without losing them. Mirror mode, which follows deletions, is there if you want it.
 - **Everything about each photo.** Keeps iCloud's albums, favourites, titles, captions, keywords, places and edits next to the files, in a searchable catalog.
+- **iCloud Drive too.** Backs up each account's iCloud Drive, folder by folder, with earlier versions of changed files, to browse, preview and download on the website (turned on per account).
 - **A web album.** A complete photo website for the household. Each person sees only the iCloud accounts they own or were given access to.
 - **Integrations.** Tells other services when new photos arrive, and lets them add their own information (labels, descriptions, faces) back to the catalog.
 - **Easy to run.** One image for amd64 and arm64, and [an app for QNAP NAS](https://github.com/ctsite/icloud-vault-qnap) that installs and manages it.
@@ -42,7 +43,7 @@ docker compose up -d
 docker compose logs icloud-vault | grep "setup code"
 ```
 
-Open `http://<host>:8484`, enter the setup code and create the first administrator, then link an iCloud account (the setup offers it; later, **iCloud accounts** in the settings). The [installation guide](docs/installation.md) explains every step, including `docker run`.
+Open `http://<host>:8484`, enter the setup code and create the first administrator, then link an iCloud account (the setup offers it; later, **iCloud accounts** in the menu behind your avatar). The [installation guide](docs/installation.md) explains every step, including `docker run`, and [how the website is laid out](docs/installation.md#finding-your-way-around).
 
 ## Documentation
 
@@ -50,7 +51,8 @@ Open `http://<host>:8484`, enter the setup code and create the first administrat
 | --- | --- |
 | [Installation](docs/installation.md) | Docker Compose and `docker run`, folders, ports, `PUID`/`PGID`, the first-run setup |
 | [Configuration](docs/configuration.md) | Network and HTTPS, reverse proxies, passkeys, backup folders, notifications, getting back in |
-| [iCloud accounts](docs/accounts.md) | Linking an Apple ID, codes from trusted devices, what is not supported, signing in again, vault and mirror mode |
+| [iCloud accounts](docs/accounts.md) | Linking an Apple ID, codes from trusted devices, what is not supported, signing in again, an account's page, vault and mirror mode |
+| [iCloud Drive files](docs/files.md) | Turning on the backup of files, who sees them, browsing, what happens when files change or are deleted in iCloud |
 | [Backup and restore](docs/backup-and-restore.md) | What to back up, how to restore it, moving to another host |
 | [Upgrades](docs/upgrades.md) | Update checks, upgrading from the website or by hand, going back to an earlier version |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and where to look |

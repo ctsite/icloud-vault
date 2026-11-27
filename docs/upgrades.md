@@ -1,8 +1,10 @@
 # Update checks and upgrades
 
-Administrators see in **Administration › About and updates** whether a
+Administrators see in **About and updates** (under Administration in
+**Settings and administration**, from the menu behind the avatar) whether a
 newer release exists, and can upgrade from there when the installation
-allows it.
+allows it. The avatar's menu and the settings' list also show a mark when
+there is one.
 
 ## Checking for new releases
 

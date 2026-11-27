@@ -2,7 +2,12 @@
 
 Each iCloud account (Apple ID) you back up is linked once on the website.
 From then on Vault for iCloud syncs it on a schedule, into its own backup
-folder, and shows its photos to the people allowed to see them.
+folder, and shows its photos to the people allowed to see them. Its iCloud
+Drive files can be backed up too ([files.md](files.md)).
+
+The accounts are in **iCloud accounts**, in the menu behind your avatar (top
+right) and in the settings' list. Everyone sees the accounts they own and
+those shared with them; administrators see every account, with its owner.
 
 Syncing only reads iCloud: it never deletes, moves or changes anything
 there. The one thing that writes to iCloud is freeing iCloud space, which an
@@ -31,8 +36,9 @@ deletes anything for good.
 
 ## Linking
 
-Open **iCloud accounts** in the settings and choose **Link an iCloud
-account** (or do it at the end of the first-run setup).
+Open **iCloud accounts** and choose **Link an iCloud account**
+(administrators: **Add iCloud account**), or do it at the end of the
+first-run setup.
 
 1. **Sign in to Apple.** Enter the Apple ID and its password. They go only
    to Apple. **Keep the password** (on by default) stores it encrypted on
@@ -53,15 +59,15 @@ account** (or do it at the end of the first-run setup).
 Administrators can link an account for someone else (the code then goes to
 that person's devices). Other users can link their own accounts unless an
 administrator turned off **Users may link their own iCloud accounts**
-(**System settings › Sign-in and security**).
+(**System › Sign-in and security**).
 
 ## Signing in again
 
-Apple ends a sign-in from time to time; then the account shows **Sign in
-to Apple again**, its owner and the administrators are notified, and
-syncing it is paused until someone does. Open the account and follow the
-same steps as when linking: with the password kept, only the code from a
-trusted device is needed.
+Apple ends a sign-in from time to time; then the account shows **Needs
+sign-in**, its owner and the administrators are notified, and syncing it is
+paused until someone signs in again. Choose **Sign in again** on the account
+(in the list or on its page) and follow the same steps as when linking:
+with the password kept, only the code from a trusted device is needed.
 
 To protect the Apple ID from being locked by Apple, the service limits its
 own sign-ins: at most 5 an hour per Apple ID (20 in all); none for a day
@@ -69,14 +75,29 @@ after Apple refused the password twice or said the Apple ID is locked; a
 quarter of an hour's wait when Apple asks to slow down. When a password is
 refused, check it by signing in at icloud.com before you try again.
 
+## The account's page
+
+Opening an account shows its page: **Sync now** (or **Sign in again**) at
+the top, then the tabs:
+
+| Tab | What is there |
+| --- | --- |
+| **Overview** | Its state, the current sync and the recent ones, with their errors |
+| **Photos** | The name, **Sync mode** (vault or mirror, [below](#when-photos-are-deleted-in-icloud)), the versions to download, filters, the backup folder and iCloud space |
+| **Files** | The backup of its iCloud Drive files ([files.md](files.md)) |
+| **Who can see it** | The owner and the viewers, and for each viewer whether they see the photos only or the photos and files |
+| **Sign-in and schedule** | The Apple sign-in (and whether the password is kept), the schedule, turning syncing off and removing the account |
+
 ## Who sees an account
 
 - Its **owner** (who linked it, or whom an administrator made the owner)
-  sees its photos and manages it.
-- The owner can add **viewers**, who see its photos but cannot change it.
-- **Administrators** manage every account, but see its photos only after
-  adding themselves as a viewer, which is written to the audit log.
-- The **super administrator** sees every account's photos.
+  sees its photos and files and manages it.
+- The owner can add **viewers** on **Who can see it**, who see its photos
+  (or its photos and files) but cannot change it.
+- **Administrators** manage every account, but see its photos and files
+  only after adding themselves as a viewer, which is written to the audit
+  log.
+- The **super administrator** sees every account's photos and files.
 
 See [security.md](security.md#who-sees-what).
 
@@ -92,8 +113,8 @@ free up iCloud storage without losing anything.
   to the vault's **Trash**, where they stay for 30 days and can be
   restored. Then their files are deleted from this host. iCloud is not
   touched.
-- **Mirror mode** (when linking, or later on the account's page) follows
-  iCloud instead: photos
+- **Mirror mode** (when linking, or later in **Sync mode** on the account's
+  **Photos** tab) follows iCloud instead: photos
   that leave iCloud after it was turned on go to the vault's trash, at once
   or after the number of days you choose. When unusually many leave at once
   (50 or more and over a tenth of the library, or 1,000 or more), it waits
@@ -109,9 +130,14 @@ folder can see them ([security.md](security.md#hidden-photos)).
 
 ## Removing an account
 
-**Remove** on the account's page takes it and its photos off the website.
-The files in its backup folder stay; delete them there if you no longer want
-them.
+**Remove this iCloud account** on the account's **Sign-in and schedule** tab
+takes it and its photos off the website. It asks what to do with the
+backed-up files: **Keep them on the disk** (the default: delete them
+yourself if you no longer want them), or **Delete them too**, which deletes
+the files the service wrote and leaves anything else in the folder. The
+files folder of its iCloud Drive, if any, is kept or deleted the same way.
+To stop syncing without removing anything, use **Turn off syncing** on the
+same tab.
 
 ## Not supported yet
 

@@ -13,8 +13,9 @@ the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
 ## 0.1.0 - Unreleased
 
-The first release: back up the photo libraries of several iCloud accounts to
-your own storage, and browse them in a web album of your own.
+The first release: back up the photo libraries and iCloud Drive of several
+iCloud accounts to your own storage, and browse them in a web album of your
+own.
 
 ### Added
 
@@ -40,8 +41,10 @@ your own storage, and browse them in a web album of your own.
   Files renamed or moved in iCloud are renamed on disk, changed ones are
   downloaded again and the version before is kept for 30 days, and files
   deleted in iCloud stay, as photos do, with a trash and a review of what
-  left iCloud of their own. Viewers see an account's files only when given
-  them; API tokens need the scope `drive:read`.
+  left iCloud of their own. The website's Files pages browse them, with
+  previews and ZIP downloads, and the search finds them. Viewers see an
+  account's files only when given them; API tokens need the scope
+  `drive:read`.
 - A photo website: timeline, albums, search, a viewer with the photo's
   details, downloads, hidden photos behind your password, and the vault's
   trash. It works on phones and can be installed as an app.

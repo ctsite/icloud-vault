@@ -7,7 +7,7 @@ photos.
 | Folder | What is in it | Back up? |
 | --- | --- | --- |
 | `/data` | The catalog (`icloud-vault.db`: users, accounts, everything known about each photo, annotations), the master key (`secret.key`), the encrypted Apple sign-ins, settings, logs, copies of the database made before upgrades | **Yes**, it is small |
-| `/icloud` (the backup folders) | The original files, laid out by date | **Yes**, it is your archive: on another disk or host, or with your NAS's own backup |
+| `/icloud` (the backup folders) | The original photos, laid out by date, and the files folders of iCloud Drive, laid out as the drive is | **Yes**, it is your archive: on another disk or host, or with your NAS's own backup |
 | `/cache` | Thumbnails, previews, web videos | No: they are made again when missing |
 
 ## Backing up `/data`
@@ -41,7 +41,10 @@ The backup folders are plain files, so any file backup works (rsync,
 restic, your NAS's backup or snapshot tools), and incremental backups suit
 them: new photos add new files. Photos removed from the vault are deleted
 from the folder 30 days later; photos deleted in iCloud stay
-([accounts.md](accounts.md#when-photos-are-deleted-in-icloud)).
+([accounts.md](accounts.md#when-photos-are-deleted-in-icloud)). The same
+holds for the files folders of iCloud Drive ([files.md](files.md)); their
+`.icloud-vault/` folder (earlier versions and downloads in progress) need
+not be backed up.
 
 Hidden photos are in these folders too: protect the backups accordingly
 ([security.md](security.md#hidden-photos)).

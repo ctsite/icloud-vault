@@ -4,8 +4,8 @@ Start with the log: `docker logs icloud-vault` (or `docker compose logs
 icloud-vault`). For more detail, start the container with `ICV_LOG=debug`
 for a while; `ICV_LOG_FORMAT=json` gives JSON lines. The log is not meant
 to contain passwords, codes or Apple's tokens. On the website, each account's page
-shows its recent syncs and their errors, and **Audit log** shows who did
-what.
+shows its recent syncs and their errors (its **Overview** tab), and
+**Audit log** (in **Settings and administration**) shows who did what.
 
 ## The website
 
@@ -18,7 +18,7 @@ administrator exists.
 - `docker ps` should show the container `healthy`. If it restarts again and
   again, the log says why (often a folder it cannot write, below).
 - Check the published port (`-p 8484:8484`) and the host's firewall.
-- After a change in **Network and HTTPS**:
+- After a change in **System › Network and HTTPS**:
   `docker exec icloud-vault icloud-vault network show` says what is set, and
   `network reset` goes back to plain HTTP on 8484. `ICV_HTTP_PORT` and the
   other network variables also win over what the website saved.
@@ -53,8 +53,8 @@ working locks; a local disk is best. SMB or NFS shares may work for the
 backup folders, but keep `/data` local.
 
 **The disk is full.** Syncing pauses after writes fail and the account
-shows how much space is left. Free up space or choose another backup folder
-on the account's page, then retry.
+shows how much space is left. Free up space, or leave out large files of
+iCloud Drive (the account's **Files** tab), then retry.
 
 ## iCloud accounts
 
@@ -83,10 +83,21 @@ press **Sync now**). If many files fail in a row, the sync pauses and the
 account shows the error; Apple sometimes refuses for a while when a lot is
 downloaded, and the service waits as Apple asks.
 
-**Photos are missing.** Check the account's options: the versions to
-download and the filters. Photos that were already in iCloud's Recently
-Deleted when first seen are not downloaded unless that option is on.
-Hidden photos appear only after you enter your password again.
+**Photos are missing.** Check the account's options on its **Photos** tab:
+the versions to download and the filters. Photos that were already in
+iCloud's Recently Deleted when first seen are not downloaded unless that
+option is on. Hidden photos appear only after you enter your password
+again.
+
+**Files is not in the top bar, or an account's files are not there.** Files
+appear for the account's owner, the super administrator and viewers given
+the photos and files; administrators add themselves as such a viewer first
+([files.md](files.md#who-sees-the-files)). The backup of files is off until
+it is turned on on the account's **Files** tab, and it cannot read a drive
+with Advanced Data Protection on.
+
+**Some files are not backed up.** Check the account's **Files** tab: the
+folders chosen, the names left out and the size limit.
 
 ## Upgrades
 

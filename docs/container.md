@@ -29,24 +29,25 @@ changelog.
 | --- | --- | --- |
 | `/data` | The database (`icloud-vault.db`), the master key (`secret.key`, mode 0600), logs, the first-run setup code, the upgrade journal and the database copies made before upgrades | **Yes** |
 | `/cache` | Thumbnails, previews, web videos, Apple's renditions: everything can be made again | No |
-| `/icloud` | The accounts' backup folders: the original files | Yes (it is your archive) |
+| `/icloud` | The accounts' backup folders: the original photos, and the iCloud Drive files of accounts that back them up | Yes (it is your archive) |
 
 `/data` and `/cache` are declared volumes; mount folders of your own on
 them. Backup folders must be inside `ICV_BACKUP_ROOTS` (default `/icloud`);
 mount one folder there, or several below it (`/icloud/anna`,
-`/icloud/ben`), and allow them as backup roots in **System settings**.
+`/icloud/ben`), and allow them as backup roots on the website (**System ›
+Allowed backup roots**).
 
 ## Ports
 
 | Port | What |
 | --- | --- |
 | 8484 | HTTP: the website, the API and the health check. Always on. |
-| 8485 | HTTPS, once turned on in System settings (built-in TLS with your certificate). |
+| 8485 | HTTPS, once turned on in **System › Network and HTTPS** on the website (built-in TLS with your certificate). |
 
-These are the ports *in the container*. System settings can change them;
-with Docker's bridge network the port on the host is the one you publish
-(`-p 8080:8484`). `ICV_HTTP_PORT` and the other network variables below
-override what System settings saved, as a way back in.
+These are the ports *in the container*. The website's network settings can
+change them; with Docker's bridge network the port on the host is the one
+you publish (`-p 8080:8484`). `ICV_HTTP_PORT` and the other network
+variables below override what the website saved, as a way back in.
 
 ## Environment
 
@@ -126,7 +127,7 @@ docker run --read-only --tmpfs /tmp ...
 
 ## HTTPS and reverse proxies
 
-Either turn on HTTPS in **System settings › Network and HTTPS** with a
+Either turn on HTTPS in **System › Network and HTTPS** with a
 certificate and key in a mounted folder (for example `/data/tls`; changed
 files are picked up by themselves), or keep HTTP and put a reverse proxy in
 front, for example Caddy:

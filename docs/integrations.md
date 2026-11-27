@@ -25,8 +25,10 @@ Create one on **Integrations** with
 - the **accounts** it may read (only accounts you can see yourself; it
   loses any you lose);
 - its **permissions**: `catalog:read` (lists, search, details, albums,
-  events), `files:read` (originals and renditions), `annotations:write`
-  (annotations in its own namespace);
+  events), `files:read` (originals and renditions), `drive:read` (the
+  backed-up iCloud Drive files: folders, details, contents, search and the
+  `file.*` events; [files.md](files.md)), `annotations:write` (annotations
+  in its own namespace);
 - with `annotations:write`, a **namespace** (`example-tagger`): the name
   under which it writes, 1 to 64 letters, digits, dots, dashes or
   underscores;
@@ -54,7 +56,8 @@ instead of one request per photo).
 | `annotation.changed` | An annotation was written or deleted |
 | `sync.completed`, `sync.failed` | A sync ended |
 | `account.needs_reauth` | The account must sign in to Apple again |
-| `account.deletions_held` | Mirror mode is holding an unusually large deletion |
+| `account.deletions_held` | Mirror mode is holding an unusually large deletion (of photos, or of files) |
+| `file.added`, `file.updated`, `file.moved`, `file.deleted_in_icloud`, `file.trashed`, `file.restored`, `file.purged` | The same for the files of iCloud Drive; sent only when chosen, and only while the webhook's creator sees the account's files |
 
 Each event carries the item (`data.asset`, with its id, dates, files and
 `url`/`originalUrl` to fetch it with a token).

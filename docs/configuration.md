@@ -1,7 +1,9 @@
 # Configuration
 
-Almost everything is set on the website, by an administrator, in **System
-settings**: Network and HTTPS, Sign-in and security, Allowed backup roots,
+Almost everything is set on the website, by an administrator, in
+**System**: open the menu behind your avatar (top right), choose **Settings
+and administration**, then **System** in the list under Administration. Its
+sections are Network and HTTPS, Sign-in and security, Allowed backup roots,
 Notification channels and General. A few things are environment variables of
 the container ([container.md](container.md#environment)); those win over
 what the website saved, which is also the way back in when a setting locks
@@ -10,7 +12,7 @@ you out ([below](#getting-back-in)).
 ## Network and HTTPS
 
 The website, its API and the health check listen on port **8484** (HTTP)
-in the container. Changes in **System settings › Network and HTTPS** apply
+in the container. Changes in **System › Network and HTTPS** apply
 without a restart; one that cannot work (a port in use, a certificate that
 does not match its key) is refused and the previous settings stay.
 
@@ -63,21 +65,24 @@ local network.
 
 A passkey belongs to the host name it was made at. If the site moves to
 another name, its passkeys stop working there; their owners sign in with
-their password and add new ones on **Me**. The website warns before a
+their password and add new ones on **Sign-in and security** in their
+settings. The website warns before a
 change of certificate or host name does this.
 
 ### Before the internet sees it
 
 Reaching the website from outside your home network is your choice and
 your responsibility. If you do: use HTTPS, require two-step verification
-for everyone (**Sign-in and security**), keep the service upgraded, and
+for everyone (**System › Sign-in and security**), keep the service upgraded, and
 prefer a VPN or a proxy with its own sign-in in front. See
 [security.md](security.md).
 
 ## Backup folders
 
-Each iCloud account's files go to its own backup folder, which must be
-inside one of the **allowed backup roots** (**System settings › Allowed
+Each iCloud account's photos go to its own backup folder, and its iCloud
+Drive files, when backed up, to a files folder of their own (by default
+beside the photos folder, with `-files` added; [files.md](files.md)). Both
+must be inside one of the **allowed backup roots** (**System › Allowed
 backup roots**). The roots themselves must be inside the folders named by
 `ICV_BACKUP_ROOTS` (default `/icloud`), that is inside what you mounted. The
 service writes nowhere else.
@@ -90,15 +95,16 @@ can be chosen when an account is linked (**File layout**).
 
 People get notified on the website (the bell), and also elsewhere through
 **notification channels**: ntfy, email (SMTP), Telegram, Discord and a
-generic webhook. An administrator sets the channels up in **System settings
-› Notification channels**; each person then chooses on **Me** which of them
-they receive and about what. A channel shared by everyone (a group chat,
+generic webhook. An administrator sets the channels up in **System ›
+Notification channels**; each person then chooses on **Notifications** in
+their settings which of them they receive and about what. A channel shared by everyone (a group chat,
 say) sends nothing to anyone until they turn it on, and security notices
 (a new passkey, a changed password) go only to channels of one's own.
 
 ## Update checks
 
-Administrators see on **About and updates** when a newer release is out
+Administrators see on **About and updates** (in **Settings and
+administration**) when a newer release is out
 ([upgrades.md](upgrades.md)). The check asks GitHub and nothing else, with
 no information about your installation. On the same page, **Check
 automatically** turns it off and **Also check previews** offers preview

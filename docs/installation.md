@@ -25,7 +25,7 @@ Every folder, port and variable mentioned here is described in full in
 | --- | --- | --- |
 | `./data` | `/data` | The database, the master key, logs, the setup code. Back it up. |
 | `./cache` | `/cache` | Thumbnails, previews, web videos. Can be made again; no backup needed. |
-| `/path/to/icloud` | `/icloud` | The backup folders: one per iCloud account, with the original files. |
+| `/path/to/icloud` | `/icloud` | The backup folders: one per iCloud account, with the original files, and one beside it for the account's iCloud Drive files when that is turned on. |
 
 Create them before the first start and give `icloud` to the user that
 will run the service (`/data` and `/cache` are handed over by the image
@@ -38,7 +38,7 @@ sudo chown 1000:1000 /path/to/icloud
 
 Several disks or shares can go under `/icloud` (`/icloud/anna`,
 `/icloud/ben`); each account's backup folder must be inside one of the
-folders allowed in **System settings › Allowed backup roots**.
+folders allowed in **System › Allowed backup roots** on the website.
 
 ## Docker Compose
 
@@ -123,15 +123,33 @@ Then:
    administrator**: the one person who sees every account's photos (see
    [security.md](security.md#who-sees-what)). Choose a long password.
 2. Set up two-step verification with an authenticator app (recommended;
-   you can do it later on **Me**), and keep the recovery codes somewhere
-   safe.
-3. Link the first iCloud account, or skip this and do it later on **iCloud
+   you can do it later on **Sign-in and security** in your settings), and
+   keep the recovery codes somewhere safe.
+3. Link the first iCloud account, or skip this and do it later in **iCloud
    accounts** ([accounts.md](accounts.md)).
 
 The first sync of a large library takes hours to days, depending on its
 size and your connection; the website shows its progress. Add other people
 on **Users and access**; each can then link their own Apple ID, unless an
 administrator turned off "Users may link their own iCloud accounts".
+
+## Finding your way around
+
+- The **top bar** has **Photos** (the timeline), **Albums** (with the hidden
+  photos, the trash and what left iCloud under **Other**), **Files** for
+  those who see an account's iCloud Drive files ([files.md](files.md)),
+  the search, the notifications and your **avatar**. On a phone, Photos,
+  Albums and Files are in a bar at the bottom.
+- The **menu behind the avatar** leads to **iCloud accounts**, the
+  **Vault** (what is kept only here, freeing iCloud storage), **Settings**
+  (**Settings and administration** for administrators), the appearance and
+  language, and **Sign out**.
+- **Settings and administration** has the only side list of the website:
+  **Overview** (administrators), **iCloud accounts** and **Vault**; under
+  **Mine**, **Sign-in and security**, **Appearance and language** and
+  **Notifications**; and under **Administration**, **Users and access**,
+  **Integrations**, **System**, **Audit log** and **About and updates**.
+  **Back to photos** returns to the album.
 
 ## Next
 
