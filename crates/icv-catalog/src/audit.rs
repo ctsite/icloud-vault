@@ -294,44 +294,7 @@ impl Reader<'_> {
     /// The audit log, newest first. For administrators; the server checks
     /// the role.
     pub fn audit_log(&self, filter: &AuditFilter<'_>) -> Result<Vec<AuditRecord>> {
-        let mut sql = String::from(
-            "SELECT id, at, actor_user_id, actor_token_id, actor_name, action, target_type,
-                    target_id, account_id, ip, detail
-             FROM audit_log
-             WHERE (?1 IS NULL OR account_id = ?1)
-               AND (?2 IS NULL OR actor_user_id = ?2)
-               AND (?3 IS NULL OR id < ?3)
-               AND (?4 IS NULL OR at >= ?4)",
-        );
-        let mut args: Vec<Sql> = vec![
-            filter.account.map(|a| a.get()).into(),
-            filter.actor.map(|u| u.get()).into(),
-            filter.before.map(|b| b.get()).into(),
-            filter.since.into(),
-            limit(filter.limit).into(),
-        ];
-        let mut any = Vec::new();
-        for action in filter.actions {
-            match action {
-                AuditAction::Exact(name) => {
-                    args.push(name.clone().into());
-                    any.push(format!("action = ?{}", args.len()));
-                }
-                // In the column's binary order `/` comes right after `.`,
-                // so the range holds exactly the names that begin with
-                // `group.`; a `_` or `%` in the name stands for itself.
-                AuditAction::Group(name) => {
-                    args.push(format!("{name}.").into());
-                    args.push(format!("{name}/").into());
-                    let to = args.len();
-                    any.push(format!("(action >= ?{} AND action < ?{to})", to - 1));
-                }
-            }
-        }
-        if !any.is_empty() {
-            sql.push_str(&format!(" AND ({})", any.join(" OR ")));
-        }
-        sql.push_str(" ORDER BY id DESC LIMIT ?5");
+        let (sql, args) = audit_query(filter);
         self.snapshot(|c| {
             let mut stmt = c.prepare_cached(&sql)?;
             let rows = stmt.query_map(params_from_iter(args), |r| {
@@ -353,6 +316,52 @@ impl Reader<'_> {
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })
     }
+}
+
+/// The listing's statement and its arguments. It walks the entries newest
+/// first by id and stops at the page's end, whatever the filter.
+fn audit_query(filter: &AuditFilter<'_>) -> (String, Vec<Sql>) {
+    let mut sql = String::from(
+        "SELECT id, at, actor_user_id, actor_token_id, actor_name, action, target_type,
+                target_id, account_id, ip, detail
+         FROM audit_log
+         WHERE (?1 IS NULL OR account_id = ?1)
+           AND (?2 IS NULL OR actor_user_id = ?2)
+           AND (?3 IS NULL OR id < ?3)
+           AND (?4 IS NULL OR at >= ?4)",
+    );
+    let mut args: Vec<Sql> = vec![
+        filter.account.map(|a| a.get()).into(),
+        filter.actor.map(|u| u.get()).into(),
+        filter.before.map(|b| b.get()).into(),
+        filter.since.into(),
+        limit(filter.limit).into(),
+    ];
+    // `+action` keeps the planner off the action index, which would gather
+    // every match and sort it by id before taking a page.
+    let mut any = Vec::new();
+    for action in filter.actions {
+        match action {
+            AuditAction::Exact(name) => {
+                args.push(name.clone().into());
+                any.push(format!("+action = ?{}", args.len()));
+            }
+            // In the column's binary order `/` comes right after `.`, so the
+            // range holds exactly the names that begin with `group.`; a `_`
+            // or `%` in the name stands for itself.
+            AuditAction::Group(name) => {
+                args.push(format!("{name}.").into());
+                args.push(format!("{name}/").into());
+                let to = args.len();
+                any.push(format!("(+action >= ?{} AND +action < ?{to})", to - 1));
+            }
+        }
+    }
+    if !any.is_empty() {
+        sql.push_str(&format!(" AND ({})", any.join(" OR ")));
+    }
+    sql.push_str(" ORDER BY id DESC LIMIT ?5");
+    (sql, args)
 }
 
 /// A page size between 1 and 1000 (0 means 100).
@@ -540,5 +549,60 @@ mod tests {
             .unwrap();
         let page: Vec<&str> = page.iter().map(|r| r.action.as_str()).collect();
         assert_eq!(page, ["auth.locked", "user.create"]);
+    }
+
+    #[test]
+    fn listings_walk_the_ids_newest_first_whatever_the_filter() {
+        let c = Catalog::open_in_memory().unwrap();
+        let mut w = c.writer().unwrap();
+        for i in 0..400 {
+            let action = [
+                "auth.sign_in",
+                "user.create",
+                "settings.update",
+                "auth.locked",
+            ][i % 4];
+            w.record_audit(&Actor::system(), &AuditEntry::new(action), i as i64)
+                .unwrap();
+        }
+        drop(w);
+        let lists = [
+            vec![],
+            vec![exact("auth.sign_in")],
+            vec![group("auth")],
+            vec![group("auth"), group("user"), exact("settings.update")],
+        ];
+        let r = c.reader().unwrap();
+        for analyzed in [false, true] {
+            for list in &lists {
+                for since in [None, Some(10)] {
+                    let filter = AuditFilter {
+                        actions: list,
+                        since,
+                        before: Some(AuditId::new(300)),
+                        limit: 50,
+                        ..AuditFilter::default()
+                    };
+                    let (sql, args) = audit_query(&filter);
+                    let plan: Vec<String> = r
+                        .snapshot(|c| {
+                            if analyzed {
+                                c.execute_batch("ANALYZE")?;
+                            }
+                            let mut stmt = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                            let rows = stmt
+                                .query_map(params_from_iter(args), |r| r.get::<_, String>(3))?
+                                .collect::<rusqlite::Result<_>>()?;
+                            Ok(rows)
+                        })
+                        .unwrap();
+                    assert!(
+                        plan.iter()
+                            .all(|step| !step.contains("TEMP B-TREE") && !step.contains("INDEX")),
+                        "{list:?} {since:?} analyzed={analyzed}: {plan:?}"
+                    );
+                }
+            }
+        }
     }
 }
