@@ -1,9 +1,19 @@
 # Third-party software in the container image
 
 The program `icloud-vault` is licensed under either of the Apache License,
-Version 2.0 or the MIT license (`LICENSE-APACHE`, `LICENSE-MIT`). Its Rust
-dependencies are linked into it; their licences are compatible with that
-choice.
+Version 2.0 or the MIT license (`LICENSE-APACHE`, `LICENSE-MIT`).
+
+- **Rust crates.** The program is compiled from about 260 Rust crates
+  under permissive licences (MIT, Apache-2.0, BSD-3-Clause, ISC, Zlib,
+  Unicode-3.0 and the like). Their licence files and copyright notices are
+  in `/usr/share/doc/icloud-vault/licenses/rust-crates.txt`
+  ([licenses/rust-crates.txt](licenses/rust-crates.txt) here; a test keeps
+  it in step with `Cargo.lock`).
+- **The website.** The program serves a website built from npm packages
+  (React, Radix UI, pdf.js and others, under the MIT, Apache-2.0, ISC and
+  BSD licences) and three fonts under the SIL Open Font License. Their
+  notices are part of the website: `/licenses/javascript.txt` and
+  `/licenses/fonts.txt` on any installation (the build writes them).
 
 The container image also ships programs from Alpine Linux, installed
 unchanged with Alpine's package manager. The program starts the media tools

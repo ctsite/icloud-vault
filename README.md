@@ -72,7 +72,7 @@ See [iCloud accounts](docs/accounts.md) for details.
 
 The program is licensed under either of the Apache License, Version 2.0 or the MIT license, at your option (below).
 
-The container image also ships programs from Alpine Linux under their own licences, among them FFmpeg, x264 and x265 under the GNU GPL, which the service runs as separate programs. [docker/THIRD-PARTY.md](docker/THIRD-PARTY.md) (also in the image, at `/usr/share/doc/icloud-vault/`) lists them, with the licence texts and where their source code is.
+It is built from Rust crates and npm packages under permissive licences; their notices are in [docker/licenses/rust-crates.txt](docker/licenses/rust-crates.txt) and, on every installation's website, at `/licenses/javascript.txt` and `/licenses/fonts.txt`. The container image also ships programs from Alpine Linux under their own licences, among them FFmpeg, x264 and x265 under the GNU GPL, which the service runs as separate programs. [docker/THIRD-PARTY.md](docker/THIRD-PARTY.md) (also in the image, at `/usr/share/doc/icloud-vault/`) lists them, with the licence texts and where their source code is.
 
 ## Development
 
