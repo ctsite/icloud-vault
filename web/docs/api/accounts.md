@@ -94,16 +94,14 @@ Filters = {
 }
 ```
 
-`freeSpace.reason` codes: `free_space.not_owner` (args `owner`; "?" when the
-account has no owner), `free_space.mirror_mode`, `free_space.account_disabled`
-("This account is turned off. Turn it on first."), `free_space.needs_reauth`
-("Sign in to Apple again before this account can sync."), and
-`free_space.not_available` ("Freeing iCloud space is not available yet."):
-the server answers that for the owner today, so `allowed` is never true there
-yet. The website shows the reason under the card's disabled button and as
-the free-space page's explanation; the mock answers it with the tweak
-`free-space-later` and otherwise runs the whole flow
-([free-space.md](free-space.md)).
+`freeSpace.reason` codes: `free_space.not_owner` (args `owner`, the owner's
+display name; "?" when the account has no owner), `free_space.mirror_mode`,
+`free_space.account_disabled` ("This account is turned off. Turn it on
+first."), `free_space.needs_reauth` ("Sign in to Apple again before this
+account can sync."); null with `allowed: true` for the owner when none
+applies. (`free_space.not_available` is no longer sent: the server frees
+iCloud space, [free-space.md](free-space.md).) The website shows the reason
+under the card's disabled button and as the free-space page's explanation.
 
 `statusDetail` codes: `account.session_expired` (args `expiredAt`, `owner`;
 "?" without an owner), `sync.disk_full` (args `freeBytes`, `failures`),
@@ -250,10 +248,9 @@ Rules:
   `mirrorAfterDays`. Photos that had already left iCloud stay in the vault;
   turning it on never removes anything at once. Changing only the delay
   keeps `mirrorSince`.
-- **Not while freeing space** (**addition**, with freeing space itself).
-  While the account is freeing up iCloud storage
-  ([free-space.md](free-space.md)), turning mirror mode on answers `409
-account.freeing_space`.
+- **Not while freeing space**. While the account is freeing up iCloud storage
+  (a run counts down or moves, [free-space.md](free-space.md)), turning
+  mirror mode on answers `409 account.freeing_space`.
 - **Back to vault mode** clears `mirrorSince` and ends a hold: the held
   photos stay in the vault (as with "keep").
 - **Turning off** (`enabled: false`) stops a run in progress (it ends as
@@ -285,7 +282,7 @@ Errors: `422 validation.failed` with `fields`:
 The schedule's problems show under "How often" and the window in the
 schedule dialog (a stored cron the server no longer takes shows there too).
 After the fields: `409 account.mirror_unconfirmed`, `409
-account.freeing_space` (addition), `403 auth.forbidden` (viewers; the owner
+account.freeing_space`, `403 auth.forbidden` (viewers; the owner
 sending `enabled`), `404`.
 
 ## Removing an account
@@ -404,7 +401,6 @@ starts; `notified` lists who was told.
 | `account.disabled`            | This account is turned off. Turn it on first.                                                                                                       |
 | `free_space.not_owner`        | Only the owner, {owner}, can free iCloud space; the photos stay in the vault.                                                                       |
 | `free_space.mirror_mode`      | Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.                                                                 |
-| `free_space.not_available`    | Freeing iCloud space is not available yet.                                                                                                          |
 | `account.no_session`          | No Apple sign-in is kept for this account. Sign in to Apple again.                                                                                  |
 | `account.remove_confirmation` | Type the account's name to confirm.                                                                                                                 |
 | `account.owner_is_not_viewer` | The owner sees the account already.                                                                                                                 |
@@ -412,8 +408,7 @@ starts; `notified` lists who was told.
 | `account.freeing_space`       | This account is freeing up iCloud storage. Turn on mirror mode once that has finished.                                                              |
 | `account.nothing_held`        | Nothing is waiting for a decision on this account.                                                                                                  |
 
-`account.freeing_space` is the website's addition; every other one is the
-server's.
+Every one is the server's.
 
 ## Events
 

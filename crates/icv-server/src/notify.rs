@@ -103,7 +103,7 @@ pub enum Category {
 
 pub fn category(kind: &str) -> Category {
     match kind {
-        "sync.completed" | "sync.started" => Category::SyncReports,
+        "sync.completed" | "sync.started" | "free_space.finished" => Category::SyncReports,
         k if k.starts_with("security.") => Category::Security,
         k if k.starts_with("tls.")
             || k.starts_with("network.")
@@ -591,5 +591,7 @@ mod tests {
         assert_eq!(category("sync.failed"), Category::AccountProblems);
         assert_eq!(category("sync.completed"), Category::SyncReports);
         assert_eq!(category("tls.expiring"), Category::System);
+        assert_eq!(category("free_space.finished"), Category::SyncReports);
+        assert_eq!(category("free_space.partial"), Category::AccountProblems);
     }
 }
