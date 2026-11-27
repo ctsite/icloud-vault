@@ -40,12 +40,16 @@ function shots(tr: Translate): ShotTuple[] {
       'super-admin',
       async (page) => {
         await toTaxes(page)
-        await page.goto(
-          (await page
-            .getByRole('link', { name: /2024 income tax return\.pdf/ })
-            .first()
-            .getAttribute('href')) ?? '/',
-        )
+        const link = page.getByRole('link', { name: /^2024 income tax return\.pdf/ })
+        if ((await link.count()) > 0) await link.first().click()
+        else {
+          // Phones: the file opens its sheet, Preview first.
+          await page.getByRole('button', { name: /^2024 income tax return\.pdf/ }).click()
+          await page
+            .getByRole('dialog')
+            .getByRole('link', { name: tr('Preview') })
+            .click()
+        }
         await expect(page.getByTestId('pdf-page').first()).toBeVisible()
         await page.waitForTimeout(600)
       },
@@ -81,7 +85,7 @@ function shots(tr: Translate): ShotTuple[] {
     ],
     [
       'files-search',
-      '/search?q=tax',
+      '/search?q=tokyo',
       'super-admin',
       async (page) => {
         await expect(page.getByTestId('file-result').first()).toBeVisible()

@@ -403,8 +403,8 @@ export function EnableFlow({
           <span>{errorMessage(t, update.error)}</span>
         </Alert>
       ) : null}
-      <div className="glass sticky bottom-[max(16px,env(safe-area-inset-bottom))] z-20 flex flex-wrap items-center gap-3 rounded-[22px] px-4 py-2.5">
-        <p className="min-w-0 flex-[1_1_200px] text-sm text-muted-foreground">
+      <div className="glass sticky bottom-[max(16px,env(safe-area-inset-bottom))] z-20 flex flex-wrap items-center gap-3 rounded-[22px] px-4 py-2.5 max-md:flex-nowrap max-md:p-1.5 max-md:[&>button]:h-12 max-md:[&>button]:flex-1">
+        <p className="min-w-0 flex-[1_1_200px] text-sm text-muted-foreground max-md:hidden">
           {step === 0
             ? t('Four steps. Nothing is downloaded before “Start the first sync” at the end.')
             : t('Step {n} of {total}', { n: formatNumber(step + 1), total: formatNumber(4) })}

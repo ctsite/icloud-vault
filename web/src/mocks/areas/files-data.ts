@@ -236,6 +236,10 @@ function mingDrive(b: TreeBuilder, now: number): void {
   b.file(work, 'Server log.log', 3.4 * MB, 2)
   b.file(work, 'Interview recording.m4a', 24 * MB, 40)
   b.folder(documents, 'New folder', 2)
+  const travel = b.folder(documents, 'Travel', 30)
+  b.file(travel, 'Tokyo itinerary.pdf', 640 * KB, 400)
+  b.file(travel, 'Tokyo hotel booking.pdf', 210 * KB, 410)
+  b.file(travel, 'Tokyo subway map.jpg', 3.1 * MB, 395)
   const laptop = b.folder(documents, 'Old laptop backup', 700, b.trashed(20, 'u_ming'))
   b.bulk(laptop, 'Home', 700, { count: 1_203, bytes: 10.4 * MB, stem: 'File', extension: 'dat' })
 
