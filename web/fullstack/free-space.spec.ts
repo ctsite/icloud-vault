@@ -192,7 +192,7 @@ freeTest(
 
 freeTest(
   'a run stopped in the middle ends after its batch; the rest is tried again',
-  async ({ page, server, icloud, icloudProxy: proxy }) => {
+  async ({ page, server, icloud, icloudProxy: proxy, api }) => {
     freeTest.setTimeout(240_000)
     const account = await ready(page, server, icloud)
     // Everything that can be chosen: more than two batches of 200.
@@ -205,6 +205,15 @@ freeTest(
     await page.getByRole('radio', { name: zhT('Custom', {}, 'dates') }).click()
     await page.getByLabel(zhT('To', {}, 'date'), { exact: true }).fill('')
     await chooseAndConfirm(page, offered.matching.count)
+
+    // While a run counts down or moves, the account cannot turn mirror mode on.
+    api.expect('409 PATCH /api/v1/accounts/')
+    const mirror = await callApi(page, 'PATCH', `/accounts/${account.id}`, {
+      policy: { mode: 'mirror', mirrorAfterDays: 7 },
+      confirmMirror: true,
+    })
+    expect(mirror.status).toBe(409)
+    expect(mirror.body).toMatchObject({ code: 'account.freeing_space' })
 
     // The first batch is held on its way to iCloud: stop now.
     const stop = page.getByRole('button', { name: zhT('Stop'), exact: true })

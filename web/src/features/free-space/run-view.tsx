@@ -447,7 +447,7 @@ function Partial({ run, onRetry }: { run: FreeSpaceRun; onRetry: () => void }) {
           {t("Why some weren't moved")}
         </h2>
         {run.notMoved.map((row) => (
-          <Reason key={row.reason} row={row} />
+          <Reason key={row.reason} row={row} run={run} />
         ))}
       </section>
       {run.notMoved.some((row) => row.reason === 'signed_out') ? (
@@ -504,18 +504,25 @@ function Partial({ run, onRetry }: { run: FreeSpaceRun; onRetry: () => void }) {
   )
 }
 
-function Reason({ row }: { row: NotMoved }) {
+function Reason({ row, run }: { row: NotMoved; run: FreeSpaceRun }) {
   const { t } = useTranslation()
   const n = formatNumber(row.count)
+  // Busy has more than one cause: three busy answers, or iCloud asking to wait longer than the run can.
+  const busyTries = run.batches.find((batch) => batch.number === row.batch)?.attempts ?? 0
   const [icon, title, detail] =
     row.reason === 'busy'
       ? [
           <ClockIcon key="i" className="text-st-warn" />,
           t('{n} photos: iCloud kept answering busy', { n }),
-          t(
-            'Stopped at batch {batch}: still busy after three tries, so the run stopped. Trying again later is enough.',
-            { batch: row.batch ?? 0 },
-          ),
+          busyTries >= 3
+            ? t(
+                'Stopped at batch {batch}: still busy after three tries, so the run stopped. Trying again later is enough.',
+                { batch: row.batch ?? 0 },
+              )
+            : t(
+                'Stopped at batch {batch}: iCloud asked to wait longer than a run waits, so it stopped. Trying again later is enough.',
+                { batch: row.batch ?? 0 },
+              ),
         ]
       : row.reason === 'stopped'
         ? [

@@ -208,6 +208,7 @@ export const freeSpaceShots: ShotList = {
     ],
     ['free-done', '/free-space?tweak=free-done', 'super-admin'],
     ['free-partial', '/free-space?tweak=free-partial', 'super-admin'],
+    ['free-signed-out', '/free-space?tweak=free-signed-out-done', 'super-admin'],
     [
       'free-log',
       '/free-space?tweak=free-partial',
@@ -233,6 +234,7 @@ export const freeSpaceShots: ShotList = {
   ],
   overlays: ['free-dry-run', 'free-log', 'free-choose-conditions', 'free-choose-all'],
   english: [
+    'free-signed-out',
     'free-choose',
     'free-choose-conditions',
     'free-consequences',

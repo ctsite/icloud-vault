@@ -723,13 +723,13 @@ function PhoneChoose({
               {t('Try an earlier date, or include more kinds of photos.')}
             </EmptyState>
           )}
-          {blocked > 0 ? (
-            <p className="text-cap text-muted-foreground tabular-nums">
-              {t(
-                "Another {n} can't be moved: kinds not offered yet (Live Photos, RAW + JPEG pairs, bursts), or not confirmed as backed up (not downloaded, verification failed or not checked again for too long).",
-                { n: formatNumber(blocked) },
-              )}
-            </p>
+          {/* What can't be chosen and why, as on desktops (kinds not offered yet, not backed up). */}
+          {first && blocked > 0 ? (
+            <Blocked
+              blocked={first.blocked}
+              accountId={accountId}
+              unsupportedKinds={limits.unsupportedKinds}
+            />
           ) : null}
           {totals && totals.count > 0 ? (
             <Button variant="secondary" className="self-start max-md:h-11" onClick={onDryRun}>
