@@ -176,6 +176,7 @@ pub fn key_of(code: &str) -> Key {
         "template.invalid" => m::TEMPLATE_INVALID,
         "sync.already_running" => m::SYNC_ALREADY_RUNNING,
         "sync.not_running" => m::SYNC_NOT_RUNNING,
+        "sync.too_soon" => m::SYNC_TOO_SOON,
         "account.needs_reauth" => m::ACCOUNT_NEEDS_REAUTH,
         "account.disabled" => m::ACCOUNT_TURNED_OFF,
         "account.no_session" => m::ACCOUNT_NO_SESSION,

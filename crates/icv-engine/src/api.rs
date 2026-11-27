@@ -94,6 +94,10 @@ pub(crate) struct Api {
     permits: Arc<Semaphore>,
     limits: ApiLimits,
     throttled_until: Mutex<Option<Instant>>,
+    /// The same end of the wait on the wall clock (ms since the epoch),
+    /// told to `on_wait` each time a wait starts or grows.
+    waiting_until: Mutex<Option<i64>>,
+    on_wait: Option<Box<dyn Fn(i64) + Send + Sync>>,
     throttle_waits: AtomicU32,
     revalidated: AtomicBool,
     pub counter: Arc<RequestCounter>,
@@ -134,6 +138,8 @@ impl Api {
             permits: Arc::new(Semaphore::new(limits.concurrency.max(1))),
             limits,
             throttled_until: Mutex::new(None),
+            waiting_until: Mutex::new(None),
+            on_wait: None,
             throttle_waits: AtomicU32::new(0),
             revalidated: AtomicBool::new(false),
             counter,
@@ -147,6 +153,13 @@ impl Api {
     /// the run).
     pub fn counting(mut self, under_way: Arc<std::sync::atomic::AtomicUsize>) -> Self {
         self.under_way = under_way;
+        self
+    }
+
+    /// Tells `f` when Apple's request to slow down makes the run wait: the
+    /// end of the wait, in milliseconds since the Unix epoch.
+    pub fn on_wait(mut self, f: impl Fn(i64) + Send + Sync + 'static) -> Self {
+        self.on_wait = Some(Box::new(f));
         self
     }
 
@@ -246,6 +259,26 @@ impl Api {
         if let Ok(mut g) = self.throttled_until.lock() {
             let until = Instant::now() + wait;
             *g = Some(g.map_or(until, |old| old.max(until)));
+        }
+        if !wait.is_zero() {
+            let wait_ms = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+            let until = icv_catalog::time::now_ms().saturating_add(wait_ms);
+            let told = match self.waiting_until.lock() {
+                Ok(mut g) => {
+                    // A later answer can only make the wait longer.
+                    let now = icv_catalog::time::now_ms();
+                    let end = match *g {
+                        Some(old) if old > now => old.max(until),
+                        _ => until,
+                    };
+                    *g = Some(end);
+                    Some(end)
+                }
+                Err(_) => None,
+            };
+            if let (Some(end), Some(f)) = (told, &self.on_wait) {
+                f(end);
+            }
         }
         Ok(())
     }

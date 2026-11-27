@@ -115,6 +115,45 @@ impl TestServer {
         Self::run(dir, catalog, keys, o).await
     }
 
+    /// [`TestServer::with_fake`] with the engine's configuration changed by
+    /// `engine` (for example its waits when Apple asks to slow down).
+    pub async fn with_fake_engine(
+        fake: &icv_testkit::Fake,
+        f: impl FnOnce(&mut ServerOptions),
+        engine: impl FnOnce(&mut icv_engine::EngineConfig),
+    ) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path().join("icloud-vault.db")).unwrap();
+        catalog
+            .writer()
+            .unwrap()
+            .set_setting(
+                &Actor::system(),
+                "network",
+                &NetworkSettings {
+                    http_port: 0,
+                    https_port: 0,
+                    ..NetworkSettings::default()
+                },
+                0,
+            )
+            .unwrap();
+        let keys = Arc::new(KeyRing::generate());
+        let mut o = options(dir.path());
+        o.use_stand_in(&fake.base()).unwrap();
+        let root = dir.path().join("icloud");
+        std::fs::create_dir_all(&root).unwrap();
+        o.backup_roots = vec![root];
+        f(&mut o);
+        let mut parts = sync_parts(dir.path(), &catalog, &keys, &o);
+        let mut config = parts.engine.config().clone();
+        engine(&mut config);
+        parts.engine =
+            icv_engine::Engine::new(catalog.clone(), config, parts.sessions.clone(), None);
+        o.sync = Some(parts);
+        Self::run(dir, catalog, keys, o).await
+    }
+
     /// [`TestServer::with_fake`] whose engine plans media work with
     /// `media` (records Apple's renditions, queues what is made here).
     pub async fn with_fake_media(

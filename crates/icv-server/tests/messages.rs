@@ -159,6 +159,7 @@ fn every_error_code_has_a_message() {
         "template.invalid",
         "sync.already_running",
         "sync.not_running",
+        "sync.too_soon",
         "account.needs_reauth",
         "account.disabled",
         "account.no_session",

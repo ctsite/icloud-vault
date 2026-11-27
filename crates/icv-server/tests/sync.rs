@@ -9,7 +9,7 @@ mod common;
 use std::time::Duration;
 
 use common::*;
-use icv_testkit::{AppleAccount, Fake};
+use icv_testkit::{AppleAccount, AuthFault, AuthStep, Endpoint, Fake, Fault};
 use serde_json::json;
 
 const PW: &str = "apple password 1";
@@ -259,4 +259,286 @@ async fn a_stream_opened_during_a_run_gets_its_progress_at_once() {
     assert_eq!(events[..2], ["ready", "sync.progress"], "{}", e.seen);
     ann.post_empty(&format!("{path}/sync/cancel")).await;
     settled(&ann, &account, "new").await;
+}
+
+/// The account `account` in `GET /accounts` as `c` sees it.
+async fn listed(c: &common::Client, account: &str) -> serde_json::Value {
+    let r = c.get("/api/v1/accounts").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == account)
+        .cloned()
+        .unwrap_or_else(|| panic!("{account} is not listed: {}", r.text))
+}
+
+fn ms_of(time: &serde_json::Value) -> i64 {
+    let t = time
+        .as_str()
+        .unwrap_or_else(|| panic!("not a time: {time}"));
+    icv_server::util::parse_rfc3339(t).unwrap_or_else(|| panic!("not a time: {t}"))
+}
+
+#[tokio::test]
+async fn a_run_apple_slows_down_says_until_when_it_waits() {
+    let fake = slow_fake(6, 0);
+    // Waits of up to 12 seconds, so even a slow machine sees one.
+    let t = TestServer::with_fake_engine(
+        &fake,
+        |_| {},
+        |c| c.max_throttle_wait = Duration::from_secs(12),
+    )
+    .await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    let account = link_account(
+        &t,
+        &fake,
+        &ann,
+        "ann@example.invalid",
+        PW,
+        json!({"firstRun": "none"}),
+    )
+    .await;
+    let mut events = Events::open(&ann, None).await;
+    // Apple asks to wait 10 seconds: the run waits, still running, and
+    // says until when (the list, and the stream as the wait starts).
+    let asked = t.clock().now_ms();
+    fake.fail_next(Endpoint::Zones, Fault::Status(503, "THROTTLED", Some(10)));
+    sync_now(&ann, &account).await;
+    let mut waiting = serde_json::Value::Null;
+    let end = tokio::time::Instant::now() + PATIENCE;
+    while tokio::time::Instant::now() < end {
+        let a = listed(&ann, &account).await;
+        if a["sync"]["waitingUntil"].is_string() {
+            assert_eq!(a["sync"]["state"], "running");
+            waiting = a["sync"]["waitingUntil"].clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(waiting.is_string(), "the run never said it waits");
+    let until = ms_of(&waiting);
+    assert!(
+        until >= asked + 9_000 && until <= t.clock().now_ms() + 10_500,
+        "{until} vs {asked}"
+    );
+    assert!(
+        events.until("\"waitingUntil\":\"", PATIENCE).await,
+        "{}",
+        events.seen
+    );
+    // Once the wait is over the run goes on, and the stream says the wait
+    // ended.
+    let detail = settled(&ann, &account, "ok").await;
+    assert!(detail["statusDetail"].is_null() && detail["syncWait"].is_null());
+    assert!(events.until("event: sync.finished", PATIENCE).await);
+    let after_wait = events
+        .seen
+        .split("\"waitingUntil\":\"")
+        .nth(1)
+        .unwrap()
+        .to_owned();
+    assert!(
+        after_wait.contains("\"waitingUntil\":null"),
+        "{}",
+        events.seen
+    );
+}
+
+#[tokio::test]
+async fn after_apple_stopped_a_run_manual_syncs_wait_as_long_as_it_asked() {
+    let fake = slow_fake(4, 0);
+    let t = TestServer::with_fake(&fake, |_| {}).await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    let (bob, bob_id) = t.user(&root, "bob", "user").await;
+    let account = link_account(
+        &t,
+        &fake,
+        &ann,
+        "ann@example.invalid",
+        PW,
+        json!({"firstRun": "none", "viewerIds": [bob_id.to_string()]}),
+    )
+    .await;
+    // Apple keeps asking to slow down (without a wait, five times, so the
+    // test is quick), and the sixth time asks for ten minutes: the run
+    // stops.
+    for _ in 0..5 {
+        fake.fail_next(Endpoint::Zones, Fault::Status(503, "THROTTLED", Some(0)));
+    }
+    fake.fail_next(Endpoint::Zones, Fault::Status(503, "THROTTLED", Some(600)));
+    sync_now(&ann, &account).await;
+    let detail = settled(&ann, &account, "error").await;
+    assert_eq!(detail["statusDetail"]["code"], "sync.throttled");
+    // The detail carries it once (the summary's, flattened).
+    let raw = ann.get(&format!("/api/v1/accounts/{account}")).await.text;
+    assert_eq!(raw.matches("\"statusDetail\"").count(), 1, "{raw}");
+
+    // The list says why and until when, to the owner and the viewer alike.
+    for c in [&ann, &bob, &root] {
+        let a = listed(c, &account).await;
+        assert_eq!(a["status"], "error");
+        assert_eq!(a["statusDetail"]["code"], "sync.throttled");
+        assert_eq!(a["statusDetail"]["args"]["retryAfterSeconds"], 600);
+        assert_eq!(a["syncWait"]["fromApple"], true);
+        assert_eq!(
+            ms_of(&a["syncWait"]["until"]),
+            ms_of(&a["statusSince"]) + 600_000
+        );
+    }
+    let until = listed(&ann, &account).await["syncWait"]["until"].clone();
+
+    // Manual syncs, dry runs and retries are refused and reach nothing.
+    let validated = fake.count(Endpoint::Validate);
+    let listed_zones = fake.count(Endpoint::Zones);
+    let path = format!("/api/v1/accounts/{account}");
+    let r = ann.post_empty(&format!("{path}/sync")).await;
+    assert_eq!((r.status, r.code()), (429, "sync.too_soon"), "{}", r.text);
+    assert_eq!(r.body["args"]["retryAt"], until);
+    assert_eq!(r.body["args"]["minutes"], 10);
+    let left = r.body["args"]["retryAfterSeconds"].as_u64().unwrap();
+    assert!((595..=600).contains(&left), "{left}");
+    assert_eq!(r.header("retry-after"), Some(left.to_string().as_str()));
+    assert!(
+        r.body["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Apple asked to slow down. Wait {minutes} minutes"),
+        "{}",
+        r.text
+    );
+    let r = ann
+        .post(&format!("{path}/sync"), json!({"dryRun": true}))
+        .await;
+    assert_eq!((r.status, r.code()), (429, "sync.too_soon"), "{}", r.text);
+    let r = ann
+        .post(&format!("{path}/failures/retry"), json!({"ids": null}))
+        .await;
+    assert_eq!((r.status, r.code()), (429, "sync.too_soon"), "{}", r.text);
+    let r = root.post_empty(&format!("{path}/sync")).await;
+    assert_eq!((r.status, r.code()), (429, "sync.too_soon"), "{}", r.text);
+    // A viewer may not start one at all.
+    let r = bob.post_empty(&format!("{path}/sync")).await;
+    assert_eq!(r.status, 403, "{}", r.text);
+    assert_eq!(fake.count(Endpoint::Validate), validated);
+    assert_eq!(fake.count(Endpoint::Zones), listed_zones);
+
+    // A minute before the end it is still refused, in a minute.
+    t.advance(Duration::from_secs(9 * 60 + 30));
+    let r = ann.post_empty(&format!("{path}/sync")).await;
+    assert_eq!((r.status, r.code()), (429, "sync.too_soon"), "{}", r.text);
+    assert_eq!(r.body["args"]["minutes"], 1);
+    assert!(
+        r.body["message"]
+            .as_str()
+            .unwrap()
+            .contains("Wait {minutes} minute before"),
+        "{}",
+        r.text
+    );
+
+    // Once it has passed: no wait, the reason stays, and a sync may start.
+    t.advance(Duration::from_secs(31));
+    let a = listed(&ann, &account).await;
+    assert!(a["syncWait"].is_null(), "{a}");
+    assert_eq!(a["statusDetail"]["code"], "sync.throttled");
+    sync_now(&ann, &account).await;
+    let detail = settled(&ann, &account, "ok").await;
+    assert!(detail["statusDetail"].is_null() && detail["syncWait"].is_null());
+}
+
+#[tokio::test]
+async fn without_a_time_from_apple_manual_syncs_wait_fifteen_minutes() {
+    let fake = slow_fake(2, 0);
+    let t = TestServer::with_fake(&fake, |_| {}).await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    let account = link_account(
+        &t,
+        &fake,
+        &ann,
+        "ann@example.invalid",
+        PW,
+        json!({"firstRun": "none"}),
+    )
+    .await;
+    // Apple slows down the check of the session, naming no time: the run
+    // stops at once.
+    fake.apple(|i| i.fail_next(AuthStep::Validate, AuthFault::Status(503)));
+    sync_now(&ann, &account).await;
+    settled(&ann, &account, "error").await;
+    let a = listed(&ann, &account).await;
+    assert_eq!(a["statusDetail"]["code"], "sync.throttled");
+    assert!(
+        a["statusDetail"]["args"]["retryAfterSeconds"].is_null(),
+        "{a}"
+    );
+    assert_eq!(a["syncWait"]["fromApple"], false);
+    assert_eq!(
+        ms_of(&a["syncWait"]["until"]),
+        ms_of(&a["statusSince"]) + 15 * 60_000
+    );
+    let path = format!("/api/v1/accounts/{account}");
+    let r = ann.post_empty(&format!("{path}/sync")).await;
+    assert_eq!((r.status, r.code()), (429, "sync.too_soon"), "{}", r.text);
+    assert_eq!(r.body["args"]["minutes"], 15);
+    t.advance(Duration::from_secs(15 * 60 + 1));
+    assert!(listed(&ann, &account).await["syncWait"].is_null());
+    sync_now(&ann, &account).await;
+    settled(&ann, &account, "ok").await;
+}
+
+#[tokio::test]
+async fn other_errors_and_turned_off_accounts_have_no_wait() {
+    let fake = slow_fake(2, 0);
+    let t = TestServer::with_fake(&fake, |_| {}).await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    let account = link_account(
+        &t,
+        &fake,
+        &ann,
+        "ann@example.invalid",
+        PW,
+        json!({"firstRun": "none"}),
+    )
+    .await;
+    // An unexpected answer from Apple: an error, but no wait.
+    fake.apple(|i| i.fail_next(AuthStep::Validate, AuthFault::Status(500)));
+    sync_now(&ann, &account).await;
+    settled(&ann, &account, "error").await;
+    let a = listed(&ann, &account).await;
+    assert_eq!(a["statusDetail"]["code"], "sync.icloud_error");
+    assert!(a["syncWait"].is_null());
+    // Throttled, then turned off: neither the reason nor the wait shows.
+    fake.apple(|i| i.fail_next(AuthStep::Validate, AuthFault::Throttled(300)));
+    sync_now(&ann, &account).await;
+    settled(&ann, &account, "error").await;
+    assert!(listed(&ann, &account).await["syncWait"].is_object());
+    let r = root
+        .patch(
+            &format!("/api/v1/accounts/{account}"),
+            json!({"enabled": false}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let a = listed(&ann, &account).await;
+    assert_eq!(a["status"], "disabled");
+    assert!(
+        a["statusDetail"].is_null() && a["syncWait"].is_null(),
+        "{a}"
+    );
+    let r = ann
+        .post_empty(&format!("/api/v1/accounts/{account}/sync"))
+        .await;
+    assert_eq!(
+        (r.status, r.code()),
+        (409, "account.disabled"),
+        "{}",
+        r.text
+    );
 }

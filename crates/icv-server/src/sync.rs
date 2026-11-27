@@ -55,6 +55,9 @@ pub struct SyncProgress {
     /// The backup of iCloud Drive in this run; only for those who see the
     /// account's files (`null` for anyone else).
     pub files: Option<FilesProgress>,
+    /// Apple asked to slow down: no request goes out before then, and the
+    /// run goes on by itself. Null otherwise, also once the time passed.
+    pub waiting_until: Option<String>,
 }
 
 /// The backup of files in a run.
@@ -84,6 +87,9 @@ struct Live {
     /// Files and bytes still queued, from the catalog.
     queued: Option<(u64, u64)>,
     queued_at: Option<Instant>,
+    /// Apple asked to slow down: nothing goes out before then (ms since the
+    /// epoch).
+    waiting_until: Option<i64>,
 }
 
 /// The runs in progress and the manual runs started here.
@@ -142,7 +148,7 @@ impl AppState {
     pub fn progress(&self, account: AccountId) -> Option<SyncProgress> {
         let paused = self.engine().is_paused(account);
         let live = self.hub().lock().get(&account).cloned()?;
-        Some(progress_view(&live, paused))
+        Some(progress_view(&live, paused, self.now_ms()))
     }
 
     /// Starts a run now: `mode` auto or dry run, `cause` manual or retry.
@@ -294,7 +300,14 @@ impl AppState {
         if finished.get(&account).is_some_and(|f| f.get() >= run.get()) {
             return;
         }
-        self.hub().lock().insert(
+        let mut live = self.hub().lock();
+        // The start is heard twice (the request that started the run and
+        // the engine's events): the one that came first may already have
+        // recorded progress, or a wait for Apple, which must stay.
+        if live.get(&account).is_some_and(|l| l.run == run) {
+            return;
+        }
+        live.insert(
             account,
             Live {
                 run,
@@ -307,8 +320,10 @@ impl AppState {
                 samples: VecDeque::new(),
                 queued: None,
                 queued_at: None,
+                waiting_until: None,
             },
         );
+        drop(live);
         drop(finished);
         self.account_updated(account);
         self.publish_progress(account);
@@ -368,6 +383,51 @@ impl AppState {
         self.publish_progress(account);
     }
 
+    /// Apple asked the run to slow down until `until`: the progress says
+    /// so now, and again (without it) once the wait is over, as a run that
+    /// waits sends no progress of its own.
+    fn on_waiting(&self, account: AccountId, run: SyncRunId, until: i64) {
+        let known = match self.hub().lock().get_mut(&account) {
+            Some(l) if l.run == run => {
+                l.waiting_until = Some(until);
+                true
+            }
+            _ => false,
+        };
+        if !known {
+            return;
+        }
+        self.publish_progress(account);
+        let state = self.clone();
+        let wait = u64::try_from(until.saturating_sub(icv_catalog::time::now_ms())).unwrap_or(0);
+        let handle = tokio::spawn(async move {
+            let stop = state.inner.stop.clone();
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_millis(wait)) => {}
+                () = stop.cancelled() => return,
+            }
+            let over = match state.hub().lock().get_mut(&account) {
+                // A later answer may have made the wait longer: that one
+                // ends it.
+                Some(l) if l.run == run && l.waiting_until == Some(until) => {
+                    l.waiting_until = None;
+                    true
+                }
+                _ => false,
+            };
+            if over {
+                state.publish_progress(account);
+            }
+        });
+        let mut t = self
+            .hub()
+            .tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        t.retain(|h| !h.is_finished());
+        t.push(handle);
+    }
+
     fn on_finished(&self, account: AccountId, run: SyncRunId) {
         {
             let mut finished = self.hub().finished();
@@ -391,7 +451,7 @@ impl AppState {
     }
 }
 
-fn progress_view(l: &Live, paused: bool) -> SyncProgress {
+fn progress_view(l: &Live, paused: bool, now: i64) -> SyncProgress {
     let rate = match (l.samples.front(), l.samples.back()) {
         (Some((t0, b0)), Some((t1, b1))) if t1 > t0 && l.phase == Phase::Downloading => {
             let secs = t1.duration_since(*t0).as_secs_f64();
@@ -429,6 +489,7 @@ fn progress_view(l: &Live, paused: bool) -> SyncProgress {
                 bytes_total: l.counters.drive_bytes_total,
             },
         ),
+        waiting_until: l.waiting_until.filter(|u| *u > now).map(rfc3339),
     }
 }
 
@@ -466,6 +527,11 @@ pub(crate) async fn forward_engine_events(state: AppState) {
                 state.inner.media_wake.notify_one();
                 crate::notify::after_run(&state, account, run, ok).await;
             }
+            Ok(EngineEvent::Waiting {
+                account,
+                run,
+                until,
+            }) => state.on_waiting(account, run, until),
             Ok(EngineEvent::LibraryChanged { account, reason }) => {
                 state.library_changed(account, reason.as_str());
             }

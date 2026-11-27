@@ -541,7 +541,18 @@ impl Engine {
                 paused,
             )
             .counting(requests)
-            .with_drive(drive),
+            .with_drive(drive)
+            .on_wait({
+                let engine = self.clone();
+                let account = acct.id;
+                move |until| {
+                    engine.emit(EngineEvent::Waiting {
+                        account,
+                        run,
+                        until,
+                    });
+                }
+            }),
         );
         let body = self.run_with_api(acct, settings, run, req, &api).await;
         let state = api.session_state().await;

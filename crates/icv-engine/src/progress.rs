@@ -118,6 +118,13 @@ pub enum EngineEvent {
         ok: bool,
         error: Option<String>,
     },
+    /// Apple asked to slow down: the run sends no request before `until`
+    /// (milliseconds since the Unix epoch), then goes on by itself.
+    Waiting {
+        account: AccountId,
+        run: SyncRunId,
+        until: i64,
+    },
     NeedsReauth {
         account: AccountId,
     },

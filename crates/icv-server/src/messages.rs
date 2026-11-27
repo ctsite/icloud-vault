@@ -160,6 +160,11 @@ messages! {
     // iCloud accounts and their syncs.
     SYNC_ALREADY_RUNNING = "A sync is already running for this account.";
     SYNC_NOT_RUNNING = "No sync is running for this account.";
+    SYNC_TOO_SOON = "Apple asked to slow down. Wait {minutes} minutes before syncing this account again; trying sooner only makes the wait longer.";
+    SYNC_TOO_SOON_MINUTE = "Apple asked to slow down. Wait {minutes} minute before syncing this account again; trying sooner only makes the wait longer.";
+    SYNC_TOO_SOON_HOUR = "Apple asked to slow down. Wait {hours} hour before syncing this account again; trying sooner only makes the wait longer.";
+    SYNC_TOO_SOON_HOURS = "Apple asked to slow down. Wait {hours} hours before syncing this account again; trying sooner only makes the wait longer.";
+    SYNC_TOO_SOON_DAYS = "Apple asked to slow down. Wait {days} days before syncing this account again; trying sooner only makes the wait longer.";
     ACCOUNT_NEEDS_REAUTH = "Sign in to Apple again before this account can sync.";
     ACCOUNT_TURNED_OFF = "This account is turned off. Turn it on first.";
     ACCOUNT_NO_SESSION = "No Apple sign-in is kept for this account. Sign in to Apple again.";
@@ -508,27 +513,44 @@ pub fn waiting(key: &str, seconds: u64) -> Option<(Key, Option<(&'static str, u6
         k if k == APPLE_CODE_TOO_SOON.text() => {
             (seconds == 1).then_some((APPLE_CODE_TOO_SOON_ONE, None))
         }
-        k if k == APPLE_THROTTLED.text() => {
-            let hours = seconds.div_ceil(3600);
-            if minutes < 60 {
-                one(APPLE_THROTTLED_MINUTE)
-            } else if minutes == 60 {
-                None
-            } else if hours < 48 {
-                let key = if hours == 1 {
-                    APPLE_THROTTLED_HOUR
-                } else {
-                    APPLE_THROTTLED_HOURS
-                };
-                Some((key, Some(("hours", hours))))
-            } else {
-                Some((
-                    APPLE_THROTTLED_DAYS,
-                    Some(("days", seconds.div_ceil(86_400))),
-                ))
-            }
-        }
+        k if k == APPLE_THROTTLED.text() => long_wait(
+            seconds,
+            [
+                APPLE_THROTTLED_MINUTE,
+                APPLE_THROTTLED_HOUR,
+                APPLE_THROTTLED_HOURS,
+                APPLE_THROTTLED_DAYS,
+            ],
+        ),
+        k if k == SYNC_TOO_SOON.text() => long_wait(
+            seconds,
+            [
+                SYNC_TOO_SOON_MINUTE,
+                SYNC_TOO_SOON_HOUR,
+                SYNC_TOO_SOON_HOURS,
+                SYNC_TOO_SOON_DAYS,
+            ],
+        ),
         _ => None,
+    }
+}
+
+/// A wait Apple asked for, which can last a day: one minute, minutes (the
+/// family's own key, `None`), hours or days. `keys` are the family's
+/// minute, hour, hours and days sentences.
+fn long_wait(seconds: u64, keys: [Key; 4]) -> Option<(Key, Option<(&'static str, u64)>)> {
+    let [minute, hour, hours_key, days] = keys;
+    let minutes = seconds.div_ceil(60);
+    let hours = seconds.div_ceil(3600);
+    if minutes < 60 {
+        (minutes == 1).then_some((minute, None))
+    } else if minutes == 60 {
+        None
+    } else if hours < 48 {
+        let key = if hours == 1 { hour } else { hours_key };
+        Some((key, Some(("hours", hours))))
+    } else {
+        Some((days, Some(("days", seconds.div_ceil(86_400)))))
     }
 }
 
@@ -780,6 +802,21 @@ mod tests {
             e("apple.code_too_soon", 1).message.message,
             APPLE_CODE_TOO_SOON_ONE.text()
         );
+        // A manual sync too soon after Apple asked to slow down: the same.
+        assert_eq!(
+            e("sync.too_soon", 30).message.message,
+            SYNC_TOO_SOON_MINUTE.text()
+        );
+        assert_eq!(
+            e("sync.too_soon", 900).message.message,
+            SYNC_TOO_SOON.text()
+        );
+        let hours = e("sync.too_soon", 7_200 + 1);
+        assert_eq!(hours.message.message, SYNC_TOO_SOON_HOURS.text());
+        assert_eq!(hours.message.args["hours"], 3);
+        let days = e("sync.too_soon", 2 * 86_400);
+        assert_eq!(days.message.message, SYNC_TOO_SOON_DAYS.text());
+        assert_eq!(days.message.args["days"], 2);
         assert_eq!(tls_expiry_title(30), NOTE_TLS_EXPIRING_TITLE);
         assert_eq!(tls_expiry_title(1), NOTE_TLS_EXPIRING_ONE_TITLE);
         assert_eq!(tls_expiry_title(0), NOTE_TLS_EXPIRING_TODAY_TITLE);

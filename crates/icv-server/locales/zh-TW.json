@@ -1,6 +1,11 @@
 {
   "A sync is already running for this account.": "這個帳號已經在同步了。",
   "Apple asked to slow down, so this sync stopped. The next one tries again.": "Apple 要求放慢速度，這次同步先停下來，下次同步會再試。",
+  "Apple asked to slow down. Wait {days} days before syncing this account again; trying sooner only makes the wait longer.": "Apple 要求放慢速度。請等{days}天再同步這個帳號；太早再試只會等得更久。",
+  "Apple asked to slow down. Wait {hours} hour before syncing this account again; trying sooner only makes the wait longer.": "Apple 要求放慢速度。請等{hours}小時再同步這個帳號；太早再試只會等得更久。",
+  "Apple asked to slow down. Wait {hours} hours before syncing this account again; trying sooner only makes the wait longer.": "Apple 要求放慢速度。請等{hours}小時再同步這個帳號；太早再試只會等得更久。",
+  "Apple asked to slow down. Wait {minutes} minute before syncing this account again; trying sooner only makes the wait longer.": "Apple 要求放慢速度。請等{minutes}分鐘再同步這個帳號；太早再試只會等得更久。",
+  "Apple asked to slow down. Wait {minutes} minutes before syncing this account again; trying sooner only makes the wait longer.": "Apple 要求放慢速度。請等{minutes}分鐘再同步這個帳號；太早再試只會等得更久。",
   "Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.": "Apple 的登入已失效，同步已暫停。驗證碼會送到{owner}的受信任裝置。",
   "Apple's sign-in expired on {expiredAt} and syncing is paused. The code will go to {owner}'s trusted devices.": "Apple 的登入在{expiredAt}失效，同步已暫停。驗證碼會送到{owner}的受信任裝置。",
   "At most {max} photos can be moved in one run. Narrow the conditions.": "一次最多移動{max}張，請縮小條件。",

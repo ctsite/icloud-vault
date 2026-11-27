@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
@@ -157,6 +158,12 @@ pub struct AccountSummary {
     /// `new`, `ok`, `syncing`, `needs_reauth`, `error`, `disabled`.
     pub status: String,
     pub status_since: Option<String>,
+    /// Why the account needs someone (`needs_reauth`, `error`); null in
+    /// any other state.
+    pub status_detail: Option<MessageView>,
+    /// Apple asked to slow down and the last run stopped: manual syncs wait
+    /// until then (`429 sync.too_soon`). Null when one may start.
+    pub sync_wait: Option<SyncWaitView>,
     pub item_count: i64,
     pub last_success_at: Option<String>,
     pub next_run_at: Option<String>,
@@ -177,6 +184,18 @@ pub struct AccountSummary {
     pub files: Option<AccountFilesView>,
     /// The ids of the viewers who see the files too.
     pub file_viewers: Vec<String>,
+}
+
+/// How long manual syncs of an account wait after a run stopped because
+/// Apple asked to slow down.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncWaitView {
+    /// Manual syncs (and retrying failures) are refused until then.
+    pub until: String,
+    /// Apple said how long; false: it did not, and the service waits its
+    /// own time (15 minutes).
+    pub from_apple: bool,
 }
 
 /// The backup of an account's iCloud Drive, in short.
@@ -255,7 +274,6 @@ pub struct HeldView {
 pub struct AccountDetail {
     #[serde(flatten)]
     pub summary: AccountSummary,
-    pub status_detail: Option<MessageView>,
     pub created_at: String,
     pub enabled: bool,
     pub policy: PolicyView,
@@ -418,6 +436,13 @@ fn summary_of(
     let trust = a
         .trust_expires_at
         .filter(|t| *t > now && a.status != AccountStatus::NeedsReauth);
+    let owner_user = a.owner.and_then(|o| l.users.get(&o));
+    let sync_wait = throttle_wait(a, now, state.options().apple_limits.after_throttled).map(
+        |(until, from_apple)| SyncWaitView {
+            until: rfc3339(until),
+            from_apple,
+        },
+    );
     AccountSummary {
         id: a.id.to_string(),
         name: a.display_name.clone(),
@@ -427,6 +452,8 @@ fn summary_of(
         access: l.standing.word().into(),
         status: status_word(a).into(),
         status_since: rfc3339_opt(a.status_since),
+        status_detail: status_detail(a, owner_user),
+        sync_wait,
         item_count: items,
         last_success_at: rfc3339_opt(a.last_success_at),
         next_run_at: next.filter(|_| a.enabled).map(rfc3339),
@@ -529,11 +556,37 @@ fn status_detail(a: &Account, owner: Option<&User>) -> Option<MessageView> {
         AccountStatus::Error => Some("sync.failed".into()),
         _ => None,
     })?;
-    if !matches!(a.status, AccountStatus::NeedsReauth | AccountStatus::Error) {
+    if !a.enabled || !matches!(a.status, AccountStatus::NeedsReauth | AccountStatus::Error) {
         return None;
     }
     let msg = completed(&code, &a.status_args, a, owner, a.status_since);
     Some(MessageView::new(&code, msg))
+}
+
+/// While manual syncs of the account wait after Apple asked to slow down:
+/// the end of the wait (ms since the epoch) and whether Apple named it.
+/// The wait follows a run that stopped for it (the account in `error` with
+/// `sync.throttled`), counted from then: as long as Apple asked, or
+/// `fallback` when it gave no time. Scheduled runs do not wait for it.
+pub(crate) fn throttle_wait(a: &Account, now: i64, fallback: Duration) -> Option<(i64, bool)> {
+    if !a.enabled
+        || a.status != AccountStatus::Error
+        || a.status_code.as_deref() != Some("sync.throttled")
+    {
+        return None;
+    }
+    let since = a.status_since?;
+    let asked = a
+        .status_args
+        .get("retryAfterSeconds")
+        .and_then(Value::as_u64);
+    let seconds = asked.unwrap_or(fallback.as_secs());
+    let until = since.saturating_add(
+        i64::try_from(seconds)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(1000),
+    );
+    (until > now).then_some((until, asked.is_some()))
 }
 
 /// The message of a code with its stored arguments, and what they leave
@@ -627,7 +680,6 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
         .and_then(|d| d.get(&id).copied());
     let a = &l.account;
     let summary = summary_of(state, l, figures.items, next, held.as_ref().map(|h| h.due));
-    let owner = a.owner.and_then(|o| l.users.get(&o));
     let options = options_of(&a.options);
     let notified: Vec<UserSummary> = l
         .users
@@ -636,7 +688,6 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
         .map(UserSummary::from)
         .collect();
     Ok(AccountDetail {
-        status_detail: status_detail(a, owner),
         created_at: rfc3339(a.created_at),
         enabled: a.enabled,
         policy: PolicyView {
@@ -1263,12 +1314,26 @@ fn refused(r: StartRefused) -> ApiError {
     }
 }
 
-fn may_sync(a: &Account) -> ApiResult<()> {
+/// Whether a manual run may start now: not for an account turned off or
+/// waiting to be signed in to again, nor while Apple's request to slow
+/// down lasts (nothing is sent to Apple then; scheduled runs go on).
+fn may_sync(state: &AppState, a: &Account) -> ApiResult<()> {
     if !a.enabled {
         return Err(ApiError::new(StatusCode::CONFLICT, "account.disabled"));
     }
     if a.status == AccountStatus::NeedsReauth {
         return Err(ApiError::new(StatusCode::CONFLICT, "account.needs_reauth"));
+    }
+    let now = state.now_ms();
+    if let Some((until, _)) = throttle_wait(a, now, state.options().apple_limits.after_throttled) {
+        let left = u64::try_from(until.saturating_sub(now))
+            .unwrap_or(0)
+            .div_ceil(1000);
+        return Err(
+            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "sync.too_soon")
+                .retry_after(left)
+                .arg("retryAt", rfc3339(until)),
+        );
     }
     Ok(())
 }
@@ -1302,6 +1367,7 @@ async fn progress_or_run(state: &AppState, account: AccountId, run: SyncRunId) -
         current_file: None,
         failed: 0,
         files: None,
+        waiting_until: None,
     }
 }
 
@@ -1310,7 +1376,8 @@ async fn progress_or_run(state: &AppState, account: AccountId, run: SyncRunId) -
 #[utoipa::path(post, path = "/api/v1/accounts/{id}/sync", tag = "accounts",
     params(("id" = String, Path)), request_body(content = Option<SyncNow>),
     responses((status = 202, body = SyncProgress), (status = 403, body = Problem),
-              (status = 404, body = Problem), (status = 409, body = Problem)),
+              (status = 404, body = Problem), (status = 409, body = Problem),
+              (status = 429, body = Problem, description = "`sync.too_soon`: Apple asked to slow down; args `retryAfterSeconds`, `retryAt`")),
     security(("session" = []), ("csrf" = [])))]
 pub async fn start_sync(
     State(state): State<AppState>,
@@ -1319,7 +1386,7 @@ pub async fn start_sync(
     OptionalJson(req): OptionalJson<SyncNow>,
 ) -> ApiResult<Response> {
     let l = load_managed(&state, &s, &id).await?;
-    may_sync(&l.account)?;
+    may_sync(&state, &l.account)?;
     let mode = if req.unwrap_or_default().dry_run {
         SyncMode::DryRun
     } else {
@@ -1725,7 +1792,8 @@ pub struct RetryResult {
 /// sync starts when none runs.
 #[utoipa::path(post, path = "/api/v1/accounts/{id}/failures/retry", tag = "accounts",
     params(("id" = String, Path)), request_body(content = Option<RetryRequest>),
-    responses((status = 200, body = RetryResult), (status = 403, body = Problem), (status = 404, body = Problem)),
+    responses((status = 200, body = RetryResult), (status = 403, body = Problem), (status = 404, body = Problem),
+              (status = 429, body = Problem, description = "`sync.too_soon`: Apple asked to slow down; nothing is queued")),
     security(("session" = []), ("csrf" = [])))]
 pub async fn retry_failures(
     State(state): State<AppState>,
@@ -1734,7 +1802,7 @@ pub async fn retry_failures(
     OptionalJson(req): OptionalJson<RetryRequest>,
 ) -> ApiResult<Json<RetryResult>> {
     let l = load_managed(&state, &s, &id).await?;
-    may_sync(&l.account)?;
+    may_sync(&state, &l.account)?;
     let ids = match req.and_then(|r| r.ids) {
         Some(list) => Some(
             list.iter()

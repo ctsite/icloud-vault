@@ -56,6 +56,36 @@
     "message": "Apple asked to slow down, so this sync stopped. The next one tries again."
   },
   {
+    "args": [
+      "days"
+    ],
+    "message": "Apple asked to slow down. Wait {days} days before syncing this account again; trying sooner only makes the wait longer."
+  },
+  {
+    "args": [
+      "hours"
+    ],
+    "message": "Apple asked to slow down. Wait {hours} hour before syncing this account again; trying sooner only makes the wait longer."
+  },
+  {
+    "args": [
+      "hours"
+    ],
+    "message": "Apple asked to slow down. Wait {hours} hours before syncing this account again; trying sooner only makes the wait longer."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
+    "message": "Apple asked to slow down. Wait {minutes} minute before syncing this account again; trying sooner only makes the wait longer."
+  },
+  {
+    "args": [
+      "minutes"
+    ],
+    "message": "Apple asked to slow down. Wait {minutes} minutes before syncing this account again; trying sooner only makes the wait longer."
+  },
+  {
     "args": [],
     "message": "Apple didn't accept the stored password; it may have been changed. Enter the current password."
   },
