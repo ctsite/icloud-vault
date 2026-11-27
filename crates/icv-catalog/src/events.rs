@@ -205,6 +205,8 @@ pub struct Delivery {
     pub id: DeliveryId,
     pub integration: IntegrationId,
     pub event: EventId,
+    /// The event's unique id, as receivers see it.
+    pub event_uid: String,
     pub event_kind: String,
     pub state: String,
     pub attempts: i64,
@@ -379,13 +381,14 @@ impl Reader<'_> {
 
 const DELIVERY_COLUMNS: &str = "d.id, d.integration_id, d.event_id, e.kind, d.state, d.attempts,
      d.next_attempt_at, d.last_status, d.last_error, d.response_excerpt, d.duration_ms,
-     d.created_at, d.delivered_at";
+     d.created_at, d.delivered_at, e.uid";
 
 fn delivery_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Delivery> {
     Ok(Delivery {
         id: r.get(0)?,
         integration: r.get(1)?,
         event: r.get(2)?,
+        event_uid: r.get(13)?,
         event_kind: r.get(3)?,
         state: r.get(4)?,
         attempts: r.get(5)?,

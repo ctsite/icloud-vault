@@ -93,7 +93,9 @@ pub fn valid_topic(topic: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-fn client() -> &'static reqwest::Client {
+/// The client for channels and webhooks: no redirects (an address that
+/// moves is reported, not followed).
+pub(crate) fn client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()

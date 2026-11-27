@@ -11,16 +11,17 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use icv_catalog::{
-    AccountId, Annotation, ApiToken, AssetId, MAX_ANNOTATION_BYTES, NewApiToken, TokenId,
+    AccountId, Annotation, ApiToken, AssetId, Delivery, DeliveryId, EVENT_KINDS, Integration,
+    IntegrationChange, IntegrationId, MAX_ANNOTATION_BYTES, NewApiToken, NewIntegration, TokenId,
     TokenScope, UserId,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use utoipa::ToSchema;
+use serde_json::{Value, json};
+use utoipa::{IntoParams, ToSchema};
 
 use crate::auth::{Admin, Caller, TokenAuth};
 use crate::error::{ApiError, ApiResult, Problem};
-use crate::extract::{ApiJson, ApiPath};
+use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::state::AppState;
 use crate::util::{parse_rfc3339, rfc3339, rfc3339_opt};
 
@@ -315,6 +316,568 @@ pub async fn revoke_token(
         .db(move |c| c.writer()?.revoke_api_token(&actor, id, now))
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// Webhooks
+
+/// A webhook, without its signing secret.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WebhookView {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    /// The kinds delivered.
+    pub events: Vec<String>,
+    pub accounts: Vec<String>,
+    /// Only asset events of these media kinds (`photo`, `video`); empty:
+    /// both.
+    pub media_kinds: Vec<String>,
+    /// Only run and account events, not one per photo.
+    pub batch: bool,
+    pub enabled: bool,
+    /// The administrator whose reach bounds it: who made it, or who last
+    /// changed its address or accounts.
+    pub created_by: Option<String>,
+    pub created_at: String,
+    /// `disabled` when off; else from the latest delivery that was tried:
+    /// `ok` (delivered), `failing` (failed, or waiting to be tried again),
+    /// `idle` (nothing tried yet).
+    pub status: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WebhookList {
+    pub items: Vec<WebhookView>,
+}
+
+fn media_kinds_of(i: &Integration) -> Vec<String> {
+    i.filter
+        .get("media_kinds")
+        .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
+        .unwrap_or_default()
+}
+
+fn webhook_view(i: &Integration, latest: Option<&str>) -> WebhookView {
+    let status = if !i.enabled {
+        "disabled"
+    } else {
+        match latest {
+            None => "idle",
+            Some("delivered") => "ok",
+            Some(_) => "failing",
+        }
+    };
+    WebhookView {
+        id: i.id.to_string(),
+        name: i.name.clone(),
+        url: i.url.clone(),
+        events: if i.event_kinds.is_empty() {
+            EVENT_KINDS.iter().map(|k| (*k).to_owned()).collect()
+        } else {
+            i.event_kinds.clone()
+        },
+        accounts: i.accounts.iter().map(ToString::to_string).collect(),
+        media_kinds: media_kinds_of(i),
+        batch: i.batch,
+        enabled: i.enabled,
+        created_by: i.created_by.map(|u| u.to_string()),
+        created_at: rfc3339(i.created_at),
+        status: status.to_owned(),
+    }
+}
+
+async fn webhook_by_id(state: &AppState, id: IntegrationId) -> ApiResult<WebhookView> {
+    let (hook, states) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((r.integration(id)?, r.latest_delivery_states()?))
+        })
+        .await?;
+    let hook = hook.ok_or_else(ApiError::not_found)?;
+    let latest = states
+        .iter()
+        .find(|(i, _)| *i == id)
+        .map(|(_, s)| s.as_str());
+    Ok(webhook_view(&hook, latest))
+}
+
+/// The webhooks (administrators).
+#[utoipa::path(get, path = "/api/v1/webhooks", tag = "integrations",
+    responses((status = 200, body = WebhookList), (status = 403, body = Problem)),
+    security(("session" = [])))]
+pub async fn list_webhooks(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<Json<WebhookList>> {
+    let (hooks, states) = state
+        .db(|c| {
+            let r = c.reader()?;
+            Ok((r.integrations()?, r.latest_delivery_states()?))
+        })
+        .await?;
+    Ok(Json(WebhookList {
+        items: hooks
+            .iter()
+            .map(|h| {
+                let latest = states
+                    .iter()
+                    .find(|(i, _)| *i == h.id)
+                    .map(|(_, s)| s.as_str());
+                webhook_view(h, latest)
+            })
+            .collect(),
+    }))
+}
+
+/// Whether a webhook address is `http(s)://host[:port][/path][?query]`
+/// without credentials or a fragment. Addresses in the local network are
+/// allowed: self-hosted analysis services usually live there.
+pub(crate) fn valid_url(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    url.len() <= 2000
+        && matches!(u.scheme(), "http" | "https")
+        && u.host_str().is_some_and(|h| !h.is_empty())
+        && u.username().is_empty()
+        && u.password().is_none()
+        && u.fragment().is_none()
+}
+
+/// The webhook settings a request sets, checked; problems go into `err`.
+#[derive(Default)]
+struct HookFields {
+    name: Option<String>,
+    url: Option<String>,
+    events: Option<Vec<String>>,
+    media_kinds: Option<Vec<String>>,
+}
+
+fn check_hook_fields(
+    name: Option<&str>,
+    url: Option<&str>,
+    events: Option<&[String]>,
+    media_kinds: Option<&[String]>,
+    err: &mut ApiError,
+) -> HookFields {
+    let mut out = HookFields::default();
+    if let Some(n) = name {
+        out.name = name_of(n, err);
+    }
+    if let Some(u) = url {
+        let u = u.trim();
+        if valid_url(u) {
+            out.url = Some(u.to_owned());
+        } else {
+            *err = err.clone().field("url", "webhook.url_invalid");
+        }
+    }
+    if let Some(kinds) = events {
+        if kinds.is_empty() {
+            *err = err.clone().field("events", "webhook.events_required");
+        } else if kinds.iter().any(|k| !EVENT_KINDS.contains(&k.as_str())) {
+            *err = err.clone().field("events", "value.invalid");
+        } else {
+            // In the order they are listed everywhere.
+            out.events = Some(
+                EVENT_KINDS
+                    .iter()
+                    .filter(|k| kinds.iter().any(|x| x == *k))
+                    .map(|k| (*k).to_owned())
+                    .collect(),
+            );
+        }
+    }
+    if let Some(m) = media_kinds {
+        if m.iter().any(|k| k != "photo" && k != "video") {
+            *err = err.clone().field("mediaKinds", "value.invalid");
+        } else {
+            let mut kinds: Vec<String> = ["photo", "video"]
+                .iter()
+                .filter(|k| m.iter().any(|x| x == *k))
+                .map(|k| (*k).to_owned())
+                .collect();
+            // Both is the same as none: every asset event.
+            if kinds.len() == 2 {
+                kinds.clear();
+            }
+            out.media_kinds = Some(kinds);
+        }
+    }
+    out
+}
+
+fn filter_of(media_kinds: &[String]) -> Value {
+    if media_kinds.is_empty() {
+        json!({})
+    } else {
+        json!({ "media_kinds": media_kinds })
+    }
+}
+
+/// A new webhook.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct NewWebhookRequest {
+    pub name: String,
+    /// `http://` or `https://`; addresses in the local network are fine.
+    pub url: String,
+    /// The kinds to deliver, at least one.
+    pub events: Vec<String>,
+    /// At least one; each an iCloud account the administrator can see.
+    pub accounts: Vec<String>,
+    /// `photo`, `video`; empty: both.
+    #[serde(default)]
+    pub media_kinds: Vec<String>,
+    /// Only run and account events, not one per photo.
+    #[serde(default)]
+    pub batch: bool,
+}
+
+/// A webhook just made: the only time its signing secret is shown.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CreatedWebhook {
+    pub webhook: WebhookView,
+    /// `whsec_` and base64: the key of the requests' signatures.
+    pub secret: String,
+}
+
+/// Adds a webhook (administrators). It starts after the newest event.
+/// Audited (`integration.create`).
+#[utoipa::path(post, path = "/api/v1/webhooks", tag = "integrations",
+    request_body = NewWebhookRequest,
+    responses((status = 201, body = CreatedWebhook),
+        (status = 403, body = Problem, description = "`auth.forbidden`, `integration.account_not_visible`"),
+        (status = 404, body = Problem, description = "An unknown account"),
+        (status = 422, body = Problem, description = "`validation.failed`: `name.required`, `webhook.url_invalid`, `webhook.events_required`, `integration.accounts_required`")),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn create_webhook(
+    State(state): State<AppState>,
+    Admin(s): Admin,
+    ApiJson(req): ApiJson<NewWebhookRequest>,
+) -> ApiResult<Response> {
+    let mut err = invalid();
+    let f = check_hook_fields(
+        Some(&req.name),
+        Some(&req.url),
+        Some(&req.events),
+        Some(&req.media_kinds),
+        &mut err,
+    );
+    if req.accounts.is_empty() {
+        err = err.field("accounts", "integration.accounts_required");
+    }
+    let (Some(name), Some(url), Some(events), Some(media)) =
+        (f.name, f.url, f.events, f.media_kinds)
+    else {
+        return Err(err);
+    };
+    if !err.fields.is_empty() {
+        return Err(err);
+    }
+    let accounts = visible_accounts(&state, s.user.id, &req.accounts).await?;
+    let secret = crate::webhooks::new_secret();
+    let keys = state.keys().clone();
+    let placeholder = keys.seal("integration/new", b"");
+    let plain = secret.clone();
+    let (actor, now, batch) = (s.actor(), state.now_ms(), req.batch);
+    let id = state
+        .db(move |c| {
+            let mut w = c.writer()?;
+            let id = w.create_integration(
+                &actor,
+                &NewIntegration {
+                    name: &name,
+                    url: &url,
+                    sealed_secret: &placeholder.blob,
+                    key_id: &placeholder.key_id,
+                    event_kinds: &events,
+                    filter: filter_of(&media),
+                    batch,
+                    accounts: &accounts,
+                },
+                now,
+            )?;
+            let sealed = keys.seal(&crate::webhooks::context(id), plain.as_bytes());
+            w.set_integration_secret(id, &sealed.blob, &sealed.key_id)?;
+            Ok(id)
+        })
+        .await?;
+    let webhook = webhook_by_id(&state, id).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedWebhook {
+            webhook,
+            secret: secret.to_string(),
+        }),
+    )
+        .into_response())
+}
+
+/// Changes to a webhook; fields left out stay.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WebhookUpdate {
+    pub name: Option<String>,
+    pub url: Option<String>,
+    pub events: Option<Vec<String>>,
+    pub accounts: Option<Vec<String>>,
+    pub media_kinds: Option<Vec<String>>,
+    pub batch: Option<bool>,
+    /// Turned on again, it starts after the newest event.
+    pub enabled: Option<bool>,
+}
+
+/// Changes a webhook (administrators). A new address or new accounts need
+/// every account to be visible to the administrator changing it, who then
+/// becomes the one whose reach bounds it (`createdBy`). Audited
+/// (`integration.update`, `integration.enable`, `integration.disable`).
+#[utoipa::path(patch, path = "/api/v1/webhooks/{id}", tag = "integrations",
+    params(("id" = String, Path)), request_body = WebhookUpdate,
+    responses((status = 200, body = WebhookView), (status = 403, body = Problem),
+        (status = 404, body = Problem), (status = 422, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn update_webhook(
+    State(state): State<AppState>,
+    Admin(s): Admin,
+    ApiPath(id): ApiPath<String>,
+    ApiJson(req): ApiJson<WebhookUpdate>,
+) -> ApiResult<Json<WebhookView>> {
+    let id = IntegrationId::new(id_of("id", &id)?);
+    let hook = state
+        .db(move |c| c.reader()?.integration(id))
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let mut err = invalid();
+    let f = check_hook_fields(
+        req.name.as_deref(),
+        req.url.as_deref(),
+        req.events.as_deref(),
+        req.media_kinds.as_deref(),
+        &mut err,
+    );
+    if req.accounts.as_ref().is_some_and(Vec::is_empty) {
+        err = err.field("accounts", "integration.accounts_required");
+    }
+    if !err.fields.is_empty() {
+        return Err(err);
+    }
+    let accounts = match &req.accounts {
+        Some(a) => Some(visible_accounts(&state, s.user.id, a).await?),
+        None => None,
+    };
+    // A new address keeps the accounts, which must then be visible to the
+    // one who changes it.
+    let url_changed = f.url.as_deref().is_some_and(|u| u != hook.url);
+    if url_changed && accounts.is_none() {
+        let current: Vec<String> = hook.accounts.iter().map(ToString::to_string).collect();
+        visible_accounts(&state, s.user.id, &current).await?;
+    }
+    let (actor, now) = (s.actor(), state.now_ms());
+    let url = f.url.filter(|_| url_changed);
+    let batch = req.batch;
+    let enabled = req.enabled;
+    state
+        .db(move |c| {
+            c.writer()?.update_integration(
+                &actor,
+                id,
+                &IntegrationChange {
+                    name: f.name.as_deref(),
+                    url: url.as_deref(),
+                    event_kinds: f.events.as_deref(),
+                    filter: f.media_kinds.as_deref().map(filter_of),
+                    batch,
+                    accounts: accounts.as_deref(),
+                    enabled,
+                },
+                now,
+            )
+        })
+        .await?;
+    Ok(Json(webhook_by_id(&state, id).await?))
+}
+
+/// Removes a webhook and its delivery log (administrators). Audited
+/// (`integration.delete`).
+#[utoipa::path(delete, path = "/api/v1/webhooks/{id}", tag = "integrations",
+    params(("id" = String, Path)),
+    responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn delete_webhook(
+    State(state): State<AppState>,
+    Admin(s): Admin,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<StatusCode> {
+    let id = IntegrationId::new(id_of("id", &id)?);
+    let (actor, now) = (s.actor(), state.now_ms());
+    state
+        .db(move |c| c.writer()?.delete_integration(&actor, id, now))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// One try at sending an event to a webhook, or the latest of several.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryView {
+    pub id: String,
+    /// The event's unique id (the `webhook-id` header).
+    pub event_id: String,
+    /// An event kind, or `webhook.test`.
+    pub event_kind: String,
+    /// `pending`, `delivering`, `delivered` or `failed`.
+    pub state: String,
+    /// Tries so far; 0 before the first.
+    pub attempts: i64,
+    /// While pending after a failure: when it is tried again.
+    pub next_attempt_at: Option<String>,
+    /// The HTTP status of the latest try.
+    pub last_status: Option<i64>,
+    /// No answer: `timeout`, `connect`, `tls`, `request`; `withheld` when
+    /// the account or the photo is no longer the webhook's to receive.
+    pub last_error: Option<String>,
+    /// The first characters of the latest answer.
+    pub response_excerpt: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub created_at: String,
+    pub delivered_at: Option<String>,
+}
+
+impl From<&Delivery> for DeliveryView {
+    fn from(d: &Delivery) -> Self {
+        Self {
+            id: d.id.to_string(),
+            event_id: d.event_uid.clone(),
+            event_kind: d.event_kind.clone(),
+            state: d.state.clone(),
+            attempts: d.attempts,
+            next_attempt_at: if d.state == "pending" && d.attempts > 0 {
+                rfc3339_opt(d.next_attempt_at)
+            } else {
+                None
+            },
+            last_status: d.last_status,
+            last_error: d.last_error.clone(),
+            response_excerpt: d.response_excerpt.clone(),
+            duration_ms: d.duration_ms,
+            created_at: rfc3339(d.created_at),
+            delivered_at: rfc3339_opt(d.delivered_at),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeliveryList {
+    pub items: Vec<DeliveryView>,
+    /// Pass as `before` for older ones; null at the end.
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct DeliveryQuery {
+    /// Deliveries older than this one (`next` of the previous page).
+    pub before: Option<String>,
+    /// 1 to 200, default 50.
+    pub limit: Option<usize>,
+}
+
+/// A webhook's delivery log, newest first (administrators).
+#[utoipa::path(get, path = "/api/v1/webhooks/{id}/deliveries", tag = "integrations",
+    params(("id" = String, Path), DeliveryQuery),
+    responses((status = 200, body = DeliveryList), (status = 403, body = Problem),
+        (status = 404, body = Problem)),
+    security(("session" = [])))]
+pub async fn list_webhook_deliveries(
+    State(state): State<AppState>,
+    _admin: Admin,
+    ApiPath(id): ApiPath<String>,
+    ApiQuery(q): ApiQuery<DeliveryQuery>,
+) -> ApiResult<Json<DeliveryList>> {
+    let id = IntegrationId::new(id_of("id", &id)?);
+    let before = match q.before.as_deref() {
+        Some(b) => Some(DeliveryId::new(crate::extract::parse_id("before", b)?)),
+        None => None,
+    };
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let (hook, rows) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((r.integration(id)?, r.deliveries(id, before, limit)?))
+        })
+        .await?;
+    if hook.is_none() {
+        return Err(ApiError::not_found());
+    }
+    let next = (rows.len() == limit)
+        .then(|| rows.last().map(|d| d.id.to_string()))
+        .flatten();
+    Ok(Json(DeliveryList {
+        items: rows.iter().map(DeliveryView::from).collect(),
+        next,
+    }))
+}
+
+async fn delivery_view(
+    state: &AppState,
+    id: IntegrationId,
+    delivery: DeliveryId,
+) -> ApiResult<DeliveryView> {
+    let d = state
+        .db(move |c| c.reader()?.delivery(id, delivery))
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(DeliveryView::from(&d))
+}
+
+/// Queues a test event (`webhook.test`) for this webhook only, also one
+/// that is off, and sends it at once; it is tried once (administrators).
+#[utoipa::path(post, path = "/api/v1/webhooks/{id}/test", tag = "integrations",
+    params(("id" = String, Path)),
+    responses((status = 202, body = DeliveryView), (status = 403, body = Problem),
+        (status = 404, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn test_webhook(
+    State(state): State<AppState>,
+    Admin(s): Admin,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Response> {
+    let id = IntegrationId::new(id_of("id", &id)?);
+    let (actor, now) = (s.actor(), state.now_ms());
+    let delivery = state
+        .db(move |c| c.writer()?.queue_test_delivery(&actor, id, now))
+        .await?;
+    let view = delivery_view(&state, id, delivery).await?;
+    state.inner.webhook_wake.notify_one();
+    Ok((StatusCode::ACCEPTED, Json(view)).into_response())
+}
+
+/// Sends a delivery's event again: the same delivery, its tries counted
+/// from 0, sent at once (administrators). Whether the webhook may still
+/// receive it is checked when it is sent.
+#[utoipa::path(post, path = "/api/v1/webhooks/{id}/deliveries/{deliveryId}/resend", tag = "integrations",
+    params(("id" = String, Path), ("deliveryId" = String, Path)),
+    responses((status = 202, body = DeliveryView), (status = 403, body = Problem),
+        (status = 404, body = Problem)),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn resend_delivery(
+    State(state): State<AppState>,
+    Admin(s): Admin,
+    ApiPath((id, delivery)): ApiPath<(String, String)>,
+) -> ApiResult<Response> {
+    let id = IntegrationId::new(id_of("id", &id)?);
+    let delivery = DeliveryId::new(id_of("deliveryId", &delivery)?);
+    let (actor, now) = (s.actor(), state.now_ms());
+    state
+        .db(move |c| c.writer()?.redeliver(&actor, id, delivery, now))
+        .await?;
+    let view = delivery_view(&state, id, delivery).await?;
+    state.inner.webhook_wake.notify_one();
+    Ok((StatusCode::ACCEPTED, Json(view)).into_response())
 }
 
 // ---------------------------------------------------------------------------

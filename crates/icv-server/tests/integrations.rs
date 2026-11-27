@@ -6,6 +6,8 @@ mod common;
 
 use std::time::Duration;
 
+use icv_testkit::Capture;
+
 use common::*;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -191,6 +193,20 @@ struct Synced {
 }
 
 async fn synced(n: usize, f: impl FnOnce(&mut icv_server::ServerOptions)) -> Synced {
+    let s = linked(n, f).await;
+    sync_both(&s).await;
+    s
+}
+
+async fn sync_both(s: &Synced) {
+    for (c, acc) in [(&s.ann, &s.a), (&s.bob, &s.b)] {
+        sync_now(c, acc).await;
+        settled(c, acc, "ok").await;
+    }
+}
+
+/// [`synced`] before the first sync.
+async fn linked(n: usize, f: impl FnOnce(&mut icv_server::ServerOptions)) -> Synced {
     let fake = icv_testkit::Fake::start();
     icv_testkit::library::populate(&fake, 0, n);
     fake.add_apple_account(icv_testkit::AppleAccount::new("ann@example.invalid", PW));
@@ -217,10 +233,6 @@ async fn synced(n: usize, f: impl FnOnce(&mut icv_server::ServerOptions)) -> Syn
         json!({"firstRun": "none"}),
     )
     .await;
-    for (c, acc) in [(&ann, &a), (&bob, &b)] {
-        sync_now(c, acc).await;
-        settled(c, acc, "ok").await;
-    }
     Synced {
         fake,
         t,
@@ -450,5 +462,383 @@ async fn annotations_are_written_back_found_and_kept_to_their_token() {
     assert!(list_ids(ann, "q=lantern").await.is_empty());
     let r = bearer(&c, Method::DELETE, &path, &tagger, None).await;
     assert_eq!(r.status, 404);
+    drop(s.fake);
+}
+
+/// Checks a request's Standard Webhooks signature against `secret`.
+fn signed_by(req: &icv_testkit::Captured, secret: &str) -> bool {
+    use base64::Engine as _;
+    use hmac::Mac as _;
+    let (Some(id), Some(ts), Some(sig)) = (
+        req.header("webhook-id"),
+        req.header("webhook-timestamp"),
+        req.header("webhook-signature"),
+    ) else {
+        return false;
+    };
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(secret.strip_prefix("whsec_").unwrap())
+        .unwrap();
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&key).unwrap();
+    mac.update(format!("{id}.{ts}.{}", req.body).as_bytes());
+    let want = format!(
+        "v1,{}",
+        base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes())
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let fresh = ts.parse::<u64>().is_ok_and(|t| now.abs_diff(t) < 300);
+    sig == want && fresh
+}
+
+fn bodies(c: &Capture) -> Vec<Value> {
+    c.requests()
+        .iter()
+        .map(|r| serde_json::from_str(&r.body).unwrap())
+        .collect()
+}
+
+fn of_type(c: &Capture, kind: &str) -> Vec<Value> {
+    bodies(c)
+        .into_iter()
+        .filter(|b| b["type"] == kind)
+        .collect()
+}
+
+async fn deliveries(c: &Client, hook: &str) -> Vec<Value> {
+    let r = c.get(&format!("/api/v1/webhooks/{hook}/deliveries")).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    r.body["items"].as_array().unwrap().clone()
+}
+
+async fn hook_status(c: &Client, hook: &str) -> String {
+    let r = c.get("/api/v1/webhooks").await;
+    r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["id"] == hook)
+        .map(|h| h["status"].as_str().unwrap().to_owned())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn webhooks_are_signed_scoped_retried_and_logged() {
+    let s = linked(8, |o| {
+        o.webhook_retry = icv_catalog::RetryPolicy {
+            max_attempts: 3,
+            base_delay_ms: 60_000,
+            max_delay_ms: 600_000,
+        };
+    })
+    .await;
+    let root = &s.root;
+    let receiver = Capture::start();
+    let batch_receiver = Capture::start();
+    let url = format!("{}/hook", receiver.base());
+
+    // What a request must hold.
+    let r = root
+        .post(
+            "/api/v1/webhooks",
+            json!({"name": "", "url": "ftp://x", "events": [], "accounts": []}),
+        )
+        .await;
+    assert_eq!(r.status, 422);
+    let f = &r.body["fields"];
+    assert_eq!(f["name"]["code"], "name.required");
+    assert_eq!(f["url"]["code"], "webhook.url_invalid");
+    assert_eq!(f["events"]["code"], "webhook.events_required");
+    assert_eq!(f["accounts"]["code"], "integration.accounts_required");
+    let r = root
+        .post(
+            "/api/v1/webhooks",
+            json!({"name": "x", "url": "https://user:pw@example.invalid/", "events": ["nope"],
+                   "accounts": [s.a]}),
+        )
+        .await;
+    assert_eq!(r.body["fields"]["url"]["code"], "webhook.url_invalid");
+    assert_eq!(r.body["fields"]["events"]["code"], "value.invalid");
+
+    // One webhook per photo for Ann's account, one batch webhook for both.
+    let r = root
+        .post(
+            "/api/v1/webhooks",
+            json!({"name": "Tagger", "url": url, "accounts": [s.a],
+                   "events": ["sync.completed", "asset.added"], "mediaKinds": ["photo"]}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let secret = r.body["secret"].as_str().unwrap().to_owned();
+    assert!(secret.starts_with("whsec_"));
+    let hook = r.body["webhook"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.body["webhook"]["status"], "idle");
+    assert_eq!(
+        r.body["webhook"]["events"],
+        json!(["asset.added", "sync.completed"])
+    );
+    assert_eq!(r.body["webhook"]["mediaKinds"], json!(["photo"]));
+    assert_eq!(r.body["webhook"]["createdBy"], my_id(root).await);
+    let r = root
+        .post(
+            "/api/v1/webhooks",
+            json!({"name": "Nightly", "url": format!("{}/batch", batch_receiver.base()),
+                   "accounts": [s.a, s.b], "events": ["asset.added", "sync.completed"],
+                   "batch": true}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let batch_secret = r.body["secret"].as_str().unwrap().to_owned();
+    assert!(
+        !root
+            .get("/api/v1/webhooks")
+            .await
+            .text
+            .contains(&secret[6..])
+    );
+
+    sync_both(&s).await;
+    // Ann's photos (not her videos, not hidden ones, not Bob's), then the
+    // run.
+    let ann_photos: Vec<String> = {
+        let r = s
+            .ann
+            .get(&format!(
+                "/api/v1/library/assets?accounts={}&kind=photo&limit=500",
+                s.a
+            ))
+            .await;
+        r.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(!ann_photos.is_empty());
+    assert!(
+        eventually(PATIENCE, || async {
+            of_type(&receiver, "sync.completed").len() == 1
+                && of_type(&receiver, "asset.added").len() == ann_photos.len()
+        })
+        .await,
+        "{:?}",
+        bodies(&receiver)
+    );
+    let mut added: Vec<String> = of_type(&receiver, "asset.added")
+        .iter()
+        .map(|b| {
+            assert_eq!(b["accountId"], s.a);
+            assert_eq!(b["data"]["asset"]["kind"], "photo");
+            assert_eq!(b["data"]["asset"]["accountId"], s.a);
+            assert!(b["data"]["asset"]["files"][0]["path"].is_string());
+            b["data"]["asset"]["id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    added.sort();
+    let mut want = ann_photos.clone();
+    want.sort();
+    assert_eq!(added, want);
+    for req in receiver.requests() {
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.path, "/hook");
+        assert_eq!(req.header("content-type"), Some("application/json"));
+        assert!(signed_by(&req, &secret), "{req:?}");
+        assert!(!signed_by(&req, &batch_secret));
+        let b: Value = serde_json::from_str(&req.body).unwrap();
+        assert_eq!(req.header("webhook-id"), b["id"].as_str());
+    }
+    // The batch webhook hears of the runs only, each with what it added.
+    assert!(
+        eventually(PATIENCE, || async {
+            of_type(&batch_receiver, "sync.completed").len() == 2
+        })
+        .await
+    );
+    assert!(of_type(&batch_receiver, "asset.added").is_empty());
+    let run = of_type(&batch_receiver, "sync.completed")
+        .into_iter()
+        .find(|b| b["accountId"] == s.a)
+        .unwrap();
+    assert!(!run["data"]["addedAssets"].as_array().unwrap().is_empty());
+    assert!(
+        batch_receiver
+            .requests()
+            .iter()
+            .all(|r| signed_by(r, &batch_secret))
+    );
+
+    // The log and the status.
+    let log = deliveries(root, &hook).await;
+    assert_eq!(log.len(), ann_photos.len() + 1);
+    assert!(log.iter().all(|d| d["state"] == "delivered"
+        && d["attempts"] == 1
+        && d["lastStatus"] == 200
+        && d["durationMs"].is_number()));
+    assert_eq!(hook_status(root, &hook).await, "ok");
+
+    // A failing receiver: the test is tried once; a real event again
+    // after the wait.
+    receiver.answer(500);
+    let r = root
+        .post_empty(&format!("/api/v1/webhooks/{hook}/test"))
+        .await;
+    assert_eq!(r.status, 202, "{}", r.text);
+    assert_eq!(r.body["eventKind"], "webhook.test");
+    let test_id = r.body["id"].as_str().unwrap().to_owned();
+    assert!(
+        eventually(PATIENCE, || async {
+            deliveries(root, &hook).await[0]["state"] == "failed"
+        })
+        .await
+    );
+    let d = &deliveries(root, &hook).await[0];
+    assert_eq!(
+        (d["id"].as_str(), d["attempts"].as_i64()),
+        (Some(test_id.as_str()), Some(1))
+    );
+    assert_eq!(d["lastStatus"], 500);
+    assert_eq!(d["responseExcerpt"], "{}");
+    assert_eq!(hook_status(root, &hook).await, "failing");
+    let test_body = of_type(&receiver, "webhook.test");
+    assert_eq!(test_body.len(), 1);
+    assert_eq!(test_body[0]["data"]["webhookId"], hook);
+    assert!(of_type(&batch_receiver, "webhook.test").is_empty());
+    // A new run fails once, waits, and goes through.
+    sync_now(&s.ann, &s.a).await;
+    settled(&s.ann, &s.a, "ok").await;
+    assert!(
+        eventually(PATIENCE, || async {
+            let d = &deliveries(root, &hook).await[0];
+            d["eventKind"] == "sync.completed" && d["state"] == "pending" && d["attempts"] == 1
+        })
+        .await
+    );
+    let d = &deliveries(root, &hook).await[0];
+    assert!(d["nextAttemptAt"].is_string(), "{d}");
+    receiver.answer(200);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(deliveries(root, &hook).await[0]["state"], "pending");
+    s.t.advance(Duration::from_secs(61));
+    assert!(
+        eventually(PATIENCE, || async {
+            let d = &deliveries(root, &hook).await[0];
+            d["state"] == "delivered" && d["attempts"] == 2
+        })
+        .await
+    );
+    let runs = of_type(&receiver, "sync.completed");
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1]["id"], runs[2]["id"], "a retry is the same event");
+    assert_eq!(hook_status(root, &hook).await, "ok");
+
+    // Resent: the same delivery and event, from 0 tries.
+    let first = deliveries(root, &hook).await.last().unwrap().clone();
+    let r = root
+        .post_empty(&format!(
+            "/api/v1/webhooks/{hook}/deliveries/{}/resend",
+            first["id"].as_str().unwrap()
+        ))
+        .await;
+    assert_eq!(r.status, 202, "{}", r.text);
+    assert_eq!(r.body["id"], first["id"]);
+    assert!(
+        eventually(PATIENCE, || async {
+            receiver
+                .requests()
+                .iter()
+                .filter(|q| q.header("webhook-id") == first["eventId"].as_str())
+                .count()
+                == 2
+        })
+        .await
+    );
+    let r = root
+        .post_empty(&format!("/api/v1/webhooks/{hook}/deliveries/999999/resend"))
+        .await;
+    assert_eq!(r.status, 404);
+
+    // Changes: another administrator without the account may rename it,
+    // not point it elsewhere or widen it.
+    let (ada, _) = s.t.user(root, "ada", "admin").await;
+    let r = ada
+        .patch(
+            &format!("/api/v1/webhooks/{hook}"),
+            json!({"name": "Renamed"}),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.body["name"].clone()),
+        (200, json!("Renamed")),
+        "{}",
+        r.text
+    );
+    let r = ada
+        .patch(
+            &format!("/api/v1/webhooks/{hook}"),
+            json!({"url": "http://198.51.100.7/elsewhere"}),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code()),
+        (403, "integration.account_not_visible")
+    );
+    let r = ada
+        .patch(
+            &format!("/api/v1/webhooks/{hook}"),
+            json!({"accounts": [s.a, s.b]}),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code()),
+        (403, "integration.account_not_visible")
+    );
+    let r = root
+        .patch(
+            &format!("/api/v1/webhooks/{hook}"),
+            json!({"enabled": false}),
+        )
+        .await;
+    assert_eq!(r.body["status"], "disabled");
+    let r = root
+        .patch(
+            &format!("/api/v1/webhooks/{hook}"),
+            json!({"enabled": true, "events": ["asset.added"], "mediaKinds": []}),
+        )
+        .await;
+    assert_eq!(r.body["events"], json!(["asset.added"]));
+    assert_eq!(r.body["mediaKinds"], json!([]));
+    assert_ne!(r.body["status"], "disabled");
+    // Who may set webhooks up at all.
+    assert_eq!(s.ann.get("/api/v1/webhooks").await.status, 403);
+
+    // The audit log words every change.
+    let audit = root.get("/api/v1/audit?action=integration.update").await;
+    assert_eq!(
+        audit.body["items"][0]["message"],
+        "{actor} changed a webhook."
+    );
+    let audit = root.get("/api/v1/audit?action=integration.disable").await;
+    assert_eq!(
+        audit.body["items"][0]["message"],
+        "{actor} turned off a webhook."
+    );
+
+    // Removed with its log.
+    let r = root.delete(&format!("/api/v1/webhooks/{hook}")).await;
+    assert_eq!(r.status, 204);
+    let r = root
+        .get(&format!("/api/v1/webhooks/{hook}/deliveries"))
+        .await;
+    assert_eq!(r.status, 404);
+    let r = root.delete(&format!("/api/v1/webhooks/{hook}")).await;
+    assert_eq!(r.status, 404);
+    let audit = root.get("/api/v1/audit?action=integration.delete").await;
+    assert_eq!(
+        audit.body["items"][0]["message"],
+        "{actor} removed a webhook."
+    );
     drop(s.fake);
 }

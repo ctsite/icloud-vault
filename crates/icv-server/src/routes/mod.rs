@@ -238,6 +238,17 @@ pub fn api() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(integrations::revoke_token))
         .routes(routes!(
+            integrations::list_webhooks,
+            integrations::create_webhook
+        ))
+        .routes(routes!(
+            integrations::update_webhook,
+            integrations::delete_webhook
+        ))
+        .routes(routes!(integrations::test_webhook))
+        .routes(routes!(integrations::list_webhook_deliveries))
+        .routes(routes!(integrations::resend_delivery))
+        .routes(routes!(
             integrations::get_annotation,
             integrations::put_annotation,
             integrations::delete_annotation

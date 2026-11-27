@@ -205,6 +205,15 @@ pub struct ServerOptions {
     pub notify_interval: Duration,
     /// How long one message to an external channel may take.
     pub channel_timeout: Duration,
+    /// How often the webhook worker looks for new events and due
+    /// deliveries (a test or a resend wakes it sooner).
+    pub webhook_interval: Duration,
+    /// How long one webhook request may take.
+    pub webhook_timeout: Duration,
+    /// How failed webhook deliveries are tried again.
+    pub webhook_retry: icv_catalog::RetryPolicy,
+    /// How long events are kept for pulls (and undelivered ones longer).
+    pub event_retention: Duration,
     /// Update checks and upgrades.
     pub updates: crate::updates::UpdateOptions,
     /// ZIP archives written at a time, in all and per user or token.
@@ -258,6 +267,10 @@ impl ServerOptions {
             event_buffer: 512,
             notify_interval: Duration::from_secs(1),
             channel_timeout: Duration::from_secs(10),
+            webhook_interval: Duration::from_secs(2),
+            webhook_timeout: Duration::from_secs(10),
+            webhook_retry: icv_catalog::RetryPolicy::default(),
+            event_retention: Duration::from_secs(30 * 24 * 3600),
             updates: crate::updates::UpdateOptions::default(),
             archives: 4,
             archives_per_caller: 2,
@@ -365,6 +378,8 @@ pub(crate) struct Shared {
     pub media_wake: tokio::sync::Notify,
     /// Accounts with media jobs finished since the website last heard.
     pub media_changed: Mutex<HashSet<icv_catalog::AccountId>>,
+    /// Wakes the webhook worker (a test or a resend was queued).
+    pub webhook_wake: tokio::sync::Notify,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

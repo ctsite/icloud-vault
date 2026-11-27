@@ -18,6 +18,9 @@
 //!   ([`backup`]), syncs and their progress ([`sync`]), the engine's
 //!   scheduler; notifications to the website and to external channels
 //!   ([`notify`], [`channels`]) in the reader's language ([`i18n`]).
+//! * Integrations: API tokens, annotations written back, webhooks signed
+//!   and retried from the catalog's outbox ([`webhooks`]), events to pull
+//!   ([`routes::integrations`]).
 //! * Plumbing: problem documents ([`error`]), request ids, logs without
 //!   secrets, body limits, timeouts, compression, security headers and a
 //!   strict content security policy ([`headers`]), the website's static
@@ -54,6 +57,7 @@ pub mod updates;
 pub mod util;
 pub mod web;
 pub mod webauthn;
+pub mod webhooks;
 pub mod zip;
 
 use std::net::SocketAddr;
@@ -311,6 +315,7 @@ pub async fn start(
             media_nudged: Mutex::new(Default::default()),
             media_wake: tokio::sync::Notify::new(),
             media_changed: Mutex::new(Default::default()),
+            webhook_wake: tokio::sync::Notify::new(),
             options,
         }),
     };
@@ -333,6 +338,8 @@ pub async fn start(
     let upgrades = tokio::spawn(updates::background_loop(state.clone()));
     // Thumbnails, previews and playable video, made in the background.
     let media = tokio::spawn(media::run(state.clone()));
+    // Webhooks: new events out, failed ones again later.
+    let webhooks = tokio::spawn(webhooks::delivery_loop(state.clone()));
     let sched = {
         let (s, stop) = (scheduler, state.inner.stop.clone());
         tokio::spawn(async move {
@@ -344,7 +351,9 @@ pub async fn start(
     Ok(RunningServer {
         state,
         shutdown: shutdown_tx,
-        tasks: vec![watcher, forwarder, dispatcher, sweeper, upgrades, media],
+        tasks: vec![
+            watcher, forwarder, dispatcher, sweeper, upgrades, media, webhooks,
+        ],
         scheduler: Some(sched),
     })
 }
