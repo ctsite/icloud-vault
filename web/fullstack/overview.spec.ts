@@ -70,10 +70,6 @@ test('accounts that stopped before setup are listed under Needs attention too', 
   page,
   server,
 }) => {
-  test.fail(
-    true,
-    'the list shows only notifications that ask for action; accounts that stopped before any administrator existed have none, though GET /attention lists them',
-  )
   await setUpServer(page, server)
   const attention = await callApi<{ accounts: { name: string; status: string }[] }>(
     page,

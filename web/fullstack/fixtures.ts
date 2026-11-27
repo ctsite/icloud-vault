@@ -52,13 +52,7 @@ export interface ApiProblems {
  * not fail a test; each run lists them (`npm run test:fullstack` prints
  * them, and each test attaches them).
  */
-export const notOnServerYet: RegExp[] = [
-  /^404 GET \/api\/v1\/library\/buckets\?/,
-  // Passkeys (docs/api/passkeys.md): the lists Me, the users area and the network settings read.
-  /^404 GET \/api\/v1\/me\/passkeys /,
-  /^404 GET \/api\/v1\/users\/[^/]+\/passkeys /,
-  /^404 GET \/api\/v1\/settings\/passkeys /,
-]
+export const notOnServerYet: RegExp[] = []
 
 function line(p: ApiProblem): string {
   const fields = Object.entries(p.fields)

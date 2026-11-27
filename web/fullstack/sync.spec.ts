@@ -71,10 +71,6 @@ test.describe('an account never signed in to Apple, not on a schedule', () => {
   })
 
   test('the failed run says why, with the date and the owner', async ({ page, server }) => {
-    test.fail(
-      true,
-      'the server fills the run error\'s expiredAt and owner with "?" (GET /accounts/{id}/runs)',
-    )
     await setUpServer(page, server)
     const id = await accountId(page, hua.name)
     expect((await callApi(page, 'POST', `/accounts/${id}/sync`)).status).toBe(202)
