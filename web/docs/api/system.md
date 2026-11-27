@@ -369,6 +369,25 @@ their errors, which the website does not show yet; the last delivery's
 secret: not a token or password, and not the address of a Discord webhook
 or of Telegram's API (both carry one).
 
+`GET /settings/notification-channels/{id}/deliveries` → `200 { items:
+ChannelDelivery[] }`: the latest 100, newest first.
+
+```ts
+ChannelDelivery = {
+  id,
+  notificationId: string | null, // null for a test message
+  userId: string | null, // whom it was for; null for a test or the shared address
+  test: boolean,
+  status: 'sent' | 'failed',
+  error: string | null, // why it failed, in technical English
+  createdAt,
+}
+```
+
+The server's OpenAPI description names them `ChannelDeliveryList` and
+`ChannelDeliveryView`; a webhook's deliveries are `WebhookDeliveryList` and
+`WebhookDeliveryView` ([integrations.md](integrations.md)).
+
 Audit: `channel.create`, `channel.update`, `channel.delete` with "{actor}
 added / changed / removed the notification channel {name}." (args `actor`,
 `name`).

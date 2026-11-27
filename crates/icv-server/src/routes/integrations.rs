@@ -722,7 +722,7 @@ pub async fn delete_webhook(
 /// One try at sending an event to a webhook, or the latest of several.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct DeliveryView {
+pub struct WebhookDeliveryView {
     pub id: String,
     /// The event's unique id (the `webhook-id` header).
     pub event_id: String,
@@ -746,7 +746,7 @@ pub struct DeliveryView {
     pub delivered_at: Option<String>,
 }
 
-impl From<&Delivery> for DeliveryView {
+impl From<&Delivery> for WebhookDeliveryView {
     fn from(d: &Delivery) -> Self {
         Self {
             id: d.id.to_string(),
@@ -770,8 +770,8 @@ impl From<&Delivery> for DeliveryView {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct DeliveryList {
-    pub items: Vec<DeliveryView>,
+pub struct WebhookDeliveryList {
+    pub items: Vec<WebhookDeliveryView>,
     /// Pass as `before` for older ones; null at the end.
     pub next: Option<String>,
 }
@@ -789,7 +789,7 @@ pub struct DeliveryQuery {
 /// A webhook's delivery log, newest first (administrators).
 #[utoipa::path(get, path = "/api/v1/webhooks/{id}/deliveries", tag = "integrations",
     params(("id" = String, Path), DeliveryQuery),
-    responses((status = 200, body = DeliveryList), (status = 403, body = Problem),
+    responses((status = 200, body = WebhookDeliveryList), (status = 403, body = Problem),
         (status = 404, body = Problem)),
     security(("session" = [])))]
 pub async fn list_webhook_deliveries(
@@ -797,7 +797,7 @@ pub async fn list_webhook_deliveries(
     _admin: Admin,
     ApiPath(id): ApiPath<String>,
     ApiQuery(q): ApiQuery<DeliveryQuery>,
-) -> ApiResult<Json<DeliveryList>> {
+) -> ApiResult<Json<WebhookDeliveryList>> {
     let id = IntegrationId::new(id_of("id", &id)?);
     let before = match q.before.as_deref() {
         Some(b) => Some(DeliveryId::new(crate::extract::parse_id("before", b)?)),
@@ -816,8 +816,8 @@ pub async fn list_webhook_deliveries(
     let next = (rows.len() == limit)
         .then(|| rows.last().map(|d| d.id.to_string()))
         .flatten();
-    Ok(Json(DeliveryList {
-        items: rows.iter().map(DeliveryView::from).collect(),
+    Ok(Json(WebhookDeliveryList {
+        items: rows.iter().map(WebhookDeliveryView::from).collect(),
         next,
     }))
 }
@@ -826,19 +826,19 @@ async fn delivery_view(
     state: &AppState,
     id: IntegrationId,
     delivery: DeliveryId,
-) -> ApiResult<DeliveryView> {
+) -> ApiResult<WebhookDeliveryView> {
     let d = state
         .db(move |c| c.reader()?.delivery(id, delivery))
         .await?
         .ok_or_else(ApiError::not_found)?;
-    Ok(DeliveryView::from(&d))
+    Ok(WebhookDeliveryView::from(&d))
 }
 
 /// Queues a test event (`webhook.test`) for this webhook only, also one
 /// that is off, and sends it at once; it is tried once (administrators).
 #[utoipa::path(post, path = "/api/v1/webhooks/{id}/test", tag = "integrations",
     params(("id" = String, Path)),
-    responses((status = 202, body = DeliveryView), (status = 403, body = Problem),
+    responses((status = 202, body = WebhookDeliveryView), (status = 403, body = Problem),
         (status = 404, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn test_webhook(
@@ -861,7 +861,7 @@ pub async fn test_webhook(
 /// receive it is checked when it is sent.
 #[utoipa::path(post, path = "/api/v1/webhooks/{id}/deliveries/{deliveryId}/resend", tag = "integrations",
     params(("id" = String, Path), ("deliveryId" = String, Path)),
-    responses((status = 202, body = DeliveryView), (status = 403, body = Problem),
+    responses((status = 202, body = WebhookDeliveryView), (status = 403, body = Problem),
         (status = 404, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn resend_delivery(

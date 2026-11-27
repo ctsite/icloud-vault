@@ -634,7 +634,7 @@ pub async fn delete_channel(
 /// A message sent (or not) through a channel.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct DeliveryView {
+pub struct ChannelDeliveryView {
     pub id: String,
     pub notification_id: Option<String>,
     pub user_id: Option<String>,
@@ -647,21 +647,21 @@ pub struct DeliveryView {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct DeliveryList {
-    pub items: Vec<DeliveryView>,
+pub struct ChannelDeliveryList {
+    pub items: Vec<ChannelDeliveryView>,
 }
 
 /// What was sent through a channel lately, newest first (administrators;
 /// addition).
 #[utoipa::path(get, path = "/api/v1/settings/notification-channels/{id}/deliveries", tag = "settings",
     params(("id" = String, Path)),
-    responses((status = 200, body = DeliveryList), (status = 403, body = Problem), (status = 404, body = Problem)),
+    responses((status = 200, body = ChannelDeliveryList), (status = 403, body = Problem), (status = 404, body = Problem)),
     security(("session" = [])))]
 pub async fn list_deliveries(
     State(state): State<AppState>,
     _admin: Admin,
     ApiPath(id): ApiPath<String>,
-) -> ApiResult<Json<DeliveryList>> {
+) -> ApiResult<Json<ChannelDeliveryList>> {
     let id = channel_id(&id)?;
     let (c, rows) = state
         .db(move |c| {
@@ -672,10 +672,10 @@ pub async fn list_deliveries(
     if c.is_none() {
         return Err(ApiError::not_found());
     }
-    Ok(Json(DeliveryList {
+    Ok(Json(ChannelDeliveryList {
         items: rows
             .into_iter()
-            .map(|d| DeliveryView {
+            .map(|d| ChannelDeliveryView {
                 id: d.id.to_string(),
                 notification_id: d.notification.map(|n| n.to_string()),
                 user_id: d.user.map(|u| u.to_string()),

@@ -263,6 +263,41 @@ async fn the_openapi_description_is_complete_and_consistent() {
             .unwrap_or_else(|| panic!("odd ref {r}"));
         assert!(schemas.contains_key(name), "{r} does not resolve");
     }
+    // Two types under one name would leave only one of them described: the
+    // deliveries of notification channels and of webhooks have their own.
+    for gone in ["DeliveryList", "DeliveryView"] {
+        assert!(!schemas.contains_key(gone), "{gone}");
+    }
+    for (path, list, item, field) in [
+        (
+            "/api/v1/settings/notification-channels/{id}/deliveries",
+            "ChannelDeliveryList",
+            "ChannelDeliveryView",
+            "status",
+        ),
+        (
+            "/api/v1/webhooks/{id}/deliveries",
+            "WebhookDeliveryList",
+            "WebhookDeliveryView",
+            "state",
+        ),
+    ] {
+        let ok = &doc["paths"][path]["get"]["responses"]["200"]["content"]["application/json"];
+        assert_eq!(
+            ok["schema"]["$ref"],
+            format!("#/components/schemas/{list}"),
+            "{path}"
+        );
+        assert_eq!(
+            schemas[list]["properties"]["items"]["items"]["$ref"],
+            format!("#/components/schemas/{item}"),
+            "{list}"
+        );
+        assert!(
+            schemas[item]["properties"].get(field).is_some(),
+            "{item}.{field}"
+        );
+    }
     let mut ids = std::collections::HashSet::new();
     let paths = doc["paths"].as_object().unwrap();
     assert!(paths.len() >= 30);

@@ -168,6 +168,10 @@ Delivery = {
 }
 ```
 
+The server's OpenAPI description names it `WebhookDeliveryView`, and the
+page of `GET …/deliveries` `WebhookDeliveryList`; a notification channel's
+deliveries are `ChannelDeliveryList` ([system.md](system.md)).
+
 The catalog keeps one row per delivery with its latest try: a delivery that
 failed once and then went through shows as delivered, with `attempts` 2.
 An answer other than 2xx, or none within 10 seconds, is a failure, tried
