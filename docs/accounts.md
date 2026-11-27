@@ -5,7 +5,10 @@ From then on Vault for iCloud syncs it on a schedule, into its own backup
 folder, and shows its photos to the people allowed to see them.
 
 Syncing only reads iCloud: it never deletes, moves or changes anything
-there.
+there. The one thing that writes to iCloud is freeing iCloud space, which an
+account's owner starts on the website: it moves photos the vault holds
+safely to iCloud's Recently Deleted, after three confirmations, and never
+deletes anything for good.
 
 ## Before you link an account
 

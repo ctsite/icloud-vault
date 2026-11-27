@@ -28,6 +28,12 @@ your own storage, and browse them in a web album of your own.
   Remove photos yourself with a 30-day trash; see what left iCloud recently;
   or choose mirror mode, which follows deletions and pauses for unusually
   large ones.
+- Freeing iCloud space: an account's owner moves photos the vault holds
+  safely (downloaded, checked against iCloud's checksum and checked again
+  recently) to iCloud's Recently Deleted, after three confirmations, in
+  batches that can be stopped and tried again. Nothing is deleted for good.
+  Live Photos, RAW + JPEG pairs, bursts and shared-library photos are not
+  offered yet. Every sync also checks some of the oldest-checked files again.
 - A photo website: timeline, albums, search, a viewer with the photo's
   details, downloads, hidden photos behind your password, and the vault's
   trash. It works on phones and can be installed as an app.

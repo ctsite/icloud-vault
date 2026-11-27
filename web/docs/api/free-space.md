@@ -423,6 +423,8 @@ What the server does beyond, or unlike, what the website was built against:
 - The request to iCloud is the one icloudpd and pyicloud send: `update` of
   each `CPLAsset` setting only `isDeleted` to 1 with its current change tag,
   `atomic: true`. A batch that fails as a whole because of some of its items
-  is sent once more without them. What iCloud answers for several items in
-  one request, and how an atomic failure looks, is not seen yet on a real
-  account.
+  is sent once more without them. iCloud's answer to it has not been seen on
+  a real account yet (not for one item, nor for several, nor an atomic
+  failure): the fake iCloud of the tests assumes CloudKit's conventions. A
+  deletion made on an Apple device looks as the server expects (the asset's
+  `isDeleted` 1, `trashReason` 1, `dateExpunged` 30 days later).
