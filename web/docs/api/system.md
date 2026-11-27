@@ -8,8 +8,7 @@ Types: `src/api/model/system.ts`; calls: `src/api/system.ts`; mock:
 
 The server implements every endpoint here
 (`crates/icv-server/src/routes/settings.rs`, `network.rs`, `vault.rs`,
-`channels.rs`, `src/net/`) except the certificate file chooser, which is the
-website's **addition**. This document repeats what the website relies on and
+`channels.rs`, `src/net/`, `src/channels.rs`, `src/smtp.rs`). This document repeats what the website relies on and
 follows the server's paths, fields, codes and messages exactly.
 
 ## Who may do what
@@ -169,13 +168,13 @@ Environment variables override single fields (`ICV_HTTP_PORT`, `ICV_HTTPS`,
 page shows those fields as fixed. `icloud-vault network reset` puts the stored
 settings back to the defaults; a running service applies it by itself.
 
-### The certificate file chooser (addition)
+### The certificate file chooser
 
-**Not on the server yet**: it answers `404 not_found` for this path. The
-website asks for the allowed folders when the chooser is first opened; on
-404 the chooser stays shut, the "Choose file" buttons go, and a note says to
-type the full paths (focus goes to the field). The mock answers like that
-with the tweak `no-file-chooser`.
+The website asks for the allowed folders when the chooser is first opened;
+on 404 (a server from before the chooser) the chooser stays shut, the
+"Choose file" buttons go, and a note says to type the full paths (focus
+goes to the field). The mock answers like that with the tweak
+`no-file-chooser`.
 
 `GET /settings/network/files?path=<folder>` → `200 FileListing`, the folders
 and files directly in a folder under `/data` or a certificate folder mounted
@@ -246,69 +245,161 @@ Audit: `roots.remove`, "{actor} removed {path} from the backup roots."
 
 ## Notification channels
 
-The outside channels administrators set up. Each user then chooses on Me
-which of the switched-on channels they receive (`GET
-/me/notification-channels`, [../api.md](../api.md)); a channel switched off
-here disappears from Me and its users' choices are kept for when it comes
-back.
+The outside channels administrators set up: ntfy, email (SMTP), Telegram,
+Discord and a generic webhook. Each user then chooses on Me which of the
+switched-on channels they receive, and where (`GET
+/me/notification-channels`, below and [../api.md](../api.md)); a channel
+switched off here disappears from Me and its users' choices are kept for
+when it comes back.
+
+Where each kind sends a person's messages:
+
+| Kind       | Shared address             | A person's own address                 | Without a choice of their own      |
+| ---------- | -------------------------- | -------------------------------------- | ---------------------------------- |
+| `ntfy`     | the topic                  | a topic                                | the shared topic                   |
+| `email`    | none                       | their email address                    | nothing: email needs their address |
+| `telegram` | the chat                   | a chat (`123456789`, `-100…`, `@name`) | the shared chat                    |
+| `discord`  | the channel of its webhook | none                                   | the channel                        |
+| `webhook`  | its address                | none                                   | the address                        |
+
+The same message for several people at one shared place (a topic, a chat,
+the Discord channel) goes there once. The webhook gets each person's copy,
+which says whose it is.
 
 `GET /settings/notification-channels` → `200 { items: ChannelConfig[] }`
 
 ```ts
 ChannelConfig = {
   id,
-  kind: 'ntfy',
+  kind: 'ntfy' | 'email' | 'telegram' | 'discord' | 'webhook',
   name,
   enabled: boolean,
-  settings: { kind: 'ntfy', serverUrl, topic, tokenSet: boolean }, // the token is never sent back
-  recipients: number, // enabled users who receive it (chose it on Me, or take the shared topic)
+  settings: ChannelSettings, // secrets are never sent back, only whether one is set
+  recipients: number, // enabled users who receive it (at their own address or the shared one)
   lastDelivery: { at, ok: boolean, error: Message | null } | null, // error: channel.send_failed
 }
+
+ChannelSettings =
+  | { kind: 'ntfy'; serverUrl: string; topic: string; tokenSet: boolean }
+  | { kind: 'email'; host: string; port: number; security: 'starttls' | 'tls' | 'none';
+      username: string | null; passwordSet: boolean; from: string }
+  | { kind: 'telegram'; chatId: string; botTokenSet: boolean }
+  | { kind: 'discord'; webhookUrlSet: boolean }   // the whole address is the secret
+  | { kind: 'webhook'; url: string; secretSet: boolean }
 ```
 
-**Only ntfy for now.** Any other kind answers `422` with
-`fields['settings.kind'].code` `channel.kind_unsupported` ("Only ntfy
-channels can be added for now."). The website lists email, Telegram, Discord
-and webhooks in the kind menu as "not available yet" and does not offer them;
-its types keep their settings for later (server addition).
+`POST /settings/notification-channels` `{ name, enabled?, settings }` → `201
+ChannelConfig` (`enabled` defaults to true). `PATCH
+/settings/notification-channels/{id}` `{ name?, enabled?, settings? }` → `200
+ChannelConfig`. `settings` is `ChannelSettingsInput`: the kind and its fields,
+each secret as a plain value; in a `PATCH`, a field left out is kept, a
+secret (`token`, `password`, `botToken`, `webhookUrl`, `secret`) of `null` is
+cleared, and `username` of `null` clears it.
 
-`POST /settings/notification-channels` `{ name, enabled?, settings: { kind:
-'ntfy', serverUrl, topic, token? } }` → `201 ChannelConfig` (`enabled`
-defaults to true). `PATCH /settings/notification-channels/{id}` `{ name?,
-enabled?, settings? }` → `200 ChannelConfig`; the kind cannot change
-(`channel.kind_unsupported`), and in `settings` a field left out is kept, a
-`token` of `null` clears it. Errors: `404`, `422 validation.failed` with
-fields:
+```ts
+ChannelSettingsInput =
+  | { kind: 'ntfy'; serverUrl: string; topic: string; token?: string | null }
+  | { kind: 'email'; host: string; port?: number /* 587 */; security?: 'starttls' /* default */ | 'tls' | 'none';
+      username?: string | null; password?: string | null; from: string }
+  | { kind: 'telegram'; chatId: string; botToken?: string | null }
+  | { kind: 'discord'; webhookUrl?: string | null }
+  | { kind: 'webhook'; url: string; secret?: string | null }
+```
 
-| Field                | Code                    | Message                                                               |
-| -------------------- | ----------------------- | --------------------------------------------------------------------- |
-| `name`               | `channel.name_required` | Enter a name.                                                         |
-| `settings.serverUrl` | `channel.required`      | Fill this in.                                                         |
-| `settings.serverUrl` | `channel.url_invalid`   | Enter a full address starting with https:// or http://.               |
-| `settings.topic`     | `channel.required`      | Fill this in. (the topic is required)                                 |
-| `settings.topic`     | `channel.topic_invalid` | Use 1 to 64 letters, digits, dashes or underscores.                   |
-| `settings.token`     | `value.invalid`         | This value is not valid. (over 512 characters, or control characters) |
+- **Email**: `tls` is TLS from the start (usually port 465), `starttls`
+  upgrades after the greeting (usually 587) and fails when the server does
+  not offer it, `none` is for a relay in the local network. The certificate
+  is checked against the system's roots. With a user name and a password
+  the server signs in (AUTH PLAIN or LOGIN), never over `none`. The message
+  is plain text, from the instance's name at `from`, worded in the
+  recipient's language.
+- **Telegram**: a bot's token (from BotFather) and the shared chat.
+- **Discord**: a channel's webhook address. Markdown in names is escaped and
+  nobody is mentioned.
+- **Webhook**: JSON `{ id, type: 'notification', createdAt, user: { id,
+username }, notification: { id, code, severity, language, title, body,
+message: { title, body, args }, account } }` (title and body worded,
+  `message` the keys and arguments), signed as integration webhooks are
+  ([integrations.md](integrations.md)) when `secret` is set (any text; a
+  `whsec_` secret is used as Standard Webhooks reads it). A test is of type
+  `notification.test`.
+
+Errors: `404`, `422 validation.failed` with fields (a field another kind
+takes is `value.invalid`):
+
+| Field                                                                         | Code                                        | Message                                                                                                             |
+| ----------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `name`                                                                        | `channel.name_required`                     | Enter a name.                                                                                                       |
+| `settings.kind`                                                               | `channel.kind_unsupported`                  | This kind of channel is not supported. Choose ntfy, email, Telegram, Discord or a webhook. (also changing the kind) |
+| `settings.serverUrl`                                                          | `channel.required`, `channel.url_invalid`   | Fill this in. / Enter a full address starting with https:// or http://.                                             |
+| `settings.topic`                                                              | `channel.required`, `channel.topic_invalid` | Fill this in. / Use 1 to 64 letters, digits, dashes or underscores.                                                 |
+| `settings.host`                                                               | `channel.required`, `value.invalid`         | (a host name or an IP address)                                                                                      |
+| `settings.port`                                                               | `network.port_invalid`                      | Use a port between 1 and 65535.                                                                                     |
+| `settings.security`                                                           | `value.invalid`                             |                                                                                                                     |
+| `settings.from`                                                               | `channel.required`, `channel.email_invalid` | Enter an email address such as name@example.com.                                                                    |
+| `settings.botToken`                                                           | `channel.required`, `value.invalid`         |                                                                                                                     |
+| `settings.chatId`                                                             | `channel.required`, `channel.chat_invalid`  | Use a chat ID such as 123456789 or -1001234567890, or a channel such as @family_photos.                             |
+| `settings.webhookUrl`, `settings.url`                                         | `channel.required`, `channel.url_invalid`   |                                                                                                                     |
+| `settings.token`, `settings.username`, `settings.password`, `settings.secret` | `value.invalid`                             | This value is not valid. (over 512 characters, or control characters)                                               |
 
 `DELETE /settings/notification-channels/{id}` → `204`.
 
 `POST /settings/notification-channels/{id}/test` → `200 { ok: boolean, error:
 Message | null }`: sends a test message now (also through a channel that is
-off) and records it as the last delivery. A failure is `ok: false` with
-`channel.test_failed` ("The test message could not be sent. Check the
-settings and try again."), not an error status; the website shows it under
-the channel at once, beside the last delivery's line. The technical reason goes to the log and to `GET
+off) to the shared address or the administrator's own (email without one
+goes to `from`), and records it as the last delivery. A failure is `ok:
+false` with `channel.test_failed` ("The test message could not be sent.
+Check the settings and try again."), not an error status; the website shows
+it under the channel at once, beside the last delivery's line. The technical
+reason goes to the log and to `GET
 /settings/notification-channels/{id}/deliveries` (the latest deliveries with
 their errors, which the website does not show yet; the last delivery's
-`channel.send_failed` says "See the details.").
+`channel.send_failed` says "See the details."). Those reasons never hold a
+secret: not a token or password, and not the address of a Discord webhook
+or of Telegram's API (both carry one).
 
 Audit: `channel.create`, `channel.update`, `channel.delete` with "{actor}
 added / changed / removed the notification channel {name}." (args `actor`,
 `name`).
 
-On Me each user receives a channel at the shared topic or at a topic of
-their own (`GET`/`PATCH /me/notification-channels` with `address` and
-`defaultAddress`, `POST /me/notification-channels/{id}/test`; see the
-server's description). The Me page shows only the switch for now.
+### On Me
+
+`GET /me/notification-channels` → `200 { items: MyChannel[] }`
+
+```ts
+MyChannel = {
+  id,
+  kind,
+  name,
+  address: string | null, // the user's own address; null: the shared one
+  defaultAddress: string | null, // the shared address (ntfy's topic, Telegram's chat)
+  takesAddress: boolean, // ntfy, email, Telegram: the user may give one
+  enabled: boolean, // they receive it
+}
+```
+
+`PATCH /me/notification-channels/{id}` `{ enabled?, address? }` → `200
+MyChannel` (`address: null` goes back to the shared one). An address is
+checked for the kind: `422` with `fields.address.code`
+`channel.topic_invalid`, `channel.email_invalid`, `channel.chat_invalid`, or
+`value.invalid` for Discord and webhooks, which take none. Turning a channel
+on with no address of one's own and no shared one is `409
+channel.no_address`: "Choose a topic for this channel first.", for email
+"Enter your email address for this channel first.", for Telegram "Enter a
+Telegram chat for this channel first.". **The website's Me page shows only
+the switch so far: it needs a field for the address, at least for email.**
+
+`POST /me/notification-channels/{id}/test` → `200 { sent: true }`, `409
+channel.no_address`, or `502 channel.send_failed` (with `detail`): a test to
+the user's own address or the shared one, also while they turned the channel
+off.
+
+Which notifications go out is the user's choice by kind
+([../api.md](../api.md), "Notification choices"), except **security notices**
+about their own sign-in (a passkey added, a password changed or set while
+passkeys remain; [passkeys.md](passkeys.md)): those always go to the
+notification centre and to every channel the user receives, whatever the
+choices say.
 
 ## Events
 

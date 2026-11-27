@@ -62,18 +62,18 @@ UserDetail = UserView & { grants: GrantView[], sessions: number }   // sessions:
 
 ## Endpoints
 
-| Request                       | Body                                                                         | Answer                                                      |
-| ----------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `GET /users`                  |                                                                              | `200 { items: UserListItem[] }`, by user name               |
-| `POST /users`                 | `{ username, displayName, role, password?, mustChangePassword?, language? }` | `201 { user: UserView, generatedPassword: string \| null }` |
-| `GET /users/{id}`             |                                                                              | `200 UserDetail`                                            |
-| `PATCH /users/{id}`           | `{ displayName?, role?, disabled? }`                                         | `200 UserView`                                              |
-| `DELETE /users/{id}`          |                                                                              | `204`                                                       |
-| `POST /users/{id}/password`   | `{ password?, mustChangePassword? }`                                         | `200 { generatedPassword: string \| null }`                 |
-| `DELETE /users/{id}/totp`     |                                                                              | `204`                                                       |
-| `DELETE /users/{id}/sessions` |                                                                              | `200 { count }`                                             |
-| `GET /super-admin`            |                                                                              | `200 { id, username, displayName } \| null`                 |
-| `POST /super-admin/transfer`  | `{ userId, password }`                                                       | `200 Session`                                               |
+| Request                       | Body                                                                         | Answer                                                        |
+| ----------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `GET /users`                  |                                                                              | `200 { items: UserListItem[] }`, by user name                 |
+| `POST /users`                 | `{ username, displayName, role, password?, mustChangePassword?, language? }` | `201 { user: UserView, generatedPassword: string \| null }`   |
+| `GET /users/{id}`             |                                                                              | `200 UserDetail`                                              |
+| `PATCH /users/{id}`           | `{ displayName?, role?, disabled? }`                                         | `200 UserView`                                                |
+| `DELETE /users/{id}`          |                                                                              | `204`                                                         |
+| `POST /users/{id}/password`   | `{ password?, mustChangePassword? }`                                         | `200 { generatedPassword: string \| null, passkeys: number }` |
+| `DELETE /users/{id}/totp`     |                                                                              | `204`                                                         |
+| `DELETE /users/{id}/sessions` |                                                                              | `200 { count }`                                               |
+| `GET /super-admin`            |                                                                              | `200 { id, username, displayName } \| null`                   |
+| `POST /super-admin/transfer`  | `{ userId, password }`                                                       | `200 Session`                                                 |
 
 An unknown `{id}` is `404 not_found`.
 
@@ -119,9 +119,12 @@ an owner and says why with the same sentence, counted from
 
 Without `password` one is made and returned once; `mustChangePassword`
 defaults to true. The user is signed out everywhere (the caller's own session
-stays when they reset their own) and a sign-in lock is lifted. Errors: `403
-user.super_admin_protected`, `422` with `fields.password` `password.required`
-or `password.too_long`.
+stays when they reset their own) and a sign-in lock is lifted. Passkeys are
+not removed: `passkeys` says how many still sign in as the user, so the page
+can offer to remove them (`DELETE /users/{id}/passkeys`), and when there are
+any the user is notified (`security.password_reset`,
+[passkeys.md](passkeys.md)). Errors: `403 user.super_admin_protected`, `422`
+with `fields.password` `password.required` or `password.too_long`.
 
 ### Two-step verification and sessions
 

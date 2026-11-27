@@ -147,8 +147,10 @@ holds is shown as JSON under "Other data".
 | `objects`     | `{ label: string, box: Box, confidence?: number }[]` | their labels, and boxes drawn on the photo |
 
 `Box` is `{ x, y, width, height }`, fractions (0 to 1) of the photo as
-shown (orientation applied), from its top left. A box with a value out of
-range makes its list count as "other data".
+shown (orientation applied), from its top left. The server refuses to store
+these keys in another shape ([integrations.md](integrations.md),
+"Annotations"); a box with a value out of range (from before) makes its
+list count as "other data".
 
 ### Renditions
 

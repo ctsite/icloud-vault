@@ -2,8 +2,8 @@
 
 Signing in with a passkey instead of a password, confirming it's you with a
 passkey wherever the website asks for the password again, and managing
-passkeys on Me and in the users area. **Everything here is an addition**:
-the server has no passkeys yet. Conventions, errors and the event stream are
+passkeys on Me and in the users area. The server implements all of it
+(`crates/icv-server`: `src/routes/passkeys.rs`, `src/webauthn/`). Conventions, errors and the event stream are
 in [../api.md](../api.md). Types: `src/api/model/passkeys.ts`; calls:
 `src/api/passkeys.ts`; mock: `src/mocks/areas/passkeys.ts` (a working
 relying party, `src/mocks/webauthn/`).
@@ -248,6 +248,48 @@ super administrator's passkeys** (`403 user.super_admin_protected`); the
 holder may (the website sends everyone to Me for their own). On the host,
 `icloud-vault user remove-passkeys <username>` removes any user's passkeys,
 the super administrator's included (server addition).
+
+## Notices, and new passwords
+
+Someone with a stolen session could add a passkey of their own and come
+back later, even after the password is changed. So the person always hears
+of a new passkey, and a new password says which passkeys still sign in.
+Neither removes anything by itself.
+
+**A passkey is added**: its user gets the notification
+`security.passkey_added` (severity `warning`, `link: null`):
+
+| Title                  | Body                                                                                                                                           | `args`                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| New passkey for {user} | The passkey {name} can now sign in as {user} at {host}. If you didn't add it, remove it in Me › Sign-in and security and change your password. | `user` (display name), `name`, `host` (RP ID) |
+
+**A new password while passkeys remain** (the count is of all the user's
+passkeys, every host name):
+
+- `POST /me/password` answers **`200 { passkeys: number }`** (it answered
+  `204` before; the session cookie is renewed as before), and when the count
+  is above 0 the user gets `security.password_changed`.
+- `POST /users/{id}/password` answers `200 { generatedPassword, passkeys }`
+  ([users.md](users.md)): the administrator reads how many remain (they
+  remove them with `DELETE /users/{id}/passkeys`); the user gets
+  `security.password_reset`.
+- `icloud-vault user reset-password <username>` prints how many remain and
+  the command that removes them (`icloud-vault user remove-passkeys
+<username>`); the user gets `security.password_reset`.
+
+| Code                        | Title                       | Body (`count` 1 / more)                                                                                                                                                                                               |
+| --------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `security.password_changed` | Password changed for {user} | {count} passkey still signs in as {user}. If you don't recognise it, remove it in Me › Sign-in and security. / {count} passkeys still sign in as {user}. Remove any you don't recognise in Me › Sign-in and security. |
+| `security.password_reset`   | New password for {user}     | the same                                                                                                                                                                                                              |
+
+`args`: `user` (display name), `count`. Severity `info`, `link: null`.
+
+These **security notices** belong to none of the notification choices
+(account problems, sync reports, system) and cannot be turned off: they
+always go to the notification centre, and to every outside channel the user
+receives ([system.md](system.md)), in their language. The website words
+them from the keys like any notification; it has no translation for them
+yet.
 
 ## Limits and the sign-in lock
 
