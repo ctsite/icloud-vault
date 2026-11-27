@@ -374,6 +374,15 @@ async fn deliver(state: &AppState, task: DeliveryTask) {
 /// One round: new events to deliveries, then the deliveries that are due.
 /// Returns how many were sent.
 pub(crate) async fn round(state: &AppState) -> usize {
+    // Without webhooks there is nothing to write (and no reason to take
+    // the catalog's writer every few seconds).
+    let any = state
+        .db(|c| Ok(!c.reader()?.integrations()?.is_empty()))
+        .await
+        .unwrap_or(true);
+    if !any {
+        return 0;
+    }
     let now = state.now_ms();
     let claimed = state
         .db(move |c| {
