@@ -39,7 +39,7 @@ export function SelectButton({
 }: {
   selection: GridSelection
   disabled?: boolean
-  variant?: 'secondary' | 'ghost' | 'glass-thin'
+  variant?: 'secondary' | 'ghost' | 'glass-thin' | 'on-glass' | 'glass'
   className?: string
 }) {
   const { t } = useTranslation()
@@ -51,7 +51,7 @@ export function SelectButton({
       onClick={selection.start}
       disabled={disabled}
     >
-      {desktop && variant !== 'glass-thin' ? <CheckCircleIcon /> : null}
+      {desktop && variant !== 'glass-thin' && variant !== 'glass' ? <CheckCircleIcon /> : null}
       {t('Select')}
     </Button>
   )

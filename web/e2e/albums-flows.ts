@@ -200,13 +200,12 @@ export async function folderAndAlbumFlow(page: Page, tr: Tr, locale: string) {
   await expect(page).toHaveURL(`/albums/${encodeURIComponent(kenting.id)}`)
   await expect(page.getByRole('heading', { level: 1, name: 'Kenting 2021' })).toBeVisible()
   await expect(
-    page.getByText(new RegExp(tr('{n} items', { n: num(kenting.count, locale) }))),
+    page.getByText(new RegExp(tr('{n} items', { n: num(kenting.count, locale) }))).first(),
   ).toBeVisible()
   await expect(
-    page.getByText(
-      tr('From {account}, in the same order as in iCloud', { account: "Ming's iCloud" }),
-    ),
+    page.getByText(tr('From {accounts}', { accounts: "Ming's iCloud" }), { exact: true }),
   ).toBeVisible()
+  await expect(page.getByText(tr('In the same order as in iCloud'), { exact: true })).toBeVisible()
   const grid = page.getByRole('region', { name: 'Kenting 2021' })
   const ids = await firstIds(page, `album=${kenting.id}`, 6)
   await expect(tiles(grid).first()).toBeVisible()

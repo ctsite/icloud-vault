@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -34,9 +35,19 @@ interface Slots {
   phoneLeft: HTMLElement | null
   /** Under the top bar, floating with it: a page's second toolbar (search filters, an album's tools). */
   below: HTMLElement | null
+  /** Phone: the top right, in place of the avatar while a page puts something there. */
+  phoneRight: HTMLElement | null
+  /** Counts the pages' uses of the top right (the avatar steps aside while any). */
+  takeRight: (delta: number) => void
 }
 
-const SlotContext = createContext<Slots>({ search: null, phoneLeft: null, below: null })
+const SlotContext = createContext<Slots>({
+  search: null,
+  phoneLeft: null,
+  below: null,
+  phoneRight: null,
+  takeRight: () => undefined,
+})
 
 /** Puts `children` into the top bar's search place instead of the plain field (desktop). */
 export function TopSearch({ children }: { children: ReactNode }) {
@@ -48,6 +59,16 @@ export function TopSearch({ children }: { children: ReactNode }) {
 export function PhoneTopLeft({ children }: { children: ReactNode }) {
   const slot = useContext(SlotContext).phoneLeft
   return slot ? createPortal(children, slot) : null
+}
+
+/** Puts `children` at the top right of a phone's screen, in place of the avatar. */
+export function PhoneTopRight({ children }: { children: ReactNode }) {
+  const { phoneRight, takeRight } = useContext(SlotContext)
+  useEffect(() => {
+    takeRight(1)
+    return () => takeRight(-1)
+  }, [takeRight])
+  return phoneRight ? createPortal(children, phoneRight) : null
 }
 
 /**
@@ -304,10 +325,13 @@ export function LibraryShell() {
   const [search, setSearch] = useState<HTMLElement | null>(null)
   const [phoneLeft, setPhoneLeft] = useState<HTMLElement | null>(null)
   const [below, setBelow] = useState<HTMLElement | null>(null)
+  const [phoneRight, setPhoneRight] = useState<HTMLElement | null>(null)
+  const [rightTaken, setRightTaken] = useState(0)
+  const takeRight = useCallback((delta: number) => setRightTaken((n) => n + delta), [])
   // Searching on a phone, the field and its Cancel take the whole row.
   const searching = pathname === paths.search
   return (
-    <SlotContext.Provider value={{ search, phoneLeft, below }}>
+    <SlotContext.Provider value={{ search, phoneLeft, below, phoneRight, takeRight }}>
       <div className="relative flex min-h-dvh flex-col">
         <SkipLink />
         {desktop ? (
@@ -323,7 +347,13 @@ export function LibraryShell() {
                 ref={setPhoneLeft}
                 className="pointer-events-auto flex min-w-0 flex-1 items-center gap-2"
               />
-              {searching ? null : <AvatarMenu className="pointer-events-auto size-12" />}
+              <div
+                ref={setPhoneRight}
+                className="pointer-events-auto flex shrink-0 items-center gap-2 empty:hidden"
+              />
+              {searching || rightTaken > 0 ? null : (
+                <AvatarMenu className="pointer-events-auto size-12" />
+              )}
             </div>
             <BelowSlot setSlot={setBelow} />
           </header>

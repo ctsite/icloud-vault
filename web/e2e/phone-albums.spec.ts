@@ -26,6 +26,10 @@ async function albumList(page: Page, tr: Tr) {
   await scan(page)
 }
 
+function escapeRe(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 async function albumPage(page: Page, tr: Tr) {
   await open(page, '/albums', 'admin')
   await page
@@ -33,10 +37,18 @@ async function albumPage(page: Page, tr: Tr) {
     .getByRole('link', { name: /Family/ })
     .click()
   await expect(page.getByRole('heading', { level: 1, name: 'Family' })).toBeVisible()
-  const back = page.getByRole('main').getByRole('link', { name: tr('Albums'), exact: true })
+  // The way back at the top left; the album's download and Select at the top right.
+  const back = page.getByRole('banner').getByRole('link', { name: tr('Albums'), exact: true })
   await expect(back).toHaveAttribute('href', '/albums')
   await expectTouchTarget(back)
   await expectTouchTarget(page.getByRole('button', { name: tr('Download the album') }))
+  // Where it comes from, whichever account that is.
+  const [before = '', after = ''] = tr('From {account}, in the same order as in iCloud', {
+    account: '\u0000',
+  }).split('\u0000')
+  await expect(
+    page.getByText(new RegExp(`^${escapeRe(before)}.+${escapeRe(after)}$`)),
+  ).toBeVisible()
   const album = new URL(page.url()).pathname.split('/').pop() ?? ''
   const [first] = await firstIds(page, `album=${album}`, 1)
   await expect(tiles(page.getByRole('region', { name: 'Family' })).first()).toHaveAttribute(
