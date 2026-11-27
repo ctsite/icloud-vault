@@ -181,12 +181,13 @@ impl Writer<'_> {
         Ok(id)
     }
 
-    /// Revokes a token. Administrators only.
+    /// Revokes a token. Administrators only. An unknown or already revoked
+    /// token is not found.
     pub fn revoke_api_token(&mut self, actor: &Actor, token: TokenId, now: i64) -> Result<()> {
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
         let n = tx.execute(
-            "UPDATE api_tokens SET revoked_at = coalesce(revoked_at, ?2) WHERE id = ?1",
+            "UPDATE api_tokens SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
             params![token, now],
         )?;
         if n == 0 {

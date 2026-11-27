@@ -30,6 +30,24 @@ pub const ANNOTATION_CHANGED: &str = "annotation.changed";
 pub const SYNC_COMPLETED: &str = "sync.completed";
 pub const SYNC_FAILED: &str = "sync.failed";
 pub const ACCOUNT_NEEDS_REAUTH: &str = "account.needs_reauth";
+/// A test event for one webhook (its "send a test" button); it has no
+/// account, so no other webhook and no pull ever sees it.
+pub const WEBHOOK_TEST: &str = "webhook.test";
+
+/// Every kind a webhook can subscribe to, in the order they are listed.
+pub const EVENT_KINDS: &[&str] = &[
+    ASSET_ADDED,
+    ASSET_UPDATED,
+    ASSET_DELETED_IN_ICLOUD,
+    crate::vault::ASSET_TRASHED,
+    crate::vault::ASSET_RESTORED,
+    crate::vault::ASSET_PURGED,
+    ANNOTATION_CHANGED,
+    SYNC_COMPLETED,
+    SYNC_FAILED,
+    ACCOUNT_NEEDS_REAUTH,
+    crate::vault::ACCOUNT_DELETIONS_HELD,
+];
 
 /// Drops events about assets that were hidden when the event was written,
 /// or are hidden now: an event about a photo that was hidden later still
@@ -38,10 +56,13 @@ const HIDDEN_FILTER: &str = "AND e.hidden = 0
      AND NOT EXISTS (SELECT 1 FROM assets x WHERE x.id = e.asset_id AND x.hidden = 1)";
 
 /// Event kinds about single assets; a batch webhook skips them.
-const ASSET_KINDS: &[&str] = &[
+pub const ASSET_KINDS: &[&str] = &[
     ASSET_ADDED,
     ASSET_UPDATED,
     ASSET_DELETED_IN_ICLOUD,
+    crate::vault::ASSET_TRASHED,
+    crate::vault::ASSET_RESTORED,
+    crate::vault::ASSET_PURGED,
     ANNOTATION_CHANGED,
 ];
 
@@ -136,6 +157,22 @@ pub struct NewIntegration<'a> {
     pub batch: bool,
     /// Required. Each must be visible to the creating administrator.
     pub accounts: &'a [AccountId],
+}
+
+/// Changes to a webhook; `None` leaves a field as it is.
+#[derive(Debug, Clone, Default)]
+pub struct IntegrationChange<'a> {
+    pub name: Option<&'a str>,
+    /// Changing where events go or which accounts they come from makes the
+    /// one who changes it the webhook's creator (every account must be
+    /// visible to them), so nobody can redirect another's reach.
+    pub url: Option<&'a str>,
+    pub event_kinds: Option<&'a [String]>,
+    pub filter: Option<Value>,
+    pub batch: Option<bool>,
+    pub accounts: Option<&'a [AccountId]>,
+    /// Turned on again, a webhook starts after the newest event.
+    pub enabled: Option<bool>,
 }
 
 /// What a delivery worker needs to send one event.
@@ -280,40 +317,40 @@ impl Reader<'_> {
 
     /// The webhooks. For administrators.
     pub fn integrations(&self) -> Result<Vec<Integration>> {
+        self.snapshot(|c| integrations_where(c, None))
+    }
+
+    /// One webhook.
+    pub fn integration(&self, id: IntegrationId) -> Result<Option<Integration>> {
+        self.snapshot(|c| Ok(integrations_where(c, Some(id))?.into_iter().next()))
+    }
+
+    /// The state of each webhook's latest delivery that was tried
+    /// (`delivered`, `failed`, or `pending` after a failed try), for the
+    /// webhook's status. Webhooks that tried nothing yet are left out.
+    pub fn latest_delivery_states(&self) -> Result<Vec<(IntegrationId, String)>> {
         self.snapshot(|c| {
             let mut stmt = c.prepare_cached(
-                "SELECT id, name, url, event_kinds, filter, batch, enabled, created_by, created_at
-                 FROM integrations ORDER BY id",
+                "SELECT d.integration_id, d.state FROM deliveries d
+                 WHERE d.id = (SELECT max(x.id) FROM deliveries x
+                               WHERE x.integration_id = d.integration_id AND x.attempts > 0
+                                 AND x.state <> 'delivering')",
             )?;
-            let rows: Vec<Integration> = stmt
-                .query_map([], |r| {
-                    let kinds: Option<String> = r.get(3)?;
-                    let filter: Option<String> = r.get(4)?;
-                    Ok(Integration {
-                        id: r.get(0)?,
-                        name: r.get(1)?,
-                        url: r.get(2)?,
-                        event_kinds: parse_strings(kinds.as_deref()),
-                        filter: parse_json(filter.as_deref()),
-                        batch: r.get(5)?,
-                        enabled: r.get(6)?,
-                        accounts: Vec::new(),
-                        created_by: r.get(7)?,
-                        created_at: r.get(8)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            let mut out = Vec::with_capacity(rows.len());
-            let mut acc = c.prepare_cached(
-                "SELECT account_id FROM integration_accounts WHERE integration_id = ?1 ORDER BY account_id",
-            )?;
-            for mut i in rows {
-                i.accounts = acc
-                    .query_map([i.id], |r| r.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
-                out.push(i);
-            }
-            Ok(out)
+            Ok(stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
+    /// One delivery of a webhook.
+    pub fn delivery(&self, integration: IntegrationId, id: DeliveryId) -> Result<Option<Delivery>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(&format!(
+                "SELECT {DELIVERY_COLUMNS} FROM deliveries d JOIN events e ON e.id = d.event_id
+                 WHERE d.integration_id = ?1 AND d.id = ?2"
+            ))?
+            .query_row(params![integration, id], delivery_from_row)
+            .optional()?)
         })
     }
 
@@ -325,35 +362,100 @@ impl Reader<'_> {
         limit: usize,
     ) -> Result<Vec<Delivery>> {
         self.snapshot(|c| {
-            let mut stmt = c.prepare_cached(
-                "SELECT d.id, d.integration_id, d.event_id, e.kind, d.state, d.attempts,
-                        d.next_attempt_at, d.last_status, d.last_error, d.response_excerpt,
-                        d.duration_ms, d.created_at, d.delivered_at
-                 FROM deliveries d JOIN events e ON e.id = d.event_id
+            let mut stmt = c.prepare_cached(&format!(
+                "SELECT {DELIVERY_COLUMNS} FROM deliveries d JOIN events e ON e.id = d.event_id
                  WHERE d.integration_id = ?1 AND (?2 IS NULL OR d.id < ?2)
-                 ORDER BY d.id DESC LIMIT ?3",
-            )?;
+                 ORDER BY d.id DESC LIMIT ?3"
+            ))?;
             Ok(stmt
-                .query_map(params![integration, before, audit::limit(limit)], |r| {
-                    Ok(Delivery {
-                        id: r.get(0)?,
-                        integration: r.get(1)?,
-                        event: r.get(2)?,
-                        event_kind: r.get(3)?,
-                        state: r.get(4)?,
-                        attempts: r.get(5)?,
-                        next_attempt_at: r.get(6)?,
-                        last_status: r.get(7)?,
-                        last_error: r.get(8)?,
-                        response_excerpt: r.get(9)?,
-                        duration_ms: r.get(10)?,
-                        created_at: r.get(11)?,
-                        delivered_at: r.get(12)?,
-                    })
-                })?
+                .query_map(
+                    params![integration, before, audit::limit(limit)],
+                    delivery_from_row,
+                )?
                 .collect::<rusqlite::Result<_>>()?)
         })
     }
+}
+
+const DELIVERY_COLUMNS: &str = "d.id, d.integration_id, d.event_id, e.kind, d.state, d.attempts,
+     d.next_attempt_at, d.last_status, d.last_error, d.response_excerpt, d.duration_ms,
+     d.created_at, d.delivered_at";
+
+fn delivery_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Delivery> {
+    Ok(Delivery {
+        id: r.get(0)?,
+        integration: r.get(1)?,
+        event: r.get(2)?,
+        event_kind: r.get(3)?,
+        state: r.get(4)?,
+        attempts: r.get(5)?,
+        next_attempt_at: r.get(6)?,
+        last_status: r.get(7)?,
+        last_error: r.get(8)?,
+        response_excerpt: r.get(9)?,
+        duration_ms: r.get(10)?,
+        created_at: r.get(11)?,
+        delivered_at: r.get(12)?,
+    })
+}
+
+/// The webhooks, or one of them.
+fn integrations_where(c: &Connection, id: Option<IntegrationId>) -> Result<Vec<Integration>> {
+    let mut stmt = c.prepare_cached(
+        "SELECT id, name, url, event_kinds, filter, batch, enabled, created_by, created_at
+         FROM integrations WHERE ?1 IS NULL OR id = ?1 ORDER BY id",
+    )?;
+    let rows: Vec<Integration> = stmt
+        .query_map([id], |r| {
+            let kinds: Option<String> = r.get(3)?;
+            let filter: Option<String> = r.get(4)?;
+            Ok(Integration {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                url: r.get(2)?,
+                event_kinds: parse_strings(kinds.as_deref()),
+                filter: parse_json(filter.as_deref()),
+                batch: r.get(5)?,
+                enabled: r.get(6)?,
+                accounts: Vec::new(),
+                created_by: r.get(7)?,
+                created_at: r.get(8)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::with_capacity(rows.len());
+    let mut acc = c.prepare_cached(
+        "SELECT account_id FROM integration_accounts WHERE integration_id = ?1 ORDER BY account_id",
+    )?;
+    for mut i in rows {
+        i.accounts = acc
+            .query_map([i.id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        out.push(i);
+    }
+    Ok(out)
+}
+
+/// Whether a queued delivery may still go out: a test event always; any
+/// other only while its account is one the webhook may receive now and its
+/// photo is not hidden.
+fn still_deliverable(conn: &Connection, integration: IntegrationId, event: &Event) -> Result<bool> {
+    if event.kind == WEBHOOK_TEST {
+        return Ok(true);
+    }
+    let Some(account) = event.account else {
+        return Ok(false);
+    };
+    if !integration_accounts(conn, integration)?.contains(&account) {
+        return Ok(false);
+    }
+    let hidden: bool = conn
+        .prepare_cached(
+            "SELECT e.hidden OR EXISTS (SELECT 1 FROM assets x WHERE x.id = e.asset_id AND x.hidden = 1)
+             FROM events e WHERE e.id = ?1",
+        )?
+        .query_row([event.id], |r| r.get(0))?;
+    Ok(!hidden)
 }
 
 impl Writer<'_> {
@@ -404,7 +506,29 @@ impl Writer<'_> {
         Ok(id)
     }
 
-    /// Turns a webhook on or off. Administrators only.
+    /// Seals a webhook's signing key under its id (after
+    /// [`Writer::create_integration`] made it with a placeholder).
+    pub fn set_integration_secret(
+        &mut self,
+        id: IntegrationId,
+        sealed_secret: &[u8],
+        key_id: &str,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "UPDATE integrations SET secret = ?2, key_id = ?3 WHERE id = ?1",
+            params![id, sealed_secret, key_id],
+        )?;
+        if n == 0 {
+            return Err(Error::NotFound("integration"));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Turns a webhook on or off. Administrators only. Turned on again, it
+    /// starts after the newest event: what happened while it was off is
+    /// not sent.
     pub fn set_integration_enabled(
         &mut self,
         actor: &Actor,
@@ -412,25 +536,157 @@ impl Writer<'_> {
         enabled: bool,
         now: i64,
     ) -> Result<()> {
+        self.update_integration(
+            actor,
+            id,
+            &IntegrationChange {
+                enabled: Some(enabled),
+                ..IntegrationChange::default()
+            },
+            now,
+        )
+    }
+
+    /// Changes a webhook. Administrators only. A new address or new
+    /// accounts need every account to be visible to the one changing it,
+    /// who becomes the webhook's creator (its reach is bound to its
+    /// creator's). Audited: `integration.update` for the settings,
+    /// `integration.enable` / `integration.disable` for the switch.
+    pub fn update_integration(
+        &mut self,
+        actor: &Actor,
+        id: IntegrationId,
+        change: &IntegrationChange<'_>,
+        now: i64,
+    ) -> Result<()> {
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
-        let n = tx.execute(
-            "UPDATE integrations SET enabled = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, enabled, now],
-        )?;
-        if n == 0 {
+        let was: Option<(bool, Option<UserId>)> = tx
+            .query_row(
+                "SELECT enabled, created_by FROM integrations WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((was_enabled, _)) = was else {
             return Err(Error::NotFound("integration"));
+        };
+        let reach = change.url.is_some() || change.accounts.is_some();
+        if reach {
+            let accounts = match change.accounts {
+                Some(a) => a.to_vec(),
+                None => tx
+                    .prepare_cached(
+                        "SELECT account_id FROM integration_accounts WHERE integration_id = ?1",
+                    )?
+                    .query_map([id], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?,
+            };
+            require_accounts_visible(&tx, actor, &accounts)?;
+            if let Some(user) = actor.user {
+                tx.execute(
+                    "UPDATE integrations SET created_by = ?2 WHERE id = ?1",
+                    params![id, user],
+                )?;
+            }
         }
-        audit::record(
-            &tx,
-            actor,
-            &AuditEntry::new(if enabled {
-                "integration.enable"
-            } else {
-                "integration.disable"
-            })
-            .target("integration", id.get()),
-            now,
+        if let Some(name) = change.name {
+            tx.execute(
+                "UPDATE integrations SET name = ?2 WHERE id = ?1",
+                params![id, name],
+            )?;
+        }
+        if let Some(url) = change.url {
+            tx.execute(
+                "UPDATE integrations SET url = ?2 WHERE id = ?1",
+                params![id, url],
+            )?;
+        }
+        if let Some(kinds) = change.event_kinds {
+            tx.execute(
+                "UPDATE integrations SET event_kinds = ?2 WHERE id = ?1",
+                params![id, serde_json::to_string(kinds)?],
+            )?;
+        }
+        if let Some(filter) = &change.filter {
+            tx.execute(
+                "UPDATE integrations SET filter = ?2 WHERE id = ?1",
+                params![id, filter.to_string()],
+            )?;
+        }
+        if let Some(batch) = change.batch {
+            tx.execute(
+                "UPDATE integrations SET batch = ?2 WHERE id = ?1",
+                params![id, batch],
+            )?;
+        }
+        if let Some(accounts) = change.accounts {
+            tx.execute(
+                "DELETE FROM integration_accounts WHERE integration_id = ?1",
+                [id],
+            )?;
+            for a in accounts {
+                tx.execute(
+                    "INSERT OR IGNORE INTO integration_accounts (integration_id, account_id)
+                     VALUES (?1, ?2)",
+                    params![id, a],
+                )?;
+            }
+        }
+        let settings = change.name.is_some()
+            || reach
+            || change.event_kinds.is_some()
+            || change.filter.is_some()
+            || change.batch.is_some();
+        if settings {
+            let mut changed = Vec::new();
+            for (field, set) in [
+                ("name", change.name.is_some()),
+                ("url", change.url.is_some()),
+                ("events", change.event_kinds.is_some()),
+                ("filter", change.filter.is_some()),
+                ("batch", change.batch.is_some()),
+                ("accounts", change.accounts.is_some()),
+            ] {
+                if set {
+                    changed.push(field);
+                }
+            }
+            audit::record(
+                &tx,
+                actor,
+                &AuditEntry::new("integration.update")
+                    .target("integration", id.get())
+                    .detail(json!({ "fields": changed, "url": change.url,
+                                    "accounts": change.accounts })),
+                now,
+            )?;
+        }
+        if let Some(enabled) = change.enabled
+            && enabled != was_enabled
+        {
+            tx.execute(
+                "UPDATE integrations SET enabled = ?2,
+                     event_cursor = CASE WHEN ?2 THEN (SELECT coalesce(max(id), 0) FROM events)
+                                         ELSE event_cursor END
+                 WHERE id = ?1",
+                params![id, enabled],
+            )?;
+            audit::record(
+                &tx,
+                actor,
+                &AuditEntry::new(if enabled {
+                    "integration.enable"
+                } else {
+                    "integration.disable"
+                })
+                .target("integration", id.get()),
+                now,
+            )?;
+        }
+        tx.execute(
+            "UPDATE integrations SET updated_at = ?2 WHERE id = ?1",
+            params![id, now],
         )?;
         tx.commit()?;
         Ok(())
@@ -440,7 +696,10 @@ impl Writer<'_> {
     pub fn delete_integration(&mut self, actor: &Actor, id: IntegrationId, now: i64) -> Result<()> {
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
-        tx.execute("DELETE FROM integrations WHERE id = ?1", [id])?;
+        let n = tx.execute("DELETE FROM integrations WHERE id = ?1", [id])?;
+        if n == 0 {
+            return Err(Error::NotFound("integration"));
+        }
         audit::record(
             &tx,
             actor,
@@ -449,6 +708,48 @@ impl Writer<'_> {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Queues a test event for one webhook (also one that is off): a
+    /// `webhook.test` event without an account, which no other webhook and
+    /// no pull sees, and its delivery. Administrators only.
+    pub fn queue_test_delivery(
+        &mut self,
+        actor: &Actor,
+        id: IntegrationId,
+        now: i64,
+    ) -> Result<DeliveryId> {
+        let tx = self.tx()?;
+        require_admin(&tx, actor)?;
+        let exists: Option<i64> = tx
+            .query_row("SELECT 1 FROM integrations WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_none() {
+            return Err(Error::NotFound("integration"));
+        }
+        let event = emit(
+            &tx,
+            &EventDraft {
+                kind: WEBHOOK_TEST,
+                account: None,
+                asset: None,
+                run: None,
+                hidden: false,
+                payload: json!({ "integration": id }),
+            },
+            now,
+        )?;
+        tx.execute(
+            "INSERT INTO deliveries (integration_id, event_id, state, next_attempt_at,
+                                     created_at, updated_at)
+             VALUES (?1, ?2, 'pending', ?3, ?3, ?3)",
+            params![id, event, now],
+        )?;
+        let delivery = DeliveryId::new(tx.last_insert_rowid());
+        tx.commit()?;
+        Ok(delivery)
     }
 
     /// Creates deliveries for events the enabled webhooks have not seen,
@@ -525,7 +826,8 @@ impl Writer<'_> {
         let ids: Vec<DeliveryId> = tx
             .prepare_cached(
                 "SELECT d.id FROM deliveries d JOIN integrations i ON i.id = d.integration_id
-                 WHERE i.enabled = 1
+                 JOIN events e ON e.id = d.event_id
+                 WHERE (i.enabled = 1 OR e.kind = 'webhook.test')
                    AND ((d.state = 'pending' AND coalesce(d.next_attempt_at, 0) <= ?1)
                      OR (d.state = 'delivering' AND d.lease_until <= ?1))
                  ORDER BY d.next_attempt_at, d.id LIMIT ?2",
@@ -568,7 +870,19 @@ impl Writer<'_> {
                     })
                 },
             )?;
-            out.push(task);
+            if still_deliverable(&tx, task.integration, &task.event)? {
+                out.push(task);
+            } else {
+                // The account was taken from the webhook (or its creator)
+                // or the photo hidden since it was queued: not sent.
+                tx.execute(
+                    "UPDATE deliveries SET state = 'failed', lease_until = NULL,
+                         next_attempt_at = NULL, last_status = NULL, last_error = 'withheld',
+                         response_excerpt = NULL, duration_ms = NULL, updated_at = ?2
+                     WHERE id = ?1",
+                    params![id, now],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(out)
@@ -584,15 +898,19 @@ impl Writer<'_> {
         now: i64,
     ) -> Result<()> {
         let tx = self.tx()?;
-        let attempts: Option<i64> = tx
-            .query_row("SELECT attempts FROM deliveries WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
+        let row: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT d.attempts, e.kind FROM deliveries d JOIN events e ON e.id = d.event_id
+                 WHERE d.id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()?;
-        let attempts = attempts.ok_or(Error::NotFound("delivery"))?;
+        let (attempts, kind) = row.ok_or(Error::NotFound("delivery"))?;
+        // A test is tried once: its result is what the button shows.
         let (state, next) = if result.success {
             ("delivered", None)
-        } else if attempts >= retry.max_attempts {
+        } else if attempts >= retry.max_attempts || kind == WEBHOOK_TEST {
             ("failed", None)
         } else {
             ("pending", Some(now + retry.delay(attempts)))
@@ -619,14 +937,27 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Queues a delivery again (the "resend" button).
-    pub fn redeliver(&mut self, actor: &Actor, id: DeliveryId, now: i64) -> Result<()> {
+    /// Queues a delivery of a webhook again (the "resend" button): the same
+    /// event, its tries counted from 0, the last try's result kept until
+    /// the next one. One being sent right now is left alone. Whether it
+    /// may still go out is checked when it is sent.
+    pub fn redeliver(
+        &mut self,
+        actor: &Actor,
+        integration: IntegrationId,
+        id: DeliveryId,
+        now: i64,
+    ) -> Result<()> {
         let tx = self.tx()?;
         require_admin(&tx, actor)?;
         let n = tx.execute(
-            "UPDATE deliveries SET state = 'pending', attempts = 0, next_attempt_at = ?2,
-                 lease_until = NULL, updated_at = ?2 WHERE id = ?1",
-            params![id, now],
+            "UPDATE deliveries SET state = CASE WHEN state = 'delivering' THEN state ELSE 'pending' END,
+                 attempts = CASE WHEN state = 'delivering' THEN attempts ELSE 0 END,
+                 next_attempt_at = CASE WHEN state = 'delivering' THEN next_attempt_at ELSE ?3 END,
+                 delivered_at = CASE WHEN state = 'delivering' THEN delivered_at END,
+                 updated_at = ?3
+             WHERE id = ?1 AND integration_id = ?2",
+            params![id, integration, now],
         )?;
         if n == 0 {
             return Err(Error::NotFound("delivery"));

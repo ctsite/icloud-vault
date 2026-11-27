@@ -739,6 +739,14 @@ fn api_tokens_are_bounded_by_their_scopes_and_their_creator() {
         .unwrap()
         .revoke_api_token(&actor, read_only, T0)
         .unwrap();
+    // Revoking it again finds nothing to revoke.
+    assert!(matches!(
+        w.cat
+            .writer()
+            .unwrap()
+            .revoke_api_token(&actor, read_only, T0),
+        Err(Error::NotFound(_))
+    ));
     let r = w.cat.reader().unwrap();
     assert!(r.viewer_for_api_token(b"t1").unwrap().is_none());
     assert!(matches!(
@@ -1028,6 +1036,185 @@ fn webhooks_get_only_what_their_creator_may_see() {
     assert_eq!(log.len(), 1);
     assert_eq!(log[0].state, "delivered");
     assert_eq!(log[0].attempts, 2);
+}
+
+/// Queued deliveries are checked again when they go out; a webhook's reach
+/// moves only with someone who has it; tests and resends go to one webhook.
+#[test]
+fn webhook_changes_tests_and_resends_stay_within_reach() {
+    let w = world();
+    let root = Actor::user(w.root);
+    let admin = Actor::user(w.admin);
+    let hook = w
+        .cat
+        .writer()
+        .unwrap()
+        .create_integration(
+            &root,
+            &NewIntegration {
+                name: "analyser",
+                url: "http://192.0.2.10/hook",
+                sealed_secret: b"sealed",
+                key_id: "k1",
+                event_kinds: &[],
+                filter: json!({}),
+                batch: false,
+                accounts: &[w.acc_a],
+            },
+            T0,
+        )
+        .unwrap();
+    // An administrator without a grant may rename it, not redirect it.
+    let mut wr = w.cat.writer().unwrap();
+    let rename = IntegrationChange {
+        name: Some("renamed"),
+        ..IntegrationChange::default()
+    };
+    wr.update_integration(&admin, hook, &rename, T0).unwrap();
+    let redirect = IntegrationChange {
+        url: Some("http://198.51.100.7/steal"),
+        ..IntegrationChange::default()
+    };
+    assert!(matches!(
+        wr.update_integration(&admin, hook, &redirect, T0),
+        Err(Error::Forbidden(_))
+    ));
+    let widen = IntegrationChange {
+        accounts: Some(&[w.acc_a, w.acc_b]),
+        ..IntegrationChange::default()
+    };
+    assert!(matches!(
+        wr.update_integration(&admin, hook, &widen, T0),
+        Err(Error::Forbidden(_))
+    ));
+    drop(wr);
+    let i = w.cat.reader().unwrap().integration(hook).unwrap().unwrap();
+    assert_eq!(
+        (i.name.as_str(), i.url.as_str()),
+        ("renamed", "http://192.0.2.10/hook")
+    );
+    assert_eq!(i.accounts, vec![w.acc_a]);
+    assert_eq!(i.created_by, Some(w.root));
+
+    // A photo is queued, then the account leaves the webhook's reach
+    // before it goes out: withheld, not sent.
+    apply(&w.cat, w.lib_a, &pair("a1", T0, "A1.HEIC"));
+    download_all(&w.cat, w.acc_a, None);
+    let mut wr = w.cat.writer().unwrap();
+    assert_eq!(wr.fan_out_deliveries(1000, T0).unwrap(), 1);
+    // The super administrator gives the webhook to a user's account they
+    // see, and becomes (stays) its creator; account A is no longer in it.
+    let only_b = IntegrationChange {
+        accounts: Some(&[w.acc_b]),
+        ..IntegrationChange::default()
+    };
+    wr.update_integration(&root, hook, &only_b, T0).unwrap();
+    assert!(wr.claim_deliveries(10, 60_000, T0).unwrap().is_empty());
+    let log = w.cat.reader().unwrap().deliveries(hook, None, 10).unwrap();
+    assert_eq!(
+        (log[0].state.as_str(), log[0].last_error.as_deref()),
+        ("failed", Some("withheld"))
+    );
+
+    // A test goes to this webhook only, also while it is off, and is
+    // tried once.
+    let other = wr
+        .create_integration(
+            &root,
+            &NewIntegration {
+                name: "other",
+                url: "http://192.0.2.11/hook",
+                sealed_secret: b"sealed",
+                key_id: "k1",
+                event_kinds: &[],
+                filter: json!({}),
+                batch: false,
+                accounts: &[w.acc_a, w.acc_b],
+            },
+            T0,
+        )
+        .unwrap();
+    wr.set_integration_enabled(&root, hook, false, T0).unwrap();
+    let test = wr.queue_test_delivery(&root, hook, T0).unwrap();
+    assert_eq!(wr.fan_out_deliveries(1000, T0).unwrap(), 0);
+    let tasks = wr.claim_deliveries(10, 60_000, T0).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!((tasks[0].delivery, tasks[0].integration), (test, hook));
+    assert_eq!(tasks[0].event.kind, WEBHOOK_TEST);
+    assert_eq!(tasks[0].event.account, None);
+    wr.finish_delivery(
+        test,
+        &DeliveryResult {
+            success: false,
+            error: Some("connect"),
+            ..DeliveryResult::default()
+        },
+        &RetryPolicy::default(),
+        T0,
+    )
+    .unwrap();
+    drop(wr);
+    let r = w.cat.reader().unwrap();
+    let d = r.delivery(hook, test).unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.attempts), ("failed", 1));
+    assert!(r.delivery(other, test).unwrap().is_none());
+    assert!(r.deliveries(other, None, 10).unwrap().is_empty());
+    // No pull sees a test.
+    let root_viewer = viewer(&w.cat, w.root);
+    assert!(
+        r.events(&root_viewer, None, 1000)
+            .unwrap()
+            .iter()
+            .all(|e| e.kind != WEBHOOK_TEST)
+    );
+    assert_eq!(
+        r.latest_delivery_states().unwrap(),
+        vec![(hook, "failed".to_owned())]
+    );
+    drop(r);
+
+    // Resend: the same delivery again from 0 tries.
+    let mut wr = w.cat.writer().unwrap();
+    wr.redeliver(&root, hook, test, T0 + 1).unwrap();
+    assert!(matches!(
+        wr.redeliver(&root, other, test, T0 + 1),
+        Err(Error::NotFound(_))
+    ));
+    drop(wr);
+    let d = w
+        .cat
+        .reader()
+        .unwrap()
+        .delivery(hook, test)
+        .unwrap()
+        .unwrap();
+    assert_eq!((d.state.as_str(), d.attempts), ("pending", 0));
+
+    // Turned on again, a webhook starts after the newest event.
+    apply(&w.cat, w.lib_b, &pair("b1", T0, "B1.HEIC"));
+    download_all(&w.cat, w.acc_b, None);
+    let mut wr = w.cat.writer().unwrap();
+    wr.set_integration_enabled(&root, hook, true, T0).unwrap();
+    // Only `other` gets b1's event.
+    assert_eq!(wr.fan_out_deliveries(1000, T0).unwrap(), 1);
+    drop(wr);
+    assert_eq!(
+        w.cat
+            .reader()
+            .unwrap()
+            .deliveries(hook, None, 10)
+            .unwrap()
+            .len(),
+        2
+    );
+    // Unknown webhooks are not found.
+    assert!(matches!(
+        w.cat
+            .writer()
+            .unwrap()
+            .delete_integration(&root, IntegrationId::new(9999), T0),
+        Err(Error::NotFound(_))
+    ));
 }
 
 #[test]

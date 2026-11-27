@@ -71,9 +71,9 @@ pub use audit::{Actor, AuditEntry, AuditFilter, AuditRecord};
 pub use db::{Catalog, CatalogOptions, Reader, Writer, latest_schema_version, schema_version_of};
 pub use error::{Error, Result};
 pub use events::{
-    ACCOUNT_NEEDS_REAUTH, ANNOTATION_CHANGED, ASSET_ADDED, ASSET_DELETED_IN_ICLOUD, ASSET_UPDATED,
-    Delivery, DeliveryResult, DeliveryTask, Event, Integration, NewIntegration, SYNC_COMPLETED,
-    SYNC_FAILED,
+    ACCOUNT_NEEDS_REAUTH, ANNOTATION_CHANGED, ASSET_ADDED, ASSET_DELETED_IN_ICLOUD, ASSET_KINDS,
+    ASSET_UPDATED, Delivery, DeliveryResult, DeliveryTask, EVENT_KINDS, Event, Integration,
+    IntegrationChange, NewIntegration, SYNC_COMPLETED, SYNC_FAILED, WEBHOOK_TEST,
 };
 pub use files::{
     DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif, LocalFile, MediaFile,
