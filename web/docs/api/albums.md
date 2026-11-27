@@ -205,8 +205,11 @@ The counts beside the media type filter. **Server addition**.
 
 ### Suggestions
 
-`GET /search/suggestions?q={text}&accounts=…` → `200 SearchSuggestions`, up to
-five of each, those with the most items first:
+`GET /search/suggestions?q={text}&accounts=…&scope=…` → `200 SearchSuggestions`, up to
+five of each, those with the most items first. `scope` (addition) is `all`
+(the default), `photos` or `files` ([library.md](library.md), "Search
+scope"): `files` leaves out the photo suggestions (their lists are empty),
+`photos` the files.
 
 ```ts
 SearchSuggestions = {
@@ -214,7 +217,8 @@ SearchSuggestions = {
   keywords: { text, count }[],
   places:   { name, count }[],
   cameras:  { model, count }[],
-  labels:   { name, source: { namespace, name }, count }[]   // annotation labels
+  labels:   { name, source: { namespace, name }, count }[],  // annotation labels
+  files:    { id, accountId, name, kind: 'folder' | 'file', path: string[], size: number | null }[]   // addition: files and folders (files.md)
 }
 ```
 
@@ -226,7 +230,14 @@ is the name of the token that wrote it. **Server addition**: suggestions
 keeps the distinct values with their counts).
 
 What the website does with a choice: an album, a place or a camera
-becomes that filter; a keyword or a label becomes the search text.
+becomes that filter; a keyword or a label becomes the search text; a file
+opens its preview and a folder opens it in Files.
+
+`files` (addition): files and folders whose name (or a folder above them)
+matches every word of `q`, of the drives the user sees ([files.md](files.md),
+"Search"), most recently modified first; `path` names the folders from the
+drive's top level (its first part is the account's name). Empty for those
+who see no files.
 
 `GET /search/options?accounts=…` → `200 SearchOptions`, the values the
 filters offer:

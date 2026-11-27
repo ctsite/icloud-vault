@@ -122,7 +122,7 @@ the trust token or a stored web session leaves it as it was
 ```ts
 SyncProgress = {
   runId: string,
-  stage: 'listing' | 'downloading' | 'organizing' | 'previews',
+  stage: 'listing' | 'downloading' | 'organizing' | 'previews' | 'files',
   state: 'running' | 'paused',
   cause: 'schedule' | 'manual' | 'startup' | 'retry',
   startedAt: string,
@@ -132,13 +132,26 @@ SyncProgress = {
   bytesDownloaded: number,
   bytesPerSecond: number | null, // server addition (or the website derives it)
   secondsLeft: number | null, // server addition
-  currentFile: string | null, // server addition: relative to the backup folder
+  currentFile: string | null, // server addition: relative to the backup folder; photos only
+  files: FilesProgress | null, // the backup of files in this run (files.md); null for those who do not see the account's files
+}
+
+FileCounts = { added, updated, leftIcloud, failed }
+
+FilesProgress = {
+  done: number, // files of iCloud Drive downloaded in this run
+  total: number | null, // files this run will download, once the drive was read
+  bytesDone: number,
+  bytesTotal: number | null,
 }
 ```
 
 The four stages people see map the engine's six phases: `connecting` and
 `listing` → `listing`; `downloading` → `downloading`; `deletions` →
-`organizing`; `media` → `previews`; `done` ends the run. The engine's
+`organizing`; `media` → `previews`; `done` ends the run. An account that
+backs up its files ([files.md](files.md)) reads and downloads them after
+the photos, in the stage `files` (`files` carries its figures; those who
+do not see the account's files see the stage but not the figures). The engine's
 `Counters` give `done` (`files_downloaded`) and `bytesDownloaded`; `total`,
 the speed, the time left and the current file are server additions. Pausing
 is a server addition too (the engine can only cancel today).
@@ -170,7 +183,9 @@ SyncRun = {
   startedAt,
   finishedAt: string | null,
   startedBy: UserSummary | null,
-  counts: { added, updated, leftIcloud, failed }, // leftIcloud: now only in the vault
+  // leftIcloud: now only in the vault. files: the backup of files' part;
+  // null when the run did not read the drive or the caller does not see its files
+  counts: { added, updated, leftIcloud, failed, files: FileCounts | null },
   error: Message | null,
 }
 ```
@@ -185,13 +200,17 @@ SyncFailure = {
   id,
   runId: string | null,
   fileName: string, // empty for an administrator who may not see the photos
-  stage: 'download' | 'verify' | 'write' | 'media' | string,
+  stage: 'download' | 'verify' | 'write' | 'media' | 'files' | string,
   reason: Message,
   retryable: boolean,
   createdAt,
   detail: string | null, // technical English; null for those who may not see the photos
 }
 ```
+
+A failure of the backup of files (`stage` `files`) names the file only for
+those who see the account's files: anyone else gets an empty `fileName`
+and a null `detail`, as for photos they may not see.
 
 Failure reasons: `sync.download_timeout` (args `attempts`),
 `sync.download_failed` (args `attempts`), `sync.size_mismatch`,
@@ -210,6 +229,26 @@ at once and downloads them (it shows through `sync.progress` like any run),
 otherwise the next run takes them. Failures that are not retryable, or not
 found, are skipped. Errors: `409 account.needs_reauth`, `409
 account.disabled`, `403` (viewers), `404`.
+
+## Files
+
+The backup of the account's iCloud Drive is set on its own tab, through
+`GET`/`PUT /accounts/{id}/files` and `GET /accounts/{id}/files/estimate`
+([files.md](files.md), "An account's files settings"). The summary (so the
+list and the detail) carries:
+
+```ts
+files: {
+  enabled: boolean,
+  state: 'off' | 'first_sync' | 'ok' | 'needs_reauth' | 'unavailable',
+  fileCount: number,           // in the vault, not in the trash
+  bytes: number,
+  onlyInVaultCount: number,
+} | null,                      // null for those who do not see the account's files
+fileViewers: string[],         // the user ids of viewers who see the files too (a part of `viewers`)
+```
+
+The overview's figure "Files" is `files.fileCount`.
 
 ## Changing an account
 
@@ -296,8 +335,11 @@ sending `enabled`), `404`.
 ## Removing an account
 
 `GET /accounts/{id}/removal` → `200 { name, backupFolder, items, files,
-backupBytes }`: what removing would take away (`files`: the files this
-service wrote into the backup folder). Administrators only.
+backupBytes, filesFolder, driveFiles, driveBytes }`: what removing would
+take away (`files`: the files this service wrote into the backup folder;
+`filesFolder`, `driveFiles`, `driveBytes`: the same for the backup of
+iCloud Drive, `filesFolder` null when it was never turned on).
+Administrators only.
 
 `DELETE /accounts/{id}`, optionally with `{ files: 'keep' | 'erase',
 confirmName? }`. Administrators only (the catalog's `delete_account`). A run
@@ -312,6 +354,8 @@ filesErased: 0, filesKept }`.
 - With `files: 'erase'` and `confirmName` equal to the account's name
   (trimmed), the files this service wrote there are deleted (nothing else in
   the folder; no links followed), folders left empty below it, and its cache.
+  The files folder of the account's iCloud Drive is treated the same way:
+  kept with `keep`, the service's files in it erased with `erase`.
   The answer is `200 { filesErased, filesKept }`. A wrong or missing name is
   `422` with `fields.confirmName.code` `account.remove_confirmation` ("Type
   the account's name to confirm."); another `files` value is `422
@@ -327,13 +371,25 @@ file count and size for erasing, and always asks for the name (it sends
 
 ## Who can see it
 
-| Request                                  | Body         | Answer              | Errors                                                                 |
-| ---------------------------------------- | ------------ | ------------------- | ---------------------------------------------------------------------- |
-| `PUT /accounts/{id}/viewers/{userId}`    |              | `200 AccountDetail` | `404` (also a disabled user), `409 account.owner_is_not_viewer`, `403` |
-| `DELETE /accounts/{id}/viewers/{userId}` |              | `200 AccountDetail` | `404`, `403`                                                           |
-| `PUT /accounts/{id}/owner`               | `{ userId }` | `200 AccountDetail` | `422` `fields.userId` `owner.required`, `403`, `404`                   |
+| Request                                  | Body                  | Answer              | Errors                                                                 |
+| ---------------------------------------- | --------------------- | ------------------- | ---------------------------------------------------------------------- |
+| `PUT /accounts/{id}/viewers/{userId}`    | `{ files?: boolean }` | `200 AccountDetail` | `404` (also a disabled user), `409 account.owner_is_not_viewer`, `403` |
+| `DELETE /accounts/{id}/viewers/{userId}` |                       | `200 AccountDetail` | `404`, `403`                                                           |
+| `PUT /accounts/{id}/owner`               | `{ userId }`          | `200 AccountDetail` | `422` `fields.userId` `owner.required`, `403`, `404`                   |
 
-Adding is idempotent. An administrator adding themself is written to the audit
+Adding is idempotent. **Photos, or photos and files** (addition): a
+viewer sees the account's photos, and its files only with `files: true`
+([files.md](files.md)). Without a body, a new viewer sees the photos only
+and an existing one keeps what they had; with `files`, it is set (`false`
+takes the files away and leaves the photos). So a viewer who saw the photos
+does not start seeing the files when the owner turns the backup of files
+on. An administrator adding themself gets what they ask for the same way
+(photos only without a body), and it is audited as `access.self_grant`
+with `detail.files`. Changing only the files of an existing viewer is
+audited as `access.files_grant` ("{actor} let {target} see the files of an
+iCloud account.") or `access.files_revoke` ("{actor} stopped {target}
+seeing the files of an iCloud account."); `access.grant` carries
+`detail.files` too. An administrator adding themself is written to the audit
 log as `access.self_grant` ("{actor} gave themself access to an iCloud
 account."); others as `access.grant` ("{actor} gave {target} access to an
 iCloud account."), removals as `access.revoke` ("{actor} removed the access
@@ -344,7 +400,8 @@ website's confirmations say only that it is written to the audit log.
 **Another owner** (`PUT /accounts/{id}/owner`, administrators only): any
 enabled user (else `422 owner.required`, "Choose who owns this iCloud
 account."). The owner before stays as a viewer, so nobody loses sight of the
-photos unasked; the new owner stops being a viewer. The same owner again
+photos unasked (they keep the files too: they become a viewer with files);
+the new owner stops being a viewer and, as owner, sees both. The same owner again
 changes nothing. Audited as `access.grant` with `detail.role` `owner`, which
 the audit log words "{actor} made {target} the owner of an iCloud account."
 (args `actor`, `target`); an administrator making themself the owner is
@@ -426,20 +483,23 @@ for the account, also its removal.
 
 ## Audit log
 
-| Action                                  | When                                                                         | Message                                                            |
-| --------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `account.update`                        | name, template, schedule, versions, concurrency, filters, password forgotten | {actor} changed an iCloud account.                                 |
-| `account.vault_policy`                  | sync mode, its delay, the trash period                                       | {actor} changed an iCloud account.                                 |
-| `account.disable`                       | turned off                                                                   | {actor} turned off an iCloud account.                              |
-| `account.enable`                        | turned on                                                                    | {actor} turned on an iCloud account.                               |
-| `account.delete`                        | removed                                                                      | {actor} removed an iCloud account.                                 |
-| `account.sign_in`                       | signed in to Apple again ([link.md](link.md))                                | {actor} signed in to Apple for an iCloud account.                  |
-| `deletions.confirm`                     | held deletions confirmed                                                     | {actor} let the photos held for an iCloud account go to the trash. |
-| `deletions.dismiss`                     | held photos kept                                                             | {actor} kept the photos held for an iCloud account.                |
-| `access.grant`                          | a viewer added                                                               | {actor} gave {target} access to an iCloud account.                 |
-| `access.grant` (`detail.role: 'owner'`) | another owner                                                                | {actor} made {target} the owner of an iCloud account.              |
-| `access.self_grant`                     | an administrator added themself                                              | {actor} gave themself access to an iCloud account.                 |
-| `access.revoke`                         | a viewer removed                                                             | {actor} removed the access of {target} to an iCloud account.       |
+| Action                                          | When                                                                         | Message                                                            |
+| ----------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `account.update`                                | name, template, schedule, versions, concurrency, filters, password forgotten | {actor} changed an iCloud account.                                 |
+| `account.vault_policy`                          | sync mode, its delay, the trash period                                       | {actor} changed an iCloud account.                                 |
+| `account.disable`                               | turned off                                                                   | {actor} turned off an iCloud account.                              |
+| `account.enable`                                | turned on                                                                    | {actor} turned on an iCloud account.                               |
+| `account.delete`                                | removed                                                                      | {actor} removed an iCloud account.                                 |
+| `account.sign_in`                               | signed in to Apple again ([link.md](link.md))                                | {actor} signed in to Apple for an iCloud account.                  |
+| `deletions.confirm`                             | held deletions confirmed                                                     | {actor} let the photos held for an iCloud account go to the trash. |
+| `deletions.dismiss`                             | held photos kept                                                             | {actor} kept the photos held for an iCloud account.                |
+| `access.grant`                                  | a viewer added                                                               | {actor} gave {target} access to an iCloud account.                 |
+| `access.grant` (`detail.role: 'owner'`)         | another owner                                                                | {actor} made {target} the owner of an iCloud account.              |
+| `access.self_grant`                             | an administrator added themself                                              | {actor} gave themself access to an iCloud account.                 |
+| `access.revoke`                                 | a viewer removed                                                             | {actor} removed the access of {target} to an iCloud account.       |
+| `access.files_grant`                            | a viewer may see the files too                                               | {actor} let {target} see the files of an iCloud account.           |
+| `access.files_revoke`                           | a viewer sees the photos only again                                          | {actor} stopped {target} seeing the files of an iCloud account.    |
+| `files.enable`, `files.disable`, `files.update` | the backup of files ([files.md](files.md))                                   | see [files.md](files.md)                                           |
 
 Starting, pausing and cancelling a sync and retrying failures are not
 audited (the sync history records runs).

@@ -35,7 +35,7 @@ integration.account_not_visible`), who then becomes its `createdBy`: its
 ApiToken = {
   id, name,
   hint: string | null,        // the first 8 characters of the token (`icv_7Kq2`), to recognise it
-  scopes: ('catalog:read' | 'files:read' | 'annotations:write')[],   // in this order
+  scopes: ('catalog:read' | 'files:read' | 'drive:read' | 'annotations:write')[],   // in this order
   accounts: string[],         // account ids
   namespace: string | null,   // where it writes annotations; set with annotations:write
   createdBy: string | null,   // user id
@@ -55,8 +55,14 @@ ApiToken = {
 - `GET /tokens` leaves out revoked tokens; the catalog keeps them (with
   `revoked_at`) for the audit log. Expired ones stay listed until revoked.
 - Scopes: `catalog:read` (lists, search, item details, albums, events),
-  `files:read` (originals and renditions), `annotations:write` (annotations
-  in the token's namespace). A `namespace` sent without `annotations:write`
+  `files:read` (originals and renditions), `drive:read` (addition: the
+  backup of iCloud Drive, [files.md](files.md): its folders, items,
+  contents, search and `file.*` events), `annotations:write` (annotations
+  in the token's namespace). `files:read` is about the photos' files and
+  reaches nothing of iCloud Drive; `drive:read` reaches no photo. A token
+  with `drive:read` reaches the files of its accounts only while its
+  creator sees those accounts' files (as owner, super administrator or
+  viewer with files). A `namespace` sent without `annotations:write`
   is ignored. Several tokens may share a namespace (a new token for the same
   service).
 - Errors: `422 validation.failed` with `name.required` (1 to 100 characters),
@@ -98,6 +104,8 @@ Webhook = {
 EventKind = 'asset.added' | 'asset.updated' | 'asset.deleted_in_icloud'
           | 'asset.trashed' | 'asset.restored' | 'asset.purged'
           | 'annotation.changed'
+          | 'file.added' | 'file.updated' | 'file.moved' | 'file.deleted_in_icloud'
+          | 'file.trashed' | 'file.restored' | 'file.purged'
           | 'sync.completed' | 'sync.failed'
           | 'account.needs_reauth' | 'account.deletions_held'
 ```
@@ -125,6 +133,9 @@ tried: `ok` if it was delivered, `failing` if it failed or waits for a retry,
 - `mediaKinds`: `[]` or both is every asset event; one of them only the
   `asset.*` events of items of that kind (`annotation.changed`, runs and
   accounts are not filtered).
+- `file.*` (addition): delivered only while the webhook's `createdBy` sees
+  the files of the event's account ([files.md](files.md)); otherwise
+  withheld like events of hidden photos. `mediaKinds` does not filter them.
 - `batch`: only `sync.completed`, `sync.failed` and the account events; each
   run's event lists the items it added (`addedAssets`), so a service that
   works in batches is not flooded during a large sync.
@@ -239,6 +250,28 @@ EventAsset = {
 | `account.needs_reauth`            | The account must sign in to Apple again                                             | `{ code }`                                                                                  |
 | `account.deletions_held`          | Mirror mode held an unusually large deletion for a decision                         | `{ due, libraryItems }`                                                                     |
 | `webhook.test`                    | `POST /webhooks/{id}/test` (this webhook only, never pulled)                        | `{ webhookId, message }`                                                                    |
+| `file.added`                      | A new file of iCloud Drive is on the NAS and checked (addition)                     | `{ file: EventFile }`                                                                       |
+| `file.updated`                    | A file's content changed in iCloud and the new content is on the NAS                | `{ file, previousSha256 }`                                                                  |
+| `file.moved`                      | A file or folder was renamed or moved in iCloud (and on the NAS)                    | `{ file, previousPath }`                                                                    |
+| `file.deleted_in_icloud`          | An announced file or folder left iCloud; it stays in the vault                      | `{ file }`                                                                                  |
+| `file.trashed`, `file.restored`   | A file or folder went to the files' trash (removed, or mirror mode), came back      | `{ file, reason? }` (`removed`, `mirror`)                                                   |
+| `file.purged`                     | A file or folder was cleared from the trash; its files are gone from the NAS        | `{ file, reason }`                                                                          |
+
+```ts
+EventFile = {
+  id,
+  accountId,
+  kind: 'folder' | 'file',
+  name: string,
+  path: string, // relative to the account's files folder, as on the NAS
+  size: number | null,
+  modifiedAt: string | null,
+  sha256: string | null, // hex, files on the NAS
+  icloudState: 'present' | 'recently_deleted' | 'gone',
+  url: string, // GET it for the item's details (drive:read)
+  contentUrl: string | null, // GET it for the content (drive:read)
+}
+```
 
 The events are written in the same transaction as the change they report
 (an outbox), so a change that happened always has its event. They are kept
@@ -253,14 +286,16 @@ For services that cannot receive webhooks.
 `GET /integrations/events?after=<cursor>&limit=<n>` → `200 { items: Event[], next: string }`
 
 - The events of the caller's accounts after `after`, oldest first
-  (`catalog:read`; a web session reads its own accounts' events). Without
+  (`catalog:read`; a web session reads its own accounts' events). `file.*`
+  events come only with `drive:read` (a web session: for the accounts whose
+  files it sees); a token with `drive:read` alone pulls only those. Without
   `after`: from the oldest event kept. `after=now`: no items, only the
   cursor of the newest event, to start from now.
 - `next` is what to pass as `after` next time. When fewer than `limit`
   (1 to 1000, default 100) items came, there is nothing newer yet; `next`
   may then be past events the caller does not see.
 - Errors: `422 validation.failed` (`after` not a cursor), `403
-auth.forbidden` (a token without `catalog:read`).
+auth.forbidden` (a token with neither `catalog:read` nor `drive:read`).
 
 `GET /events` is the website's live stream ([../api.md](../api.md)), not
 this.

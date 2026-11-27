@@ -31,7 +31,9 @@ user.super_admin_protected`): the role moves only by a transfer.
 - Who sees an iCloud account's photos is changed on the account
   (`PUT`/`DELETE /accounts/{id}/viewers/{userId}`,
   [accounts.md](accounts.md)); `GET /users/{id}` shows the same relation from
-  the user's side.
+  the user's side. A viewer sees the photos, or the photos and the files
+  (`files`, [files.md](files.md)): the files are granted on their own, so
+  a viewer of the photos does not see the files unless given them.
 
 ## Types
 
@@ -54,6 +56,7 @@ UserListItem = UserView & {
 GrantView = {
   accountId,
   role: 'owner' | 'viewer',
+  files: boolean,                   // sees the account's files too (always true for the owner; files.md)
   grantedBy: string | null,         // the user id of who gave it
   grantedAt: string
 }

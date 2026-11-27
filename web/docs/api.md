@@ -430,15 +430,19 @@ those whose photos they cannot see (`access: 'none'`); for anyone else that is
   mode: 'vault' | 'mirror',
   lastVerifiedAt: string | null,     // the last verification with a code from a trusted device; null: never
   sync: SyncProgress | null,         // the run in progress (docs/api/accounts.md)
-  heldCount: number | null           // mirror mode: deletions waiting for a decision
+  heldCount: number | null,          // mirror mode: deletions waiting for a decision
+  files: AccountFiles | null,        // the backup of iCloud Drive; null for those who do not see its files (docs/api/accounts.md)
+  fileViewers: string[]              // ids of the viewers who see the files too
 }
 ```
 
 One account in full, its sync, history, settings and viewers:
 [docs/api/accounts.md](api/accounts.md).
 
-`GET /vault/summary` → `200 { freedBytes, onlyInVaultCount, trashCount, trashDays }`
-for the accounts the user owns. `trashDays` (addition) is the instance's
+`GET /vault/summary` → `200 { freedBytes, onlyInVaultCount, trashCount, trashDays, files }`
+for the accounts the user owns. `files` (addition) is `{ onlyInVaultCount,
+onlyInVaultBytes, trashCount }` of their files ([api/files.md](api/files.md));
+the vault page shows "Files only in the vault" from it. `trashDays` (addition) is the instance's
 trash period: how long removed photos wait in the vault's trash before they
 are deleted from the NAS ([api/trash.md](api/trash.md), which also says how
 the figures follow the trash).
@@ -476,6 +480,7 @@ shows after reconnecting, which costs little and covers every case.
 | `sync.finished`   | `{ accountId, runId }`                                           | the same                                                                         | reloads the account                                                                     |
 | `account.updated` | `{ accountId }`                                                  | the same                                                                         | reloads the account                                                                     |
 | `updates.changed` | `{}`                                                             | administrators                                                                   | reloads the update status, the upgrade and attention ([api/updates.md](api/updates.md)) |
+| `files.changed`   | `{ accountId, reason }`                                          | those who see the account's files                                                | reloads the files pages ([api/files.md](api/files.md))                                  |
 
 Each area adds its events to its own document below.
 
@@ -500,6 +505,7 @@ documents too.
 | Albums, smart albums, search, the hidden photos                     | [api/albums.md](api/albums.md)             |
 | The viewer: detail, files, downloads                                | [api/viewer.md](api/viewer.md)             |
 | Removing from the vault, the trash, what left iCloud                | [api/trash.md](api/trash.md)               |
+| Files: the backup of iCloud Drive, its trash, settings, search      | [api/files.md](api/files.md)               |
 
 Where the server already has an endpoint (see its OpenAPI description,
 `GET /api/v1/openapi.json`), these documents follow it and mark what they

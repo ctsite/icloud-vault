@@ -34,11 +34,18 @@ StorageSummary = {
     path: string,            // an allowed backup root
     totalBytes: number,      // its disk
     freeBytes: number,
-    accounts: { id, name, usedBytes, disabled: boolean }[]   // backup folders under it
+    accounts: { id, name, usedBytes, photosBytes, filesBytes, disabled: boolean }[]   // backup folders under it
   }[],
-  cache: { path: string, usedBytes: number }   // thumbnails and previews
+  cache: { path: string, usedBytes: number },  // thumbnails and previews
+  totals: { photosBytes: number, filesBytes: number, cacheBytes: number }   // addition
 }
 ```
+
+An account's `usedBytes` under a root is `photosBytes` (its photos folder)
+plus `filesBytes` (its files folder, [files.md](files.md)), each counted
+under the root it lies in. `totals` (addition) splits everything in three
+for the overview's bar: photos, files, and the cache's thumbnails and
+previews.
 
 The website marks a root whose disk has less than 5 % free. A disk the
 server cannot read has `totalBytes` and `freeBytes` 0: the website then says

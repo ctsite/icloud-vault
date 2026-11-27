@@ -52,7 +52,7 @@ The page sends these `action` values for its kinds of action:
 | Sign-ins        | `auth.*`                         |
 | Users           | `user.*,setup.*`                 |
 | Access          | `access.*`                       |
-| iCloud accounts | `account.*`                      |
+| iCloud accounts | `account.*,files.*`              |
 | Settings        | `settings.*,network.*,channel.*` |
 | Integrations    | `token.*,integration.*`          |
 
@@ -83,7 +83,10 @@ verification, the super administrator), [accounts.md](accounts.md) (access:
 `access.grant`, `access.self_grant`, `access.revoke`),
 [integrations.md](integrations.md) (tokens and webhooks),
 [trash.md](trash.md) (`assets.trash`, `assets.restore`, `assets.purge`:
-removing photos from the vault, restoring and clearing them), the session
+removing photos from the vault, restoring and clearing them),
+[files.md](files.md) (`files.enable`, `files.disable`, `files.update`,
+`files.trash`, `files.restore`, `files.purge`: the backup of files and its
+trash; `access.files_grant`, `access.files_revoke`: who sees the files), the session
 endpoints (`auth.sign_in`, `auth.sign_in_failed`, `auth.locked`, …) and
 settings (`settings.update`, `network.apply`, …), the notification channels
 (`channel.create`, `channel.update`, `channel.delete`, worded by the server

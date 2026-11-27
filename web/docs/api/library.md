@@ -194,6 +194,30 @@ Server additions: `before` and `around` (the catalog pages forward only),
 `trashedAt` and `leftIcloudAt` on the summary (the catalog has the last two
 on the detail), and `trashedBy` and `purgeAt` on items in the trash.
 
+## Search scope
+
+Search covers photos and files ([files.md](files.md)) through one entry,
+with the results in two parts. The search page has three tabs, all, photos
+and files (`?scope=all|photos|files` in its own address, `all` by
+default), and asks:
+
+| Part              | Request                                                                     | Count for the tab    |
+| ----------------- | --------------------------------------------------------------------------- | -------------------- |
+| Photos and videos | the lists above with `q` and the filters ([albums.md](albums.md), "Search") | the buckets' `total` |
+| Files and folders | `GET /files/search?q=&accounts=` ([files.md](files.md), "Search")           | its `total`          |
+| Suggestions       | `GET /search/suggestions?q=&scope=` ([albums.md](albums.md), "Suggestions") |                      |
+
+- `scope=photos` asks only for photos, `files` only for files, `all` both.
+  The photo lists stay photo lists (their cursors and buckets are by
+  capture time); files never appear in them.
+- The photo filters (camera, location, favourites, integration sources)
+  apply to photos only: choosing one moves the page to the photos tab.
+  The date range applies to both (files by their modified time, on the
+  website's side).
+- A user who sees no account's files gets no files part (the files search
+  answers no items), and the page shows no tabs.
+- Hidden photos and items in either trash are never in the results.
+
 ## Thumbnails
 
 The mock's thumbnail URLs are `/api/v1/assets/{id}/thumb`; the website takes
