@@ -1,4 +1,4 @@
-import { expect, expectNoHorizontalScroll, open, scan, test, zhT } from './fixtures'
+import { avatarButton, expect, expectNoHorizontalScroll, open, scan, test, zhT } from './fixtures'
 
 test.describe('files on phones', () => {
   test('the tab bar has Files; folders open, a file opens its sheet', async ({ page }) => {
@@ -41,6 +41,15 @@ test.describe('files on phones', () => {
     await expect(bar.getByRole('button', { name: zhT('Download ZIP') })).toBeVisible()
     await expectNoHorizontalScroll(page)
     await scan(page)
+  })
+
+  test('with one drive, the trash keeps the avatar at the top right', async ({ page }) => {
+    // Hua sees one drive: nothing to filter by.
+    await open(page, '/files/trash', 'user')
+    await expect(page.getByRole('heading', { level: 1, name: zhT('Trash') })).toBeVisible()
+    await expect(avatarButton(page, zhT).first()).toBeVisible()
+    await page.goto('/files/left-icloud')
+    await expect(avatarButton(page, zhT).first()).toBeVisible()
   })
 
   test('the trash and what left iCloud as lists', async ({ page }) => {

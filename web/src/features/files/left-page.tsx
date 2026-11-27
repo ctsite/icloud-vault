@@ -251,11 +251,14 @@ export function Component() {
         "These files are still in the vault. Remove the ones you don't want to keep too; whatever you leave stays for good.",
       )}
       tools={
-        <DriveFilter
-          drives={drives}
-          value={accountId}
-          onChange={(id) => setParams(id ? { account: id } : {}, { replace: true })}
-        />
+        // Only with two drives or more; otherwise phones keep the avatar there.
+        drives.filter((d) => d.state !== 'off').length > 1 ? (
+          <DriveFilter
+            drives={drives}
+            value={accountId}
+            onChange={(id) => setParams(id ? { account: id } : {}, { replace: true })}
+          />
+        ) : undefined
       }
       selecting={selection.active}
     >

@@ -136,6 +136,8 @@ export const responses: {
   fileSearchPage: Fits<Server.SearchPageView, Files.FileSearchPage>
   filesSettings: Fits<Server.FilesSettingsView, Files.FilesSettings>
   filesEstimate: Fits<Server.FilesEstimateView, Files.FilesEstimate>
+  // The storage overview with photos and files apart (docs/api/overview.md).
+  storage: Fits<Server.StorageSummary, Web.StorageSummary>
 } = {
   session: true,
   currentUser: true,
@@ -217,6 +219,7 @@ export const responses: {
   fileSearchPage: true,
   filesSettings: true,
   filesEstimate: true,
+  storage: true,
 }
 
 // What the website sends, as the server reads it.

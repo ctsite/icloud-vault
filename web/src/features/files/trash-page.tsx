@@ -241,11 +241,14 @@ export function Component() {
         { days: formatNumber(trashDays) },
       )}
       tools={
-        <DriveFilter
-          drives={drives}
-          value={accountId}
-          onChange={(id) => setParams(id ? { account: id } : {}, { replace: true })}
-        />
+        // Only with two drives or more; otherwise phones keep the avatar there.
+        drives.filter((d) => d.state !== 'off').length > 1 ? (
+          <DriveFilter
+            drives={drives}
+            value={accountId}
+            onChange={(id) => setParams(id ? { account: id } : {}, { replace: true })}
+          />
+        ) : undefined
       }
       actions={
         rows.length > 0 ? (

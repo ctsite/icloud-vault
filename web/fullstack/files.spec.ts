@@ -23,6 +23,7 @@ import {
   type LinkedAccount,
 } from './fixtures'
 import type { RunningServer } from './server'
+import { samplePdf } from '../src/mocks/files/pdf'
 import type { ICloudStandIn } from './standins/icloud'
 
 test.use({
@@ -181,6 +182,73 @@ test('previews text, images and PDFs from the server, and downloads', async ({
   await expect(page.getByTestId('file-preview')).toContainText(
     zhT("This file couldn't be shown here. Download it to open it."),
   )
+})
+
+test('draws a real PDF and picture from the server’s answers, under its headers and policy', async ({
+  page,
+  server,
+  icloud,
+}) => {
+  const account = await linked(page, server, icloud)
+  await backedUp(page, server, account)
+  // The stand-in's bytes are noise: keep the server's answer (status and headers), give it a real body.
+  const picture = await page.screenshot({ clip: { x: 0, y: 0, width: 64, height: 48 } })
+  const real = async (route: import('@playwright/test').Route, body: Buffer) => {
+    const response = await route.fetch()
+    expect(response.headers()['x-content-type-options']).toBe('nosniff')
+    await route.fulfill({ response, body })
+  }
+  await page.route(/\/files\/items\/[^/]+\/view/, async (route) => {
+    const url = route.request().url()
+    const detail = await callApi<{ name: string }>(
+      page,
+      'GET',
+      new URL(url).pathname.replace('/api/v1', '').replace(/\/view$/, ''),
+    )
+    if (detail.body.name.endsWith('.pdf')) {
+      await real(route, Buffer.from(samplePdf('Report', 3)))
+    } else {
+      await real(route, picture)
+    }
+  })
+  await page.goto(`/files/drives/${account.id}`)
+  await page.getByRole('link', { name: 'Documents', exact: true }).click()
+  await page.getByRole('link', { name: 'Report.pdf', exact: true }).click()
+  // PDF.js and its worker come from the server's own website, under its policy.
+  await expect(page.getByTestId('pdf-page')).toHaveCount(3)
+  await expect(page.getByRole('toolbar', { name: zhT('Pages') })).toContainText(
+    zhT('Page {n} of {total}', { n: 1, total: 3 }),
+  )
+  await scan(page)
+  await page.goto(`/files/drives/${account.id}`)
+  await page.getByRole('link', { name: 'Documents', exact: true }).click()
+  await page.getByRole('link', { name: 'Trips', exact: true }).click()
+  await page.getByRole('link', { name: 'Lisbon 2024', exact: true }).click()
+  await page.getByRole('link', { name: 'Café.jpg' }).click()
+  const image = page.getByRole('img', { name: 'Café.jpg' })
+  await expect(image).toBeVisible()
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(64)
+})
+
+test('the overview, the vault and the account count the files apart', async ({
+  page,
+  server,
+  icloud,
+}) => {
+  const account = await linked(page, server, icloud)
+  const drive = await backedUp(page, server, account)
+  await page.goto('/settings/overview')
+  await expect(page.getByText(zhT('Files (iCloud Drive)'))).toBeVisible()
+  await expect(page.getByRole('link', { name: new RegExp("Ming's iCloud") }).first()).toContainText(
+    zhT('Files'),
+  )
+  await page.goto('/settings/vault')
+  await expect(page.getByText(zhT('Files only in the vault'))).toBeVisible()
+  await page.goto(`/settings/accounts/${account.id}`)
+  const figures = page.getByRole('region', {
+    name: zhT('{account} in figures', { account: "Ming's iCloud" }),
+  })
+  await expect(figures).toContainText(String(drive.fileCount))
 })
 
 test('archives a folder, removes, restores and clears', async ({ page, server, icloud }) => {
