@@ -208,6 +208,19 @@ export function RemoveAccountDialog({
               : t('The files this service wrote are deleted. Anything else in the folder stays.')
           }
         />
+        {preview.data?.filesFolder ? (
+          // The backup of iCloud Drive is kept or erased the same way.
+          <p className="text-cap text-muted-foreground">
+            {t(
+              'The files folder of iCloud Drive, {path} ({n} files, {size}), is kept or deleted the same way.',
+              {
+                path: preview.data.filesFolder,
+                n: formatNumber(preview.data.driveFiles),
+                size: formatBytes(preview.data.driveBytes),
+              },
+            )}
+          </p>
+        ) : null}
       </fieldset>
       <Field
         label={t('Type the name, {name}, to confirm', { name: account.name })}

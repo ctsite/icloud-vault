@@ -1585,6 +1585,7 @@
   "The files and folders of iCloud Drive are backed up to the vault, to browse, preview and download in Files. Syncing only reads iCloud; files deleted in iCloud stay in the vault.": "iCloud 雲碟裡的檔案與資料夾會備份到保管庫，可以在「檔案」瀏覽、預覽與下載。同步只讀取 iCloud；iCloud 上刪除的檔案會留在保管庫。",
   "The files and folders of iCloud Drive, in the folders they are in; then browsed, previewed and downloaded in Files. Which folders, you choose in step 3.": "iCloud 雲碟裡的檔案與資料夾，照原本的資料夾結構存進保管庫；之後可以在「檔案」瀏覽、預覽與下載。要備份哪些資料夾，第 3 步可以選。",
   "The files folder can't be changed once it is set.": "檔案的備份資料夾設定後就不能更改。",
+  "The files folder of iCloud Drive, {path} ({n} files, {size}), is kept or deleted the same way.": "iCloud 雲碟的檔案備份資料夾{path}（{n}個檔案，{size}）也照同樣的選擇保留或刪除。",
   "The files in its backup folder stay. Delete them there if you no longer want them.": "備份目錄裡的檔案會留著，不需要時請自行刪除。",
   "The files in the vault differ from iCloud's; they will be downloaded again.": "保管庫裡的檔案和 iCloud 上的不一致，會重新下載。",
   "The files in {path} stay. Delete them there if you no longer want them.": "{path}裡的檔案會留著，不需要時請自行刪除。",
