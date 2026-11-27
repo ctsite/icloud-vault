@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::cookies::CookieJar;
+use crate::drive::{DriveClient, DriveError, DriveRecordsClient};
 use crate::photos::{PhotosClient, PhotosError, RequestParams};
 use crate::session::SessionState;
 use crate::srp::{self, Protocol, SrpError};
@@ -193,6 +194,10 @@ pub struct AccountLogin {
     pub domain_to_use: Option<String>,
     /// CloudKit (`ckdatabasews`), which serves Photos.
     pub ckdatabasews: Option<ServiceEndpoint>,
+    /// iCloud Drive's folder service (`drivews`): listings and item details.
+    pub drivews: Option<ServiceEndpoint>,
+    /// iCloud Drive's document service (`docws`): download tokens.
+    pub docws: Option<ServiceEndpoint>,
     /// Whether the jar now holds `X-APPLE-WEBAUTH-TOKEN`, which Apple only
     /// issues to a trusted session.
     pub webauth_token: bool,
@@ -561,6 +566,49 @@ impl AuthClient {
         )
     }
 
+    /// A client for iCloud Drive's records in CloudKit (read only), on this
+    /// session.
+    pub fn drive_records_client(
+        &mut self,
+        login: &AccountLogin,
+    ) -> Result<DriveRecordsClient, DriveError> {
+        let endpoint = login.ckdatabasews.as_ref().ok_or(DriveError::NoService)?;
+        let client_id = self
+            .state
+            .client_id
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+            .clone();
+        let inner = PhotosClient::for_container(
+            self.http.clone(),
+            &endpoint.url,
+            crate::drive::CLOUDKIT_CONTAINER,
+            &self.realm.home,
+            RequestParams::web_client(&client_id, login.dsid.as_deref()),
+        )?;
+        Ok(DriveRecordsClient::new(inner))
+    }
+
+    /// A client for iCloud Drive on this session (read only). Like
+    /// [`Self::photos_client`], it sends this session's cookies and gives the
+    /// session a `clientId` if it has none yet.
+    pub fn drive_client(&mut self, login: &AccountLogin) -> Result<DriveClient, DriveError> {
+        let (Some(drivews), Some(docws)) = (login.drivews.as_ref(), login.docws.as_ref()) else {
+            return Err(DriveError::NoService);
+        };
+        let client_id = self
+            .state
+            .client_id
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+            .clone();
+        DriveClient::new(
+            self.http.clone(),
+            &drivews.url,
+            &docws.url,
+            &self.realm.home,
+            RequestParams::web_client(&client_id, login.dsid.as_deref()),
+        )
+    }
+
     fn start_flow(&mut self) {
         self.state.frame_id = Some(uuid::Uuid::new_v4().to_string());
         self.state.scnt = None;
@@ -795,13 +843,17 @@ impl AccountLogin {
             Value::Number(n) => Some(n.to_string()),
             _ => None,
         });
-        let ckdatabasews = raw.pointer("/webservices/ckdatabasews").and_then(|ck| {
+        let service = |name: &str| {
+            let ws = raw.get("webservices")?.get(name)?;
             Some(ServiceEndpoint {
-                url: ck.get("url")?.as_str()?.to_owned(),
-                status: ck.get("status").and_then(Value::as_str).map(str::to_owned),
-                pcs_required: ck.get("pcsRequired").and_then(Value::as_bool),
+                url: ws.get("url")?.as_str()?.to_owned(),
+                status: ws.get("status").and_then(Value::as_str).map(str::to_owned),
+                pcs_required: ws.get("pcsRequired").and_then(Value::as_bool),
             })
-        });
+        };
+        let ckdatabasews = service("ckdatabasews");
+        let drivews = service("drivews");
+        let docws = service("docws");
         Self {
             dsid,
             hsa_version: ds.and_then(|d| d.get("hsaVersion")).and_then(Value::as_i64),
@@ -818,6 +870,8 @@ impl AccountLogin {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             ckdatabasews,
+            drivews,
+            docws,
             webauth_token,
             raw,
         }
@@ -989,6 +1043,21 @@ mod tests {
             login.ckdatabasews.unwrap().status.as_deref(),
             Some("active")
         );
+        assert!(login.drivews.is_none() && login.docws.is_none());
+    }
+
+    #[test]
+    fn reads_the_drive_services() {
+        let raw = json!({"webservices": {
+            "drivews": {"url": "https://drivews.example.invalid:443", "status": "active", "pcsRequired": true},
+            "docws": {"url": "https://docws.example.invalid:443", "status": "active", "pcsRequired": true},
+            "ubiquity": {"url": "https://ubiquity.example.invalid:443", "status": "active"}
+        }});
+        let login = AccountLogin::from_value(raw, true);
+        let drivews = login.drivews.unwrap();
+        assert_eq!(drivews.url, "https://drivews.example.invalid:443");
+        assert_eq!(drivews.pcs_required, Some(true));
+        assert_eq!(login.docws.unwrap().status.as_deref(), Some("active"));
     }
 
     #[test]

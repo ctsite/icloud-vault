@@ -13,7 +13,7 @@
 //! [`PhotosClient::move_to_recently_deleted`] ([`trash`]).
 
 pub mod checksum;
-mod client;
+pub(crate) mod client;
 pub mod enc;
 mod error;
 pub mod index;
@@ -31,4 +31,4 @@ pub use error::PhotosError;
 pub use records::{Change, ResourceKind, classify};
 pub use sync::{QueryCursor, ZoneCursor};
 pub use trash::{TrashOutcome, TrashTarget};
-pub use wire::{Record, SyncToken, Zone, ZoneId, ZoneKind};
+pub use wire::{DatabaseChanges, Record, SyncToken, Zone, ZoneId, ZoneKind};

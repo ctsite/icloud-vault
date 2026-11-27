@@ -33,6 +33,7 @@ srp-server = []
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+unicode-normalization = "0.1"
 
 [lints]
 workspace = true

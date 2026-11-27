@@ -77,7 +77,7 @@ impl RequestParams {
         }
     }
 
-    fn encode(&self) -> String {
+    pub(crate) fn encode(&self) -> String {
         let mut out = url::form_urlencoded::Serializer::new(String::new());
         let pairs = [
             ("clientBuildNumber", self.client_build_number.as_deref()),
@@ -217,12 +217,24 @@ impl PhotosClient {
         home: &str,
         params: RequestParams,
     ) -> Result<Self, PhotosError> {
+        Self::for_container(api, ckdatabasews, CONTAINER, home, params)
+    }
+
+    /// The same client for another CloudKit container: the zone and change
+    /// requests work the same way in any container.
+    pub(crate) fn for_container(
+        api: reqwest::Client,
+        ckdatabasews: &str,
+        container: &str,
+        home: &str,
+        params: RequestParams,
+    ) -> Result<Self, PhotosError> {
         let root = Url::parse(ckdatabasews).map_err(|e| PhotosError::Protocol {
             step: "setup",
             detail: format!("bad ckdatabasews URL: {e}"),
         })?;
         let base = format!(
-            "{}/database/1/{CONTAINER}/production",
+            "{}/database/1/{container}/production",
             root.as_str().trim_end_matches('/')
         );
         let downloads = reqwest::Client::builder()
@@ -463,80 +475,7 @@ impl PhotosClient {
         url: &str,
         range: Option<ByteRange>,
     ) -> Result<Download, PhotosError> {
-        let mut req = self.downloads.get(url);
-        if let Some(range) = range {
-            req = req.header(header::RANGE, range.header());
-        }
-        let response = req.send().await?;
-        let status = response.status();
-        let headers = response.headers().clone();
-        if let Some(observer) = &self.observer {
-            observer(&Exchange {
-                step: "download",
-                method: &Method::GET,
-                url: response.url(),
-                request_body: None,
-                status,
-                headers: &headers,
-                body: "",
-            });
-        }
-        let header_str = |name: header::HeaderName| {
-            headers
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned)
-        };
-        let content_length = header_str(header::CONTENT_LENGTH).and_then(|v| v.parse().ok());
-        let content_type = header_str(header::CONTENT_TYPE);
-        match status {
-            StatusCode::OK => Ok(Download {
-                response,
-                status: 200,
-                offset: 0,
-                total_size: content_length,
-                content_length,
-                content_type,
-                headers,
-            }),
-            StatusCode::PARTIAL_CONTENT => {
-                let (start, total) = header_str(header::CONTENT_RANGE)
-                    .as_deref()
-                    .and_then(parse_content_range)
-                    .ok_or_else(|| PhotosError::Protocol {
-                        step: "download",
-                        detail: "206 without a usable Content-Range".into(),
-                    })?;
-                if range.is_some_and(|r| r.start != start) {
-                    return Err(PhotosError::Protocol {
-                        step: "download",
-                        detail: "the server returned another range".into(),
-                    });
-                }
-                Ok(Download {
-                    response,
-                    status: 206,
-                    offset: start,
-                    total_size: total,
-                    content_length,
-                    content_type,
-                    headers,
-                })
-            }
-            StatusCode::GONE => Err(PhotosError::UrlExpired),
-            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {
-                Err(PhotosError::Throttled {
-                    step: "download",
-                    retry_after: retry_after_header(&headers),
-                })
-            }
-            other => Err(PhotosError::Server {
-                step: "download",
-                status: other.as_u16(),
-                code: None,
-                reason: None,
-            }),
-        }
+        fetch(&self.downloads, self.observer.as_ref(), url, range).await
     }
 
     pub(super) async fn post<B: Serialize + ?Sized, R: DeserializeOwned>(
@@ -592,6 +531,90 @@ impl PhotosClient {
             step,
             detail: format!("unexpected response: {e}"),
         })
+    }
+}
+
+/// Starts a download from a pre-signed URL (photos and iCloud Drive alike):
+/// see [`PhotosClient::download`].
+pub(crate) async fn fetch(
+    downloads: &reqwest::Client,
+    observer: Option<&Observer>,
+    url: &str,
+    range: Option<ByteRange>,
+) -> Result<Download, PhotosError> {
+    let mut req = downloads.get(url);
+    if let Some(range) = range {
+        req = req.header(header::RANGE, range.header());
+    }
+    let response = req.send().await?;
+    let status = response.status();
+    let headers = response.headers().clone();
+    if let Some(observer) = observer {
+        observer(&Exchange {
+            step: "download",
+            method: &Method::GET,
+            url: response.url(),
+            request_body: None,
+            status,
+            headers: &headers,
+            body: "",
+        });
+    }
+    let header_str = |name: header::HeaderName| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    let content_length = header_str(header::CONTENT_LENGTH).and_then(|v| v.parse().ok());
+    let content_type = header_str(header::CONTENT_TYPE);
+    match status {
+        StatusCode::OK => Ok(Download {
+            response,
+            status: 200,
+            offset: 0,
+            total_size: content_length,
+            content_length,
+            content_type,
+            headers,
+        }),
+        StatusCode::PARTIAL_CONTENT => {
+            let (start, total) = header_str(header::CONTENT_RANGE)
+                .as_deref()
+                .and_then(parse_content_range)
+                .ok_or_else(|| PhotosError::Protocol {
+                    step: "download",
+                    detail: "206 without a usable Content-Range".into(),
+                })?;
+            if range.is_some_and(|r| r.start != start) {
+                return Err(PhotosError::Protocol {
+                    step: "download",
+                    detail: "the server returned another range".into(),
+                });
+            }
+            Ok(Download {
+                response,
+                status: 206,
+                offset: start,
+                total_size: total,
+                content_length,
+                content_type,
+                headers,
+            })
+        }
+        StatusCode::GONE => Err(PhotosError::UrlExpired),
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {
+            Err(PhotosError::Throttled {
+                step: "download",
+                retry_after: retry_after_header(&headers),
+            })
+        }
+        other => Err(PhotosError::Server {
+            step: "download",
+            status: other.as_u16(),
+            code: None,
+            reason: None,
+        }),
     }
 }
 
@@ -687,7 +710,7 @@ fn is_auth_code(code: &str) -> bool {
     )
 }
 
-fn retry_after_header(headers: &HeaderMap) -> Option<u64> {
+pub(crate) fn retry_after_header(headers: &HeaderMap) -> Option<u64> {
     headers
         .get(header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
