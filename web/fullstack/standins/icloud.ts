@@ -34,6 +34,8 @@ export interface ICloudOptions {
   /** Items that leave iCloud once the first sync has listed and downloaded the library. */
   gone?: number
   failures?: string[]
+  /** More items: PNG screenshots (the kind freeing iCloud storage offers). */
+  png?: number
 }
 
 export interface ICloudStandIn {
@@ -81,6 +83,7 @@ export function startICloud(options: ICloudOptions = {}): Promise<ICloudStandIn>
   if (options.items !== undefined) args.push('--items', String(options.items))
   for (const id of options.appleIds ?? []) args.push('--apple-id', id)
   if (options.gone) args.push('--gone', String(options.gone))
+  if (options.png) args.push('--png', String(options.png))
   for (const failure of options.failures ?? []) args.push('--failure', failure)
   const child = spawn(standInBinary(), args, { stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''

@@ -17,6 +17,14 @@ stand-ins (`fullstack/server.ts`).
   `fullstack/fixtures.ts` links an account through the API and waits for
   its first sync; `syncNow` runs another. `fullstack/library.spec.ts` uses
   it for the photo pages.
+- **A pass-through in front of the iCloud stand-in** (`fullstack/standins/icloud-proxy.ts`),
+  for what the stand-in program cannot be told from outside: it holds each
+  `records/modify` (so a run that frees iCloud storage can be stopped in the
+  middle) or answers it busy with a two-minute wait (so a run ends with
+  what it could not move). It rewrites the stand-in's address in JSON
+  answers, so the CloudKit and download URLs it hands out come through it
+  too. `fullstack/free-space.spec.ts` uses it, with `--png` screenshots
+  as the photos that can be moved.
 - **The example analysis service** (`examples/webhook-tagger`,
   `icv-example-tagger`), built by `scripts/fullstack.mjs` too and started by
   `fullstack/standins/tagger.ts`: `fullstack/integrations.spec.ts` makes a
