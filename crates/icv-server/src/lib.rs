@@ -37,6 +37,7 @@ pub mod channels;
 pub mod error;
 pub mod extract;
 pub mod files;
+pub mod free_space;
 pub mod headers;
 pub mod i18n;
 pub mod limit;
@@ -305,6 +306,7 @@ pub async fn start(
             sessions: sync.sessions.clone(),
             scheduler: scheduler.clone(),
             hub: sync::SyncHub::default(),
+            free_space: free_space::FreeSpaceHub::default(),
             challenges: passkeys::Challenges::default(),
             flows: link::Flows::default(),
             recent: Mutex::new(Default::default()),
@@ -324,6 +326,8 @@ pub async fn start(
     network.set_app(app(&state));
     network.start(stored).await?;
     adopt_ownerless_accounts(&state).await;
+    // Free-space runs a stopped program left end as they are.
+    free_space::recover(&state).await;
     // The roots administrators allowed count for the engine too.
     if let Ok(Some(stored)) = state
         .db(|c| c.reader()?.setting::<Vec<String>>(backup::SETTING))

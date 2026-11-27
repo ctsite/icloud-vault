@@ -234,6 +234,8 @@ pub struct ServerOptions {
     /// How long the media loop sleeps when nothing is queued (a sync or a
     /// request wakes it sooner).
     pub media_idle_interval: Duration,
+    /// Freeing iCloud space: its limits, countdown and waits.
+    pub free_space: crate::free_space::FreeSpaceOptions,
 }
 
 impl ServerOptions {
@@ -283,6 +285,7 @@ impl ServerOptions {
             media_batch: 16,
             media_event_interval: Duration::from_secs(10),
             media_idle_interval: Duration::from_secs(60),
+            free_space: crate::free_space::FreeSpaceOptions::default(),
         }
     }
 
@@ -394,6 +397,8 @@ pub(crate) struct Shared {
     pub sessions: Arc<crate::secrets::CatalogSessionStore>,
     pub scheduler: Arc<icv_engine::Scheduler>,
     pub hub: crate::sync::SyncHub,
+    /// The free-space runs this process drives.
+    pub free_space: crate::free_space::FreeSpaceHub,
     /// Passkey challenges issued and not used yet.
     pub challenges: crate::passkeys::Challenges,
     pub flows: crate::link::Flows,
@@ -491,7 +496,7 @@ impl AppState {
             .event_id
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
-        if event.event != "sync.progress" {
+        if event.event != "sync.progress" && event.event != "free_space.progress" {
             recent.push_back((id, event.clone()));
             while recent.len() > self.options().event_buffer.max(1) {
                 if let Some((gone, _)) = recent.pop_front() {

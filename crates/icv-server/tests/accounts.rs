@@ -118,16 +118,9 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
     assert_eq!(r.body["canManage"], true);
     assert_eq!(r.body["itemCount"], 3);
     assert_eq!(r.body["viewers"][0]["username"], "bob");
-    // Freeing iCloud space comes later: for the owner, the documented reason.
-    assert_eq!(r.body["freeSpace"]["allowed"], false);
-    assert_eq!(
-        r.body["freeSpace"]["reason"]["code"],
-        "free_space.not_available"
-    );
-    assert_eq!(
-        r.body["freeSpace"]["reason"]["message"],
-        "Freeing iCloud space is not available yet."
-    );
+    // The owner may free iCloud space.
+    assert_eq!(r.body["freeSpace"]["allowed"], true, "{}", r.text);
+    assert!(r.body["freeSpace"]["reason"].is_null());
     let r = w.bob.get(&path).await;
     assert_eq!((r.status, r.body["canManage"].clone()), (200, json!(false)));
     assert_eq!(

@@ -195,6 +195,8 @@ fn audit_message(r: &AuditRecord, names: &Names) -> Message {
                 pick(m::AUDIT_ASSETS_EXPIRED, m::AUDIT_ASSETS_EXPIRED_ONE)
             }
             "assets.purge" => pick(m::AUDIT_ASSETS_CLEAR, m::AUDIT_ASSETS_CLEAR_ONE),
+            "free_space.run" => pick(m::AUDIT_FREE_SPACE_RUN, m::AUDIT_FREE_SPACE_RUN_ONE),
+            "free_space.cancel" => m::AUDIT_FREE_SPACE_CANCEL,
             "auth.elevate" if r.detail.get("method").and_then(Value::as_str) == Some("passkey") => {
                 m::AUDIT_ELEVATE_PASSKEY
             }

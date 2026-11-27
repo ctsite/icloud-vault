@@ -447,6 +447,48 @@ fn table() -> Vec<Route> {
             User,
             Some(json!({"accounts": ["999999"]})),
         ),
+        // Freeing iCloud space: the owner's, with the web session only.
+        route(Method::GET, "/api/v1/free-space/limits", User, None),
+        route(
+            Method::GET,
+            "/api/v1/accounts/{id}/free-space/candidates",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/free-space/dry-run",
+            User,
+            Some(json!({"selection": {"criteria": {}}})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/free-space/runs",
+            User,
+            Some(
+                json!({"selection": {"criteria": {}}, "count": 1, "password": "not the password"}),
+            ),
+        ),
+        route(Method::GET, "/api/v1/free-space/runs", User, None),
+        route(Method::GET, "/api/v1/free-space/runs/{runId}", User, None),
+        route(
+            Method::POST,
+            "/api/v1/free-space/runs/{runId}/cancel",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/free-space/runs/{runId}/stop",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/free-space/runs/{runId}/dismiss",
+            User,
+            None,
+        ),
         route(Method::GET, "/api/v1/assets/{id}", UserOrToken, None),
         route(
             Method::GET,

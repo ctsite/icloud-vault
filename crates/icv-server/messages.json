@@ -127,6 +127,12 @@
     "message": "At least one backup root must remain."
   },
   {
+    "args": [
+      "max"
+    ],
+    "message": "At most {max} photos can be moved in one run. Narrow the conditions."
+  },
+  {
     "args": [],
     "message": "Certificates must be under /data or a certificate folder mounted into the container."
   },
@@ -173,6 +179,10 @@
   {
     "args": [],
     "message": "Choose at least one permission."
+  },
+  {
+    "args": [],
+    "message": "Choose at least one photo."
   },
   {
     "args": [],
@@ -281,8 +291,10 @@
     "message": "First-run setup made {target} the super administrator."
   },
   {
-    "args": [],
-    "message": "Freeing iCloud space is not available yet."
+    "args": [
+      "account"
+    ],
+    "message": "Freeing iCloud storage for {account} ended early"
   },
   {
     "args": [],
@@ -375,6 +387,10 @@
   {
     "args": [],
     "message": "Not in mirror mode: photos taken out of iCloud would be deleted from the vault too."
+  },
+  {
+    "args": [],
+    "message": "Nothing is left to try again from that run."
   },
   {
     "args": [],
@@ -577,6 +593,16 @@
   },
   {
     "args": [
+      "count"
+    ],
+    "message": "The choice now has {count} photos, not the number you typed. Check the choice and type the number again."
+  },
+  {
+    "args": [],
+    "message": "The countdown is over and photos are moving. Stop the run instead."
+  },
+  {
+    "args": [
       "path"
     ],
     "message": "The data folder {path} is not a mounted folder or volume, so a new container would start without it. Mount it, then upgrade."
@@ -586,6 +612,10 @@
       "freeBytes"
     ],
     "message": "The database couldn't be copied before the upgrade (about {freeBytes} is free in the data folder). Free up space there and try again."
+  },
+  {
+    "args": [],
+    "message": "The end date is before the start date."
   },
   {
     "args": [
@@ -706,6 +736,10 @@
   {
     "args": [],
     "message": "The request must be sent as JSON."
+  },
+  {
+    "args": [],
+    "message": "The run hasn't started yet. Cancel it instead."
   },
   {
     "args": [],
@@ -869,6 +903,10 @@
   },
   {
     "args": [],
+    "message": "This account is freeing up iCloud storage. Turn on mirror mode once that has finished."
+  },
+  {
+    "args": [],
     "message": "This account is turned off. Turn it on first."
   },
   {
@@ -920,6 +958,10 @@
   {
     "args": [],
     "message": "This request is not supported."
+  },
+  {
+    "args": [],
+    "message": "This run has already ended."
   },
   {
     "args": [],
@@ -1153,6 +1195,16 @@
     "args": [
       "account"
     ],
+    "message": "iCloud storage freed for {account}"
+  },
+  {
+    "args": [],
+    "message": "iCloud storage is already being freed for this account."
+  },
+  {
+    "args": [
+      "account"
+    ],
     "message": "{account} could not sync"
   },
   {
@@ -1256,6 +1308,13 @@
       "version"
     ],
     "message": "{actor} asked to be reminded about version {version} again."
+  },
+  {
+    "args": [
+      "actor",
+      "account"
+    ],
+    "message": "{actor} cancelled freeing iCloud storage for {account} before anything moved."
   },
   {
     "args": [
@@ -1363,6 +1422,22 @@
       "actor"
     ],
     "message": "{actor} entered the right password; two-step verification was still due."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} freed iCloud storage: {count} photo from {account}."
+  },
+  {
+    "args": [
+      "actor",
+      "count",
+      "account"
+    ],
+    "message": "{actor} freed iCloud storage: {count} photos from {account}."
   },
   {
     "args": [
@@ -1676,6 +1751,20 @@
   },
   {
     "args": [
+      "count",
+      "days"
+    ],
+    "message": "{count} photo is in Recently Deleted in iCloud, which clears it after {days} days. The vault keeps it."
+  },
+  {
+    "args": [
+      "count",
+      "days"
+    ],
+    "message": "{count} photos are in Recently Deleted in iCloud, which clears them after {days} days. The vault keeps them."
+  },
+  {
+    "args": [
       "count"
     ],
     "message": "{count} photos were deleted in iCloud at once, so mirror mode paused until you decide."
@@ -1697,6 +1786,13 @@
       "key"
     ],
     "message": "{key} does not have the agreed shape; see the details."
+  },
+  {
+    "args": [
+      "moved",
+      "total"
+    ],
+    "message": "{moved} of {total} photos are in Recently Deleted in iCloud. Try the rest again on the account's page."
   },
   {
     "args": [

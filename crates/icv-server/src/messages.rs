@@ -180,7 +180,21 @@ messages! {
     SYNC_STEP_FAILED = "The step {stage} failed.";
     FREE_SPACE_NOT_OWNER = "Only the owner, {owner}, can free iCloud space; the photos stay in the vault.";
     FREE_SPACE_MIRROR = "Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.";
-    FREE_SPACE_LATER = "Freeing iCloud space is not available yet.";
+    FREE_SPACE_RANGE_INVALID = "The end date is before the start date.";
+    FREE_SPACE_COUNT_MISMATCH = "The choice now has {count} photos, not the number you typed. Check the choice and type the number again.";
+    FREE_SPACE_EMPTY = "Choose at least one photo.";
+    FREE_SPACE_TOO_MANY = "At most {max} photos can be moved in one run. Narrow the conditions.";
+    FREE_SPACE_RUN_ACTIVE = "iCloud storage is already being freed for this account.";
+    FREE_SPACE_RETRY_NOTHING = "Nothing is left to try again from that run.";
+    FREE_SPACE_STARTED = "The countdown is over and photos are moving. Stop the run instead.";
+    FREE_SPACE_COUNTING_DOWN = "The run hasn't started yet. Cancel it instead.";
+    FREE_SPACE_NOT_RUNNING = "This run has already ended.";
+    ACCOUNT_FREEING_SPACE = "This account is freeing up iCloud storage. Turn on mirror mode once that has finished.";
+    NOTE_FREE_SPACE_DONE_TITLE = "iCloud storage freed for {account}";
+    NOTE_FREE_SPACE_DONE_BODY = "{count} photos are in Recently Deleted in iCloud, which clears them after {days} days. The vault keeps them.";
+    NOTE_FREE_SPACE_DONE_ONE_BODY = "{count} photo is in Recently Deleted in iCloud, which clears it after {days} days. The vault keeps it.";
+    NOTE_FREE_SPACE_PARTIAL_TITLE = "Freeing iCloud storage for {account} ended early";
+    NOTE_FREE_SPACE_PARTIAL_BODY = "{moved} of {total} photos are in Recently Deleted in iCloud. Try the rest again on the account's page.";
 
     // Backup folders.
     BACKUP_PATH_INVALID = "Give the full path inside the container, starting with /, without . or .. parts.";
@@ -387,6 +401,9 @@ messages! {
     AUDIT_ASSETS_CLEAR_ONE = "{actor} cleared {count} item of {account} from the trash.";
     AUDIT_ASSETS_EXPIRED = "{count} items of {account} were deleted from the NAS after {days} days in the trash.";
     AUDIT_ASSETS_EXPIRED_ONE = "{count} item of {account} was deleted from the NAS after {days} days in the trash.";
+    AUDIT_FREE_SPACE_RUN = "{actor} freed iCloud storage: {count} photos from {account}.";
+    AUDIT_FREE_SPACE_RUN_ONE = "{actor} freed iCloud storage: {count} photo from {account}.";
+    AUDIT_FREE_SPACE_CANCEL = "{actor} cancelled freeing iCloud storage for {account} before anything moved.";
     AUDIT_OTHER = "{actor}: {action}.";
 
     // Update checks and upgrades.
@@ -446,6 +463,8 @@ pub const ALL_TITLES: &[Key] = &[
     NOTE_UPDATE_TITLE,
     NOTE_UPGRADED_TITLE,
     NOTE_UPGRADE_FAILED_TITLE,
+    NOTE_FREE_SPACE_DONE_TITLE,
+    NOTE_FREE_SPACE_PARTIAL_TITLE,
     ACTIVITY_SYNC_DONE,
     ACTIVITY_DISK_FULL,
     ACTIVITY_SYNC_FAILED,
@@ -753,10 +772,12 @@ mod tests {
                 t.ends_with('.') || ALL_TITLES.contains(k),
                 "{t:?} is not a sentence"
             );
+            // A capital, a placeholder, or a name written in lower case.
             assert!(
                 t.chars()
                     .next()
-                    .is_some_and(|c| c.is_uppercase() || c == '{'),
+                    .is_some_and(|c| c.is_uppercase() || c == '{')
+                    || t.starts_with("iCloud "),
                 "{t:?}"
             );
             assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t:?}");

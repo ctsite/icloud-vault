@@ -518,37 +518,12 @@ fn completed(
 
 fn free_space_view(l: &Loaded, me: UserId) -> FreeSpaceView {
     let a = &l.account;
-    let owner = a.owner.and_then(|o| l.users.get(&o));
-    let reason = if a.owner != Some(me) {
-        Some(MessageView::new(
-            "free_space.not_owner",
-            Message::new(m::FREE_SPACE_NOT_OWNER).arg(
-                "owner",
-                owner.map_or("?".into(), |u| u.display_name.clone()),
-            ),
-        ))
-    } else if a.policy.mode == VaultMode::Mirror {
-        Some(MessageView::new(
-            "free_space.mirror_mode",
-            Message::new(m::FREE_SPACE_MIRROR),
-        ))
-    } else if !a.enabled {
-        Some(MessageView::new(
-            "free_space.account_disabled",
-            Message::new(m::ACCOUNT_TURNED_OFF),
-        ))
-    } else if a.status == AccountStatus::NeedsReauth {
-        Some(MessageView::new(
-            "free_space.needs_reauth",
-            Message::new(m::ACCOUNT_NEEDS_REAUTH),
-        ))
-    } else {
-        // The feature itself comes later.
-        Some(MessageView::new(
-            "free_space.not_available",
-            Message::new(m::FREE_SPACE_LATER),
-        ))
-    };
+    let owner = a
+        .owner
+        .and_then(|o| l.users.get(&o))
+        .map(|u| u.display_name.clone());
+    let reason = crate::free_space::refusal(a, me, owner.as_deref())
+        .map(|e| MessageView::new(e.code, e.message));
     FreeSpaceView {
         allowed: reason.is_none(),
         reason,
@@ -1012,6 +987,18 @@ pub async fn update_account(
             StatusCode::CONFLICT,
             "account.mirror_unconfirmed",
         ));
+    }
+    // Not while it frees iCloud space: what leaves iCloud would leave the
+    // vault too (the catalog checks again when it writes).
+    if let Some(p) = &policy
+        && p.mode == VaultMode::Mirror
+        && l.account.policy.mode != VaultMode::Mirror
+        && state
+            .db(move |c| c.reader()?.active_free_space_run(account))
+            .await?
+            .is_some()
+    {
+        return Err(ApiError::new(StatusCode::CONFLICT, "account.freeing_space"));
     }
     let options = (req.versions.is_some() || req.concurrency.is_some())
         .then(|| serde_json::to_value(&options))

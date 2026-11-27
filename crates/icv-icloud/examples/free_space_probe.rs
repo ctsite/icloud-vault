@@ -236,7 +236,17 @@ async fn walk(
                 .unwrap_or("?");
             (r.record_name.clone(), kind.to_owned())
         })
-        .collect())
+        .collect::<BTreeMap<String, String>>())
+    .map(|mut m| {
+        // In Recently Deleted: when iCloud clears each (the newest deletion
+        // has the latest date).
+        for r in &records {
+            if let (Some(v), Some(kind)) = (r.int("dateExpunged"), m.get_mut(&r.record_name)) {
+                kind.push_str(&format!(" dateExpunged {v}"));
+            }
+        }
+        m
+    })
 }
 
 async fn asset_and_master(
@@ -327,6 +337,9 @@ async fn move_one(
         before.deleted.contains_key(record),
     ) {
         (Some(kind), false) if kind == "public.png" => {}
+        (Some(kind), false) if kind.starts_with("public.png ") => {
+            bail!("the item is marked deleted already")
+        }
         (Some(kind), false) => bail!("the item's master is {kind}, not a PNG"),
         (_, true) => bail!("the item is in Recently Deleted already"),
         (None, false) => bail!("the item is not in the library"),

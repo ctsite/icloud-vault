@@ -539,6 +539,33 @@ impl Reader<'_> {
         self.snapshot(|c| active_run(c, account))
     }
 
+    /// The grid thumbnails of some items (for the choice; the server has
+    /// checked that the user owns their account).
+    pub fn free_space_thumbs(
+        &self,
+        ids: &[AssetId],
+    ) -> Result<Vec<(AssetId, Option<crate::query::ThumbRef>)>> {
+        let raw: Vec<i64> = ids.iter().map(|a| a.get()).collect();
+        self.snapshot(|c| {
+            Ok(crate::query::summaries(c, &raw)?
+                .into_iter()
+                .map(|s| (s.id, s.thumb))
+                .collect())
+        })
+    }
+
+    /// The local date (`YYYY-MM-DD`, the server's time zone) `years` years
+    /// before `now`.
+    pub fn local_date_years_ago(&self, now: i64, years: i64) -> Result<String> {
+        self.snapshot(|c| {
+            Ok(c.query_row(
+                "SELECT date(?1 / 1000, 'unixepoch', 'localtime', ?2)",
+                params![now, format!("-{years} years")],
+                |r| r.get(0),
+            )?)
+        })
+    }
+
     /// The runs that count down or move, of every account.
     pub fn active_free_space_runs(&self) -> Result<Vec<FreeSpaceRunId>> {
         self.snapshot(|c| {
@@ -722,8 +749,8 @@ impl Writer<'_> {
         let Some(run) = read_run(&tx, id)? else {
             return Err(Error::NotFound("run"));
         };
-        if !run.is_active() {
-            return Err(Error::Conflict("the run has ended".into()));
+        if !run.is_active() || (cancelled && run.state != run_state::COUNTDOWN) {
+            return Err(Error::Conflict("the run has ended or started".into()));
         }
         tx.execute(
             "UPDATE free_space_items SET state = 'stopped'
