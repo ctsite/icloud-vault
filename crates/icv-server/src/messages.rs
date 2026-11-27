@@ -228,7 +228,7 @@ messages! {
     ANNOTATION_TOKEN_REQUIRED = "Annotations are written by integrations, with an API token.";
     ANNOTATION_NOT_OBJECT = "An annotation must be a JSON object.";
     ANNOTATION_TOO_LARGE = "An annotation can be at most {max} bytes of JSON.";
-    ANNOTATION_SHAPE_INVALID = "{key} does not have the agreed shape: {reason}.";
+    ANNOTATION_SHAPE_INVALID = "{key} does not have the agreed shape; see the details.";
 
     // Field errors.
     FIELD_INVALID = "This value is not valid.";

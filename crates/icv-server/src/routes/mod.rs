@@ -237,6 +237,11 @@ pub fn api() -> OpenApiRouter<AppState> {
             integrations::create_token
         ))
         .routes(routes!(integrations::revoke_token))
+        .routes(routes!(
+            integrations::get_annotation,
+            integrations::put_annotation,
+            integrations::delete_annotation
+        ))
 }
 
 /// The OpenAPI description of the API.

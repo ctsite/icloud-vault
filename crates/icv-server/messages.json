@@ -1638,10 +1638,9 @@
   },
   {
     "args": [
-      "key",
-      "reason"
+      "key"
     ],
-    "message": "{key} does not have the agreed shape: {reason}."
+    "message": "{key} does not have the agreed shape; see the details."
   },
   {
     "args": [

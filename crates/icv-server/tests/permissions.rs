@@ -31,6 +31,8 @@ enum Who {
     SuperAdmin,
     /// Signed-in users and API tokens.
     UserOrToken,
+    /// API tokens only.
+    Token,
 }
 
 struct Route {
@@ -511,6 +513,24 @@ fn table() -> Vec<Route> {
             Some(json!({"name": "", "scopes": [], "accounts": []})),
         ),
         route(Method::DELETE, "/api/v1/tokens/{id}", Admin, None),
+        route(
+            Method::GET,
+            "/api/v1/assets/{id}/annotations/{namespace}",
+            UserOrToken,
+            None,
+        ),
+        route(
+            Method::PUT,
+            "/api/v1/assets/{id}/annotations/{namespace}",
+            Token,
+            Some(json!({"labels": ["x"]})),
+        ),
+        route(
+            Method::DELETE,
+            "/api/v1/assets/{id}/annotations/{namespace}",
+            Token,
+            None,
+        ),
     ]
 }
 
@@ -522,6 +542,7 @@ const DENIALS: &[&str] = &[
     "auth.token_invalid",
     "auth.password_change_required",
     "auth.totp_enrollment_required",
+    "annotation.token_required",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -547,6 +568,7 @@ fn allowed(r: &Route, as_: As) -> bool {
         Who::Admin => matches!(as_, As::Admin | As::SuperAdmin),
         Who::SuperAdmin => as_ == As::SuperAdmin,
         Who::UserOrToken => matches!(as_, As::User | As::Admin | As::SuperAdmin | As::Token),
+        Who::Token => as_ == As::Token,
     }
 }
 
@@ -559,7 +581,9 @@ async fn call(c: &Client, r: &Route, id: i64, bearer: Option<&str>) -> (u16, Str
         .replace("{fileId}", &id.to_string())
         .replace("{v}", "no-such-version")
         .replace("{token}", "no-such-ticket")
-        .replace("{flow}", "no-such-flow");
+        .replace("{flow}", "no-such-flow")
+        .replace("{namespace}", "matrix")
+        .replace("{deliveryId}", &id.to_string());
     if r.method != Method::GET && c.csrf().is_none() {
         c.refresh().await;
     }
@@ -670,9 +694,13 @@ async fn every_route_against_every_kind_of_caller() {
                 name: "tagger",
                 token_hash: &hash,
                 hint: Some(&hint),
-                scopes: &[TokenScope::CatalogRead, TokenScope::FilesRead],
+                scopes: &[
+                    TokenScope::CatalogRead,
+                    TokenScope::FilesRead,
+                    TokenScope::AnnotationsWrite,
+                ],
                 accounts: &[AccountId::new(acc)],
-                namespace: None,
+                namespace: Some("matrix"),
                 expires_at: None,
             },
             0,

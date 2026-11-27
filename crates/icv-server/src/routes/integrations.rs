@@ -10,11 +10,15 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
-use icv_catalog::{AccountId, ApiToken, NewApiToken, TokenId, TokenScope, UserId};
+use icv_catalog::{
+    AccountId, Annotation, ApiToken, AssetId, MAX_ANNOTATION_BYTES, NewApiToken, TokenId,
+    TokenScope, UserId,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use utoipa::ToSchema;
 
-use crate::auth::Admin;
+use crate::auth::{Admin, Caller, TokenAuth};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiJson, ApiPath};
 use crate::state::AppState;
@@ -311,4 +315,337 @@ pub async fn revoke_token(
         .db(move |c| c.writer()?.revoke_api_token(&actor, id, now))
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// Annotations
+
+/// What an integration wrote about an item.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotationItem {
+    pub id: String,
+    pub asset_id: String,
+    pub namespace: String,
+    /// The JSON as written.
+    #[schema(value_type = Object)]
+    pub body: Value,
+    pub created_at: String,
+    pub updated_at: String,
+    /// The name of the token that wrote it (the namespace when unknown).
+    pub source: String,
+}
+
+fn annotation_item(a: &Annotation, source: Option<String>) -> AnnotationItem {
+    AnnotationItem {
+        id: a.id.to_string(),
+        asset_id: a.asset.to_string(),
+        namespace: a.namespace.clone(),
+        body: a.body.clone(),
+        created_at: rfc3339(a.created_at),
+        updated_at: rfc3339(a.updated_at),
+        source: source.unwrap_or_else(|| a.namespace.clone()),
+    }
+}
+
+fn asset_of(id: &str) -> ApiResult<AssetId> {
+    Ok(AssetId::new(id_of("id", id)?))
+}
+
+/// The token behind a write of annotations: only API tokens write them,
+/// with `annotations:write`, in their own namespace.
+async fn writer_token(
+    state: &AppState,
+    caller: &Caller,
+    namespace: &str,
+) -> ApiResult<(std::sync::Arc<TokenAuth>, ApiToken)> {
+    let Caller::Token(t) = caller else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "annotation.token_required",
+        ));
+    };
+    let token = token_by_id(state, t.token)
+        .await?
+        .ok_or_else(ApiError::unauthenticated)?;
+    if !token.scopes.contains(&TokenScope::AnnotationsWrite) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "token.scope_missing")
+            .arg("scope", TokenScope::AnnotationsWrite.as_str()));
+    }
+    let own = token.namespace.clone().unwrap_or_default();
+    if own != namespace {
+        return Err(
+            ApiError::new(StatusCode::FORBIDDEN, "annotation.namespace_forbidden")
+                .arg("namespace", own),
+        );
+    }
+    Ok((t.clone(), token))
+}
+
+/// Most items in one of the agreed lists.
+const MAX_LIST: usize = 1000;
+/// Longest label, face name or object label, in characters.
+const MAX_LABEL: usize = 200;
+/// Longest description, in characters.
+const MAX_DESCRIPTION: usize = 20_000;
+
+/// A box of a face or object: fractions (0 to 1) of the photo as shown,
+/// from its top left.
+fn check_box(v: &Value) -> Result<(), &'static str> {
+    let Some(o) = v.as_object() else {
+        return Err("box must be an object of x, y, width and height");
+    };
+    let n = |k: &str| o.get(k).and_then(Value::as_f64);
+    let (Some(x), Some(y), Some(w), Some(h)) = (n("x"), n("y"), n("width"), n("height")) else {
+        return Err("box needs the numbers x, y, width and height");
+    };
+    let unit = |f: f64| (0.0..=1.0).contains(&f);
+    if !(unit(x) && unit(y) && unit(w) && unit(h)) || w <= 0.0 || h <= 0.0 {
+        return Err("box values are fractions of the photo, from 0 to 1");
+    }
+    if x + w > 1.000_001 || y + h > 1.000_001 {
+        return Err("a box must stay inside the photo");
+    }
+    Ok(())
+}
+
+fn short_text(v: &Value, max: usize) -> bool {
+    v.as_str()
+        .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= max)
+}
+
+/// Checks the agreed keys of an annotation (`labels`, `description`,
+/// `faces`, `objects`); anything else is kept as it is. Returns the key
+/// and why.
+pub(crate) fn check_shapes(body: &Value) -> Result<(), (&'static str, &'static str)> {
+    let Some(map) = body.as_object() else {
+        return Err(("body", "an annotation is a JSON object"));
+    };
+    if let Some(v) = map.get("labels") {
+        let ok = v
+            .as_array()
+            .is_some_and(|a| a.len() <= MAX_LIST && a.iter().all(|l| short_text(l, MAX_LABEL)));
+        if !ok {
+            return Err((
+                "labels",
+                "labels is a list of at most 1000 texts of 1 to 200 characters",
+            ));
+        }
+    }
+    if let Some(v) = map.get("description") {
+        let ok = v
+            .as_str()
+            .is_some_and(|s| s.chars().count() <= MAX_DESCRIPTION);
+        if !ok {
+            return Err((
+                "description",
+                "description is a text of at most 20000 characters",
+            ));
+        }
+    }
+    if let Some(v) = map.get("faces") {
+        let Some(faces) = v.as_array().filter(|a| a.len() <= MAX_LIST) else {
+            return Err(("faces", "faces is a list of at most 1000 faces"));
+        };
+        for f in faces {
+            let Some(o) = f.as_object() else {
+                return Err(("faces", "each face is an object with a box"));
+            };
+            check_box(o.get("box").unwrap_or(&Value::Null)).map_err(|e| ("faces", e))?;
+            if let Some(name) = o.get("name")
+                && !name.is_null()
+                && !short_text(name, MAX_LABEL)
+            {
+                return Err(("faces", "a face's name is a text of 1 to 200 characters"));
+            }
+        }
+    }
+    if let Some(v) = map.get("objects") {
+        let Some(objects) = v.as_array().filter(|a| a.len() <= MAX_LIST) else {
+            return Err(("objects", "objects is a list of at most 1000 objects"));
+        };
+        for f in objects {
+            let Some(o) = f.as_object() else {
+                return Err(("objects", "each object has a label and a box"));
+            };
+            if !o.get("label").is_some_and(|l| short_text(l, MAX_LABEL)) {
+                return Err((
+                    "objects",
+                    "an object's label is a text of 1 to 200 characters",
+                ));
+            }
+            check_box(o.get("box").unwrap_or(&Value::Null)).map_err(|e| ("objects", e))?;
+            if let Some(c) = o.get("confidence")
+                && !c.is_null()
+                && !c.as_f64().is_some_and(|c| (0.0..=1.0).contains(&c))
+            {
+                return Err(("objects", "confidence is a number from 0 to 1"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes (or replaces) the annotation of an item in the token's
+/// namespace. Only API tokens with `annotations:write`, only in their own
+/// namespace, only on items they can see (others, hidden ones included,
+/// are `404`). The text goes into the search index; `annotation.changed`
+/// is sent. The body is the annotation itself: a JSON object of at most
+/// 256 KiB whose agreed keys (`labels`, `description`, `faces`, `objects`)
+/// must have their shapes; other keys are kept as written.
+#[utoipa::path(put, path = "/api/v1/assets/{id}/annotations/{namespace}", tag = "integrations",
+    params(("id" = String, Path), ("namespace" = String, Path)),
+    request_body(content = Object, description = "The annotation"),
+    responses((status = 200, body = AnnotationItem),
+        (status = 403, body = Problem, description = "`annotation.token_required`, `token.scope_missing`, `annotation.namespace_forbidden`"),
+        (status = 404, body = Problem),
+        (status = 422, body = Problem, description = "`validation.failed`: `body` `annotation.not_object` or `annotation.too_large`; `annotation.shape_invalid` on the key")),
+    security(("bearer" = [])))]
+pub async fn put_annotation(
+    State(state): State<AppState>,
+    caller: Caller,
+    ApiPath((id, namespace)): ApiPath<(String, String)>,
+    ApiJson(body): ApiJson<Value>,
+) -> ApiResult<Json<AnnotationItem>> {
+    let (t, token) = writer_token(&state, &caller, &namespace).await?;
+    let asset = asset_of(&id)?;
+    if !body.is_object() {
+        return Err(ApiError::validation("body", "annotation.not_object"));
+    }
+    if body.to_string().len() > MAX_ANNOTATION_BYTES {
+        return Err(
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").field_message(
+                "body",
+                "annotation.too_large",
+                crate::messages::Message::new(crate::messages::ANNOTATION_TOO_LARGE)
+                    .arg("max", MAX_ANNOTATION_BYTES),
+            ),
+        );
+    }
+    if let Err((key, why)) = check_shapes(&body) {
+        return Err(
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed")
+                .field_message(
+                    key,
+                    "annotation.shape_invalid",
+                    crate::messages::Message::new(crate::messages::ANNOTATION_SHAPE_INVALID)
+                        .arg("key", key),
+                )
+                .detail(why),
+        );
+    }
+    let viewer = t.viewer.clone();
+    let now = state.now_ms();
+    let ns = namespace.clone();
+    let written = state
+        .db(move |c| {
+            c.writer()?
+                .put_annotation(&viewer, asset, &ns, &body, now)?;
+            c.reader()?.annotation(&viewer, asset, &ns)
+        })
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(annotation_item(&written, Some(token.name))))
+}
+
+/// The annotation of an item in a namespace (`catalog:read`).
+#[utoipa::path(get, path = "/api/v1/assets/{id}/annotations/{namespace}", tag = "integrations",
+    params(("id" = String, Path), ("namespace" = String, Path)),
+    responses((status = 200, body = AnnotationItem), (status = 404, body = Problem)),
+    security(("session" = []), ("bearer" = [])))]
+pub async fn get_annotation(
+    State(state): State<AppState>,
+    caller: Caller,
+    ApiPath((id, namespace)): ApiPath<(String, String)>,
+) -> ApiResult<Json<AnnotationItem>> {
+    let asset = asset_of(&id)?;
+    let viewer = caller
+        .viewer()
+        .cloned()
+        .ok_or_else(ApiError::unauthenticated)?;
+    let (found, tokens) = state
+        .db(move |c| {
+            let r = c.reader()?;
+            Ok((r.annotation(&viewer, asset, &namespace)?, r.api_tokens()?))
+        })
+        .await?;
+    let a = found.ok_or_else(ApiError::not_found)?;
+    let source = a
+        .token
+        .and_then(|id| tokens.iter().find(|t| t.id == id))
+        .map(|t| t.name.clone());
+    Ok(Json(annotation_item(&a, source)))
+}
+
+/// Deletes the annotation of an item in the token's namespace, under the
+/// same rules as writing it; `404` when there is none.
+#[utoipa::path(delete, path = "/api/v1/assets/{id}/annotations/{namespace}", tag = "integrations",
+    params(("id" = String, Path), ("namespace" = String, Path)),
+    responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem)),
+    security(("bearer" = [])))]
+pub async fn delete_annotation(
+    State(state): State<AppState>,
+    caller: Caller,
+    ApiPath((id, namespace)): ApiPath<(String, String)>,
+) -> ApiResult<StatusCode> {
+    let (t, _) = writer_token(&state, &caller, &namespace).await?;
+    let asset = asset_of(&id)?;
+    let viewer = t.viewer.clone();
+    let now = state.now_ms();
+    let deleted = state
+        .db(move |c| {
+            c.writer()?
+                .delete_annotation(&viewer, asset, &namespace, now)
+        })
+        .await?;
+    if deleted {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn agreed_shapes() {
+        let box_ = json!({"x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4});
+        assert!(check_shapes(&json!({})).is_ok());
+        assert!(
+            check_shapes(&json!({
+                "labels": ["boat", "sea"],
+                "description": "A boat at sea.",
+                "faces": [{"box": box_, "name": "Alex"}, {"box": box_, "name": null}],
+                "objects": [{"label": "boat", "box": box_, "confidence": 0.93}],
+                "model": {"name": "anything", "version": 3}
+            }))
+            .is_ok()
+        );
+        for (bad, key) in [
+            (json!([1, 2]), "body"),
+            (json!({"labels": "boat"}), "labels"),
+            (json!({"labels": ["", "x"]}), "labels"),
+            (json!({"labels": [1]}), "labels"),
+            (json!({"description": 3}), "description"),
+            (json!({"faces": [{"name": "Alex"}]}), "faces"),
+            (
+                json!({"faces": [{"box": {"x": 0.9, "y": 0, "width": 0.2, "height": 0.1}}]}),
+                "faces",
+            ),
+            (
+                json!({"faces": [{"box": {"x": -0.1, "y": 0, "width": 0.2, "height": 0.1}}]}),
+                "faces",
+            ),
+            (json!({"objects": [{"box": box_}]}), "objects"),
+            (
+                json!({"objects": [{"label": "x", "box": box_, "confidence": 2}]}),
+                "objects",
+            ),
+        ] {
+            assert_eq!(check_shapes(&bad).map_err(|e| e.0), Err(key), "{bad}");
+        }
+    }
 }
