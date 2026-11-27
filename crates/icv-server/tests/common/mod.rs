@@ -46,6 +46,9 @@ pub fn options(dir: &std::path::Path) -> ServerOptions {
     o.scheduler_recheck = Duration::from_millis(500);
     o.notify_interval = Duration::from_millis(100);
     o.webhook_interval = Duration::from_millis(100);
+    // Nor Telegram.
+    o.use_channel_stand_in("http://127.0.0.1:9", Vec::new())
+        .unwrap();
     // Nor GitHub, nor a Docker of the machine running the tests.
     o.updates.use_github_stand_in("http://127.0.0.1:9").unwrap();
     o.updates.docker_socket = dir.join("no-docker.sock");

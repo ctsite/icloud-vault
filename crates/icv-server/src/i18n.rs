@@ -48,6 +48,14 @@ impl Lang {
             Self::En
         }
     }
+
+    /// The language's tag.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::ZhTw => "zh-TW",
+        }
+    }
 }
 
 /// The English keys the server has a Traditional Chinese text for.

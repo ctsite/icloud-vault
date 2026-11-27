@@ -176,6 +176,9 @@ fn every_error_code_has_a_message() {
         "annotation.not_object",
         "annotation.too_large",
         "annotation.shape_invalid",
+        "channel.email_invalid",
+        "channel.chat_invalid",
+        "network.port_invalid",
     ];
     for c in codes {
         assert_ne!(

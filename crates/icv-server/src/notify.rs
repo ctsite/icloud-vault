@@ -15,7 +15,7 @@
 //! * the system's (certificates, network): administrators, outside the
 //!   centre when they want system notices.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use icv_catalog::{AccountId, NotificationId, RunKind, RunStatus, SyncRunId, UserId};
 use serde_json::Value;
@@ -36,11 +36,15 @@ pub enum Category {
     AccountProblems,
     SyncReports,
     System,
+    /// About the person's own sign-in (a passkey added, a password
+    /// changed): always sent to the channels they receive.
+    Security,
 }
 
 pub fn category(kind: &str) -> Category {
     match kind {
         "sync.completed" | "sync.started" => Category::SyncReports,
+        k if k.starts_with("security.") => Category::Security,
         k if k.starts_with("tls.")
             || k.starts_with("network.")
             || k.starts_with("update.")
@@ -57,6 +61,7 @@ fn wants(p: &NotificationPreferences, c: Category) -> bool {
         Category::AccountProblems => p.account_problems,
         Category::SyncReports => p.sync_reports,
         Category::System => p.system,
+        Category::Security => true,
     }
 }
 
@@ -106,6 +111,9 @@ pub(crate) async fn dispatch_loop(state: AppState) {
         if rows.is_empty() {
             continue;
         }
+        // One message per place: the same text for several people at a
+        // shared address goes there once.
+        let mut sent = HashSet::new();
         for (user, n) in rows {
             let id = n.id;
             let view = view_of(n, &names);
@@ -114,7 +122,7 @@ pub(crate) async fn dispatch_loop(state: AppState) {
                 event: "notification".into(),
                 data: serde_json::to_value(&view).unwrap_or(Value::Null),
             });
-            deliver(&state, user, &view).await;
+            deliver(&state, user, &view, &mut sent).await;
             cursor = id;
             let now = state.now_ms();
             let _ = state
@@ -177,8 +185,71 @@ async fn language_of(state: &AppState, u: &icv_catalog::User) -> Lang {
     Lang::of(default.as_deref())
 }
 
-/// Sends a notification to the user's external channels.
-async fn deliver(state: &AppState, user: UserId, view: &NotificationView) {
+/// How messages leave the server now.
+pub(crate) async fn send_context(state: &AppState) -> channels::SendContext {
+    let instance = crate::routes::settings::instance_name(state)
+        .await
+        .unwrap_or_else(|_| crate::routes::settings::DEFAULT_NAME.into());
+    let o = state.options();
+    let stand_in = o
+        .channel_stand_in
+        .as_ref()
+        .filter(|_| cfg!(debug_assertions));
+    channels::SendContext {
+        timeout: o.channel_timeout,
+        instance,
+        telegram_api: stand_in.map_or_else(
+            || channels::TELEGRAM_API.to_owned(),
+            |s| s.telegram_api.clone(),
+        ),
+        smtp_tls: match stand_in.filter(|s| !s.smtp_roots.is_empty()) {
+            Some(s) => {
+                let mut roots = rustls::RootCertStore::empty();
+                for c in &s.smtp_roots {
+                    let _ = roots.add(c.clone());
+                }
+                Ok(crate::smtp::tls_config_with_roots(roots))
+            }
+            None => channels::system_smtp_tls(),
+        },
+    }
+}
+
+/// What the generic webhook channel posts about a notification.
+fn webhook_data(
+    id: &str,
+    view: &NotificationView,
+    user: &icv_catalog::User,
+    lang: Lang,
+    title: &str,
+    body: Option<&str>,
+) -> Value {
+    serde_json::json!({
+        "id": id,
+        "type": "notification",
+        "createdAt": view.created_at,
+        "user": { "id": user.id.to_string(), "username": user.username },
+        "notification": {
+            "id": view.id,
+            "code": view.code,
+            "severity": view.severity,
+            "language": lang.tag(),
+            "title": title,
+            "body": body,
+            "message": { "title": view.title, "body": view.body, "args": view.args },
+            "account": view.account,
+        },
+    })
+}
+
+/// Sends a notification to the user's external channels. `sent` holds the
+/// places and texts already sent in this round.
+async fn deliver(
+    state: &AppState,
+    user: UserId,
+    view: &NotificationView,
+    sent: &mut HashSet<(i64, String, String)>,
+) {
     let found = state
         .db(move |c| {
             let r = c.reader()?;
@@ -205,22 +276,33 @@ async fn deliver(state: &AppState, user: UserId, view: &NotificationView) {
         _ => "information_source",
     };
     let notification = view.id.parse::<i64>().ok().map(NotificationId::new);
+    let cx = send_context(state).await;
+    let message_id = format!("ntf_{}", view.id);
     for ch in channels.into_iter().filter(|c| c.enabled) {
         let Ok(cfg) = channels::open(state.keys(), &ch) else {
             continue;
         };
         let sub = subs.iter().find(|s| s.channel == ch.id);
-        let Some(topic) = topic_for(&cfg, sub) else {
+        let Some(address) = channels::address_for(&cfg, sub) else {
             continue;
         };
+        // The webhook gets each person's copy (it says whose it is).
+        if !matches!(cfg, channels::Config::Webhook(_)) {
+            let text = format!("{title}\n{}", body.as_deref().unwrap_or(""));
+            if !sent.insert((ch.id.get(), address.clone(), text)) {
+                continue;
+            }
+        }
         let msg = Outgoing {
             title: &title,
             body: body.as_deref().unwrap_or(""),
             priority,
             tags,
+            id: &message_id,
+            data: webhook_data(&message_id, view, &u, lang, &title, body.as_deref()),
         };
-        let r = channels::send(&cfg, &topic, &msg, state.options().channel_timeout).await;
-        let (sent, error) = match &r {
+        let r = channels::send(&cx, &cfg, &address, &msg).await;
+        let (ok, error) = match &r {
             Ok(()) => (true, None),
             Err(e) => (false, Some(e.clone())),
         };
@@ -235,7 +317,7 @@ async fn deliver(state: &AppState, user: UserId, view: &NotificationView) {
                     cid,
                     Some(user),
                     false,
-                    sent,
+                    ok,
                     1,
                     error.as_deref(),
                     now,
@@ -245,25 +327,16 @@ async fn deliver(state: &AppState, user: UserId, view: &NotificationView) {
     }
 }
 
-/// The topic a person gets a channel on: their own, or the shared one
-/// unless they turned the channel off.
-pub fn topic_for(
-    cfg: &channels::NtfyConfig,
-    sub: Option<&icv_catalog::Subscription>,
-) -> Option<String> {
-    match sub {
-        Some(s) if !s.enabled => None,
-        Some(s) => s.address.clone().or_else(|| cfg.topic.clone()),
-        None => cfg.topic.clone(),
-    }
-}
-
 /// Sends a test message to one person through one channel; the error is
-/// technical English.
+/// technical English (`no address` when there is nowhere to send it). A
+/// test goes to the person's address even when they turned the channel
+/// off, so they can try before turning it on; an administrator's test of
+/// email without an address of theirs goes to the sender's address.
 pub async fn send_test(
     state: &AppState,
     channel: icv_catalog::ChannelId,
     user: UserId,
+    admin: bool,
 ) -> Result<(), String> {
     let found = state
         .db(move |c| {
@@ -280,26 +353,43 @@ pub async fn send_test(
         return Err("no such channel".into());
     };
     let cfg = channels::open(state.keys(), &ch).map_err(|e| e.code.to_owned())?;
-    // A test goes to the person's address even when they turned the
-    // channel off, so they can try before turning it on.
-    let topic = sub
+    let address = sub
         .as_ref()
         .and_then(|s| s.address.clone())
-        .or_else(|| cfg.topic.clone())
-        .ok_or_else(|| "no topic".to_owned())?;
+        .or_else(|| cfg.default_address())
+        .or_else(|| match &cfg {
+            channels::Config::Email(e) if admin => Some(e.from.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| "no address".to_owned())?;
     let lang = language_of(state, &u).await;
-    let instance = crate::routes::settings::instance_name(state)
-        .await
-        .unwrap_or_else(|_| crate::routes::settings::DEFAULT_NAME.into());
-    let n = Notice::new(m::NOTE_TEST_TITLE, Some(m::NOTE_TEST_BODY)).arg("instance", instance);
+    let cx = send_context(state).await;
+    let n = Notice::new(m::NOTE_TEST_TITLE, Some(m::NOTE_TEST_BODY))
+        .arg("instance", cx.instance.clone());
     let (title, body) = i18n::render(lang, &n.title, n.body.as_deref(), &n.args);
+    let id = format!("test_{}", crate::util::random_alphanumeric(16));
     let msg = Outgoing {
         title: &title,
         body: body.as_deref().unwrap_or(""),
         priority: 3,
         tags: "test_tube",
+        id: &id,
+        data: serde_json::json!({
+            "id": id,
+            "type": "notification.test",
+            "createdAt": crate::util::rfc3339(state.now_ms()),
+            "user": { "id": u.id.to_string(), "username": u.username },
+            "notification": {
+                "code": "channel.test",
+                "severity": "info",
+                "language": lang.tag(),
+                "title": title,
+                "body": body,
+                "message": { "title": n.title, "body": n.body, "args": n.args },
+            },
+        }),
     };
-    let r = channels::send(&cfg, &topic, &msg, state.options().channel_timeout).await;
+    let r = channels::send(&cx, &cfg, &address, &msg).await;
     let now = state.now_ms();
     let err = r.as_ref().err().cloned();
     let _ = state

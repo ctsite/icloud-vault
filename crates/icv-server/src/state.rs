@@ -205,6 +205,10 @@ pub struct ServerOptions {
     pub notify_interval: Duration,
     /// How long one message to an external channel may take.
     pub channel_timeout: Duration,
+    /// Stand-ins for Telegram's Bot API and mail servers' certificates
+    /// (tests; only debug builds use it). Set it with
+    /// [`ServerOptions::use_channel_stand_in`].
+    pub channel_stand_in: Option<ChannelStandIn>,
     /// How often the webhook worker looks for new events and due
     /// deliveries (a test or a resend wakes it sooner).
     pub webhook_interval: Duration,
@@ -267,6 +271,7 @@ impl ServerOptions {
             event_buffer: 512,
             notify_interval: Duration::from_secs(1),
             channel_timeout: Duration::from_secs(10),
+            channel_stand_in: None,
             webhook_interval: Duration::from_secs(2),
             webhook_timeout: Duration::from_secs(10),
             webhook_retry: icv_catalog::RetryPolicy::default(),
@@ -281,6 +286,34 @@ impl ServerOptions {
         }
     }
 
+    /// Sends Telegram messages to a stand-in at `telegram_api` (loopback
+    /// only) and trusts `smtp_roots` for mail servers' certificates
+    /// instead of the system's. Only debug builds accept it.
+    pub fn use_channel_stand_in(
+        &mut self,
+        telegram_api: &str,
+        smtp_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
+    ) -> Result<(), String> {
+        if !cfg!(debug_assertions) {
+            return Err("stand-ins for channels are accepted only by debug builds".into());
+        }
+        let loopback = reqwest::Url::parse(telegram_api)
+            .ok()
+            .and_then(|u| {
+                u.host_str()
+                    .and_then(|h| h.trim_matches(['[', ']']).parse::<IpAddr>().ok())
+            })
+            .is_some_and(|ip| ip.is_loopback());
+        if !loopback {
+            return Err("the Telegram stand-in must be on a loopback address".into());
+        }
+        self.channel_stand_in = Some(ChannelStandIn {
+            telegram_api: telegram_api.trim_end_matches('/').to_owned(),
+            smtp_roots,
+        });
+        Ok(())
+    }
+
     /// Sends everything meant for Apple to a stand-in at `base` instead
     /// (only debug builds, only on loopback; see
     /// [`icv_engine::stand_in_realm`]).
@@ -288,6 +321,15 @@ impl ServerOptions {
         self.apple_realm = Some(icv_engine::stand_in_realm(base)?);
         Ok(())
     }
+}
+
+/// Stand-ins for what notification channels reach (tests).
+#[derive(Clone)]
+pub struct ChannelStandIn {
+    /// Telegram's Bot API, on a loopback address.
+    pub telegram_api: String,
+    /// The certificates mail servers are trusted by.
+    pub smtp_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
 }
 
 /// An event for the open event streams.

@@ -1,6 +1,7 @@
-//! External notification channels: administrators set them up; each user
-//! chooses whether to receive them and where (their own ntfy topic), and
-//! can send themself a test.
+//! External notification channels: administrators set them up (ntfy,
+//! email, Telegram, Discord, a generic webhook); each user chooses whether
+//! to receive them and, where the kind allows, where (their own ntfy
+//! topic, email address or Telegram chat), and can send themself a test.
 
 use axum::Json;
 use axum::extract::State;
@@ -11,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::auth::{Admin, SignedIn};
-use crate::channels::{self, NtfyConfig};
+use crate::channels::{self, Config};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiJson, ApiPath, parse_id};
+use crate::messages::{self as m, Message};
 use crate::routes::views::double_option;
 use crate::state::AppState;
 use crate::util::rfc3339;
@@ -24,17 +26,114 @@ fn channel_id(id: &str) -> ApiResult<ChannelId> {
         .map_err(|_| ApiError::not_found())
 }
 
-/// A channel's settings as administrators see them: secrets never, only
-/// whether one is set.
+/// ntfy's settings as administrators see them.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ChannelSettingsView {
+pub struct NtfySettingsView {
     /// `ntfy`.
     pub kind: String,
     pub server_url: String,
     /// The topic for everyone who chose none of their own.
     pub topic: String,
     pub token_set: bool,
+}
+
+/// Email's settings as administrators see them.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EmailSettingsView {
+    /// `email`.
+    pub kind: String,
+    pub host: String,
+    pub port: u16,
+    /// `starttls`, `tls` or `none`.
+    pub security: String,
+    pub username: Option<String>,
+    pub password_set: bool,
+    /// The sender's address.
+    pub from: String,
+}
+
+/// Telegram's settings as administrators see them.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramSettingsView {
+    /// `telegram`.
+    pub kind: String,
+    /// The chat for everyone who chose none of their own.
+    pub chat_id: String,
+    pub bot_token_set: bool,
+}
+
+/// Discord's settings: only whether its webhook address (its secret) is
+/// set.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordSettingsView {
+    /// `discord`.
+    pub kind: String,
+    pub webhook_url_set: bool,
+}
+
+/// A generic webhook's settings.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WebhookSettingsView {
+    /// `webhook`.
+    pub kind: String,
+    pub url: String,
+    pub secret_set: bool,
+}
+
+/// A channel's settings as administrators see them: secrets never, only
+/// whether one is set.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum ChannelSettingsView {
+    Ntfy(NtfySettingsView),
+    Email(EmailSettingsView),
+    Telegram(TelegramSettingsView),
+    Discord(DiscordSettingsView),
+    Webhook(WebhookSettingsView),
+}
+
+fn is_set(s: Option<&String>) -> bool {
+    s.is_some_and(|t| !t.is_empty())
+}
+
+fn settings_view(cfg: &Config) -> ChannelSettingsView {
+    let kind = cfg.kind().to_owned();
+    match cfg {
+        Config::Ntfy(c) => ChannelSettingsView::Ntfy(NtfySettingsView {
+            kind,
+            server_url: c.server.clone(),
+            topic: c.topic.clone().unwrap_or_default(),
+            token_set: is_set(c.token.as_ref()),
+        }),
+        Config::Email(c) => ChannelSettingsView::Email(EmailSettingsView {
+            kind,
+            host: c.host.clone(),
+            port: c.port,
+            security: c.security.clone(),
+            username: c.username.clone(),
+            password_set: is_set(c.password.as_ref()),
+            from: c.from.clone(),
+        }),
+        Config::Telegram(c) => ChannelSettingsView::Telegram(TelegramSettingsView {
+            kind,
+            chat_id: c.chat_id.clone().unwrap_or_default(),
+            bot_token_set: is_set(c.bot_token.as_ref()),
+        }),
+        Config::Discord(c) => ChannelSettingsView::Discord(DiscordSettingsView {
+            kind,
+            webhook_url_set: is_set(c.webhook_url.as_ref()),
+        }),
+        Config::Webhook(c) => ChannelSettingsView::Webhook(WebhookSettingsView {
+            kind,
+            url: c.url.clone(),
+            secret_set: is_set(c.secret.as_ref()),
+        }),
+    }
 }
 
 /// What the last message through a channel did.
@@ -51,11 +150,13 @@ pub struct LastDelivery {
 #[serde(rename_all = "camelCase")]
 pub struct ChannelConfig {
     pub id: String,
+    /// `ntfy`, `email`, `telegram`, `discord` or `webhook`.
     pub kind: String,
     pub name: String,
     pub enabled: bool,
     pub settings: ChannelSettingsView,
-    /// Users who receive it (chose it on Me, or take the shared topic).
+    /// Enabled users who receive it (at their own address or the shared
+    /// one).
     pub recipients: usize,
     pub last_delivery: Option<LastDelivery>,
 }
@@ -85,27 +186,21 @@ async fn view(state: &AppState, c: &Channel) -> ApiResult<ChannelConfig> {
     let recipients = users
         .iter()
         .filter(|u| !u.disabled)
-        .filter(|u| crate::notify::topic_for(&cfg, subs.iter().find(|s| s.user == u.id)).is_some())
+        .filter(|u| channels::address_for(&cfg, subs.iter().find(|s| s.user == u.id)).is_some())
         .count();
     Ok(ChannelConfig {
         id: c.id.to_string(),
         kind: c.kind.clone(),
         name: c.name.clone(),
         enabled: c.enabled,
-        settings: ChannelSettingsView {
-            kind: c.kind.clone(),
-            server_url: cfg.server.clone(),
-            topic: cfg.topic.clone().unwrap_or_default(),
-            token_set: cfg.token.as_deref().is_some_and(|t| !t.is_empty()),
-        },
+        settings: settings_view(&cfg),
         recipients,
         last_delivery: last.map(|d| {
             let ok = d.status == "sent";
             LastDelivery {
                 at: rfc3339(d.created_at),
                 ok,
-                error: (!ok)
-                    .then(|| problem("channel.send_failed", crate::messages::CHANNEL_SEND_FAILED)),
+                error: (!ok).then(|| problem("channel.send_failed", m::CHANNEL_SEND_FAILED)),
             }
         }),
     })
@@ -127,19 +222,47 @@ pub async fn list_channels(
     Ok(Json(ChannelConfigList { items }))
 }
 
-/// A channel's settings as sent: the kind and its fields, the secret as a
-/// plain value.
+/// A channel's settings as sent: the kind and its fields. A secret given
+/// as a string is set, as null is cleared, and left out is kept.
+///
+/// * `ntfy`: `serverUrl`, `topic`, `token` (secret);
+/// * `email`: `host`, `port` (587 when new), `security` (`starttls` when
+///   new, `tls`, `none`), `username` (null clears it), `password` (secret),
+///   `from`;
+/// * `telegram`: `chatId`, `botToken` (secret);
+/// * `discord`: `webhookUrl` (secret: the address is the key);
+/// * `webhook`: `url`, `secret` (signs the requests as integration
+///   webhooks are signed; none: unsigned).
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ChannelSettingsInput {
-    /// `ntfy` (the only kind so far).
     pub kind: String,
     pub server_url: Option<String>,
     pub topic: Option<String>,
-    /// Left out: kept; null: cleared.
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>)]
     pub token: Option<Option<String>>,
+    pub host: Option<String>,
+    pub port: Option<i64>,
+    pub security: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub username: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub password: Option<Option<String>>,
+    pub from: Option<String>,
+    pub chat_id: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub bot_token: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub webhook_url: Option<Option<String>>,
+    pub url: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<String>)]
+    pub secret: Option<Option<String>>,
 }
 
 impl std::fmt::Debug for ChannelSettingsInput {
@@ -147,6 +270,45 @@ impl std::fmt::Debug for ChannelSettingsInput {
         f.debug_struct("ChannelSettingsInput")
             .field("kind", &self.kind)
             .finish_non_exhaustive()
+    }
+}
+
+impl ChannelSettingsInput {
+    /// The fields given, by their names in the request.
+    fn given(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let mut add = |name, set: bool| {
+            if set {
+                out.push(name);
+            }
+        };
+        add("serverUrl", self.server_url.is_some());
+        add("topic", self.topic.is_some());
+        add("token", self.token.is_some());
+        add("host", self.host.is_some());
+        add("port", self.port.is_some());
+        add("security", self.security.is_some());
+        add("username", self.username.is_some());
+        add("password", self.password.is_some());
+        add("from", self.from.is_some());
+        add("chatId", self.chat_id.is_some());
+        add("botToken", self.bot_token.is_some());
+        add("webhookUrl", self.webhook_url.is_some());
+        add("url", self.url.is_some());
+        add("secret", self.secret.is_some());
+        out
+    }
+}
+
+/// The fields each kind takes.
+fn fields_of(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "ntfy" => &["serverUrl", "topic", "token"],
+        "email" => &["host", "port", "security", "username", "password", "from"],
+        "telegram" => &["chatId", "botToken"],
+        "discord" => &["webhookUrl"],
+        "webhook" => &["url", "secret"],
+        _ => &[],
     }
 }
 
@@ -168,43 +330,153 @@ fn invalid() -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed")
 }
 
-/// Applies settings to a configuration; the problems go into `err`.
-fn apply(cfg: &mut NtfyConfig, kind: &str, s: ChannelSettingsInput, err: &mut ApiError) {
+/// A secret as given: a string sets it (`None` when empty), null clears.
+fn secret_of(v: Option<String>) -> Option<String> {
+    v.filter(|t| !t.is_empty())
+}
+
+/// Whether a secret or a short setting can be stored: at most 512
+/// characters, no control characters.
+fn plain(v: Option<&String>) -> bool {
+    v.is_none_or(|t| t.len() <= 512 && !t.chars().any(char::is_control))
+}
+
+fn text(v: Option<String>) -> Option<String> {
+    v.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())
+}
+
+/// Applies settings to a channel's configuration; the problems go into
+/// `err`.
+fn apply(cfg: &mut Config, s: ChannelSettingsInput, err: &mut ApiError) {
+    let kind = cfg.kind();
     if s.kind != kind {
         *err = err
             .clone()
             .field("settings.kind", "channel.kind_unsupported");
         return;
     }
-    if let Some(u) = s.server_url {
-        cfg.server = u.trim().trim_end_matches('/').to_owned();
-    }
-    if let Some(t) = s.topic {
-        cfg.topic = Some(t.trim().to_owned()).filter(|t| !t.is_empty());
-    }
-    if let Some(t) = s.token {
-        cfg.token = t.filter(|t| !t.is_empty());
-    }
-    if cfg.server.is_empty() {
-        *err = err.clone().field("settings.serverUrl", "channel.required");
-    } else if !channels::valid_server(&cfg.server) {
-        *err = err
-            .clone()
-            .field("settings.serverUrl", "channel.url_invalid");
-    }
-    match cfg.topic.as_deref() {
-        None => *err = err.clone().field("settings.topic", "channel.required"),
-        Some(t) if !channels::valid_topic(t) => {
-            *err = err.clone().field("settings.topic", "channel.topic_invalid");
+    for f in s.given() {
+        if !fields_of(kind).contains(&f) {
+            *err = err.clone().field(&format!("settings.{f}"), "value.invalid");
         }
-        Some(_) => {}
     }
-    if cfg
-        .token
-        .as_deref()
-        .is_some_and(|t| t.len() > 512 || t.chars().any(char::is_control))
-    {
-        *err = err.clone().field("settings.token", "value.invalid");
+    let mut field = |name: &str, code: &str| {
+        *err = err.clone().field(&format!("settings.{name}"), code);
+    };
+    match cfg {
+        Config::Ntfy(c) => {
+            if let Some(u) = s.server_url {
+                c.server = u.trim().trim_end_matches('/').to_owned();
+            }
+            if let Some(t) = s.topic {
+                c.topic = text(Some(t));
+            }
+            if let Some(t) = s.token {
+                c.token = secret_of(t);
+            }
+            if c.server.is_empty() {
+                field("serverUrl", "channel.required");
+            } else if !channels::valid_server(&c.server) {
+                field("serverUrl", "channel.url_invalid");
+            }
+            match c.topic.as_deref() {
+                None => field("topic", "channel.required"),
+                Some(t) if !channels::valid_topic(t) => field("topic", "channel.topic_invalid"),
+                Some(_) => {}
+            }
+            if !plain(c.token.as_ref()) {
+                field("token", "value.invalid");
+            }
+        }
+        Config::Email(c) => {
+            if let Some(h) = s.host {
+                c.host = h.trim().to_owned();
+            }
+            if let Some(p) = s.port {
+                match u16::try_from(p) {
+                    Ok(p) if p > 0 => c.port = p,
+                    _ => field("port", "network.port_invalid"),
+                }
+            }
+            if let Some(sec) = s.security {
+                if crate::smtp::Security::parse(&sec).is_some() {
+                    c.security = sec;
+                } else {
+                    field("security", "value.invalid");
+                }
+            }
+            if let Some(u) = s.username {
+                c.username = text(u);
+            }
+            if let Some(p) = s.password {
+                c.password = secret_of(p);
+            }
+            if let Some(f) = s.from {
+                c.from = f.trim().to_owned();
+            }
+            if c.host.is_empty() {
+                field("host", "channel.required");
+            } else if !crate::smtp::valid_host(&c.host) {
+                field("host", "value.invalid");
+            }
+            if c.from.is_empty() {
+                field("from", "channel.required");
+            } else if !crate::smtp::valid_address(&c.from) {
+                field("from", "channel.email_invalid");
+            }
+            if !plain(c.username.as_ref()) {
+                field("username", "value.invalid");
+            }
+            if !plain(c.password.as_ref()) {
+                field("password", "value.invalid");
+            }
+        }
+        Config::Telegram(c) => {
+            if let Some(chat) = s.chat_id {
+                c.chat_id = text(Some(chat));
+            }
+            if let Some(t) = s.bot_token {
+                c.bot_token = secret_of(t).map(|t| t.trim().to_owned());
+            }
+            match c.bot_token.as_deref() {
+                None => field("botToken", "channel.required"),
+                Some(t) if !channels::valid_bot_token(t) => field("botToken", "value.invalid"),
+                Some(_) => {}
+            }
+            match c.chat_id.as_deref() {
+                None => field("chatId", "channel.required"),
+                Some(chat) if !channels::valid_chat(chat) => {
+                    field("chatId", "channel.chat_invalid")
+                }
+                Some(_) => {}
+            }
+        }
+        Config::Discord(c) => {
+            if let Some(u) = s.webhook_url {
+                c.webhook_url = secret_of(u).map(|u| u.trim().to_owned());
+            }
+            match c.webhook_url.as_deref() {
+                None => field("webhookUrl", "channel.required"),
+                Some(u) if !channels::valid_url(u) => field("webhookUrl", "channel.url_invalid"),
+                Some(_) => {}
+            }
+        }
+        Config::Webhook(c) => {
+            if let Some(u) = s.url {
+                c.url = u.trim().to_owned();
+            }
+            if let Some(sec) = s.secret {
+                c.secret = secret_of(sec);
+            }
+            if c.url.is_empty() {
+                field("url", "channel.required");
+            } else if !channels::valid_url(&c.url) {
+                field("url", "channel.url_invalid");
+            }
+            if !plain(c.secret.as_ref()) {
+                field("secret", "value.invalid");
+            }
+        }
     }
 }
 
@@ -229,14 +501,13 @@ pub async fn create_channel(
     let mut err = invalid();
     let name = channel_name(&req.name, &mut err);
     let kind = req.settings.kind.clone();
-    if !channels::KINDS.contains(&kind.as_str()) {
+    let Some(mut cfg) = Config::empty(&kind) else {
         return Err(ApiError::validation(
             "settings.kind",
             "channel.kind_unsupported",
         ));
-    }
-    let mut cfg = NtfyConfig::default();
-    apply(&mut cfg, &kind, req.settings, &mut err);
+    };
+    apply(&mut cfg, req.settings, &mut err);
     let Some(name) = name.filter(|_| err.fields.is_empty()) else {
         return Err(err);
     };
@@ -245,7 +516,7 @@ pub async fn create_channel(
     let keys = state.keys().clone();
     let enabled = req.enabled;
     // Made with a placeholder, then sealed under its id.
-    let placeholder = channels::seal(&keys, "channel/new", &NtfyConfig::default());
+    let placeholder = channels::seal(&keys, "channel/new", &Config::Ntfy(Default::default()));
     let id = state
         .db(move |c| {
             let mut w = c.writer()?;
@@ -310,7 +581,7 @@ pub async fn update_channel(
     let name = req.name.as_deref().and_then(|n| channel_name(n, &mut err));
     let sealed = match req.settings {
         Some(set) => {
-            apply(&mut cfg, &c.kind, set, &mut err);
+            apply(&mut cfg, set, &mut err);
             Some(channels::seal(state.keys(), &channels::context(id), &cfg))
         }
         None => None,
@@ -370,7 +641,7 @@ pub struct DeliveryView {
     pub test: bool,
     /// `sent` or `failed`.
     pub status: String,
-    /// Why it failed (technical English).
+    /// Why it failed (technical English, never a secret).
     pub error: Option<String>,
     pub created_at: String,
 }
@@ -422,13 +693,16 @@ pub async fn list_deliveries(
 #[serde(rename_all = "camelCase")]
 pub struct MyChannel {
     pub id: String,
-    /// `ntfy`, later `email`, `telegram`, `discord`, `webhook`.
+    /// `ntfy`, `email`, `telegram`, `discord` or `webhook`.
     pub kind: String,
     pub name: String,
-    /// The user's own topic; null when they use the shared one.
+    /// The user's own address (ntfy topic, email address, Telegram chat);
+    /// null when they use the shared one. Discord and webhooks have none.
     pub address: Option<String>,
-    /// The shared topic, if the channel has one.
+    /// The shared address (ntfy's topic, Telegram's chat), if any.
     pub default_address: Option<String>,
+    /// Whether the user may give an address of their own.
+    pub takes_address: bool,
     pub enabled: bool,
 }
 
@@ -437,21 +711,22 @@ pub struct MyChannelList {
     pub items: Vec<MyChannel>,
 }
 
-fn my_view(c: &Channel, cfg: &NtfyConfig, sub: Option<&Subscription>) -> MyChannel {
+fn my_view(c: &Channel, cfg: &Config, sub: Option<&Subscription>) -> MyChannel {
     MyChannel {
         id: c.id.to_string(),
         kind: c.kind.clone(),
         name: c.name.clone(),
         address: sub.and_then(|s| s.address.clone()),
-        default_address: cfg.topic.clone(),
-        enabled: c.enabled && crate::notify::topic_for(cfg, sub).is_some(),
+        default_address: cfg.default_address().filter(|a| !a.is_empty()),
+        takes_address: cfg.takes_addresses(),
+        enabled: c.enabled && channels::address_for(cfg, sub).is_some(),
     }
 }
 
 async fn mine(
     state: &AppState,
     user: UserId,
-) -> ApiResult<Vec<(Channel, NtfyConfig, Option<Subscription>)>> {
+) -> ApiResult<Vec<(Channel, Config, Option<Subscription>)>> {
     let (rows, subs) = state
         .db(move |c| {
             let r = c.reader()?;
@@ -490,17 +765,39 @@ pub async fn my_channels(
 #[serde(deny_unknown_fields)]
 pub struct MyChannelChange {
     pub enabled: Option<bool>,
-    /// The user's own topic; null to use the shared one.
+    /// The user's own address (ntfy topic, email address, Telegram chat);
+    /// null to use the shared one.
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>)]
     pub address: Option<Option<String>>,
+}
+
+/// The code of an address that does not fit the channel's kind.
+fn address_invalid(cfg: &Config) -> &'static str {
+    match cfg {
+        Config::Ntfy(_) => "channel.topic_invalid",
+        Config::Email(_) => "channel.email_invalid",
+        Config::Telegram(_) => "channel.chat_invalid",
+        Config::Discord(_) | Config::Webhook(_) => "value.invalid",
+    }
+}
+
+/// `409 channel.no_address`, worded for the kind.
+fn no_address(cfg: &Config) -> ApiError {
+    let e = ApiError::new(StatusCode::CONFLICT, "channel.no_address");
+    match cfg {
+        Config::Email(_) => e.with_message(Message::new(m::CHANNEL_NO_ADDRESS_EMAIL)),
+        Config::Telegram(_) => e.with_message(Message::new(m::CHANNEL_NO_ADDRESS_CHAT)),
+        _ => e,
+    }
 }
 
 /// Receives a channel or not, and where.
 #[utoipa::path(patch, path = "/api/v1/me/notification-channels/{id}", tag = "me",
     params(("id" = String, Path)), request_body = MyChannelChange,
     responses((status = 200, body = MyChannel), (status = 404, body = Problem),
-              (status = 409, body = Problem), (status = 422, body = Problem)),
+              (status = 409, body = Problem, description = "`channel.no_address`: turning on a channel without an address of one's own and without a shared one"),
+              (status = 422, body = Problem, description = "`address`: `channel.topic_invalid`, `channel.email_invalid`, `channel.chat_invalid`, or `value.invalid` for a kind that takes none")),
     security(("session" = []), ("csrf" = [])))]
 pub async fn update_my_channel(
     State(state): State<AppState>,
@@ -516,9 +813,10 @@ pub async fn update_my_channel(
         .find(|(c, _, _)| c.id == id)
         .ok_or_else(ApiError::not_found)?;
     let address = match req.address {
-        Some(Some(a)) if !a.is_empty() => {
-            if !channels::valid_topic(&a) {
-                return Err(ApiError::validation("address", "channel.topic_invalid"));
+        Some(Some(a)) if !a.trim().is_empty() => {
+            let a = a.trim().to_owned();
+            if !cfg.valid_address(&a) {
+                return Err(ApiError::validation("address", address_invalid(&cfg)));
             }
             Some(a)
         }
@@ -527,9 +825,9 @@ pub async fn update_my_channel(
     };
     let enabled = req
         .enabled
-        .unwrap_or_else(|| crate::notify::topic_for(&cfg, sub.as_ref()).is_some());
-    if enabled && address.is_none() && cfg.topic.is_none() {
-        return Err(ApiError::new(StatusCode::CONFLICT, "channel.no_address"));
+        .unwrap_or_else(|| channels::address_for(&cfg, sub.as_ref()).is_some());
+    if enabled && address.is_none() && cfg.default_address().is_none() {
+        return Err(no_address(&cfg));
     }
     let now = state.now_ms();
     let a2 = address.clone();
@@ -554,17 +852,8 @@ pub struct TestResult {
     pub sent: bool,
 }
 
-async fn test_to(state: &AppState, id: ChannelId, user: UserId) -> ApiResult<Json<TestResult>> {
-    match crate::notify::send_test(state, id, user).await {
-        Ok(()) => Ok(Json(TestResult { sent: true })),
-        Err(e) if e == "no topic" => Err(ApiError::new(StatusCode::CONFLICT, "channel.no_address")),
-        Err(e) if e == "no such channel" || e == "not_found" => Err(ApiError::not_found()),
-        Err(e) => Err(ApiError::new(StatusCode::BAD_GATEWAY, "channel.send_failed").detail(e)),
-    }
-}
-
-/// Sends this user a test message through a channel (to their topic, or
-/// the shared one), and records it.
+/// Sends this user a test message through a channel (to their address,
+/// or the shared one), and records it.
 #[utoipa::path(post, path = "/api/v1/me/notification-channels/{id}/test", tag = "me",
     params(("id" = String, Path)),
     responses((status = 200, body = TestResult), (status = 404, body = Problem),
@@ -576,14 +865,19 @@ pub async fn test_my_channel(
     ApiPath(id): ApiPath<String>,
 ) -> ApiResult<Json<TestResult>> {
     let id = channel_id(&id)?;
-    if !mine(&state, s.user.id)
+    let Some((_, cfg, _)) = mine(&state, s.user.id)
         .await?
-        .iter()
-        .any(|(c, _, _)| c.id == id)
-    {
+        .into_iter()
+        .find(|(c, _, _)| c.id == id)
+    else {
         return Err(ApiError::not_found());
+    };
+    match crate::notify::send_test(&state, id, s.user.id, false).await {
+        Ok(()) => Ok(Json(TestResult { sent: true })),
+        Err(e) if e == "no address" => Err(no_address(&cfg)),
+        Err(e) if e == "no such channel" || e == "not_found" => Err(ApiError::not_found()),
+        Err(e) => Err(ApiError::new(StatusCode::BAD_GATEWAY, "channel.send_failed").detail(e)),
     }
-    test_to(&state, id, s.user.id).await
 }
 
 /// What an administrator's test did.
@@ -594,10 +888,11 @@ pub struct ChannelTest {
     pub error: Option<serde_json::Value>,
 }
 
-/// Sends a test message through a channel now (to its shared topic, or
-/// the administrator's own), also one that is turned off, and records it
-/// as the last delivery. A failure is `ok: false`; the reason goes to the
-/// log and the deliveries.
+/// Sends a test message through a channel now (to its shared address, or
+/// the administrator's own; email without either goes to its sender
+/// address), also one that is turned off, and records it as the last
+/// delivery. A failure is `ok: false`; the reason goes to the log and the
+/// deliveries.
 #[utoipa::path(post, path = "/api/v1/settings/notification-channels/{id}/test", tag = "settings",
     params(("id" = String, Path)),
     responses((status = 200, body = ChannelTest), (status = 403, body = Problem),
@@ -609,7 +904,7 @@ pub async fn test_channel(
     ApiPath(id): ApiPath<String>,
 ) -> ApiResult<Json<ChannelTest>> {
     let id = channel_id(&id)?;
-    match crate::notify::send_test(&state, id, s.user.id).await {
+    match crate::notify::send_test(&state, id, s.user.id, true).await {
         Ok(()) => Ok(Json(ChannelTest {
             ok: true,
             error: None,
@@ -619,10 +914,7 @@ pub async fn test_channel(
             tracing::info!(channel = id.get(), error = %e, "a channel's test message failed");
             Ok(Json(ChannelTest {
                 ok: false,
-                error: Some(problem(
-                    "channel.test_failed",
-                    crate::messages::CHANNEL_TEST_FAILED,
-                )),
+                error: Some(problem("channel.test_failed", m::CHANNEL_TEST_FAILED)),
             }))
         }
     }

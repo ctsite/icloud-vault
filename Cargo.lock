@@ -1377,6 +1377,7 @@ dependencies = [
  "rustix",
  "rustls",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "semver",
  "serde",
  "serde_json",

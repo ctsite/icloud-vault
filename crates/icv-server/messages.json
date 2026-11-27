@@ -200,6 +200,10 @@
   },
   {
     "args": [],
+    "message": "Enter a Telegram chat for this channel first."
+  },
+  {
+    "args": [],
     "message": "Enter a display name."
   },
   {
@@ -228,6 +232,10 @@
   },
   {
     "args": [],
+    "message": "Enter an email address such as name@example.com."
+  },
+  {
+    "args": [],
     "message": "Enter the Apple ID as an email address or a phone number."
   },
   {
@@ -245,6 +253,10 @@
   {
     "args": [],
     "message": "Enter the setup code first."
+  },
+  {
+    "args": [],
+    "message": "Enter your email address for this channel first."
   },
   {
     "args": [],
@@ -363,10 +375,6 @@
   {
     "args": [],
     "message": "Only administrators can link iCloud accounts on this site. Ask an administrator to add yours."
-  },
-  {
-    "args": [],
-    "message": "Only ntfy channels can be added for now."
   },
   {
     "args": [],
@@ -865,6 +873,10 @@
   },
   {
     "args": [],
+    "message": "This kind of channel is not supported. Choose ntfy, email, Telegram, Discord or a webhook."
+  },
+  {
+    "args": [],
     "message": "This kind of passkey isn't accepted here. Try another device or password manager."
   },
   {
@@ -988,6 +1000,10 @@
   {
     "args": [],
     "message": "Use 2 to 32 lowercase letters, digits, dots, underscores or hyphens."
+  },
+  {
+    "args": [],
+    "message": "Use a chat ID such as 123456789 or -1001234567890, or a channel such as @family_photos."
   },
   {
     "args": [],

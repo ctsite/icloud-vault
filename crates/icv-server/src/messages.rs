@@ -210,8 +210,12 @@ messages! {
     CHANNEL_REQUIRED = "Fill this in.";
     CHANNEL_TEST_FAILED = "The test message could not be sent. Check the settings and try again.";
     CHANNEL_TOPIC_INVALID = "Use 1 to 64 letters, digits, dashes or underscores.";
-    CHANNEL_KIND_UNSUPPORTED = "Only ntfy channels can be added for now.";
+    CHANNEL_KIND_UNSUPPORTED = "This kind of channel is not supported. Choose ntfy, email, Telegram, Discord or a webhook.";
     CHANNEL_NO_ADDRESS = "Choose a topic for this channel first.";
+    CHANNEL_NO_ADDRESS_EMAIL = "Enter your email address for this channel first.";
+    CHANNEL_NO_ADDRESS_CHAT = "Enter a Telegram chat for this channel first.";
+    CHANNEL_EMAIL_INVALID = "Enter an email address such as name@example.com.";
+    CHANNEL_CHAT_INVALID = "Use a chat ID such as 123456789 or -1001234567890, or a channel such as @family_photos.";
     CHANNEL_SEND_FAILED = "The test message could not be sent. See the details.";
 
     // API tokens, webhooks and annotations.

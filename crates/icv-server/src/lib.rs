@@ -50,6 +50,7 @@ pub mod password;
 pub mod routes;
 pub mod secrets;
 pub mod setup;
+pub mod smtp;
 pub mod state;
 pub mod sync;
 pub mod totp;
