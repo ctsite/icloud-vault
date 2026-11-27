@@ -383,7 +383,7 @@ mod tests {
         assert!(!valid_host("smtp example") && !valid_host("") && !valid_host("a..b"));
         assert_eq!(header_text("Plain"), "Plain");
         assert_eq!(header_text("Two\r\nlines"), "Two  lines");
-        assert!(header_text("已新增").starts_with("=?UTF-8?B?"));
+        assert!(header_text("Caf\u{e9} \u{5df2}\u{65b0}\u{589e}").starts_with("=?UTF-8?B?"));
     }
 
     #[test]
