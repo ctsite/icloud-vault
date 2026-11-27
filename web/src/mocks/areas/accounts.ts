@@ -108,7 +108,6 @@ export function detailBody(
     filters: d.filters,
     signIn: {
       state: account.status === 'needs_reauth' ? 'expired' : 'valid',
-      trustExpiresAt: account.status === 'needs_reauth' ? null : kit.iso(d.trustExpiresAt),
       passwordStored: d.passwordStored,
       realm: d.realm,
     },
@@ -661,20 +660,22 @@ export function handlers(kit: MockKit): HttpHandler[] {
           }
           account.ownerId = owner.id
           db.vault[owner.id] ??= { freedBytes: 0, onlyInVaultCount: 0, trashCount: 0 }
-          // The catalog writes it as a grant of the owner role; an administrator
-          // making themself the owner reads as giving themself access.
-          const self = owner.id === user.id
+          // As the server: an action of its own, naming the owner before when there was one.
           kit.audit(db, {
             actor: user,
-            action: self ? 'access.self_grant' : 'access.grant',
-            message: self
-              ? '{actor} gave themself access to an iCloud account.'
+            action: 'account.owner_change',
+            message: previous
+              ? '{actor} made {target} the owner of an iCloud account; {previous}, the owner before, can still see it as a viewer.'
               : '{actor} made {target} the owner of an iCloud account.',
-            args: { actor: user.displayName, target: owner.displayName },
+            args: {
+              actor: user.displayName,
+              target: owner.displayName,
+              ...(previous ? { previous: previous.displayName } : {}),
+            },
             accountId: account.id,
             targetType: 'user',
             targetId: owner.id,
-            detail: { role: 'owner', previous: previous ? 'viewer' : null },
+            detail: { role: 'owner', previousOwnerName: previous?.displayName ?? null },
           })
           changed(account)
         }
@@ -995,10 +996,10 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
       run.pausedAt = Date.now()
     }
   },
-  /** Apple's trust for Ming's iCloud runs out in 5 days. */
-  'trust-expiring': (db) => {
+  /** Ming's iCloud was imported from the command line: never verified with a code here. */
+  'ming-never-verified': (db) => {
     const account = ming(db)
-    if (account) account.detail.trustExpiresAt = Date.now() + 5 * day
+    if (account) account.detail.lastVerifiedAt = null
   },
   /** Ming's iCloud is freeing up iCloud storage: mirror mode cannot be turned on meanwhile. */
   'ming-freeing': (db) => {

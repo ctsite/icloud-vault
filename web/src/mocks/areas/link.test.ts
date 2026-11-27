@@ -388,7 +388,8 @@ describe('the link mock', () => {
     expect(account?.status).toBe('syncing')
     expect(account?.detail.run).toMatchObject({ cause: 'manual', startedById: null })
     expect(account?.detail.statusDetail).toBeNull()
-    expect(account?.detail.trustExpiresAt).toBeGreaterThan(Date.now() + 29 * 86_400_000)
+    // Verified with a code just now.
+    expect(account?.detail.lastVerifiedAt).toBeGreaterThan(Date.now() - 60_000)
     expect(mock.db.audit.at(-1)).toMatchObject({
       action: 'account.sign_in',
       message: '{actor} signed in to Apple for an iCloud account.',
@@ -424,12 +425,12 @@ describe('the link mock', () => {
   it('needs no code while Apple still trusts the host', async () => {
     mock.reset('super-admin', 'apple-trusted')
     await api.session.get()
-    const before = mock.db.accounts.find((a) => a.id === 'a_ming')?.detail.trustExpiresAt
+    const before = mock.db.accounts.find((a) => a.id === 'a_ming')?.detail.lastVerifiedAt
     const session = await linkApi.signInAgain('a_ming', {})
     expect(session.state).toBe('verified')
     expect(session.id).not.toBe('')
-    // The trust runs on as it was; the session ended as it answered.
-    expect(mock.db.accounts.find((a) => a.id === 'a_ming')?.detail.trustExpiresAt).toBe(before)
+    // No code, so the last verification stays as it was; the session ended as it answered.
+    expect(mock.db.accounts.find((a) => a.id === 'a_ming')?.detail.lastVerifiedAt).toBe(before)
     await expect(failure(linkApi.session(session.id))).resolves.toMatchObject({ status: 410 })
   })
 

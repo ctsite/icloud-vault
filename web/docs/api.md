@@ -418,7 +418,7 @@ those whose photos they cannot see (`access: 'none'`); for anyone else that is
   status, statusSince: string | null,
   itemCount: number, lastSuccessAt: string | null, nextRunAt: string | null,
   mode: 'vault' | 'mirror',
-  trustExpiresAt: string | null,     // Apple's trust for the account; null when expired or unknown
+  lastVerifiedAt: string | null,     // the last verification with a code from a trusted device; null: never (addition)
   sync: SyncProgress | null,         // the run in progress (docs/api/accounts.md)
   heldCount: number | null           // mirror mode: deletions waiting for a decision
 }

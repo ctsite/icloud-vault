@@ -10,7 +10,7 @@ import { formatPast } from './format'
 import { useMirrorText, useNextRunText } from './hooks'
 import { CardSection, Kv } from './parts'
 import { scheduleText } from './text'
-import { useTrust } from './trust'
+import { LastVerified } from './shared'
 
 import { serverText } from '@/api/errors'
 import { accountMessages } from '@/api/model/accounts'
@@ -165,11 +165,6 @@ export function SignInCard({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
   const id = useId()
   const sign = account.signIn
-  const trust = useTrust(account.status, sign.trustExpiresAt)
-  const trustValue =
-    trust.text === null || !sign.trustExpiresAt || trust.days === null || trust.days < 0
-      ? (trust.text ?? t('Unknown'))
-      : t('{relative} ({date})', { relative: trust.text, date: formatDay(sign.trustExpiresAt) })
   return (
     <CardSection id={id} title={t('Apple sign-in')}>
       <Kv
@@ -184,10 +179,8 @@ export function SignInCard({ account }: { account: AccountDetail }) {
               ),
           },
           {
-            label: t('Trust expires'),
-            value: (
-              <span className={cn(trust.warn && 'font-semibold text-st-warn')}>{trustValue}</span>
-            ),
+            label: t('Last verified'),
+            value: <LastVerified at={account.lastVerifiedAt} />,
           },
           {
             label: t('Password'),
@@ -199,11 +192,6 @@ export function SignInCard({ account }: { account: AccountDetail }) {
           },
         ]}
       />
-      {trust.warn && trust.days !== null && trust.days >= 0 && account.canManage ? (
-        <p className="text-cap font-semibold text-st-warn">
-          {t('Sign in again before then to keep syncing without a pause.')}
-        </p>
-      ) : null}
       <p className="text-cap text-muted-foreground">
         {t("When signing in again, the code goes to this Apple ID's trusted devices.")}
         {sign.passwordStored ? null : ` ${t("The password isn't stored, so it is asked for too.")}`}

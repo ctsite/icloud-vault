@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 
-import { detailFlow, inDays } from './accounts-flows'
+import { detailFlow } from './accounts-flows'
 import { expect, open, scan, test, zhT } from './fixtures'
 
 /** A request to the mock API from the page, as the signed-in user. */
@@ -24,6 +24,17 @@ async function api(page: Page, method: string, path: string, body?: unknown) {
     },
     [method, path, body] as const,
   )
+}
+
+/** A date as the website writes a day (this year without the year), in Traditional Chinese. */
+function dayText(iso: string): string {
+  const date = new Date(iso)
+  const sameYear = date.getFullYear() === new Date().getFullYear()
+  return new Intl.DateTimeFormat('zh-TW', {
+    year: sameYear ? undefined : 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(date)
 }
 
 /** Presses Tab until the element has focus (a keyboard user's way there). */
@@ -315,17 +326,27 @@ test.describe('an iCloud account', () => {
     ).toBeVisible()
   })
 
-  test('counts down to the end of Apple trust and warns in the last week', async ({ page }) => {
-    await page.clock.install()
-    await open(page, '/admin/accounts/a_ming', 'super-admin', 'trust-expiring')
+  test('says when the account was last verified with a code, and nothing about an expiry', async ({
+    page,
+  }) => {
+    await open(page, '/admin/accounts/a_ming', 'super-admin')
     const signIn = region(page, zhT('Apple sign-in'))
-    await expect(signIn.getByText(new RegExp(inDays(5, 'zh-TW')))).toHaveClass(/text-st-warn/)
+    await expect(signIn).toBeVisible()
+    const lastVerified = await page.evaluate(async () => {
+      const account = (await (await fetch('/api/v1/accounts/a_ming')).json()) as {
+        lastVerifiedAt: string
+      }
+      return account.lastVerifiedAt
+    })
+    await expect(signIn.getByText(zhT('Last verified'), { exact: true })).toBeVisible()
+    await expect(signIn.getByText(dayText(lastVerified), { exact: true })).toBeVisible()
+    await expect(signIn).not.toContainText(zhT('Expired', {}, 'trust'))
+    // An account imported from the command line never was.
+    await open(page, '/admin/accounts/a_ming', 'super-admin', 'ming-never-verified')
     await expect(
-      signIn.getByText(zhT('Sign in again before then to keep syncing without a pause.')),
+      region(page, zhT('Apple sign-in')).getByText(zhT('Not verified with a code yet')),
     ).toBeVisible()
-    await page.clock.fastForward(3 * 86_400_000)
-    await page.reload()
-    await expect(signIn.getByText(new RegExp(inDays(2, 'zh-TW')))).toBeVisible()
+    await scan(page)
   })
 
   test('needs signing in again: says why, and the way to do it is the primary action', async ({

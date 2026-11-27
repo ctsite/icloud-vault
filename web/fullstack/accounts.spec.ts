@@ -290,10 +290,14 @@ test('who can see it: a viewer added and removed, and a new owner', async ({ pag
   await expect(
     page
       .getByText(
-        serverText('{actor} made {target} the owner of an iCloud account.', {
-          actor: admin.displayName,
-          target: huaUser.displayName,
-        }),
+        serverText(
+          '{actor} made {target} the owner of an iCloud account; {previous}, the owner before, can still see it as a viewer.',
+          {
+            actor: admin.displayName,
+            target: huaUser.displayName,
+            previous: admin.displayName,
+          },
+        ),
       )
       .first(),
   ).toBeVisible()

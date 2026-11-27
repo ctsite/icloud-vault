@@ -58,7 +58,7 @@ function account(partial: Partial<AccountSummary> & { id: string }): AccountSumm
     lastSuccessAt: null,
     nextRunAt: null,
     mode: 'vault',
-    trustExpiresAt: null,
+    lastVerifiedAt: null,
     sync: null,
     heldCount: null,
     ...partial,

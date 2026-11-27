@@ -13,7 +13,7 @@ import {
   type AccountFilter,
 } from './format'
 import { useDialogs } from './hooks'
-import { RemoveAccountDialog, TrustText, TurnOffDialog } from './shared'
+import { LastVerified, RemoveAccountDialog, TurnOffDialog } from './shared'
 import { filterLabel, nextLine } from './text'
 
 import { useManagedAccounts, useSyncControl, useUpdateAccount } from '@/api/accounts'
@@ -258,7 +258,7 @@ function TableRow({
         <LastAndNext account={account} />
       </Td>
       <Td className="whitespace-nowrap">
-        <TrustText status={account.status} trustExpiresAt={account.trustExpiresAt} />
+        <LastVerified at={account.lastVerifiedAt} />
       </Td>
       <Td className="text-right whitespace-nowrap">
         <span className="inline-flex items-center justify-end gap-1">
@@ -304,9 +304,9 @@ function Card({
         <dd className="m-0">
           <LastAndNext account={account} />
         </dd>
-        <dt className="text-muted-foreground">{t('Trust expires')}</dt>
+        <dt className="text-muted-foreground">{t('Last verified')}</dt>
         <dd className="m-0">
-          <TrustText status={account.status} trustExpiresAt={account.trustExpiresAt} />
+          <LastVerified at={account.lastVerifiedAt} />
         </dd>
       </dl>
       {main}
@@ -337,7 +337,7 @@ function AccountsTable({
             <Th>{t('Viewers')}</Th>
             <Th numeric>{t('Items')}</Th>
             <Th>{t('Last success / next run')}</Th>
-            <Th>{t('Trust expires')}</Th>
+            <Th>{t('Last verified')}</Th>
             <Th>
               <span className="sr-only">{t('Actions')}</span>
             </Th>

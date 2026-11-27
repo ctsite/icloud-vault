@@ -397,9 +397,10 @@ describe('the owner', () => {
     expect(answer.body.owner?.id).toBe('u_qiang')
     expect(answer.body.viewers.map((v) => v.id)).toContain('u_hua')
     expect(lastAudit()).toMatchObject({
-      action: 'access.grant',
-      message: '{actor} made {target} the owner of an iCloud account.',
-      args: { actor: 'Meiling Chen', target: 'Qiang Wang' },
+      action: 'account.owner_change',
+      message:
+        '{actor} made {target} the owner of an iCloud account; {previous}, the owner before, can still see it as a viewer.',
+      args: { actor: 'Meiling Chen', target: 'Qiang Wang', previous: 'Hua Wang' },
       detail: { role: 'owner' },
     })
     // The same owner again changes nothing.
@@ -430,7 +431,7 @@ describe('the owner', () => {
     })
     const given = await call<AccountDetail>('PUT', '/accounts/a_ming/owner', { userId: 'u_ming' })
     expect(given.body.owner?.id).toBe('u_ming')
-    expect(lastAudit()?.action).toBe('access.self_grant')
+    expect(lastAudit()?.action).toBe('account.owner_change')
   })
 
   it('says freeing space is not available yet, as the server does today', async () => {

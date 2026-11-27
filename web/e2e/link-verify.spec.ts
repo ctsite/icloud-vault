@@ -14,7 +14,8 @@ async function accountState(page: import('@playwright/test').Page, id: string) {
       status: string
       statusDetail: unknown
       nextRunAt: string | null
-      signIn: { trustExpiresAt: string | null; passwordStored: boolean }
+      lastVerifiedAt: string | null
+      signIn: { passwordStored: boolean }
     }
   }, id)
 }
@@ -61,7 +62,8 @@ for (const [language, tr, locale] of languages) {
       await scan(page)
       const state = await accountState(page, 'a_meiling')
       expect(state).toMatchObject({ status: 'syncing', statusDetail: null })
-      expect(Date.parse(state.signIn.trustExpiresAt ?? '')).toBeGreaterThan(Date.now())
+      // Verified with a code just now.
+      expect(Date.parse(state.lastVerifiedAt ?? '')).toBeGreaterThan(Date.now() - 60_000)
       await page.getByRole('link', { name: tr('Go to the account') }).click()
       await expect(page).toHaveURL(/\/admin\/accounts\/a_meiling$/)
     })

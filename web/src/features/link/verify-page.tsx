@@ -151,7 +151,6 @@ function SignInAgain({ account }: { account: AccountDetail }) {
   }
 
   if (phase === 'done') {
-    const trustUntil = account.signIn.trustExpiresAt
     const disabled = account.status === 'disabled'
     // The server starts a sync at once after signing in again, so there is
     // nothing to start here: the way on is the account, where it shows.
@@ -172,11 +171,6 @@ function SignInAgain({ account }: { account: AccountDetail }) {
           <h1 className="text-xl">
             {t('{account} is signed in again', { account: account.name })}
           </h1>
-          {trustUntil ? (
-            <p className="text-body text-muted-foreground">
-              {t('Apple trusts this sign-in until {date}.', { date: formatDate(trustUntil) })}
-            </p>
-          ) : null}
           <p className="text-body text-muted-foreground">
             {disabled
               ? t("This account is turned off, so it won't sync until it's turned on.")
@@ -217,13 +211,10 @@ function SignInAgain({ account }: { account: AccountDetail }) {
     ? serverText(t, account.statusDetail.message, account.statusDetail.args)
     : account.status === 'needs_reauth'
       ? t("Apple's sign-in expired and syncing is paused.")
-      : account.signIn.trustExpiresAt
-        ? t(
-            'Apple trusts the current sign-in until {date}. Signing in again now starts a new period.',
-            {
-              date: formatDate(account.signIn.trustExpiresAt),
-            },
-          )
+      : account.lastVerifiedAt
+        ? t('It was last verified with a code on {date}.', {
+            date: formatDate(account.lastVerifiedAt),
+          })
         : null
   const passwordError = missing ?? fieldMessage(t, signIn.error, 'password')
   const otherError =

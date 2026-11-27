@@ -147,8 +147,6 @@ export interface SyncFailure {
 export interface AppleSignIn {
   /** `valid`, or `expired` (the account then needs sign-in again). */
   state: 'valid' | 'expired'
-  /** When the trust (the "trust this browser" token) runs out, if known. */
-  trustExpiresAt: string | null
   /** Whether the Apple ID password is stored (encrypted). */
   passwordStored: boolean
   realm: Realm
@@ -198,6 +196,8 @@ export interface AccountDetail {
   access: AccountAccess
   status: 'new' | 'ok' | 'syncing' | 'needs_reauth' | 'error' | 'disabled'
   statusSince: string | null
+  /** When the account last completed verification with a code from a trusted device; null when never. */
+  lastVerifiedAt: string | null
   /** What went wrong, for `error` and `needs_reauth`. */
   statusDetail: Message | null
   itemCount: number

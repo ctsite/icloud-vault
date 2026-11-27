@@ -9,9 +9,15 @@ export type Tr = (
   context?: string,
 ) => string
 
-/** "in 38 days" as the page's language says it. */
-export function inDays(days: number, locale: string): string {
-  return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(days, 'day')
+/** A day some days ago, as the website writes a day (this year without the year). */
+export function daysAgoText(days: number, locale: string): string {
+  const date = new Date(Date.now() - days * 86_400_000)
+  const sameYear = date.getFullYear() === new Date().getFullYear()
+  return new Intl.DateTimeFormat(locale, {
+    year: sameYear ? undefined : 'numeric',
+    month: locale.startsWith('zh') ? 'long' : 'short',
+    day: 'numeric',
+  }).format(date)
 }
 
 /** The row (or phone card) of an account in the list, found by its Apple ID. */
@@ -34,7 +40,8 @@ export async function listFlow(page: Page, tr: Tr, locale: string) {
 
   const ming = accountRow(page, 'ming.wang@example.com')
   await expect(ming.getByText(tr('OK', {}, 'status'), { exact: true })).toBeVisible()
-  await expect(ming.getByText(inDays(38, locale))).toBeVisible()
+  // When it was last verified with a code (27 days ago in the mock).
+  await expect(ming.getByText(daysAgoText(27, locale), { exact: true })).toBeVisible()
   await expect(ming.getByText('Meiling Chen')).toBeVisible()
 
   const hua = accountRow(page, 'hua.wang@example.com')
@@ -47,7 +54,8 @@ export async function listFlow(page: Page, tr: Tr, locale: string) {
   ).toHaveAttribute('aria-valuenow', '40')
 
   const meiling = accountRow(page, 'meiling.chen@example.com')
-  await expect(meiling.getByText(tr('Expired', {}, 'trust'))).toBeVisible()
+  // When it was last verified with a code, not when some trust runs out.
+  await expect(meiling.getByText(tr('Expired', {}, 'trust'))).toHaveCount(0)
   await expect(meiling.getByText(tr('Resumes after signing in again'))).toBeVisible()
   await expect(
     meiling.getByRole('link', { name: tr('Sign in again'), exact: true }),
@@ -55,11 +63,13 @@ export async function listFlow(page: Page, tr: Tr, locale: string) {
 
   const dad = accountRow(page, 'qiang.wang@example.com')
   await expect(dad.getByText(tr('Paused after repeated failures'))).toBeVisible()
-  await expect(dad.getByText(inDays(6, locale))).toHaveClass(/text-st-warn/)
+  await expect(dad.getByText(daysAgoText(84, locale), { exact: true })).toBeVisible()
 
   const old = accountRow(page, 'ming.old@example.com')
   await expect(old.getByText(tr('Not scheduled'))).toBeVisible()
-  await expect(old.getByText(tr('None'))).toBeVisible()
+  // Imported from the command line: never verified with a code here.
+  await expect(old.getByText(tr('Not verified with a code yet'))).toBeVisible()
+  await expect(old.getByText(tr('None'), { exact: true })).toBeVisible()
   await scan(page)
 
   // Live: the stream moves Hua's download on.
@@ -156,7 +166,7 @@ export async function detailFlow(page: Page, tr: Tr, locale: string) {
   )
   const signIn = page.getByRole('region', { name: tr('Apple sign-in') })
   await expect(signIn.getByText(tr('Valid'))).toBeVisible()
-  await expect(signIn.getByText(new RegExp(inDays(38, locale)))).toBeVisible()
+  await expect(signIn.getByText(daysAgoText(27, locale), { exact: true })).toBeVisible()
   await expect(signIn.getByText(tr('Stored, encrypted'))).toBeVisible()
   const viewers = page.getByRole('region', { name: tr('Who can see it') })
   await expect(viewers.getByText('Meiling Chen')).toBeVisible()

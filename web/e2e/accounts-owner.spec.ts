@@ -67,10 +67,10 @@ for (const [language, tr, locale] of languages) {
       await expect(
         page
           .getByText(
-            tr('{actor} made {target} the owner of an iCloud account.', {
-              actor: 'Meiling Chen',
-              target: 'Qiang Wang',
-            }),
+            tr(
+              '{actor} made {target} the owner of an iCloud account; {previous}, the owner before, can still see it as a viewer.',
+              { actor: 'Meiling Chen', target: 'Qiang Wang', previous: 'Hua Wang' },
+            ),
           )
           .first(),
       ).toBeVisible()

@@ -222,7 +222,7 @@ function accountSummary(db: MockDb, user: MockUser, account: MockAccount): Accou
     lastSuccessAt: iso(account.lastSuccessAt),
     nextRunAt: iso(account.nextRunAt),
     mode: account.detail.policy.mode,
-    trustExpiresAt: account.status === 'needs_reauth' ? null : iso(account.detail.trustExpiresAt),
+    lastVerifiedAt: iso(account.detail.lastVerifiedAt),
     sync: progressBody(db, account, Date.now()),
     heldCount: account.detail.held?.count ?? null,
   }

@@ -245,8 +245,12 @@ export interface AccountSummary {
   lastSuccessAt: string | null
   nextRunAt: string | null
   mode: SyncMode
-  /** When Apple's trust for the account runs out, if known (null when expired or unknown). */
-  trustExpiresAt: string | null
+  /**
+   * When the account last completed verification with a code from a trusted
+   * device; null when it never did here (a session imported from the
+   * command line, for example).
+   */
+  lastVerifiedAt: string | null
   /** The run in progress, if any. */
   sync: SyncProgress | null
   /** Mirror mode: deletions waiting for a decision. */

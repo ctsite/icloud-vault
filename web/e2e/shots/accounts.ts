@@ -44,7 +44,7 @@ function shots(tr: Translate): ShotTuple[] {
     ['accounts-detail-idle', ming, 'super-admin'],
     ['accounts-detail-paused', `${ming}?tweak=ming-paused`, 'super-admin'],
     ['accounts-detail-mirror', `${ming}?tweak=ming-mirror`, 'super-admin'],
-    ['accounts-detail-trust', `${ming}?tweak=trust-expiring`, 'super-admin'],
+    ['accounts-detail-never-verified', `${ming}?tweak=ming-never-verified`, 'super-admin'],
     ['accounts-detail-reauth', '/admin/accounts/a_meiling', 'admin'],
     ['accounts-detail-error', '/admin/accounts/a_dad', 'admin'],
     ['accounts-detail-disabled', '/admin/accounts/a_ming_old', 'super-admin'],

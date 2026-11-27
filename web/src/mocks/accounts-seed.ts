@@ -78,7 +78,8 @@ export interface MockFailure {
 export interface MockAccountDetail {
   realm: 'global' | 'china'
   passwordStored: boolean
-  trustExpiresAt: number | null
+  /** The last verification with a code from a trusted device; null when never (imported). */
+  lastVerifiedAt: number | null
   backupPath: string
   usedBytes: number
   template: string
@@ -160,7 +161,7 @@ function base(partial: Partial<MockAccountDetail> & { backupPath: string }): Moc
   return {
     realm: 'global',
     passwordStored: true,
-    trustExpiresAt: null,
+    lastVerifiedAt: null,
     usedBytes: 0,
     template: defaultTemplate,
     policy: { mode: 'vault', mirrorAfterDays: 7, trashDays: 30, mirrorSince: null },
@@ -189,7 +190,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       return base({
         backupPath: '/photos/ming',
         usedBytes: 412_000_000_000,
-        trustExpiresAt: now + 38 * day,
+        lastVerifiedAt: now - 27 * day,
         freedBytes: 41_000_000_000,
         onlyInVaultCount: 3_120,
         createdAt: new Date(2025, 0, 12).getTime(),
@@ -233,7 +234,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       return base({
         backupPath: '/photos/hua',
         usedBytes: 38_000_000_000,
-        trustExpiresAt: now + 62 * day,
+        lastVerifiedAt: now - 3 * hour,
         createdAt: at(nowDate, 0, 2, 38),
         schedule: { ...defaultSchedule, windows: [...defaultSchedule.windows] },
         // The first sync: 1,284 of 3,208 downloaded, about 18 minutes left.
@@ -262,6 +263,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
         usedBytes: 590_000_000_000,
         freedBytes: 46_000_000_000,
         onlyInVaultCount: 3_890,
+        lastVerifiedAt: now - 120 * day,
         createdAt: new Date(2025, 1, 3).getTime(),
         statusDetail: {
           code: 'account.session_expired',
@@ -287,7 +289,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       return base({
         backupPath: '/photos-2/dad',
         usedBytes: 120_000_000_000,
-        trustExpiresAt: now + 6 * day,
+        lastVerifiedAt: now - 84 * day,
         createdAt: new Date(2025, 4, 20).getTime(),
         statusDetail: {
           code: 'sync.disk_full',

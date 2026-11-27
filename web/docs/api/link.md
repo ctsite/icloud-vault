@@ -246,9 +246,8 @@ the session ends with that error.
 When Apple accepts the code (or the trust token, or the stored web session
 still works) for `POST /accounts/{id}/sign-in`:
 
-- after a code, the account's trust runs from now (`signIn.trustExpiresAt`;
-  Apple sets its trust cookie for 30 days); with the trust token or the
-  stored web session it runs on as it was;
+- after a code, the account's `lastVerifiedAt` becomes now; with the trust
+  token or the stored web session it stays as it was;
 - with a typed password, `signIn.passwordStored` follows `keepPassword`;
 - an account in `needs_reauth` or `error` goes back to `ok` (or `new` before
   its first sync) and its `statusDetail` is cleared. Other states stay as

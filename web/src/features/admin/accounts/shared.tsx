@@ -5,11 +5,8 @@
 import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useTrust } from './trust'
-
 import { useRemovalPreview, useRemoveAccount, useUpdateAccount } from '@/api/accounts'
 import { errorMessage, fieldMessage } from '@/api/errors'
-import type { AccountStatus } from '@/api/types'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { RadioCard } from '@/components/ui/checkbox'
@@ -18,34 +15,24 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { toast } from '@/components/ui/toast'
-import { formatBytes, formatNumber } from '@/lib/format'
+import { formatBytes, formatDay, formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-/** The countdown as the accounts table shows it: warning colour within a week, a dash when unknown. */
-export function TrustText({
-  status,
-  trustExpiresAt,
-  className,
-}: {
-  status: AccountStatus
-  trustExpiresAt: string | null
-  className?: string
-}) {
+/**
+ * When the account last completed verification with a code from a trusted
+ * device: only the fact (how long Apple trusts it is not known), or that it
+ * never did here.
+ */
+export function LastVerified({ at, className }: { at: string | null; className?: string }) {
   const { t } = useTranslation()
-  const trust = useTrust(status, trustExpiresAt)
-  if (trust.text === null) {
+  if (!at) {
     return (
-      <span className={className}>
-        <span aria-hidden="true">—</span>
-        <span className="sr-only">{t('Unknown')}</span>
+      <span className={cn('text-muted-foreground', className)}>
+        {t('Not verified with a code yet')}
       </span>
     )
   }
-  return (
-    <span className={cn('tabular-nums', trust.warn && 'font-semibold text-st-warn', className)}>
-      {trust.text}
-    </span>
-  )
+  return <span className={cn('tabular-nums', className)}>{formatDay(at)}</span>
 }
 
 /** Asks before turning an account off: syncing stops and a run in progress is cancelled. */

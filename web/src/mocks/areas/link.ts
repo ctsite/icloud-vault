@@ -85,8 +85,6 @@ const afterThrottled = 15 * minute
 const perAppleId = 5
 const perInstance = 20
 const limitWindow = hour
-/** How long Apple trusts a new sign-in (the trust cookie's lifetime). */
-const trustMs = 30 * day
 
 interface MockAppleSession {
   id: string
@@ -440,11 +438,12 @@ export function handlers(kit: MockKit): HttpHandler[] {
     db: MockDb,
     user: MockUser,
     account: MockAccount,
-    change: { trusted: boolean; password: 'keep' | 'store' | 'forget' },
+    /** `verified`: completed with a code from a trusted device (the trust token alone is not). */
+    change: { verified: boolean; password: 'keep' | 'store' | 'forget' },
   ) {
     const now = Date.now()
     const state = area(db)
-    if (change.trusted) account.detail.trustExpiresAt = now + trustMs
+    if (change.verified) account.detail.lastVerifiedAt = now
     if (change.password !== 'keep') {
       account.detail.passwordStored = change.password === 'store'
       state.storedPasswordRejected = state.storedPasswordRejected.filter((id) => id !== account.id)
@@ -625,7 +624,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
           account.status === 'needs_reauth' &&
           state.sessionValid.includes(account.id)
         ) {
-          renew(db, user, account, { trusted: false, password: 'keep' })
+          renew(db, user, account, { verified: false, password: 'keep' })
           return HttpResponse.json(signedInAlready(account), { status: 201 })
         }
         if (!passwordGiven && !account.detail.passwordStored) {
@@ -651,14 +650,14 @@ export function handlers(kit: MockKit): HttpHandler[] {
           passwordGiven,
         })
         if (state.trusted.includes(account.id)) {
-          // Apple took the trust token: no code, and the trust runs on as it was.
+          // Apple took the trust token: no code, so the last verification stays as it was.
           record(db, account.appleId, 'ok')
           session.state = 'verified'
           session.verifiedAt = Date.now()
           const answer = sessionBody(db, session)
           dropSession(db, session.id)
           renew(db, user, account, {
-            trusted: false,
+            verified: false,
             password: passwordGiven ? (keepPassword ? 'store' : 'forget') : 'keep',
           })
           return HttpResponse.json(answer, { status: 201 })
@@ -756,7 +755,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (session.purpose === 'sign_in_again' && account) {
           dropSession(db, session.id)
           renew(db, user, account, {
-            trusted: true,
+            verified: true,
             password: session.passwordGiven ? (session.keepPassword ? 'store' : 'forget') : 'keep',
           })
         }
@@ -891,7 +890,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         Object.assign(detail, {
           realm: session.realm,
           passwordStored: session.keepPassword,
-          trustExpiresAt: now + trustMs,
+          lastVerifiedAt: now,
           backupPath: folder,
           usedBytes: 0,
           template,

@@ -52,7 +52,6 @@ AccountDetail = AccountSummary & {
   filters: Filters,
   signIn: {
     state: 'valid' | 'expired',
-    trustExpiresAt: string | null,     // when Apple's trust runs out, if known
     passwordStored: boolean,           // the Apple ID password is kept (encrypted)
     realm: 'global' | 'china',
     signedInAt: string | null          // the last sign-in to Apple
@@ -102,6 +101,16 @@ account can sync."); null with `allowed: true` for the owner when none
 applies. (`free_space.not_available` is no longer sent: the server frees
 iCloud space, [free-space.md](free-space.md).) The website shows the reason
 under the card's disabled button and as the free-space page's explanation.
+
+`lastVerifiedAt` (on the summary, so on the list and the detail; **server
+addition**, being added): when the account last completed verification with
+a code from a trusted device, or null when it never did here (a session
+imported from the command line). How long Apple trusts a verification is not
+known and the trust is not renewed by itself, so the website states only
+this fact ("Last verified: {date}", or "Not verified with a code yet") and
+promises no reminder before an expiry. Signing in again with a code sets it;
+the trust token or a stored web session leaves it as it was
+([link.md](link.md)).
 
 `statusDetail` codes: `account.session_expired` (args `expiredAt`, `owner`;
 "?" without an owner), `sync.disk_full` (args `freeBytes`, `failures`),

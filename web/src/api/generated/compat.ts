@@ -51,8 +51,10 @@ export const responses: {
   // until that lands this stays as it is.
   userList: Fits<{ items: Server.UserListItem[] }, Web.UserList>
   viewerCandidates: Fits<Server.UserList, Web.ViewerCandidates>
-  accountList: Fits<Server.AccountList, Web.AccountList>
-  accountDetail: Fits<Server.AccountDetail, Web.AccountDetail>
+  // `lastVerifiedAt` is being added to the server's accounts; until its
+  // description has it, the field alone is left out of these two checks.
+  accountList: Fits<Server.AccountList, { items: Omit<Web.AccountSummary, 'lastVerifiedAt'>[] }>
+  accountDetail: Fits<Server.AccountDetail, Omit<Web.AccountDetail, 'lastVerifiedAt'>>
   syncRunList: Fits<Server.SyncRunList, Web.SyncRunList>
   syncFailureList: Fits<Server.SyncFailureList, Web.SyncFailureList>
   removalPreview: Fits<Server.RemovalPreview, Web.RemovalPreview>
