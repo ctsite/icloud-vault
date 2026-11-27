@@ -67,6 +67,12 @@ pub struct EngineConfig {
     pub claim_batch: usize,
     /// Media jobs at a time.
     pub media_concurrency: usize,
+    /// Each sync checks again (in full) the backup files last confirmed
+    /// longer ago than this, up to `recheck_files` files and about
+    /// `recheck_bytes` bytes per run, least recently confirmed first.
+    pub recheck_after: Duration,
+    pub recheck_files: usize,
+    pub recheck_bytes: u64,
     /// Another iCloud realm (hosts). For tests against a local server.
     pub realm_override: Option<Realm>,
     /// Pause points for tests that stop the engine at chosen places.
@@ -111,6 +117,9 @@ impl EngineConfig {
             lookup_batch: 50,
             claim_batch: 64,
             media_concurrency: 1,
+            recheck_after: Duration::from_secs(30 * 86_400),
+            recheck_files: 500,
+            recheck_bytes: 8 << 30,
             realm_override: None,
             hooks: None,
         }

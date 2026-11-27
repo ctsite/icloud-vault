@@ -47,101 +47,158 @@ impl Engine {
             };
             after = Some(last.file);
             for f in files {
-                let root = match f.destination {
-                    Destination::Cache => inner.config.cache_dir.clone(),
-                    Destination::Backup => {
-                        if let Some(r) = roots.get(&f.account) {
-                            r.clone()
-                        } else {
-                            let a = f.account;
-                            let dir = inner
-                                .db(move |c| c.reader()?.account(a))
-                                .await?
-                                .map(|x| PathBuf::from(x.backup_dir))
-                                .unwrap_or_default();
-                            roots.insert(a, dir.clone());
-                            dir
-                        }
-                    }
-                };
-                report.checked += 1;
-                let expected_size = f.size.and_then(|s| u64::try_from(s).ok());
-                let expected_hash = f.sha256.clone();
-                let path = fsx::check_no_links(&root, &f.local_path);
-                let verdict: std::result::Result<(), &'static str> = match path {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("missing"),
-                    // A link on the way, or no clear answer: not touched.
-                    Err(_) => Err("unreadable"),
-                    Ok(path) => {
-                        let len = fsx::metadata(&path).map(|m| m.len());
-                        match len {
-                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("missing"),
-                            Err(_) => Err("unreadable"),
-                            Ok(l) if expected_size.is_some_and(|s| s != l) => Err("size"),
-                            Ok(_) if quick => Ok(()),
-                            Ok(_) => match &expected_hash {
-                                None => {
-                                    report.unhashed += 1;
-                                    Ok(())
-                                }
-                                Some(h) => {
-                                    let h = h.clone();
-                                    let hashed =
-                                        tokio::task::spawn_blocking(move || hash_file(&path, None))
-                                            .await?;
-                                    match hashed {
-                                        Ok((_, d, _)) if d == h => Ok(()),
-                                        Ok(_) => Err("hash"),
-                                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                                            Err("missing")
-                                        }
-                                        Err(_) => Err("unreadable"),
-                                    }
-                                }
-                            },
-                        }
-                    }
-                };
-                let file = f.file;
-                let now = icv_catalog::time::now_ms();
-                match verdict {
-                    Ok(()) => {
-                        report.ok += 1;
-                        inner
-                            .db(move |c| c.writer()?.record_verification(file, true, None, now))
-                            .await?;
-                    }
-                    Err("unreadable") => {
-                        report.unreadable += 1;
-                        tracing::warn!(file = file.get(), "a written file cannot be read");
-                    }
-                    Err(why) => {
-                        match why {
-                            "missing" => report.missing += 1,
-                            "size" => report.wrong_size += 1,
-                            _ => report.wrong_hash += 1,
-                        }
-                        tracing::warn!(
-                            file = file.get(),
-                            problem = why,
-                            "a written file does not match"
-                        );
-                        let msg = format!("verification: {why}");
-                        let queued = inner
-                            .db(move |c| {
-                                c.writer()?
-                                    .record_verification(file, false, Some(&msg), now)
-                            })
-                            .await?;
-                        if queued {
-                            report.requeued += 1;
-                        } else {
-                            report.unrecoverable += 1;
-                        }
-                    }
-                }
+                let root = self.root_of(&f, &mut roots).await?;
+                self.check_file(&f, &root, quick, &mut report).await?;
             }
         }
         Ok(report)
+    }
+
+    /// Checks again, in full, the account's backup files last confirmed
+    /// before `verified_before`, least recently confirmed first, up to
+    /// `max_files` files and about `max_bytes` bytes. A sync does this, so
+    /// that what the vault holds is confirmed now and then (freeing iCloud
+    /// space needs a recent confirmation).
+    pub async fn recheck_stale(
+        &self,
+        account: AccountId,
+        verified_before: i64,
+        max_files: usize,
+        max_bytes: u64,
+    ) -> Result<VerifyReport> {
+        let mut report = VerifyReport::default();
+        if max_files == 0 {
+            return Ok(report);
+        }
+        let files = self
+            .inner
+            .db(move |c| {
+                c.writer()?
+                    .stale_backup_files(account, verified_before, max_files)
+            })
+            .await?;
+        let mut roots: HashMap<AccountId, PathBuf> = HashMap::new();
+        let mut bytes = 0u64;
+        for f in files {
+            if bytes >= max_bytes {
+                break;
+            }
+            bytes += f.size.and_then(|s| u64::try_from(s).ok()).unwrap_or(0);
+            let root = self.root_of(&f, &mut roots).await?;
+            self.check_file(&f, &root, false, &mut report).await?;
+        }
+        Ok(report)
+    }
+
+    async fn root_of(
+        &self,
+        f: &icv_catalog::LocalFile,
+        roots: &mut HashMap<AccountId, PathBuf>,
+    ) -> Result<PathBuf> {
+        Ok(match f.destination {
+            Destination::Cache => self.inner.config.cache_dir.clone(),
+            Destination::Backup => {
+                if let Some(r) = roots.get(&f.account) {
+                    r.clone()
+                } else {
+                    let a = f.account;
+                    let dir = self
+                        .inner
+                        .db(move |c| c.reader()?.account(a))
+                        .await?
+                        .map(|x| PathBuf::from(x.backup_dir))
+                        .unwrap_or_default();
+                    roots.insert(a, dir.clone());
+                    dir
+                }
+            }
+        })
+    }
+
+    /// Checks one written file and records the verdict.
+    async fn check_file(
+        &self,
+        f: &icv_catalog::LocalFile,
+        root: &std::path::Path,
+        quick: bool,
+        report: &mut VerifyReport,
+    ) -> Result<()> {
+        let inner = &self.inner;
+        report.checked += 1;
+        let expected_size = f.size.and_then(|s| u64::try_from(s).ok());
+        let expected_hash = f.sha256.clone();
+        let path = fsx::check_no_links(root, &f.local_path);
+        let verdict: std::result::Result<(), &'static str> = match path {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("missing"),
+            // A link on the way, or no clear answer: not touched.
+            Err(_) => Err("unreadable"),
+            Ok(path) => {
+                let len = fsx::metadata(&path).map(|m| m.len());
+                match len {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("missing"),
+                    Err(_) => Err("unreadable"),
+                    Ok(l) if expected_size.is_some_and(|s| s != l) => Err("size"),
+                    Ok(_) if quick => Ok(()),
+                    Ok(_) => match &expected_hash {
+                        None => {
+                            report.unhashed += 1;
+                            Ok(())
+                        }
+                        Some(h) => {
+                            let h = h.clone();
+                            let hashed =
+                                tokio::task::spawn_blocking(move || hash_file(&path, None)).await?;
+                            match hashed {
+                                Ok((_, d, _)) if d == h => Ok(()),
+                                Ok(_) => Err("hash"),
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                    Err("missing")
+                                }
+                                Err(_) => Err("unreadable"),
+                            }
+                        }
+                    },
+                }
+            }
+        };
+        let file = f.file;
+        let now = icv_catalog::time::now_ms();
+        match verdict {
+            Ok(()) => {
+                report.ok += 1;
+                inner
+                    .db(move |c| c.writer()?.record_verification(file, true, None, now))
+                    .await?;
+            }
+            Err("unreadable") => {
+                report.unreadable += 1;
+                tracing::warn!(file = file.get(), "a written file cannot be read");
+            }
+            Err(why) => {
+                match why {
+                    "missing" => report.missing += 1,
+                    "size" => report.wrong_size += 1,
+                    _ => report.wrong_hash += 1,
+                }
+                tracing::warn!(
+                    file = file.get(),
+                    problem = why,
+                    "a written file does not match"
+                );
+                let msg = format!("verification: {why}");
+                let queued = inner
+                    .db(move |c| {
+                        c.writer()?
+                            .record_verification(file, false, Some(&msg), now)
+                    })
+                    .await?;
+                if queued {
+                    report.requeued += 1;
+                } else {
+                    report.unrecoverable += 1;
+                }
+            }
+        }
+        Ok(())
     }
 }

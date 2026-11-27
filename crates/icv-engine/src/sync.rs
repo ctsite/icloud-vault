@@ -664,6 +664,28 @@ impl Engine {
             }
             self.progress(account, run, Phase::Deletions, Counters::default());
             deletions = deletions::after_sync(self, acct, settings, Some(run)).await?;
+            // Some of what the vault holds, confirmed again. A problem here
+            // queues the file again and does not fail the sync.
+            let cfg = &inner.config;
+            let before = icv_catalog::time::now_ms()
+                - i64::try_from(cfg.recheck_after.as_millis()).unwrap_or(i64::MAX);
+            match self
+                .recheck_stale(account, before, cfg.recheck_files, cfg.recheck_bytes)
+                .await
+            {
+                Ok(r) if r.checked > 0 => tracing::info!(
+                    account = account.get(),
+                    checked = r.checked,
+                    ok = r.ok,
+                    requeued = r.requeued,
+                    "files checked again"
+                ),
+                Ok(_) => {}
+                Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
+                Err(e) => {
+                    tracing::warn!(account = account.get(), error = %e, "checking files again failed")
+                }
+            }
         }
         let downloads = downloader.map(|d| d.report()).unwrap_or_default();
         // Plan the media work of what landed; the jobs run on their own. A
