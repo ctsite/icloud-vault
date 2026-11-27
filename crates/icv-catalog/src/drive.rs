@@ -905,6 +905,14 @@ impl Writer<'_> {
             let Some((_, _, ext, announced, name, _)) = row else {
                 continue;
             };
+            // The content on the NAS moved with it.
+            if let Some(p) = &c.local_path {
+                tx.prepare_cached(
+                    "UPDATE drive_files SET local_path = ?2 WHERE item_id = ?1
+                       AND superseded_at IS NULL AND state IN ('verified', 'downloaded')",
+                )?
+                .execute(params![c.item, p])?;
+            }
             tx.prepare_cached("DELETE FROM drive_fts WHERE rowid = ?1")?
                 .execute([c.item])?;
             if c.in_tree {
@@ -1375,48 +1383,55 @@ impl Reader<'_> {
                  ORDER BY i.id LIMIT ?3",
             )?;
             Ok(stmt
-                .query_map(params![account, now, crate::audit::limit(limit)], |r| {
-                    let db: String = r.get(3)?;
-                    let tag: Option<String> = r.get(7)?;
-                    let wtag: Option<String> = r.get(17)?;
-                    let partial = match (
-                        r.get::<_, Option<String>>(14)?,
-                        r.get::<_, Option<i64>>(15)?,
-                    ) {
-                        (Some(p), Some(b)) if wtag == tag => Some((p, b)),
-                        _ => None,
-                    };
-                    let current = match (
-                        r.get::<_, Option<DriveFileId>>(12)?,
-                        r.get::<_, Option<String>>(13)?,
-                    ) {
-                        (Some(id), Some(p)) => Some((id, p)),
-                        _ => None,
-                    };
-                    let name: String = r.get(5)?;
-                    let ext: Option<String> = r.get(6)?;
-                    Ok(DriveDownloadTask {
-                        item: r.get(0)?,
-                        zone: r.get(1)?,
-                        zone_name: r.get(2)?,
-                        database: parse_word(&db, CkDatabase::parse)?,
-                        doc: r.get(4)?,
-                        name: display_name(&name, ext.as_deref()),
-                        content_tag: tag.clone(),
-                        size: r.get(8)?,
-                        checksum: r.get(9)?,
-                        mtime_ms: r.get(10)?,
-                        local_path: r.get(11)?,
-                        current,
-                        partial,
-                        attempts: if wtag == tag {
-                            r.get::<_, Option<i64>>(16)?.unwrap_or(0)
-                        } else {
-                            0
-                        },
-                        thumb_checksum: r.get(18)?,
-                    })
-                })?
+                .query_map(
+                    params![
+                        account,
+                        now,
+                        i64::try_from(limit.max(1)).unwrap_or(i64::MAX)
+                    ],
+                    |r| {
+                        let db: String = r.get(3)?;
+                        let tag: Option<String> = r.get(7)?;
+                        let wtag: Option<String> = r.get(17)?;
+                        let partial = match (
+                            r.get::<_, Option<String>>(14)?,
+                            r.get::<_, Option<i64>>(15)?,
+                        ) {
+                            (Some(p), Some(b)) if wtag == tag => Some((p, b)),
+                            _ => None,
+                        };
+                        let current = match (
+                            r.get::<_, Option<DriveFileId>>(12)?,
+                            r.get::<_, Option<String>>(13)?,
+                        ) {
+                            (Some(id), Some(p)) => Some((id, p)),
+                            _ => None,
+                        };
+                        let name: String = r.get(5)?;
+                        let ext: Option<String> = r.get(6)?;
+                        Ok(DriveDownloadTask {
+                            item: r.get(0)?,
+                            zone: r.get(1)?,
+                            zone_name: r.get(2)?,
+                            database: parse_word(&db, CkDatabase::parse)?,
+                            doc: r.get(4)?,
+                            name: display_name(&name, ext.as_deref()),
+                            content_tag: tag.clone(),
+                            size: r.get(8)?,
+                            checksum: r.get(9)?,
+                            mtime_ms: r.get(10)?,
+                            local_path: r.get(11)?,
+                            current,
+                            partial,
+                            attempts: if wtag == tag {
+                                r.get::<_, Option<i64>>(16)?.unwrap_or(0)
+                            } else {
+                                0
+                            },
+                            thumb_checksum: r.get(18)?,
+                        })
+                    },
+                )?
                 .collect::<rusqlite::Result<_>>()?)
         })
     }

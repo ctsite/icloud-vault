@@ -28,6 +28,9 @@ use crate::api::Api;
 use crate::error::{EngineError, Result};
 use crate::fsx::{self, WORK_DIR};
 
+/// Files taken from the queue at a time.
+const QUEUE_BATCH: usize = 2_000;
+
 /// How long earlier contents are kept after a change in iCloud.
 pub const KEEP_DAYS: i64 = 30;
 
@@ -133,60 +136,77 @@ impl Fetcher<'_> {
         let inner = self.inner;
         let account = self.account;
         let mut report = FetchReport::default();
-        let now = icv_catalog::time::now_ms();
-        let tasks = inner
-            .db(move |c| {
-                c.writer()?.keep_same_drive_contents(account)?;
-                c.reader()?.drive_download_queue(account, now, 1_000_000)
-            })
-            .await?;
-        let total = tasks.len() as u64;
-        let total_bytes: u64 = tasks
-            .iter()
-            .map(|t| u64::try_from(t.size.unwrap_or(0)).unwrap_or(0))
-            .sum();
-        progress(0, 0, Some(total), Some(total_bytes));
-        self.lookup_missing(&tasks).await?;
-        let mut consecutive = 0u32;
-        for chunk in tasks.chunks(concurrency.max(1)) {
-            if self.api.cancel.is_cancelled() {
-                return Err(EngineError::Cancelled);
+        let mut seen = std::collections::HashSet::new();
+        let mut total = 0u64;
+        let mut total_bytes = 0u64;
+        loop {
+            let now = icv_catalog::time::now_ms();
+            let tasks: Vec<DriveDownloadTask> = inner
+                .db(move |c| {
+                    c.writer()?.keep_same_drive_contents(account)?;
+                    c.reader()?.drive_download_queue(account, now, QUEUE_BATCH)
+                })
+                .await?
+                .into_iter()
+                .filter(|t| seen.insert(t.item))
+                .collect();
+            if tasks.is_empty() {
+                break;
             }
-            let results = futures_join(chunk.iter().map(|t| self.one(t)).collect::<Vec<_>>()).await;
-            for (task, r) in chunk.iter().zip(results) {
-                match r {
-                    Ok((bytes, resumed)) => {
-                        consecutive = 0;
-                        report.downloaded += 1;
-                        report.bytes += bytes;
-                        if resumed {
-                            report.resumed += 1;
-                        }
-                        if task.current.is_some() {
-                            report.updated += 1;
-                        }
-                    }
-                    Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
-                    Err(
-                        e @ (EngineError::NeedsReauth
-                        | EngineError::SessionRejected
-                        | EngineError::Throttled { .. }),
-                    ) => return Err(e),
-                    Err(e) => {
-                        consecutive += 1;
-                        report.failed += 1;
-                        tracing::warn!(account = account.get(), error = %e, "a file of iCloud Drive was not downloaded");
-                        if consecutive >= inner.config.max_consecutive_failures {
-                            return Err(EngineError::Paused(consecutive));
-                        }
-                    }
+            total += tasks.len() as u64;
+            total_bytes += tasks
+                .iter()
+                .map(|t| u64::try_from(t.size.unwrap_or(0)).unwrap_or(0))
+                .sum::<u64>();
+            progress(
+                report.downloaded,
+                report.bytes,
+                Some(total),
+                Some(total_bytes),
+            );
+            self.lookup_missing(&tasks).await?;
+            let mut consecutive = 0u32;
+            for chunk in tasks.chunks(concurrency.max(1)) {
+                if self.api.cancel.is_cancelled() {
+                    return Err(EngineError::Cancelled);
                 }
-                progress(
-                    report.downloaded,
-                    report.bytes,
-                    Some(total),
-                    Some(total_bytes),
-                );
+                let results =
+                    futures_join(chunk.iter().map(|t| self.one(t)).collect::<Vec<_>>()).await;
+                for (task, r) in chunk.iter().zip(results) {
+                    match r {
+                        Ok((bytes, resumed)) => {
+                            consecutive = 0;
+                            report.downloaded += 1;
+                            report.bytes += bytes;
+                            if resumed {
+                                report.resumed += 1;
+                            }
+                            if task.current.is_some() {
+                                report.updated += 1;
+                            }
+                        }
+                        Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
+                        Err(
+                            e @ (EngineError::NeedsReauth
+                            | EngineError::SessionRejected
+                            | EngineError::Throttled { .. }),
+                        ) => return Err(e),
+                        Err(e) => {
+                            consecutive += 1;
+                            report.failed += 1;
+                            tracing::warn!(account = account.get(), error = %e, "a file of iCloud Drive was not downloaded");
+                            if consecutive >= inner.config.max_consecutive_failures {
+                                return Err(EngineError::Paused(consecutive));
+                            }
+                        }
+                    }
+                    progress(
+                        report.downloaded,
+                        report.bytes,
+                        Some(total),
+                        Some(total_bytes),
+                    );
+                }
             }
         }
         Ok(report)

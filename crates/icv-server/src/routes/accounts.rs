@@ -1425,6 +1425,19 @@ pub struct RunCounts {
     pub left_icloud: u64,
     pub failed: u64,
     pub bytes_downloaded: u64,
+    /// The backup of files' part; null when the run did not read the
+    /// drive or the caller does not see the account's files.
+    pub files: Option<FileCounts>,
+}
+
+/// What a run did to the account's files.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileCounts {
+    pub added: u64,
+    pub updated: u64,
+    pub left_icloud: u64,
+    pub failed: u64,
 }
 
 /// A page of the sync history.
@@ -1463,6 +1476,16 @@ fn run_view(r: &icv_catalog::SyncRun, l: &Loaded) -> SyncRunView {
             left_icloud: n(&apply["assets_trashed"]) + n(&apply["assets_gone"]),
             failed: n(&r.counts["downloads"]["failed"]),
             bytes_downloaded: n(&r.counts["downloads"]["bytes"]),
+            files: r
+                .counts
+                .get("files")
+                .filter(|f| f.is_object() && l.standing.sees_files())
+                .map(|f| FileCounts {
+                    added: n(&f["downloaded"]).saturating_sub(n(&f["updated"])),
+                    updated: n(&f["updated"]),
+                    left_icloud: n(&f["left_icloud"]),
+                    failed: n(&f["failed"]),
+                }),
         },
         error: error.or_else(|| match r.status {
             icv_catalog::RunStatus::Failed => Some(MessageView::new(

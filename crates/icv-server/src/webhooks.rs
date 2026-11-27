@@ -202,6 +202,14 @@ fn file_data(p: &Value) -> Value {
     })
 }
 
+fn without_files(v: &Value) -> Value {
+    let mut v = v.clone();
+    if let Value::Object(m) = &mut v {
+        m.remove("files");
+    }
+    v
+}
+
 /// What an event says, by kind.
 fn data_of(e: &Event) -> Value {
     let p = &e.payload;
@@ -239,7 +247,9 @@ fn data_of(e: &Event) -> Value {
         icv_catalog::SYNC_COMPLETED | icv_catalog::SYNC_FAILED => json!({
             "runId": id_text(&p["run"]),
             "status": p["status"],
-            "counts": camel_case(&p["counts"]),
+            // The files' part stays out: a webhook's reach to files is
+            // decided per `file.*` event.
+            "counts": camel_case(&without_files(&p["counts"])),
             "error": p["error"],
             "addedAssets": p["added_assets"]
                 .as_array()

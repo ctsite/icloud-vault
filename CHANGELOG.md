@@ -34,6 +34,14 @@ your own storage, and browse them in a web album of your own.
   batches that can be stopped and tried again. Nothing is deleted for good.
   Live Photos, RAW + JPEG pairs, bursts and shared-library photos are not
   offered yet. Every sync also checks some of the oldest-checked files again.
+- Backs up iCloud Drive too, for the accounts that turn it on: the folders
+  and files (and each app's folder) as they are in iCloud Drive, in a files
+  folder of their own, every download checked against iCloud's checksum.
+  Files renamed or moved in iCloud are renamed on disk, changed ones are
+  downloaded again and the version before is kept for 30 days, and files
+  deleted in iCloud stay, as photos do, with a trash and a review of what
+  left iCloud of their own. Viewers see an account's files only when given
+  them; API tokens need the scope `drive:read`.
 - A photo website: timeline, albums, search, a viewer with the photo's
   details, downloads, hidden photos behind your password, and the vault's
   trash. It works on phones and can be installed as an app.
