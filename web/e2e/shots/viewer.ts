@@ -96,7 +96,10 @@ export const viewerShots: ShotList = {
       'super-admin',
       async (page) => {
         await openFromListHere(page, 'accounts=a_ming&kind=video')
-        await expect(page.locator('video[controls]')).toHaveAttribute('poster', /poster/)
+        await expect(page.locator('[data-testid="viewer-photo"] video')).toHaveAttribute(
+          'poster',
+          /poster/,
+        )
         await page.waitForTimeout(500)
       },
     ],

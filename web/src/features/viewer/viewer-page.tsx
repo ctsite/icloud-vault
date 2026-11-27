@@ -14,8 +14,10 @@ import { boxesOf, readAnnotation, type ShownBox } from './annotations'
 import { formatTaken } from './format'
 import { InfoPanel, InfoSheet } from './info'
 import { canGoBack, listHref } from './list-href'
+import { BigPlay, VideoBar } from './media-controls'
 import { DownloadMenu, MoreMenu } from './menus'
 import { Stage } from './stage'
+import { useIdle, useVideoKeys, useVideoState } from './video'
 import { fit, pickWidth, type Size } from './zoom'
 
 import { isApiError } from '@/api/errors'
@@ -27,6 +29,7 @@ import { useAssetDetail, useNeighbours, viewerApi, viewerKeys } from '@/api/view
 import {
   ArrowLeftIcon,
   ChevronLeftIcon,
+  CloseIcon,
   ChevronRightIcon,
   HeartIcon,
   InfoCircleIcon,
@@ -231,6 +234,11 @@ export function Component() {
   const [liveFor, setLiveFor] = useState<string | null>(null)
   const livePlaying = liveFor === id
   const onLive = useCallback((playing: boolean) => setLiveFor(playing ? id : null), [id])
+  const [liveMuted, setLiveMuted] = useState(true)
+  /** Played by hovering the button (stops on leaving it), not by a click (stays). */
+  const liveByHover = useRef(false)
+  // The video of a video item, for the viewer's own controls.
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null)
   const [boxesFor, setBoxesFor] = useState<{ item: string; ids: string[] }>({ item: '', ids: [] })
   const shownIds = useMemo(() => new Set(boxesFor.item === id ? boxesFor.ids : []), [boxesFor, id])
   const onShowBoxes = useCallback(
@@ -253,6 +261,11 @@ export function Component() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [removeOpen, setRemoveOpen] = useState(false)
   const overlayOpen = downloadOpen || moreOpen || removeOpen
+  const videoState = useVideoState(videoEl)
+  useVideoKeys(videoEl, !overlayOpen)
+  const idle = useIdle(!!videoEl && !videoState.paused && !overlayOpen)
+  // A focused control keeps the controls shown.
+  const [chromeFocused, setChromeFocused] = useState(false)
 
   // Keys: arrows move, Escape closes, I opens or closes the info.
   const keys = useRef({ step, close, infoOpen, setInfoOpen, overlayOpen })
@@ -395,6 +408,9 @@ export function Component() {
       boxes={boxes}
       livePlaying={livePlaying}
       onLive={onLive}
+      liveMuted={liveMuted}
+      onLiveMuted={setLiveMuted}
+      onVideo={setVideoEl}
       onSwipe={onSwipe}
       keysActive={!overlayOpen}
       onSize={onStageSize}
@@ -468,44 +484,187 @@ export function Component() {
       />
     ) : null
 
+  const isVideo = current?.kind === 'video' && !!videoEl
+  // While a video plays and nothing moves for three seconds, the controls fade out.
+  const hidden = idle && !chromeFocused
+  const fade = cn(
+    'transition-opacity duration-200 motion-reduce:transition-none',
+    hidden && 'pointer-events-none opacity-0',
+  )
+  const thin = 'glass-thin rounded-full'
+  const roundThin = 'size-11 shrink-0 rounded-full px-0'
+
+  const liveButton =
+    live && detail.data?.renditions.liveVideo ? (
+      <Button
+        variant="ghost"
+        aria-label={t('Play Live Photo')}
+        aria-pressed={livePlaying}
+        className="h-10 gap-1.5 rounded-full px-3.5 text-white aria-pressed:bg-white aria-pressed:text-[#161a1b]"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'mouse' || livePlaying) return
+          liveByHover.current = true
+          onLive(true)
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType !== 'mouse' || !liveByHover.current) return
+          liveByHover.current = false
+          onLive(false)
+        }}
+        onClick={() => {
+          // A click keeps it playing (or stops it), whatever the hover did.
+          const keep = liveByHover.current
+          liveByHover.current = false
+          onLive(keep ? true : !livePlaying)
+        }}
+      >
+        <LivePhotoIcon size={18} />
+        <span>Live Photo</span>
+      </Button>
+    ) : null
+
+  // The day's items around this one, to step to directly.
+  const strip =
+    index >= 0 ? items.slice(Math.max(0, index - 3), index + 4).filter((item) => !!item.thumb) : []
+  const filmstrip =
+    strip.length > 1 ? (
+      <nav
+        aria-label={t('Nearby items')}
+        className={cn(thin, 'pointer-events-auto flex gap-1 p-1')}
+      >
+        {strip.map((item) => {
+          const here = item.id === id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-label={formatTaken(item.localTime, i18n.language, {
+                weekday: false,
+                year: 'auto',
+              })}
+              aria-current={here ? 'true' : undefined}
+              onClick={() => {
+                setAnchor(item.id)
+                go(item)
+              }}
+              className={cn(
+                'h-9 shrink-0 overflow-hidden rounded-[7px] bg-white/10',
+                here
+                  ? 'w-11 ring-2 ring-white ring-offset-1 ring-offset-black'
+                  : 'w-8 opacity-80 hover:opacity-100',
+              )}
+            >
+              <img
+                alt=""
+                src={`${item.thumb?.url ?? ''}?w=${String(item.thumb?.widths[0] ?? 160)}`}
+                className="size-full object-cover"
+                draggable={false}
+              />
+            </button>
+          )
+        })}
+      </nav>
+    ) : null
+
   if (!desktop) {
     return (
       <div
-        className="dark viewer fixed inset-0 flex flex-col overflow-hidden bg-background text-foreground"
+        className="dark viewer fixed inset-0 flex flex-col overflow-hidden bg-black text-foreground"
         data-testid="viewer"
       >
         <main
           id="main"
-          className={cn('flex min-h-0 flex-1 flex-col', infoOpen && 'pb-[min(500px,64dvh)]')}
+          className={cn(
+            'relative flex min-h-0 flex-1 flex-col',
+            infoOpen && 'pb-[min(500px,64dvh)]',
+          )}
           aria-busy={detail.isPending}
         >
-          <header className="flex items-center gap-1 px-1 py-1.5">
-            <Button variant="ghost" size="touch" aria-label={t('Close the viewer')} onClick={close}>
-              <ChevronLeftIcon size={24} />
-            </Button>
-            <div className="min-w-0 flex-1 text-center">
-              <h1 className="text-sm font-semibold tabular-nums">{title}</h1>
-              {subtitle ? (
-                <p className="truncate text-cap text-muted-foreground">{subtitle}</p>
-              ) : null}
-            </div>
-            <Button
-              variant="ghost"
-              size="touch"
-              aria-label={t('Info')}
-              aria-pressed={infoOpen}
-              onClick={() => setInfoOpen(!infoOpen)}
+          <div className="absolute inset-0 flex">{stage}</div>
+          <div
+            className="contents"
+            onFocus={() => setChromeFocused(true)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setChromeFocused(false)
+            }}
+          >
+            <header
+              className={cn(
+                'pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 pt-[max(10px,env(safe-area-inset-top))]',
+                fade,
+              )}
             >
-              <InfoCircleIcon size={24} />
-            </Button>
-            {more}
-          </header>
-          {stage}
-          {live && !infoOpen ? (
-            <p className="flex items-center justify-center gap-1.5 px-4 py-2.5 text-cap text-muted-foreground">
-              <LivePhotoIcon size={16} />
-              {t('Live Photo: press and hold the photo to play it')}
-            </p>
+              <Button
+                variant="glass-thin"
+                className={cn(roundThin, 'pointer-events-auto size-12')}
+                aria-label={t('Close the viewer')}
+                onClick={close}
+              >
+                <ChevronLeftIcon size={24} />
+              </Button>
+              <div className={cn(thin, 'pointer-events-auto flex min-w-0 flex-col px-4 py-1.5')}>
+                <h1 className="truncate text-[14px] font-semibold text-white tabular-nums">
+                  {title}
+                </h1>
+                {subtitle ? <p className="truncate text-[12px] text-white/75">{subtitle}</p> : null}
+              </div>
+              <span className="flex-1" />
+              {/* With the info open (over the bottom capsule), More actions moves up here. */}
+              {infoOpen ? <span className="pointer-events-auto">{more}</span> : null}
+              {!infoOpen && live && detail.data?.renditions.liveVideo ? (
+                <Button
+                  variant="glass-thin"
+                  className={cn(roundThin, 'pointer-events-auto size-12')}
+                  aria-label={t('Play Live Photo')}
+                  aria-pressed={livePlaying}
+                  onClick={() => onLive(!livePlaying)}
+                >
+                  <LivePhotoIcon />
+                </Button>
+              ) : null}
+            </header>
+            {isVideo ? (
+              <div
+                className={cn('pointer-events-none absolute inset-0 grid place-items-center', fade)}
+              >
+                <BigPlay video={videoEl} state={videoState} />
+              </div>
+            ) : null}
+            {/* The info sheet takes the bottom; its own buttons download. */}
+            {infoOpen ? null : (
+              <div
+                className={cn(
+                  'pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 px-4 pb-[max(22px,env(safe-area-inset-bottom))]',
+                  fade,
+                )}
+              >
+                {isVideo ? <VideoBar video={videoEl} state={videoState} compact /> : null}
+                <div
+                  className={cn(thin, 'pointer-events-auto flex h-14 items-center gap-1 px-1.5')}
+                >
+                  {detail.data ? (
+                    <DownloadMenu
+                      detail={detail.data}
+                      open={downloadOpen}
+                      onOpenChange={setDownloadOpen}
+                    />
+                  ) : null}
+                  <Button
+                    variant="ghost"
+                    className="h-11 gap-1.5 rounded-full px-4 text-white"
+                    aria-pressed={infoOpen}
+                    onClick={() => setInfoOpen(!infoOpen)}
+                  >
+                    <InfoCircleIcon />
+                    {t('Info')}
+                  </Button>
+                  {more}
+                </div>
+              </div>
+            )}
+          </div>
+          {live && !infoOpen && !livePlaying ? (
+            <p className="sr-only">{t('Live Photo: press and hold the photo to play it')}</p>
           ) : null}
           <Button
             variant="glass-thin"
@@ -536,86 +695,109 @@ export function Component() {
 
   return (
     <div
-      className="dark viewer flex min-h-dvh flex-wrap bg-background text-foreground"
+      className="dark viewer flex min-h-dvh flex-wrap bg-black text-foreground"
       data-testid="viewer"
     >
       <main
         id="main"
-        className="relative flex h-dvh min-w-0 flex-[999_1_560px] flex-col"
+        className="relative flex h-dvh min-w-0 flex-[999_1_560px] flex-col overflow-hidden"
         aria-busy={detail.isPending}
       >
-        <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-          <Button variant="ghost" size="icon" aria-label={t('Close the viewer')} onClick={close}>
-            <ArrowLeftIcon />
-          </Button>
-          <div className="flex min-w-0 flex-col">
-            <h1 className="text-sm font-semibold tabular-nums">{title}</h1>
-            {subtitle ? <p className="text-cap text-muted-foreground">{subtitle}</p> : null}
-          </div>
-          <div className="ml-auto flex flex-wrap items-center gap-1">
-            {current?.favorite ? (
-              <span
-                role="img"
-                aria-label={t('A favourite in iCloud')}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/18 px-2 text-[12px] font-semibold"
-              >
-                <HeartIcon size={16} className="fill-current" />
-                <span aria-hidden="true">{t('Favourite')}</span>
-              </span>
-            ) : null}
-            {live && detail.data?.renditions.liveVideo ? (
+        <div className="absolute inset-0 flex">{stage}</div>
+        <div
+          className="contents"
+          onFocus={() => setChromeFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setChromeFocused(false)
+          }}
+        >
+          <header
+            className={cn(
+              'pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-2 p-3',
+              fade,
+            )}
+          >
+            <Button
+              variant="glass-thin"
+              className={cn(roundThin, 'pointer-events-auto')}
+              aria-label={t('Close the viewer')}
+              onClick={close}
+            >
+              <CloseIcon />
+            </Button>
+            <div className={cn(thin, 'pointer-events-auto flex min-w-0 flex-col px-4 py-1.5')}>
+              <h1 className="text-[13px] font-semibold text-white tabular-nums">{title}</h1>
+              {subtitle ? <p className="text-[12px] text-white/75">{subtitle}</p> : null}
+            </div>
+            <span className="flex-1" />
+            <div className={cn(thin, 'pointer-events-auto flex items-center gap-0.5 p-1')}>
+              {current?.favorite ? (
+                <span
+                  role="img"
+                  aria-label={t('A favourite in iCloud')}
+                  className="inline-flex h-10 items-center gap-1 px-2.5 text-[12px] font-semibold text-white"
+                >
+                  <HeartIcon size={16} className="fill-current" />
+                  <span aria-hidden="true">{t('Favourite')}</span>
+                </span>
+              ) : null}
+              {liveButton}
+              {detail.data ? (
+                <DownloadMenu
+                  detail={detail.data}
+                  open={downloadOpen}
+                  onOpenChange={setDownloadOpen}
+                />
+              ) : null}
               <Button
                 variant="ghost"
-                className="gap-1.5"
-                aria-pressed={livePlaying}
-                onClick={() => onLive(!livePlaying)}
+                size="icon"
+                aria-label={t('Info')}
+                aria-pressed={infoOpen}
+                className="size-10 rounded-full text-white aria-pressed:bg-white aria-pressed:text-[#161a1b]"
+                onClick={() => setInfoOpen(!infoOpen)}
               >
-                <LivePhotoIcon />
-                {t('Play Live Photo')}
+                <InfoCircleIcon />
               </Button>
-            ) : null}
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t('Info')}
-              aria-pressed={infoOpen}
-              className={cn(infoOpen && 'bg-white/12')}
-              onClick={() => setInfoOpen(!infoOpen)}
-            >
-              <InfoCircleIcon />
-            </Button>
-            {detail.data ? (
-              <DownloadMenu
-                detail={detail.data}
-                open={downloadOpen}
-                onOpenChange={setDownloadOpen}
-              />
-            ) : null}
-            {more}
-          </div>
-        </header>
-        <div className="flex min-h-0 flex-1 items-center justify-center gap-4 px-4 pt-2 pb-4">
+              {more}
+            </div>
+          </header>
           <Button
             variant="glass-thin"
-            className="size-12 shrink-0 rounded-full px-0"
+            className={cn(roundThin, 'absolute top-1/2 left-3 -translate-y-1/2', fade)}
             aria-label={t('Previous item')}
             disabled={!prev}
             onClick={() => step(-1)}
           >
             <ChevronLeftIcon />
           </Button>
-          {stage}
           <Button
             variant="glass-thin"
-            className="size-12 shrink-0 rounded-full px-0"
+            className={cn(roundThin, 'absolute top-1/2 right-3 -translate-y-1/2', fade)}
             aria-label={t('Next item')}
             disabled={!next}
             onClick={() => step(1)}
           >
             <ChevronRightIcon />
           </Button>
+          {isVideo ? (
+            <div
+              className={cn('pointer-events-none absolute inset-0 grid place-items-center', fade)}
+            >
+              <BigPlay video={videoEl} state={videoState} />
+            </div>
+          ) : null}
+          <div
+            className={cn(
+              'pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 px-4 pb-3',
+              fade,
+            )}
+          >
+            {isVideo ? <VideoBar video={videoEl} state={videoState} /> : null}
+            {filmstrip}
+          </div>
         </div>
-        <p className="px-4 pb-4 text-center text-cap text-muted-foreground">{hint}</p>
+        <p className="sr-only">{hint}</p>
       </main>
       {info}
       {removeDialog}

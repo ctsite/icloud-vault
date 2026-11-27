@@ -230,18 +230,42 @@ test('zooms with the wheel, a double-click and the keys', async ({ page }) => {
 
 test('plays a video and seeks in it', async ({ page }) => {
   const [item] = await openFromList(page, 'super-admin', 'kind=video')
-  const video = page.locator('video[controls]')
+  const video = page.locator('[data-testid="viewer-photo"] video')
   await expect(video).toHaveAttribute('poster', /\/poster\?v=/)
   await expect
     .poll(() => video.evaluate((v: HTMLVideoElement) => v.duration), { timeout: 15_000 })
     .toBeGreaterThan(2)
   const duration = await video.evaluate((v: HTMLVideoElement) => v.duration)
   expect(duration).toBeCloseTo((item?.durationMs ?? 0) / 1000, 0)
+  // The viewer's own controls: the large button plays, the bar pauses, seeks and changes speed.
   await video.evaluate((v: HTMLVideoElement) => {
     v.muted = true
-    return v.play()
   })
+  await page
+    .getByRole('button', { name: zhT('Play the video') })
+    .first()
+    .click()
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false)
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0)
+  const bar = page.getByRole('group', { name: zhT('Video controls') })
+  await bar.getByRole('button', { name: zhT('Pause the video') }).click()
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
+  const position = bar.getByRole('slider', { name: zhT('Position in the video') })
+  const before = await video.evaluate((v: HTMLVideoElement) => v.currentTime)
+  await position.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect
+    .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeCloseTo(Math.min(before + 5, duration), 0)
+  await bar.getByRole('button', { name: /1×/ }).click()
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.playbackRate)).toBe(1.5)
+  await bar.getByRole('button', { name: zhT('Turn the sound on') }).click()
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(false)
+  // M from the keyboard (with nothing focused) turns the sound off again.
+  await page.locator('body').click({ position: { x: 5, y: 450 } })
+  await page.keyboard.press('m')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(true)
+  await scan(page)
   const landed = await video.evaluate(
     (v: HTMLVideoElement) =>
       new Promise<number>((resolve) => {
@@ -253,14 +277,19 @@ test('plays a video and seeks in it', async ({ page }) => {
   expect(landed).toBeCloseTo(duration / 2, 0)
 })
 
-test('plays a Live Photo while the mouse is over it, or with its button', async ({ page }) => {
+test('plays a Live Photo while the mouse is over its button, or until it ends from a click', async ({
+  page,
+}) => {
   await openFromList(page, 'super-admin', 'accounts=a_ming&flag=live')
   await expect.poll(() => livePlaying(page)).toBe(false)
-  await page.getByTestId('viewer-photo').hover()
+  const button = page.getByRole('button', { name: zhT('Play Live Photo') })
+  await button.hover()
   await expect.poll(() => livePlaying(page), { timeout: 10_000 }).toBe(true)
+  // Playing: a badge with how far it is and its sound, which starts off.
+  await expect(page.getByText(zhT('Playing', {}, 'live'))).toBeVisible()
+  await expect(page.getByRole('button', { name: zhT('Turn the sound on') })).toBeVisible()
   await page.mouse.move(2, 2)
   await expect.poll(() => livePlaying(page)).toBe(false)
-  const button = page.getByRole('button', { name: zhT('Play Live Photo') })
   await button.click()
   await expect(button).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(() => livePlaying(page), { timeout: 10_000 }).toBe(true)

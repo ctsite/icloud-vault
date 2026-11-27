@@ -2,12 +2,16 @@
  * The stage: the photo or video, fitted to the space and drawn on black.
  * Photos zoom (wheel, pinch, double-click or double-tap, + and -) and pan
  * when zoomed (drag); a swipe moves to another item, up opens the info, down
- * closes. A Live Photo plays while the mouse is over it or a finger holds it.
+ * closes. A Live Photo plays while a finger holds it (or from the viewer's
+ * button), with how far it is and its sound in a badge, and a line along
+ * the bottom. A video has the viewer's own controls (media-controls.tsx).
  * Integrations' face and object boxes can be drawn over the photo.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import type { ShownBox } from './annotations'
+import { togglePlay } from './video'
 import { Gestures, type PointerSample, type SwipeDirection } from './gestures'
 import {
   boxStyle,
@@ -26,6 +30,7 @@ import {
 } from './zoom'
 
 import type { AssetDetail, AssetSummary } from '@/api/types'
+import { LivePhotoIcon, MutedIcon, VolumeIcon } from '@/components/icons/icons'
 import { cn } from '@/lib/utils'
 
 /** How long a finger holds a Live Photo before it plays. */
@@ -39,6 +44,11 @@ export interface StageProps {
   boxes: readonly ShownBox[]
   livePlaying: boolean
   onLive: (playing: boolean) => void
+  /** The Live Photo's sound: off unless the person turns it on (a hover is no gesture). */
+  liveMuted: boolean
+  onLiveMuted: (muted: boolean) => void
+  /** Given the video element of a video, for the viewer's controls. */
+  onVideo?: (video: HTMLVideoElement | null) => void
   onSwipe: (direction: SwipeDirection) => void
   /** Keys reach the stage (no menu or dialog open). */
   keysActive: boolean
@@ -75,11 +85,16 @@ export function Stage({
   boxes,
   livePlaying,
   onLive,
+  liveMuted,
+  onLiveMuted,
+  onVideo,
   onSwipe,
   keysActive,
   onSize,
   className,
 }: StageProps) {
+  const { t } = useTranslation()
+  const [liveTime, setLiveTime] = useState({ current: 0, duration: 0 })
   const stageRef = useRef<HTMLDivElement>(null)
   const liveRef = useRef<HTMLVideoElement>(null)
   const stage = useSize(stageRef)
@@ -196,11 +211,8 @@ export function Stage({
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     lastPointer.current = event.pointerType
     if (event.pointerType === 'mouse' && event.button !== 0) return
-    // The video's own controls keep their pointer (its bottom strip).
-    if (video && event.target instanceof HTMLVideoElement) {
-      const rect = event.target.getBoundingClientRect()
-      if (event.clientY > rect.bottom - 72) return
-    }
+    // The Live Photo's badge keeps its pointer.
+    if ((event.target as HTMLElement).closest('[data-live-badge]')) return
     if (event.pointerType === 'mouse' && geometry.current.view.scale <= 1.01) return
     event.currentTarget.setPointerCapture(event.pointerId)
     apply(gestures.down(sample(event)))
@@ -307,20 +319,15 @@ export function Stage({
             transform,
             backgroundColor: item.color,
           }}
-          onPointerEnter={(event) => {
-            if (event.pointerType === 'mouse' && liveVideo) onLive(true)
-          }}
-          onPointerLeave={(event) => {
-            if (event.pointerType === 'mouse' && liveVideo) onLive(false)
-          }}
         >
           {video ? (
             detail?.renditions.video ? (
               // Videos from iCloud carry no caption tracks to offer.
               // eslint-disable-next-line jsx-a11y-x/media-has-caption
               <video
+                ref={onVideo}
                 className="absolute inset-0 size-full bg-black object-contain"
-                controls
+                onClick={(event) => togglePlay(event.currentTarget)}
                 playsInline
                 preload="metadata"
                 poster={detail.renditions.poster?.url}
@@ -360,11 +367,13 @@ export function Stage({
             </>
           )}
           {liveVideo ? (
+            // A Live Photo's few seconds of motion have no speech to caption.
+            // eslint-disable-next-line jsx-a11y-x/media-has-caption
             <video
               ref={liveRef}
               aria-hidden="true"
               tabIndex={-1}
-              muted
+              muted={liveMuted}
               playsInline
               preload="auto"
               className={cn(
@@ -372,10 +381,51 @@ export function Stage({
                 livePlaying ? 'opacity-100' : 'opacity-0',
               )}
               onEnded={() => onLive(false)}
+              onTimeUpdate={(event) =>
+                setLiveTime({
+                  current: event.currentTarget.currentTime,
+                  duration: Number.isFinite(event.currentTarget.duration)
+                    ? event.currentTarget.duration
+                    : 0,
+                })
+              }
               data-testid="viewer-live-video"
             >
               <source src={liveVideo.url} type={liveVideo.type} />
             </video>
+          ) : null}
+          {liveVideo && livePlaying ? (
+            <>
+              <div
+                data-live-badge
+                className="glass-thin absolute bottom-3 left-3 flex h-9 items-center gap-2 rounded-full pr-1 pl-3 text-[13px] text-white"
+              >
+                <LivePhotoIcon size={16} />
+                <span className="font-semibold">{t('Playing', { context: 'live' })}</span>
+                <span className="tabular-nums">
+                  {t('{current} / {duration} s', {
+                    current: liveTime.current.toFixed(1),
+                    duration: liveTime.duration.toFixed(1),
+                  })}
+                </span>
+                <button
+                  type="button"
+                  aria-label={liveMuted ? t('Turn the sound on') : t('Turn the sound off')}
+                  className="inline-grid size-7 place-items-center rounded-full hover:bg-white/15"
+                  onClick={() => onLiveMuted(!liveMuted)}
+                >
+                  {liveMuted ? <MutedIcon size={16} /> : <VolumeIcon size={16} />}
+                </button>
+              </div>
+              <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25">
+                <div
+                  className="h-full bg-white"
+                  style={{
+                    width: `${liveTime.duration ? (liveTime.current / liveTime.duration) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+            </>
           ) : null}
           {boxes.map((shownBox, index) => (
             <div
