@@ -176,6 +176,9 @@ fn main() -> ExitCode {
         item.uti = "public.png";
         item.filename = format!("Screenshot {n}.png");
         item.screenshot = true;
+        // Their numbers are far from the library's: dates of their own,
+        // a few a day from the start of 2025 (not a century ahead).
+        item.taken_ms = 1_735_689_600_000 + n as i64 * 6 * 3_600_000;
         fake.add(900_000 + n as u64, item);
     }
     if o.drive {
