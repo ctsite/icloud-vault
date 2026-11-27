@@ -400,6 +400,26 @@ test.describe('the other sections', () => {
     await expect(page.getByText('/backup', { exact: true })).toHaveCount(0)
   })
 
+  test("a channel's deliveries: when, for whom, whether they went and why not", async ({
+    page,
+  }) => {
+    await open(page, '/settings/system/notifications', 'admin')
+    await page
+      .getByRole('button', { name: zhT('Deliveries') })
+      .first()
+      .click()
+    const log = page.getByRole('dialog', {
+      name: zhT('Deliveries through {name}', { name: 'ntfy' }),
+    })
+    const rows = log.locator('tbody tr')
+    await expect(rows).toHaveCount(3)
+    await expect(rows.nth(0)).toContainText('Ming Wang')
+    await expect(rows.nth(1)).toContainText(zhT('Failed', {}, 'delivery'))
+    await expect(rows.nth(1)).toContainText('ntfy answered 429 Too Many Requests')
+    await expect(rows.nth(2)).toContainText(zhT('Test message'))
+    await scan(page)
+  })
+
   test('notification channels: add, test, switch off, remove; Me follows', async ({ page }) => {
     await open(page, '/settings/system/notifications', 'admin')
     await page.getByRole('button', { name: zhT('Add a channel') }).click()

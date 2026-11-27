@@ -106,6 +106,9 @@ export const responses: {
     Omit<Server.ChannelConfig, 'settings' | 'lastDelivery'>,
     Omit<Web.ChannelConfig, 'settings' | 'lastDelivery'>
   >
+  // A channel's deliveries (`ChannelDeliveryList`) have no check: the server's
+  // document names them DeliveryList and DeliveryView, the names of the
+  // webhook deliveries, so one shape replaces the other there.
   apiTokens: Fits<Server.ApiTokenList, Web.ApiTokenList>
   createdToken: Fits<Server.CreatedToken, Web.CreatedToken>
   webhooks: Fits<Server.WebhookList, Web.WebhookList>

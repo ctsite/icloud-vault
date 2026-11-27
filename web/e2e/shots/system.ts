@@ -165,6 +165,18 @@ export const systemShots: ShotList = {
       },
     ],
     [
+      'system-channel-deliveries',
+      '/settings/system/notifications',
+      'admin',
+      async (page) => {
+        await page
+          .getByRole('button', { name: tr('Deliveries') })
+          .first()
+          .click()
+        await expect(page.getByRole('dialog')).toBeVisible()
+      },
+    ],
+    [
       'system-channel-new',
       '/settings/system/notifications',
       'admin',
@@ -206,6 +218,7 @@ export const systemShots: ShotList = {
     'system-security-confirm',
     'system-storage-in-use',
     'system-channel',
+    'system-channel-deliveries',
     'system-channel-new',
     'system-channel-kinds',
   ],
@@ -217,6 +230,7 @@ export const systemShots: ShotList = {
     'system-storage',
     'system-notifications',
     'system-channel',
+    'system-channel-deliveries',
     'system-channel-new',
     'system-channel-kinds',
     'system-network-no-chooser',

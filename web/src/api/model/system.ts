@@ -138,6 +138,28 @@ export interface ChannelConfigList {
 }
 
 /**
+ * A message sent (or not) through a channel: `GET
+ * /settings/notification-channels/{id}/deliveries`, the latest 100, newest
+ * first (administrators).
+ */
+export interface ChannelDelivery {
+  id: string
+  /** The notification it carried; null for a test message. */
+  notificationId: string | null
+  /** Whom it was for; null for a test (or the shared address). */
+  userId: string | null
+  test: boolean
+  status: 'sent' | 'failed'
+  /** Why it failed, in technical English (never a secret). */
+  error: string | null
+  createdAt: string
+}
+
+export interface ChannelDeliveryList {
+  items: ChannelDelivery[]
+}
+
+/**
  * What a channel's form sends. Secret fields: a string sets it, null clears
  * it, absent keeps it.
  */

@@ -8,13 +8,16 @@ import { channelKindLabel } from './sections'
 import { errorMessage, fieldMessage, isApiError, serverText } from '@/api/errors'
 import {
   useChannelConfigs,
+  useChannelDeliveries,
   useRemoveChannel,
   useSaveChannel,
   useTestChannel,
   useToggleChannel,
 } from '@/api/system'
+import { useUsers } from '@/api/users'
 import type {
   ChannelConfig,
+  ChannelDelivery,
   ChannelInput,
   ChannelKind,
   ChannelSettingsInput,
@@ -28,10 +31,12 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { Select } from '@/components/ui/select'
+import { Pill } from '@/components/ui/status'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
 import { formatNumber, formatWhen } from '@/lib/format'
+import { useIsDesktop } from '@/lib/hooks'
 
 /** One line on where a channel's messages go. */
 function destination(t: TFunction, channel: ChannelConfig): string {
@@ -326,6 +331,101 @@ function ChannelDialog({
   )
 }
 
+/**
+ * What was sent through a channel lately (the latest 100, newest first):
+ * when, what (a notification or a test), to whom, whether it went, and why
+ * not. A table on desktops, a list of cards on phones.
+ */
+function DeliveriesDialog({
+  channel,
+  open,
+  onOpenChange,
+}: {
+  channel: ChannelConfig
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const desktop = useIsDesktop()
+  const deliveries = useChannelDeliveries(channel.id, open)
+  const users = useUsers(open).data?.items
+  const items = deliveries.data?.items ?? []
+  const whom = (d: ChannelDelivery) =>
+    d.test
+      ? t('Test message')
+      : d.userId
+        ? (users?.find((u) => u.id === d.userId)?.displayName ?? t('A user'))
+        : t('The shared address')
+  const result = (d: ChannelDelivery) =>
+    d.status === 'sent' ? (
+      <Pill tone="ok">{t('Sent', { context: 'delivery' })}</Pill>
+    ) : (
+      <Pill tone="err">{t('Failed', { context: 'delivery' })}</Pill>
+    )
+  return (
+    <ResponsiveDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('Deliveries through {name}', { name: channel.name })}
+      description={t('The latest messages sent through this channel, newest first.')}
+      className="max-w-[760px]"
+    >
+      {deliveries.isPending ? (
+        <Skeleton className="h-40 rounded-xl" />
+      ) : deliveries.isError ? (
+        <p role="alert" className="text-sm text-st-err">
+          {errorMessage(t, deliveries.error)}
+        </p>
+      ) : items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t('Nothing sent through it yet.')}</p>
+      ) : desktop ? (
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-border text-left text-cap text-muted-foreground">
+              <th className="py-2 pr-3 font-semibold">{t('When')}</th>
+              <th className="py-2 pr-3 font-semibold">{t('For', { context: 'delivery' })}</th>
+              <th className="py-2 pr-3 font-semibold">{t('Result')}</th>
+              <th className="py-2 font-semibold">{t('Why it failed')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((d) => (
+              <tr key={d.id} className="border-b border-border last:border-b-0">
+                <td className="py-2.5 pr-3 whitespace-nowrap tabular-nums">
+                  {formatWhen(d.createdAt)}
+                </td>
+                <td className="py-2.5 pr-3">{whom(d)}</td>
+                <td className="py-2.5 pr-3">{result(d)}</td>
+                <td className="py-2.5 mono text-cap break-words text-muted-foreground">
+                  {d.error ?? ''}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          {items.map((d) => (
+            <li
+              key={d.id}
+              className="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-4 py-3"
+            >
+              <div className="flex items-center gap-2">
+                <span className="flex-1 text-sm font-semibold">{whom(d)}</span>
+                {result(d)}
+              </div>
+              <span className="text-cap text-muted-foreground tabular-nums">
+                {formatWhen(d.createdAt)}
+              </span>
+              {d.error ? <span className="mono text-cap break-words">{d.error}</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </ResponsiveDialog>
+  )
+}
+
 function ChannelRow({
   channel,
   onEdit,
@@ -336,6 +436,7 @@ function ChannelRow({
   onRemove: () => void
 }) {
   const { t } = useTranslation()
+  const [log, setLog] = useState(false)
   const toggle = useToggleChannel()
   const test = useTestChannel()
   const labelId = `channel-admin-${channel.id}`
@@ -402,6 +503,9 @@ function ChannelRow({
           <SendIcon size={16} />
           {t('Send a test')}
         </Button>
+        <Button size="sm" variant="ghost" onClick={() => setLog(true)}>
+          {t('Deliveries')}
+        </Button>
         <Button size="sm" variant="ghost" onClick={onEdit}>
           {t('Edit')}
         </Button>
@@ -409,6 +513,7 @@ function ChannelRow({
           {t('Remove')}
         </Button>
       </div>
+      <DeliveriesDialog channel={channel} open={log} onOpenChange={setLog} />
       {test.isError ? (
         <p role="alert" className="text-cap text-st-err">
           {errorMessage(t, test.error)}

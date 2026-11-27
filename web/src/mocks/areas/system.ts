@@ -16,6 +16,7 @@ import type {
   BackupRoot,
   CertificateInfo,
   ChannelConfig,
+  ChannelDeliveryList,
   ChannelInput,
   ChannelKind,
   ChannelSettings,
@@ -98,6 +99,16 @@ interface MockChannel {
   /** Settings with their secrets (never sent back). */
   settings: Record<string, string | number | null>
   lastDelivery: { at: number; ok: boolean } | null
+  /** What was sent through it, newest first. */
+  deliveries?: {
+    id: string
+    notificationId: string | null
+    userId: string | null
+    test: boolean
+    status: 'sent' | 'failed'
+    error: string | null
+    at: number
+  }[]
 }
 
 interface SystemState {
@@ -289,6 +300,35 @@ function seed(now: number): SystemState {
         enabled: true,
         settings: { serverUrl: 'https://ntfy.sh', topic: 'wang-family-vault', token: null },
         lastDelivery: { at: now - 2 * day, ok: true },
+        deliveries: [
+          {
+            id: 'dl_3',
+            notificationId: 'n_40',
+            userId: 'u_ming',
+            test: false,
+            status: 'sent',
+            error: null,
+            at: now - 2 * day,
+          },
+          {
+            id: 'dl_2',
+            notificationId: 'n_38',
+            userId: 'u_meiling',
+            test: false,
+            status: 'failed',
+            error: 'ntfy answered 429 Too Many Requests',
+            at: now - 2 * day - 3 * 60 * 60 * 1000,
+          },
+          {
+            id: 'dl_1',
+            notificationId: null,
+            userId: null,
+            test: true,
+            status: 'sent',
+            error: null,
+            at: now - 9 * day,
+          },
+        ],
       },
     ],
     parked: {},
@@ -1325,6 +1365,23 @@ export function handlers(kit: MockKit): HttpHandler[] {
       }),
     ),
 
+    // Server addition: the channel's latest deliveries, newest first.
+    http.get(
+      `${base}/settings/notification-channels/:id/deliveries`,
+      route(({ params }) => {
+        const found = admin()
+        if (found instanceof Response) return found
+        const channel = systemState(found.db).channels.find((c) => c.id === params.id)
+        if (!channel) return kit.problem(404, 'not_found')
+        return HttpResponse.json<ChannelDeliveryList>({
+          items: (channel.deliveries ?? []).slice(0, 100).map(({ at, ...d }) => ({
+            ...d,
+            createdAt: new Date(at).toISOString(),
+          })),
+        })
+      }),
+    ),
+
     http.post(
       `${base}/settings/notification-channels/:id/test`,
       route(({ params }) => {
@@ -1336,6 +1393,18 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (!channel) return kit.problem(404, 'not_found')
         const ok = !state.channelTestFails
         channel.lastDelivery = { at: Date.now(), ok }
+        channel.deliveries = [
+          {
+            id: `dl_${String(Date.now())}`,
+            notificationId: null,
+            userId: null,
+            test: true,
+            status: ok ? 'sent' : 'failed',
+            error: ok ? null : 'connection refused (ntfy.sh:443)',
+            at: Date.now(),
+          },
+          ...(channel.deliveries ?? []),
+        ]
         return HttpResponse.json({
           ok,
           error: ok

@@ -14,6 +14,7 @@ import type {
   CertificateInfo,
   ChannelConfig,
   ChannelConfigList,
+  ChannelDeliveryList,
   ChannelInput,
   ChannelTestResult,
   FileListing,
@@ -71,6 +72,8 @@ export const systemApi = {
     apiRequest<ChannelConfig>('PATCH', channelPath(id), body),
   removeChannel: (id: string) => apiRequest<undefined>('DELETE', channelPath(id)),
   testChannel: (id: string) => apiRequest<ChannelTestResult>('POST', `${channelPath(id)}/test`),
+  channelDeliveries: (id: string, options?: RequestOptions) =>
+    apiRequest<ChannelDeliveryList>('GET', `${channelPath(id)}/deliveries`, undefined, options),
   security: (options?: RequestOptions) =>
     apiRequest<SecuritySummary>('GET', '/settings/security', undefined, options),
 }
@@ -166,6 +169,15 @@ export function useChannelConfigs() {
   return useQuery({
     queryKey: systemKeys.channels,
     queryFn: ({ signal }) => systemApi.channels({ signal }),
+  })
+}
+
+/** What was sent through a channel lately (while its window is open). */
+export function useChannelDeliveries(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...systemKeys.channels, id, 'deliveries'],
+    queryFn: ({ signal }) => systemApi.channelDeliveries(id, { signal }),
+    enabled,
   })
 }
 

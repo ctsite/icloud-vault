@@ -218,6 +218,20 @@ test('an ntfy channel: added, tested (sent and refused), changed and removed', a
   await scan(page)
   ntfy.answerWith(200)
 
+  // The details: both tests in the channel's deliveries, newest first, the refusal with its reason.
+  await row.getByRole('button', { name: zhT('Deliveries') }).click()
+  const log = page.getByRole('dialog', {
+    name: zhT('Deliveries through {name}', { name: 'Family phones' }),
+  })
+  const rows = log.locator('tbody tr')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText(zhT('Failed', {}, 'delivery'))
+  await expect(rows.nth(0)).toContainText('500')
+  await expect(rows.nth(1)).toContainText(zhT('Sent', {}, 'delivery'))
+  await expect(rows.nth(1)).toContainText(zhT('Test message'))
+  await scan(page)
+  await page.keyboard.press('Escape')
+
   // Changed: another topic; the token stays without being shown.
   await row.getByRole('button', { name: zhT('Edit') }).click()
   const edit = page.getByRole('dialog', { name: zhT('Edit {name}', { name: 'Family phones' }) })
