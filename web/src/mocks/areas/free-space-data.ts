@@ -8,7 +8,15 @@
 
 const day = 86_400_000
 
-export type AssetState = 'eligible' | 'not_downloaded' | 'verify_failed' | 'not_rechecked'
+export type AssetState =
+  | 'eligible'
+  | 'not_downloaded'
+  | 'verify_failed'
+  | 'not_rechecked'
+  /** A Live Photo, a RAW + JPEG pair or part of a burst: not offered yet (as the server). */
+  | 'unsupported'
+  /** The account keeps no original of it. */
+  | 'not_kept'
 
 export interface MockAsset {
   id: string
@@ -48,6 +56,8 @@ interface Profile {
   oldestDays: number
   /** Start of the file names. */
   firstNumber: number
+  /** Live Photos, RAW + JPEG pairs and bursts among the older items (never offered yet). */
+  unsupported?: number
 }
 
 const profiles: Record<string, Profile> = {
@@ -65,6 +75,7 @@ const profiles: Record<string, Profile> = {
     recentNotDownloaded: 5,
     oldestDays: 2_800,
     firstNumber: 1_040,
+    unsupported: 186,
   },
   a_hua: {
     older: 400,
@@ -95,6 +106,7 @@ const profiles: Record<string, Profile> = {
     recentNotDownloaded: 4,
     oldestDays: 3_300,
     firstNumber: 3_100,
+    unsupported: 64,
   },
   a_dad: {
     older: 600,
@@ -302,7 +314,7 @@ function build(accountId: string, p: Profile, seededAt: number): MockAsset[] {
   }
 
   drafts.sort((a, b) => b.ageDays - a.ageDays)
-  return drafts.map((d, i) => {
+  const made = drafts.map((d, i) => {
     const number = p.firstNumber + i
     const takenAt = Math.round(seededAt - d.ageDays * day)
     const verifiedAt =
@@ -325,6 +337,28 @@ function build(accountId: string, p: Profile, seededAt: number): MockAsset[] {
       verifiedAt,
     }
   })
+  // Live Photos, RAW pairs and bursts, from a generator of their own, numbered
+  // apart: the rest of the library (its names, sizes and order) stays as it was.
+  const extra = random(hash(`${accountId}:unsupported`))
+  const unsupported = spread(p.unsupported ?? 0, p.oldestDays - 20, 380, extra).map(
+    (age, j): MockAsset => {
+      const number = p.firstNumber + 50_000 + j
+      return {
+        id: `${accountId}.${String(number)}`,
+        fileName: `IMG_${String(number)}.HEIC`,
+        takenAt: Math.round(seededAt - age * day),
+        kind: 'photo',
+        bytes: Math.round(2_400_000 + extra() * 6_000_000),
+        durationMs: null,
+        favorite: false,
+        shared: false,
+        scene: 1 + Math.floor(extra() * 18),
+        state: 'unsupported',
+        verifiedAt: seededAt - (5 + (j % 30)) * day,
+      }
+    },
+  )
+  return [...made, ...unsupported].sort((a, b) => a.takenAt - b.takenAt)
 }
 
 /** The account an asset id belongs to (`a_ming.1040` → `a_ming`). */

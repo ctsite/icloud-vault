@@ -433,19 +433,6 @@ describe('the owner', () => {
     expect(given.body.owner?.id).toBe('u_ming')
     expect(lastAudit()?.action).toBe('account.owner_change')
   })
-
-  it('says freeing space is not available yet, as the server does today', async () => {
-    mock.reset('super-admin', 'free-space-later')
-    const detail = await call<AccountDetail>('GET', '/accounts/a_ming')
-    expect(detail.body.freeSpace).toEqual({
-      allowed: false,
-      reason: {
-        code: 'free_space.not_available',
-        message: 'Freeing iCloud space is not available yet.',
-        args: {},
-      },
-    })
-  })
 })
 
 describe('failures', () => {

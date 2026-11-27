@@ -88,14 +88,17 @@ export function CandidateGrid({
             onClick={() => onToggle(item)}
             className="group relative aspect-square overflow-hidden rounded-photo border-0 bg-photo-placeholder p-0"
           >
-            <img
-              src={item.thumbnail}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              draggable={false}
-              className="absolute inset-0 size-full object-cover"
-            />
+            {/* No thumbnail yet (the server makes them after the sync): the tile's colour stands in. */}
+            {item.thumbnail ? (
+              <img
+                src={item.thumbnail}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+                className="absolute inset-0 size-full object-cover"
+              />
+            ) : null}
             <span
               aria-hidden="true"
               className={cn(
@@ -135,13 +138,15 @@ export function PreviewStrip({ items }: { items: readonly FreeSpaceCandidate[] }
     <div aria-hidden="true" className="grid grid-cols-4 gap-0.5 overflow-hidden rounded-[10px]">
       {items.slice(0, 8).map((item) => (
         <span key={item.id} className="relative aspect-square bg-photo-placeholder">
-          <img
-            src={item.thumbnail}
-            alt=""
-            decoding="async"
-            draggable={false}
-            className="absolute inset-0 size-full object-cover"
-          />
+          {item.thumbnail ? (
+            <img
+              src={item.thumbnail}
+              alt=""
+              decoding="async"
+              draggable={false}
+              className="absolute inset-0 size-full object-cover"
+            />
+          ) : null}
         </span>
       ))}
     </div>

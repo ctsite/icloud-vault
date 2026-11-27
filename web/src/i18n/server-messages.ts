@@ -113,4 +113,22 @@ export const notificationMessages = {
     title: msg('Version {version} is available'),
     body: msg("See what's new in About and updates."),
   },
+  'free_space.finished': {
+    title: msg('iCloud storage freed for {account}'),
+    body: msg(
+      '{count} photos are in Recently Deleted in iCloud, which clears them after {days} days. The vault keeps them.',
+    ),
+  },
+  'free_space.finished.one': {
+    title: msg('iCloud storage freed for {account}'),
+    body: msg(
+      '{count} photo is in Recently Deleted in iCloud, which clears it after {days} days. The vault keeps it.',
+    ),
+  },
+  'free_space.partial': {
+    title: msg('Freeing iCloud storage for {account} ended early'),
+    body: msg(
+      "{moved} of {total} photos are in Recently Deleted in iCloud. Try the rest again on the account's page.",
+    ),
+  },
 } as const

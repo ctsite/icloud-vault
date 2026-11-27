@@ -41,6 +41,7 @@ function run(partial: Partial<FreeSpaceRun> & { id: string }): FreeSpaceRun {
     notMoved: [],
     clearsAt: null,
     dismissed: false,
+    retryOf: null,
     ...partial,
   }
 }

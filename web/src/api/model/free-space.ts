@@ -1,8 +1,8 @@
 /**
  * Freeing iCloud storage: moving photos that are safely backed up into
- * iCloud's Recently Deleted. The contract is docs/api/free-space.md; every
- * endpoint and field of it is an addition to the server. Shapes follow what
- * the catalog holds (`assets`, `asset_files`, `libraries`).
+ * iCloud's Recently Deleted. The contract is docs/api/free-space.md, which
+ * the server implements (its "Server notes" list what it adds). Shapes
+ * follow what the catalog holds (`assets`, `asset_files`, `libraries`).
  */
 import type { UserSummary } from '../types'
 
@@ -51,6 +51,10 @@ export interface FreeSpaceLimits {
   largeBytes: number
   /** Files must have been checked within this many days. */
   recheckDays: number
+  /** Whether shared-library items can be chosen (false for now: not offered yet). */
+  sharedLibrary: boolean
+  /** Kinds never offered yet: `live_photo`, `raw` (RAW + JPEG pairs), `burst`. */
+  unsupportedKinds: string[]
 }
 
 /** A photo or video that can be chosen. */
@@ -65,8 +69,8 @@ export interface FreeSpaceCandidate {
   favorite: boolean
   /** In the shared library. */
   shared: boolean
-  /** The grid thumbnail (server addition). */
-  thumbnail: string
+  /** The grid thumbnail; null until there is one. */
+  thumbnail: string | null
 }
 
 export interface CandidatePage {
@@ -84,6 +88,10 @@ export interface CandidatePage {
     notRechecked: number
     /** The oldest last check among `notRechecked`. */
     oldestCheckAt: string | null
+    /** Live Photos, RAW + JPEG pairs and bursts: not offered yet. */
+    unsupported: number
+    /** The account keeps no original of them. */
+    notKept: number
   }
   /** Oldest first. */
   items: FreeSpaceCandidate[]
@@ -123,8 +131,12 @@ export interface FreeSpaceBatch {
   finishedAt: string | null
 }
 
-/** Why items of a run were not moved. `busy` and `stopped` can be tried again. */
-export type NotMovedReason = 'busy' | 'stopped' | 'gone'
+/**
+ * Why items of a run were not moved. `busy`, `stopped` and `signed_out`
+ * can be tried again (`signed_out` after signing in to Apple again);
+ * `changed` items changed in iCloud or in the vault since they were chosen.
+ */
+export type NotMovedReason = 'busy' | 'stopped' | 'gone' | 'changed' | 'signed_out'
 
 export interface NotMoved {
   reason: NotMovedReason
@@ -145,7 +157,8 @@ export interface FreeSpaceRun {
   /** The end of the countdown. */
   startsAt: string
   finishedAt: string | null
-  startedBy: UserSummary
+  /** The owner (the server may leave it out). */
+  startedBy: UserSummary | null
   total: number
   bytes: number
   takenFrom: string | null
@@ -160,6 +173,8 @@ export interface FreeSpaceRun {
   clearsAt: string | null
   /** The owner has read the result. */
   dismissed: boolean
+  /** The run whose remaining items this one tries again. */
+  retryOf: string | null
 }
 
 export interface FreeSpaceRunList {
@@ -199,9 +214,6 @@ export const freeSpaceMessages = {
   started: msg('The countdown is over and photos are moving. Stop the run instead.'),
   countingDown: msg("The run hasn't started yet. Cancel it instead."),
   notRunning: msg('This run has already ended.'),
-  running: msg(
-    'iCloud storage is being freed for this account. Change the sync mode after it ends.',
-  ),
 } as const
 
 /** The audit log's messages about freeing iCloud storage. */

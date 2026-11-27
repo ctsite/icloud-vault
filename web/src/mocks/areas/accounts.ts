@@ -9,7 +9,7 @@ import { http, HttpResponse, type HttpHandler } from 'msw'
 import { runState, type MockRun } from '../accounts-seed'
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { nextScheduled, progressBody } from '../sync-sim'
-import { areaState, type MockKit } from '../kit'
+import type { MockKit } from '../kit'
 
 import { activeRunFor } from './free-space'
 import { trashHeld } from './trash'
@@ -40,15 +40,6 @@ const minute = 60_000
 const day = 24 * 60 * minute
 /** The service's limit on requests to iCloud at a time per account (the engine's default). */
 const concurrencyLimit = 4
-
-/** Accounts whose owner may not free iCloud space yet, as on the server today (a tweak). */
-interface AccountsArea {
-  freeSpaceLater: boolean
-}
-
-function accountsArea(db: MockDb): AccountsArea {
-  return areaState<AccountsArea>(db, 'accounts', () => ({ freeSpaceLater: false }))
-}
 
 /** The account a user may open: administrators any, the owner and viewers theirs. */
 function findFor(kit: MockKit, db: MockDb, user: MockUser, id: string): MockAccount | null {
@@ -89,13 +80,7 @@ export function detailBody(
           ? { code: 'free_space.account_disabled', message: accountMessages.disabled, args: {} }
           : account.status === 'needs_reauth'
             ? { code: 'free_space.needs_reauth', message: accountMessages.needsReauth, args: {} }
-            : accountsArea(db).freeSpaceLater
-              ? {
-                  code: 'free_space.not_available',
-                  message: accountMessages.freeSpaceLater,
-                  args: {},
-                }
-              : null
+            : null
   return {
     ...list,
     statusDetail: account.status === 'disabled' ? null : d.statusDetail,
@@ -1034,10 +1019,6 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
         error: null,
       })
     }
-  },
-  /** As on the server today: an owner may not free iCloud space yet (`free_space.not_available`). */
-  'free-space-later': (db) => {
-    accountsArea(db).freeSpaceLater = true
   },
   /** Meiling (an administrator) no longer views Ming's iCloud: she manages it without its photos. */
   'meiling-off-ming': (db) => {

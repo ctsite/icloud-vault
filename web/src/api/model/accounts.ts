@@ -329,7 +329,6 @@ export const accountMessages = {
   mirrorMode: msg(
     'Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.',
   ),
-  freeSpaceLater: msg('Freeing iCloud space is not available yet.'),
   removeConfirmation: msg("Type the account's name to confirm."),
   viewerExists: msg('{name} can already see this account.'),
   ownerIsNotViewer: msg('The owner sees the account already.'),

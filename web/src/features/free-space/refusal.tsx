@@ -106,12 +106,6 @@ export function Refusal({
         action
       )
       break
-    case 'free_space.not_available':
-      // The service cannot do it yet (the server says so for every account today).
-      title = t("Freeing up iCloud storage isn't available yet")
-      body = message
-      more = t('The photos stay backed up in the vault as usual.')
-      break
     case 'no_accounts':
       icon = <IdCardIcon />
       title = t("You don't own an iCloud account")

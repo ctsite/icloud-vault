@@ -42,6 +42,9 @@ export const limits: FreeSpaceLimits = {
   recentlyDeletedDays: 30,
   largeBytes: 100_000_000,
   recheckDays: 60,
+  // As the server: shared-library items, Live Photos, RAW pairs and bursts are not offered yet.
+  sharedLibrary: false,
+  unsupportedKinds: ['live_photo', 'raw', 'burst'],
 }
 
 /** How long iCloud takes to confirm a batch: 11 batches take 4 min 12 s. */
@@ -64,6 +67,12 @@ export interface MockFreeRun {
   goneIds: string[]
   /** iCloud keeps answering busy for this batch (1-based). */
   busyAtBatch: number | null
+  /** Items that changed since they were chosen: found before their batch, not sent. */
+  changedIds: string[]
+  /** The Apple sign-in turns out to have expired at this batch (1-based). */
+  signedOutAtBatch: number | null
+  /** The run whose remaining items this one tries again. */
+  retryOf: string | null
   stopRequestedAt: number | null
   cancelledAt: number | null
   /** When its end was applied (figures, audit, events). */
@@ -80,6 +89,9 @@ interface FreeSpaceState {
   gone: Record<string, string[]>
   /** The next run's batch that iCloud keeps answering busy (a tweak). */
   busyAtBatch: number | null
+  /** The next run: the batch where the Apple sign-in has expired, and items changed since chosen (tweaks). */
+  signedOutAtBatch?: number | null
+  changed?: Record<string, string[]>
   runs: MockFreeRun[]
 }
 
@@ -160,7 +172,14 @@ function evaluate(
     items: [],
     favorites: 0,
     shared: 0,
-    blocked: { notDownloaded: 0, verifyFailed: 0, notRechecked: 0, oldestCheckAt: null },
+    blocked: {
+      notDownloaded: 0,
+      verifyFailed: 0,
+      notRechecked: 0,
+      oldestCheckAt: null,
+      unsupported: 0,
+      notKept: 0,
+    },
   }
   let oldestCheck: number | null = null
   for (const asset of library(state, accountId)) {
@@ -170,8 +189,11 @@ function evaluate(
       if (asset.shared) result.shared += 1
     }
     if (!criteria.includeFavorites && asset.favorite) continue
-    if (!criteria.includeShared && asset.shared) continue
+    // As the server: shared-library items are never offered yet, whatever includeShared says.
+    if (asset.shared && (!criteria.includeShared || !limits.sharedLibrary)) continue
     if (asset.state === 'eligible') result.items.push(asset)
+    else if (asset.state === 'unsupported') result.blocked.unsupported += 1
+    else if (asset.state === 'not_kept') result.blocked.notKept += 1
     else if (asset.state === 'not_downloaded') result.blocked.notDownloaded += 1
     else if (asset.state === 'verify_failed') result.blocked.verifyFailed += 1
     else {
@@ -260,8 +282,13 @@ interface RunView {
   batches: BatchView[]
   movedIds: string[]
   goneIds: string[]
-  /** Not moved and why (busy, stopped), with the batch it concerns. */
-  rest: { reason: Exclude<NotMovedReason, 'gone'>; ids: string[]; batch: number | null } | null
+  changedIds: string[]
+  /** Not moved and why (busy, stopped, signed out), with the batch it concerns. */
+  rest: {
+    reason: Exclude<NotMovedReason, 'gone' | 'changed'>
+    ids: string[]
+    batch: number | null
+  } | null
 }
 
 function chunks<T>(items: readonly T[], size: number): T[][] {
@@ -273,6 +300,7 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
 /** Where a run is at `now`. Pure: everything follows from the times recorded. */
 export function runAt(run: MockFreeRun, now: number): RunView {
   const gone = new Set(run.goneIds)
+  const changed = new Set(run.changedIds)
   const batches: BatchView[] = chunks(run.itemIds, run.batchSize).map((ids, i) => ({
     number: i + 1,
     ids,
@@ -290,6 +318,7 @@ export function runAt(run: MockFreeRun, now: number): RunView {
     batches,
     movedIds: [],
     goneIds: [],
+    changedIds: [],
     rest: null,
   }
   if (run.cancelledAt !== null) return { ...view, state: 'cancelled', finishedAt: run.cancelledAt }
@@ -301,6 +330,21 @@ export function runAt(run: MockFreeRun, now: number): RunView {
   let lastSent: number | null = null
   for (const batch of batches) {
     batch.startedAt = t
+    if (batch.number === run.signedOutAtBatch) {
+      // The sign-in expired: the run ends at once, the rest waits for "try again" after signing in.
+      const end = t + answerMs
+      if (now < end) {
+        batch.state = 'sending'
+        return { ...view, state: active }
+      }
+      batch.attempts = 1
+      batch.state = 'skipped'
+      batch.finishedAt = end
+      const rest = batches.filter((b) => b.number >= batch.number)
+      for (const later of rest) later.state = 'skipped'
+      view.rest = { reason: 'signed_out', ids: rest.flatMap((b) => b.ids), batch: lastSent }
+      return { ...view, state: 'finished', finishedAt: end }
+    }
     if (batch.number === run.busyAtBatch) {
       // Three busy answers, with waits between them; a stop while waiting ends at once.
       const a1 = t + answerMs
@@ -337,11 +381,12 @@ export function runAt(run: MockFreeRun, now: number): RunView {
     batch.attempts = 1
     batch.finishedAt = end
     for (const id of batch.ids) {
-      if (gone.has(id)) view.goneIds.push(id)
+      if (changed.has(id)) view.changedIds.push(id)
+      else if (gone.has(id)) view.goneIds.push(id)
       else view.movedIds.push(id)
     }
-    batch.gone = batch.ids.filter((id) => gone.has(id)).length
-    batch.moved = batch.ids.length - batch.gone
+    batch.gone = batch.ids.filter((id) => gone.has(id) && !changed.has(id)).length
+    batch.moved = batch.ids.filter((id) => !gone.has(id) && !changed.has(id)).length
     lastSent = batch.number
     t = end
     if (stop !== null && stop < end) {
@@ -395,6 +440,15 @@ export function runBody(db: MockDb, run: MockFreeRun, now: number): FreeSpaceRun
       batch: null,
     })
   }
+  if (view.state === 'finished' && view.changedIds.length > 0) {
+    notMoved.push({
+      reason: 'changed',
+      count: view.changedIds.length,
+      bytes: sumBytes(view.changedIds, byId),
+      retryable: false,
+      batch: null,
+    })
+  }
   const finished = view.state === 'finished'
   const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
   return {
@@ -432,6 +486,7 @@ export function runBody(db: MockDb, run: MockFreeRun, now: number): FreeSpaceRun
         ? new Date(view.finishedAt + limits.recentlyDeletedDays * day).toISOString()
         : null,
     dismissed: run.dismissed,
+    retryOf: run.retryOf,
   }
 }
 
@@ -489,6 +544,10 @@ export function settle(kit: MockKit, db: MockDb, now: number): void {
         },
       })
       kit.publish('account.updated', { accountId: run.accountId }, 'everyone')
+      if (view.movedIds.length > 0) kit.publish('library.changed', { reason: 'freed' }, 'everyone')
+      // The owner is told how it went (server addition: the two notifications).
+      const partial = view.rest !== null && view.rest.ids.length > 0
+      notifyOwner(db, run, view.movedIds.length, partial, now)
     } else {
       kit.audit(db, {
         actor: owner,
@@ -507,6 +566,35 @@ export function settle(kit: MockKit, db: MockDb, now: number): void {
       { userId: run.ownerId },
     )
   }
+}
+
+/** The notification of a finished run (server addition), to its owner. */
+function notifyOwner(
+  db: MockDb,
+  run: MockFreeRun,
+  moved: number,
+  partial: boolean,
+  now: number,
+): void {
+  db.nextId += 1
+  db.notifications.push({
+    id: `n_${String(db.nextId)}`,
+    userId: run.ownerId,
+    kind: partial ? 'free_space.partial' : 'free_space.finished',
+    severity: partial ? 'warning' : 'success',
+    needsAction: false,
+    createdAt: now,
+    readAt: null,
+    accountId: run.accountId,
+    params: partial
+      ? { moved, total: run.itemIds.length }
+      : {
+          count: moved,
+          days: limits.recentlyDeletedDays,
+          ...(moved === 1 ? { reason: 'one' } : {}),
+        },
+    link: { kind: 'account', accountId: run.accountId },
+  })
 }
 
 /** The account's run that is counting down or moving, if any. */
@@ -840,6 +928,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
           itemIds: resolved.ids,
           goneIds: resolved.ids.filter((id) => knownGone.has(id)),
           busyAtBatch: state.busyAtBatch,
+          changedIds: resolved.ids.filter((id) => (state.changed?.[account.id] ?? []).includes(id)),
+          signedOutAtBatch: state.signedOutAtBatch ?? null,
+          retryOf: body.selection && 'retryOf' in body.selection ? body.selection.retryOf : null,
           stopRequestedAt: null,
           cancelledAt: null,
           settledAt: null,
@@ -970,6 +1061,9 @@ function seedRun(db: MockDb, partial: Partial<MockFreeRun> & { createdAt: number
     itemIds: mingChoice(db),
     goneIds: [],
     busyAtBatch: null,
+    changedIds: [],
+    signedOutAtBatch: null,
+    retryOf: null,
     stopRequestedAt: null,
     cancelledAt: null,
     settledAt: null,
@@ -1022,6 +1116,22 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
   /** Ming's run, finished a minute ago: all 2,148 moved in 4 min 12 s. */
   'free-done': (db) => {
     seedRun(db, { createdAt: Date.now() - 10 * second - 11 * batchMs - 60 * second })
+  },
+  /** The next run: the Apple sign-in has expired at batch 4, and 3 chosen items changed since. */
+  'free-signed-out': (db) => {
+    const state = area(db)
+    state.signedOutAtBatch = 4
+    const ids = mingChoice(db)
+    state.changed = { a_ming: [ids[30], ids[250], ids[420]].filter((id): id is string => !!id) }
+  },
+  /** Ming's run, ended at batch 4 because the Apple sign-in had expired; 3 items had changed. */
+  'free-signed-out-done': (db) => {
+    const ids = mingChoice(db)
+    seedRun(db, {
+      createdAt: Date.now() - 10 * second - 3 * batchMs - answerMs - 60 * second,
+      signedOutAtBatch: 4,
+      changedIds: [ids[30], ids[250], ids[420]].filter((id): id is string => !!id),
+    })
   },
   /** Ming's run, ended at batch 9 because iCloud kept answering busy; 8 items were gone. */
   'free-partial': (db) => {

@@ -6,7 +6,15 @@ import { Link } from 'react-router'
 import { errorMessage } from '@/api/errors'
 import { freeSpaceKeys, useDismissRun, useFreeSpaceRun, useRunAction } from '@/api/free-space'
 import type { FreeSpaceRun, NotMoved } from '@/api/types'
-import { CheckIcon, ClockIcon, CloseIcon, PauseIcon, PhoneIcon } from '@/components/icons/icons'
+import {
+  CheckIcon,
+  ClockIcon,
+  CloseIcon,
+  KeyIcon,
+  PauseIcon,
+  PhoneIcon,
+  SyncIcon,
+} from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -191,6 +199,11 @@ function Running({ run }: { run: FreeSpaceRun }) {
     <>
       <div className="flex flex-col gap-2">
         <h1 className="text-xl">{t("Moving to iCloud's Recently Deleted")}</h1>
+        {run.retryOf ? (
+          <p className="text-cap text-muted-foreground">
+            {t('Trying again what an earlier run left in iCloud')}
+          </p>
+        ) : null}
         <p className="text-body text-muted-foreground">
           {t(
             'In batches of {size}; each batch waits for iCloud to confirm before the next is sent. You can leave this page; the run goes on.',
@@ -437,6 +450,23 @@ function Partial({ run, onRetry }: { run: FreeSpaceRun; onRetry: () => void }) {
           <Reason key={row.reason} row={row} />
         ))}
       </section>
+      {run.notMoved.some((row) => row.reason === 'signed_out') ? (
+        <Alert tone="warn" icon={<KeyIcon />}>
+          <div className="flex flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+            <p className="flex-[1_1_260px] text-sm">
+              {t(
+                "Apple's sign-in for {account} expired while photos were moving. Sign in again first; then try the rest again.",
+                { account: run.account.name },
+              )}
+            </p>
+            <Button variant="secondary" size="sm" asChild>
+              <Link to={`/accounts/${encodeURIComponent(run.account.id)}/verify`}>
+                {t('Sign in again')}
+              </Link>
+            </Button>
+          </div>
+        </Alert>
+      ) : null}
       {run.moved > 0 ? (
         <Alert tone="warn" icon={<PhoneIcon />}>
           <p className="text-sm tabular-nums">
@@ -497,13 +527,29 @@ function Reason({ row }: { row: NotMoved }) {
                 })
               : t('It stopped before the first batch; these are still in iCloud.'),
           ]
-        : [
-            <CloseIcon key="i" className="text-muted-foreground" />,
-            t('{n} photos: no longer in iCloud', { n }),
-            t(
-              'You may have deleted them on a device already; the vault still has them, so there is nothing to do.',
-            ),
-          ]
+        : row.reason === 'signed_out'
+          ? [
+              <KeyIcon key="i" className="text-st-warn" />,
+              t('{n} photos: the Apple sign-in expired', { n }),
+              t(
+                'The run stopped there, and these are still in iCloud. Sign in to Apple again, then try the rest again.',
+              ),
+            ]
+          : row.reason === 'changed'
+            ? [
+                <SyncIcon key="i" className="text-muted-foreground" />,
+                t('{n} photos: changed since they were chosen', { n }),
+                t(
+                  'They changed in iCloud, or their files in the vault did, so they were not sent. They stay in iCloud; the next sync takes the change in.',
+                ),
+              ]
+            : [
+                <CloseIcon key="i" className="text-muted-foreground" />,
+                t('{n} photos: no longer in iCloud', { n }),
+                t(
+                  'You may have deleted them on a device already; the vault still has them, so there is nothing to do.',
+                ),
+              ]
   return (
     <div className="flex gap-3.5 border-t border-border px-[22px] py-3 max-md:px-4">
       <span className="mt-0.5 flex-none [&>svg]:size-5">{icon}</span>

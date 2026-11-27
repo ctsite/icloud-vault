@@ -54,7 +54,7 @@ describe('choosing photos', () => {
     expect(second.items[0]?.id).not.toBe(page.items[0]?.id)
   })
 
-  it('narrows by age, kind, size, favourites and the shared library', async () => {
+  it('narrows by age, kind, size and favourites; counts the shared library and unsupported kinds', async () => {
     await as('super-admin')
     const twoYears = await freeSpaceApi.candidates('a_ming', criteria({ taken: 'two_years' }), null)
     expect(twoYears.matching.count).toBe(1_630)
@@ -68,7 +68,14 @@ describe('choosing photos', () => {
       criteria({ includeFavorites: true, includeShared: true }),
       null,
     )
-    expect(withFavourites.matching.count).toBe(2_150 + 412 + 1_030)
+    // As the server: shared-library items are not offered yet, whatever the switch says.
+    expect(withFavourites.matching.count).toBe(2_150 + 412)
+    expect(withFavourites.leftOut.shared).toBe(1_030)
+    // Live Photos, RAW pairs and bursts are counted, not offered.
+    const plain = await freeSpaceApi.candidates('a_ming', criteria(), null)
+    expect(plain.blocked.unsupported).toBe(186)
+    expect(plain.blocked.notKept).toBe(0)
+    expect(plain.matching.count).toBe(2_150)
     const none = await freeSpaceApi.candidates(
       'a_ming',
       criteria({ taken: 'range', from: '2001-01-01', to: '2001-12-31' }),

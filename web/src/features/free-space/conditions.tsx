@@ -62,6 +62,8 @@ export interface ConditionsProps {
   /** Of the photos matching the other conditions: favourites and shared-library photos. */
   leftOut: { favorites: number; shared: number } | undefined
   largeBytes: number
+  /** Whether shared-library photos can be chosen at all (not yet: then they are only explained). */
+  sharedLibrary: boolean
   /** A server problem with the dates. */
   rangeError?: string
 }
@@ -72,6 +74,7 @@ export function Conditions({
   onChange,
   leftOut,
   largeBytes,
+  sharedLibrary,
   rangeError,
 }: ConditionsProps) {
   const { t } = useTranslation()
@@ -174,20 +177,35 @@ export function Conditions({
           checked={!criteria.includeFavorites}
           onChange={(leave) => set({ includeFavorites: !leave })}
         />
-        <LeaveOut
-          id={`${ids}-shared`}
-          title={t('Shared library photos')}
-          label={t('Leave out shared library photos')}
-          detail={
-            leftOut
-              ? criteria.includeShared
-                ? t('Family members see them too; {n} included', { n: count(leftOut.shared) })
-                : t('Family members see them too; {n} left out', { n: count(leftOut.shared) })
-              : ' '
-          }
-          checked={!criteria.includeShared}
-          onChange={(leave) => set({ includeShared: !leave })}
-        />
+        {sharedLibrary ? (
+          <LeaveOut
+            id={`${ids}-shared`}
+            title={t('Shared library photos')}
+            label={t('Leave out shared library photos')}
+            detail={
+              leftOut
+                ? criteria.includeShared
+                  ? t('Family members see them too; {n} included', { n: count(leftOut.shared) })
+                  : t('Family members see them too; {n} left out', { n: count(leftOut.shared) })
+                : ' '
+            }
+            checked={!criteria.includeShared}
+            onChange={(leave) => set({ includeShared: !leave })}
+          />
+        ) : (
+          // Not offered yet: explained, with no switch that would change nothing.
+          <div className="flex flex-col gap-0.5">
+            <p className="text-sm font-semibold">{t('Shared library photos')}</p>
+            <p className="text-cap text-muted-foreground">
+              {leftOut
+                ? t(
+                    "Not offered yet: what moving them does in iCloud hasn't been seen, and family members see them too. {n} stay in iCloud.",
+                    { n: count(leftOut.shared) },
+                  )
+                : ' '}
+            </p>
+          </div>
+        )}
       </div>
     </div>
   )

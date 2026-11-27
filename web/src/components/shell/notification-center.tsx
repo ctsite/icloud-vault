@@ -14,6 +14,7 @@ import {
 } from '@/api/queries'
 import type { Notification, NotificationFilter, NotificationLink, Role } from '@/api/types'
 import {
+  FreeSpaceIcon,
   AlertCircleIcon,
   BellIcon,
   CheckIcon,
@@ -57,6 +58,8 @@ const iconByCode: Record<string, ReactNode> = {
   'security.passkey_added': <KeyIcon size={18} />,
   'security.password_changed': <ShieldIcon size={18} />,
   'security.password_reset': <ShieldIcon size={18} />,
+  'free_space.finished': <FreeSpaceIcon size={18} />,
+  'free_space.partial': <FreeSpaceIcon size={18} />,
 }
 
 const iconBySeverity: Record<Notification['severity'], ReactNode> = {

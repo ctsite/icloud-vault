@@ -30,18 +30,18 @@ function kindDescription(t: TFunction, kind: NotificationKind, role: Role): stri
     case 'accountProblems':
       return administrator
         ? t(
-            'An iCloud account needs signing in again or keeps failing to sync. The notification centre always shows these; when on, they also go to your channels.',
+            'An iCloud account needs signing in again or keeps failing to sync, or freeing iCloud storage ended early. The notification centre always shows these; when on, they also go to your channels.',
           )
         : t(
-            'One of your iCloud accounts needs signing in again or keeps failing to sync. The notification centre always shows these; when on, they also go to your channels.',
+            'One of your iCloud accounts needs signing in again or keeps failing to sync, or freeing iCloud storage ended early. The notification centre always shows these; when on, they also go to your channels.',
           )
     case 'syncReports':
       return administrator
         ? t(
-            'Each finished sync of every iCloud account, and the first sync of a newly linked one, in the notification centre and on your channels.',
+            'Each finished sync of every iCloud account, and the first sync of a newly linked one, in the notification centre and on your channels; when freeing iCloud storage finishes, also on your channels.',
           )
         : t(
-            'Each finished sync of your iCloud accounts, in the notification centre and on your channels.',
+            'Each finished sync of your iCloud accounts, in the notification centre and on your channels; when freeing iCloud storage finishes, also on your channels.',
           )
     case 'system':
       return t(

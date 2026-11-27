@@ -8,6 +8,7 @@
 import type * as Server from './server'
 
 import type * as Albums from '@/api/model/albums'
+import type * as FreeSpace from '@/api/model/free-space'
 import type * as Library from '@/api/model/library'
 import type * as Trash from '@/api/model/trash'
 import type * as Viewer from '@/api/model/viewer'
@@ -113,6 +114,12 @@ export const responses: {
   createdToken: Fits<Server.CreatedToken, Web.CreatedToken>
   webhooks: Fits<Server.WebhookList, Web.WebhookList>
   createdWebhook: Fits<Server.CreatedWebhook, Web.CreatedWebhook>
+  // Freeing iCloud storage (docs/api/free-space.md).
+  freeSpaceLimits: Fits<Server.LimitsView, FreeSpace.FreeSpaceLimits>
+  candidatePage: Fits<Server.CandidatePage, FreeSpace.CandidatePage>
+  freeSpacePlan: Fits<Server.Plan, FreeSpace.FreeSpacePlan>
+  freeSpaceRun: Fits<Server.RunView, FreeSpace.FreeSpaceRun>
+  freeSpaceRuns: Fits<Server.RunList, FreeSpace.FreeSpaceRunList>
   deliveries: Fits<Server.DeliveryList, Web.DeliveryList>
 } = {
   session: true,
@@ -173,6 +180,11 @@ export const responses: {
   createdToken: true,
   webhooks: true,
   createdWebhook: true,
+  freeSpaceLimits: true,
+  candidatePage: true,
+  freeSpacePlan: true,
+  freeSpaceRun: true,
+  freeSpaceRuns: true,
   deliveries: true,
 }
 
@@ -182,6 +194,7 @@ export const requests: {
   downloadRequest: Fits<Library.DownloadRequest, Server.DownloadRequest>
   estimateRequest: Fits<Library.IdList, Server.EstimateRequest>
   emptyTrash: Fits<Library.EmptyTrashRequest, Server.EmptyTrash>
+  startFreeSpaceRun: Fits<FreeSpace.StartFreeSpaceRun, Server.StartRun>
   signIn: Fits<Web.SignInRequest, Server.SignInRequest>
   totp: Fits<Web.TotpRequest, Server.TotpRequest>
   setupCode: Fits<Web.SetupCodeRequest, Server.SetupCodeRequest>
@@ -211,6 +224,7 @@ export const requests: {
   downloadRequest: true,
   estimateRequest: true,
   emptyTrash: true,
+  startFreeSpaceRun: true,
   signIn: true,
   totp: true,
   setupCode: true,

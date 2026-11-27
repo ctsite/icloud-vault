@@ -204,18 +204,16 @@ test.describe('what an administrator without the photos sees', () => {
   })
 })
 
-test.describe('freeing iCloud space, as the server has it today', () => {
-  test('the account and the flow say it is not available yet, in Chinese', async ({ page }) => {
-    await open(page, '/settings/accounts/a_ming/photos', 'super-admin', 'free-space-later')
-    await expect(page.getByText(zhT('Freeing iCloud space is not available yet.'))).toBeVisible()
-    await open(page, '/free-space?account=a_ming', 'super-admin', 'free-space-later')
-    await expect(
-      page.getByRole('heading', {
-        level: 1,
-        name: zhT("Freeing up iCloud storage isn't available yet"),
-      }),
-    ).toBeVisible()
-    await expect(page.getByText(zhT('Freeing iCloud space is not available yet.'))).toBeVisible()
+test.describe('freeing iCloud space, as the server has it', () => {
+  test("the owner's account offers it, with nothing standing in the way", async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming/photos', 'super-admin')
+    const start = page.getByRole('link', { name: zhT('Free up iCloud storage') })
+    await expect(start).toHaveAttribute('href', '/free-space?account=a_ming')
+    const detail = await page.evaluate(async () => {
+      const response = await fetch('/api/v1/accounts/a_ming')
+      return ((await response.json()) as { freeSpace: unknown }).freeSpace
+    })
+    expect(detail).toEqual({ allowed: true, reason: null })
     await scan(page)
   })
 })

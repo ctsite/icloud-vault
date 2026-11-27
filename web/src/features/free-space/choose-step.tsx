@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { useState, type ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -13,20 +14,36 @@ import type {
   FreeSpacePlan,
   FreeSpaceSelection,
 } from '@/api/types'
-import { AlertCircleIcon, ClockIcon, DownloadIcon, PhotoIcon } from '@/components/icons/icons'
+import {
+  AlertCircleIcon,
+  ClockIcon,
+  DownloadIcon,
+  FileIcon,
+  LivePhotoIcon,
+  PhotoIcon,
+} from '@/components/icons/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
+import { joinNames } from '@/i18n/labels'
 import { formatBytes, formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 import { CandidateGrid, PreviewStrip } from './candidate-grid'
 import { AccountSelect, Conditions } from './conditions'
-import { chosen, conditionLabels, formatAgo, formatMonth, toggle, type Excluded } from './flow'
+import {
+  blockedTotal,
+  chosen,
+  conditionLabels,
+  formatAgo,
+  formatMonth,
+  toggle,
+  type Excluded,
+} from './flow'
 import { FlowFrame } from './layout'
 import { paths } from '@/app/paths'
 
@@ -113,6 +130,7 @@ export function ChooseStep(props: ChooseStepProps) {
       criteria={criteria}
       onChange={props.onCriteriaChange}
       leftOut={first?.leftOut}
+      sharedLibrary={limits.sharedLibrary}
       largeBytes={limits.largeBytes}
       rangeError={rangeError}
     />
@@ -203,7 +221,13 @@ export function ChooseStep(props: ChooseStepProps) {
               />
             </section>
           )}
-          {first ? <Blocked blocked={first.blocked} accountId={accountId} /> : null}
+          {first ? (
+            <Blocked
+              blocked={first.blocked}
+              accountId={accountId}
+              unsupportedKinds={limits.unsupportedKinds}
+            />
+          ) : null}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-border bg-card px-5 py-3.5 shadow-e2">
@@ -347,11 +371,33 @@ function CandidateList({
   )
 }
 
-/** What matches but is not safely backed up, and why. */
-function Blocked({ blocked, accountId }: { blocked: CandidatePage['blocked']; accountId: string }) {
-  const { t } = useTranslation()
+/** The kinds not offered yet, in words ("Live Photos, RAW + JPEG pairs and bursts"). */
+function unsupportedNames(t: TFunction, kinds: readonly string[], language: string): string {
+  const names = kinds.map((kind) =>
+    kind === 'live_photo'
+      ? t('Live Photos')
+      : kind === 'raw'
+        ? t('RAW + JPEG pairs')
+        : kind === 'burst'
+          ? t('Bursts')
+          : kind,
+  )
+  return joinNames(language, names)
+}
+
+/** What matches but cannot be chosen, and why: kinds not offered yet, or not safely backed up. */
+function Blocked({
+  blocked,
+  accountId,
+  unsupportedKinds,
+}: {
+  blocked: CandidatePage['blocked']
+  accountId: string
+  unsupportedKinds: readonly string[]
+}) {
+  const { t, i18n } = useTranslation()
   const [now] = useState(() => Date.now())
-  const total = blocked.notDownloaded + blocked.verifyFailed + blocked.notRechecked
+  const total = blockedTotal(blocked)
   if (total === 0) return null
   const n = (count: number) => formatNumber(count)
   return (
@@ -364,10 +410,36 @@ function Blocked({ blocked, accountId }: { blocked: CandidatePage['blocked']; ac
           {t("{n} can't be chosen", { n: n(total) })}
         </h2>
         <span className="text-cap text-muted-foreground">
-          {t('Photos not confirmed as backed up never leave iCloud')}
+          {t('Only photos confirmed as backed up, of kinds that can be moved, leave iCloud')}
         </span>
       </div>
       <ul className="m-0 flex list-none flex-col p-0">
+        {blocked.unsupported > 0 ? (
+          <BlockedRow
+            icon={<LivePhotoIcon className="text-muted-foreground" />}
+            title={t('{kinds}, {n}', {
+              kinds: unsupportedNames(t, unsupportedKinds, i18n.language),
+              n: n(blocked.unsupported),
+            })}
+            detail={t(
+              "Not offered yet: what moving them to Recently Deleted does in iCloud hasn't been seen. They stay in iCloud, and the vault keeps them.",
+            )}
+          />
+        ) : null}
+        {blocked.notKept > 0 ? (
+          <BlockedRow
+            icon={<FileIcon className="text-muted-foreground" />}
+            title={t('Originals not kept, {n}', { n: n(blocked.notKept) })}
+            detail={t(
+              "This account's versions leave out originals, so the vault has no original of them to keep.",
+            )}
+            action={
+              <Button variant="ghost" size="sm" asChild>
+                <Link to={paths.account(accountId, 'photos')}>{t('Versions')}</Link>
+              </Button>
+            }
+          />
+        ) : null}
         {blocked.notDownloaded > 0 ? (
           <BlockedRow
             icon={<DownloadIcon className="text-muted-foreground" />}
@@ -555,9 +627,7 @@ function PhoneChoose({
 }) {
   const { t } = useTranslation()
   const [sheet, setSheet] = useState<'conditions' | 'all' | null>(null)
-  const blocked = first
-    ? first.blocked.notDownloaded + first.blocked.verifyFailed + first.blocked.notRechecked
-    : 0
+  const blocked = first ? blockedTotal(first.blocked) : 0
   const labels = conditionLabels(t, criteria, limits.largeBytes)
   return (
     <FlowFrame
@@ -656,7 +726,7 @@ function PhoneChoose({
           {blocked > 0 ? (
             <p className="text-cap text-muted-foreground tabular-nums">
               {t(
-                "Another {n} aren't confirmed as backed up yet (not downloaded, verification failed or not checked again for too long), so they won't be moved.",
+                "Another {n} can't be moved: kinds not offered yet (Live Photos, RAW + JPEG pairs, bursts), or not confirmed as backed up (not downloaded, verification failed or not checked again for too long).",
                 { n: formatNumber(blocked) },
               )}
             </p>

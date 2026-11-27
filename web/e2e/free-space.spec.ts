@@ -389,6 +389,50 @@ test.describe('freeing iCloud storage', () => {
     await scan(page)
   })
 
+  test('a run cut short by an expired Apple sign-in says to sign in again; changed items are named', async ({
+    page,
+  }) => {
+    await open(page, '/free-space', 'super-admin', 'free-signed-out-done')
+    await expect(
+      page.getByText(zhT('{n} photos: the Apple sign-in expired', { n: '1,548' })),
+    ).toBeVisible()
+    await expect(
+      page.getByText(zhT('{n} photos: changed since they were chosen', { n: 3 })),
+    ).toBeVisible()
+    await expect(page.getByRole('link', { name: zhT('Sign in again') })).toHaveAttribute(
+      'href',
+      '/accounts/a_ming/verify',
+    )
+    await expect(
+      page.getByRole('button', { name: zhT('Try the remaining {n} again', { n: '1,548' }) }),
+    ).toBeVisible()
+    await scan(page)
+  })
+
+  test('kinds not offered yet and the shared library are explained, not offered', async ({
+    page,
+  }) => {
+    await open(page, '/free-space', 'super-admin')
+    await expectStep1(page, zhT)
+    // The kinds named from the limits, with how many of them match.
+    await expect(
+      page.getByText(new RegExp(`^${zhT('Live Photos')}.+${zhT('Bursts')}.+186$`)),
+    ).toBeVisible()
+    // No switch for the shared library: it would change nothing.
+    await expect(
+      page.getByRole('switch', { name: zhT('Leave out shared library photos') }),
+    ).toHaveCount(0)
+    await expect(
+      page.getByText(
+        zhT(
+          "Not offered yet: what moving them does in iCloud hasn't been seen, and family members see them too. {n} stay in iCloud.",
+          { n: '1,030' },
+        ),
+      ),
+    ).toBeVisible()
+    await scan(page)
+  })
+
   test('the audit log records who freed how many photos from which account', async ({ page }) => {
     await page.clock.install()
     await open(page, '/free-space', 'super-admin', 'free-running')

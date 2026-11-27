@@ -5,7 +5,7 @@
  */
 import type { TFunction } from 'i18next'
 
-import type { AccountSummary, FreeSpaceCriteria, FreeSpaceRun } from '@/api/types'
+import type { AccountSummary, CandidatePage, FreeSpaceCriteria, FreeSpaceRun } from '@/api/types'
 import { isActiveRun } from '@/api/model/free-space'
 import { currentLanguage } from '@/i18n'
 import { formatBytes } from '@/lib/format'
@@ -170,4 +170,15 @@ export function conditionLabels(
   if (!criteria.includeFavorites) labels.push(t('No favourites'))
   if (!criteria.includeShared) labels.push(t('No shared library'))
   return labels
+}
+
+/** Everything that matches but cannot be chosen: the sum of the groups. */
+export function blockedTotal(blocked: CandidatePage['blocked']): number {
+  return (
+    blocked.unsupported +
+    blocked.notKept +
+    blocked.notDownloaded +
+    blocked.verifyFailed +
+    blocked.notRechecked
+  )
 }

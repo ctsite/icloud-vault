@@ -278,12 +278,12 @@ test.describe('by role', () => {
     const section = page.getByRole('region', { name: zhT('Notifications'), exact: true })
     await expect(section).toContainText(
       zhT(
-        'One of your iCloud accounts needs signing in again or keeps failing to sync. The notification centre always shows these; when on, they also go to your channels.',
+        'One of your iCloud accounts needs signing in again or keeps failing to sync, or freeing iCloud storage ended early. The notification centre always shows these; when on, they also go to your channels.',
       ),
     )
     await expect(section).toContainText(
       zhT(
-        'Each finished sync of your iCloud accounts, in the notification centre and on your channels.',
+        'Each finished sync of your iCloud accounts, in the notification centre and on your channels; when freeing iCloud storage finishes, also on your channels.',
       ),
     )
   })
