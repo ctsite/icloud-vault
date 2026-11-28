@@ -62,9 +62,10 @@ function flows(tr: Translate, zh: boolean) {
     if (!place) throw new Error('no place')
     await page.goto(viewerUrl(item.id))
     await expect(page.getByTestId('viewer-photo')).toBeVisible()
-    await expect(
-      page.getByText(new RegExp(`^${escape(shown(place, 'short'))}`)).first(),
-    ).toBeVisible()
+    // The top bar: the date, then the place and where the item is in its list.
+    await expect(page.locator('h1 + p').first()).toHaveText(
+      new RegExp(`^${escape(shown(place, 'short'))}`),
+    )
     // Open beside the photo on a wide window.
     const info = page.getByRole('complementary', { name: tr('Info') })
     await expect(info).toBeVisible()
