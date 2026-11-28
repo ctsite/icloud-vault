@@ -11,6 +11,34 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
+## 0.1.1 - Unreleased
+
+Installed with the QNAP package, the website's ports are changed on the
+website itself: the package creates the container again with them and
+switches back when they don't come up.
+
+### Added
+
+- System › Network and HTTPS, when the QNAP package installed Vault for
+  iCloud: the HTTP and HTTPS ports can be changed there. Each new port is
+  checked with the package as it is typed (whether something on the NAS
+  uses it, when the NAS's port follows), a confirmation says what happens,
+  and while the package creates the container again (about 30 seconds) the
+  page shows its steps and moves to the new address by itself. A port that
+  doesn't come up is switched back. The administrators are notified either
+  way, and syncs that were running carry on afterwards. A package too old
+  for this keeps the fields locked and says which version to install.
+- `ICV_PUBLIC_HTTP_PORT` and `ICV_PUBLIC_HTTPS_PORT`: the ports people use
+  when the host publishes the container's ports under other numbers
+  (`-p 9000:8484`). The addresses the website shows and the redirect from
+  HTTP to HTTPS use them.
+
+### Fixed
+
+- The redirect from HTTP to HTTPS, and the addresses on the network page,
+  named the port inside the container even when the NAS or host published
+  it under another number; set the variables above for such setups.
+
 ## 0.1.0 - 2026-11-28
 
 The first release: back up the photo libraries and iCloud Drive of several
