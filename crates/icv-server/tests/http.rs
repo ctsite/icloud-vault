@@ -100,9 +100,17 @@ async fn security_headers_on_everything() {
         assert_eq!(r.header("x-frame-options"), Some("DENY"));
         assert_eq!(r.header("referrer-policy"), Some("same-origin"));
         assert_eq!(r.header("cross-origin-opener-policy"), Some("same-origin"));
+        // The health check also answers the website at another port (a
+        // port change through the QNAP package).
+        let resource = if path == "/api/v1/health" {
+            "cross-origin"
+        } else {
+            "same-origin"
+        };
         assert_eq!(
             r.header("cross-origin-resource-policy"),
-            Some("same-origin")
+            Some(resource),
+            "{path}"
         );
         assert!(
             r.header("permissions-policy")

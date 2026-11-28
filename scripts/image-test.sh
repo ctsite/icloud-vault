@@ -20,6 +20,11 @@
 #              the administrator.
 #   user       run with --user (compose `user:`): the files belong to it.
 #   readonly   --read-only with a tmpfs on /tmp: starts and is healthy.
+#   lowports   ICV_HTTP_PORT=80 and ICV_HTTPS_PORT=443 (as the QNAP package
+#              sets them with an address of its own) while running as
+#              PUID: listens on 80 without root (Docker's own network
+#              namespace allows it), its health check follows the port,
+#              and ICV_PUBLIC_HTTP_PORT shows in the log.
 #
 # Environment (all optional):
 #   DOCKER                the docker program (default: docker)
@@ -191,6 +196,27 @@ if $docker logs "$prefix-readonly" 2>&1 | grep -q 'HEIC yes'; then
     pass "readonly: HEIC decoding works with the tmpfs"
 else
     fail "readonly: HEIC decoding not detected"
+fi
+
+# ------------------------------------------------------------- lowports
+dirs lowports
+rm -rf "${host:?}/lowports/data/"* "${host:?}/lowports/cache/"*
+run lowports -e PUID="$puid" -e PGID="$pgid" -e ICV_HTTP_PORT=80 -e ICV_HTTPS_PORT=443 \
+    -e ICV_PUBLIC_HTTP_PORT="$((port + 1))" -p "127.0.0.1:$((port + 1)):80" \
+    -v "$host/lowports/data:/data" -v "$host/lowports/cache:/cache"
+c=$prefix-lowports
+if t=$(healthy "$c" 120); then pass "lowports: healthy on port 80 after ${t}s"; else fail "lowports: not healthy"; fi
+uid_in=$($docker exec "$c" sh -c 'stat -c %u /proc/$(pgrep -f "lib/icloud-vault/icloud-vault serve" | head -n 1)' 2>/dev/null || echo "?")
+[ "$uid_in" = "$puid" ] && pass "lowports: the service runs as $puid" || fail "lowports: the service runs as $uid_in"
+if curl -fsS "http://127.0.0.1:$((port + 1))/api/v1/health" >/dev/null; then
+    pass "lowports: port 80 answers from the host"
+else
+    fail "lowports: port 80 does not answer"
+fi
+if $docker logs "$c" 2>&1 | grep -q "public_port=$((port + 1))"; then
+    pass "lowports: the log names the public port"
+else
+    fail "lowports: the log does not name the public port"
 fi
 
 if [ "$failures" = 0 ]; then

@@ -21,10 +21,46 @@ pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'
 /// The `Permissions-Policy`: no powerful features.
 pub const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
 
+/// The policy when the QNAP package runs the service: the page may also
+/// ask the same host on another port (`connect-src`), so that after a port
+/// change it can find the new address before moving there. Only for a
+/// host name or an IPv4 address (what a source expression can name).
+pub fn packaged_policy(host: &str) -> Option<String> {
+    let name = match host.rfind(':') {
+        Some(i) if !host.contains(']') => &host[..i],
+        _ => host,
+    };
+    let fits = !name.is_empty()
+        && name.len() <= 253
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && !name.starts_with(['.', '-']);
+    fits.then(|| {
+        CONTENT_SECURITY_POLICY.replace(
+            "connect-src 'self'",
+            &format!("connect-src 'self' http://{name}:* https://{name}:*"),
+        )
+    })
+}
+
 /// Adds the security headers; API answers are not cached; problem
 /// documents get the request id.
-pub async fn security_headers(req: Request, next: Next) -> Response {
+pub async fn security_headers(
+    axum::extract::State(state): axum::extract::State<crate::state::AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
     let api = req.uri().path().starts_with("/api/");
+    let health = req.uri().path() == "/api/v1/health";
+    let policy = if crate::ports::packaged(&state) {
+        req.headers()
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .and_then(packaged_policy)
+    } else {
+        None
+    };
     let request_id = req
         .headers()
         .get("x-request-id")
@@ -35,7 +71,12 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
     let set = |h: &mut http::HeaderMap, name: HeaderName, value: &'static str| {
         h.insert(name, HeaderValue::from_static(value));
     };
-    set(h, header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY);
+    match policy.and_then(|p| HeaderValue::from_str(&p).ok()) {
+        Some(p) => {
+            h.insert(header::CONTENT_SECURITY_POLICY, p);
+        }
+        None => set(h, header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
+    }
     set(h, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(h, header::X_FRAME_OPTIONS, "DENY");
     set(h, header::REFERRER_POLICY, "same-origin");
@@ -49,10 +90,16 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
         HeaderName::from_static("cross-origin-opener-policy"),
         "same-origin",
     );
+    // The health check may be asked from the website at another port (a
+    // port change, see `packaged_policy`); it says nothing private.
     set(
         h,
         HeaderName::from_static("cross-origin-resource-policy"),
-        "same-origin",
+        if health {
+            "cross-origin"
+        } else {
+            "same-origin"
+        },
     );
     if api && !h.contains_key(header::CACHE_CONTROL) {
         set(h, header::CACHE_CONTROL, "no-store");

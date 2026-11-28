@@ -197,6 +197,34 @@ impl NetworkOverrides {
     }
 }
 
+/// The ports people use when they are other numbers than the ones the
+/// service listens on (a host publishing `-p 9000:8484`):
+/// `ICV_PUBLIC_HTTP_PORT` and `ICV_PUBLIC_HTTPS_PORT`. They only change the
+/// addresses the service shows and the redirect to HTTPS.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PublicPorts {
+    pub http: Option<u16>,
+    pub https: Option<u16>,
+}
+
+impl PublicPorts {
+    pub fn from_env() -> Result<Self, String> {
+        Self::from_lookup(env_var)
+    }
+
+    /// Reads the variables through `get` (for tests).
+    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        Ok(Self {
+            http: get("ICV_PUBLIC_HTTP_PORT")
+                .map(|v| parse_port("ICV_PUBLIC_HTTP_PORT", &v))
+                .transpose()?,
+            https: get("ICV_PUBLIC_HTTPS_PORT")
+                .map(|v| parse_port("ICV_PUBLIC_HTTPS_PORT", &v))
+                .transpose()?,
+        })
+    }
+}
+
 /// Why settings could not be applied.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ApplyError {
@@ -284,8 +312,24 @@ pub struct NetSnapshot {
     pub certificate: Option<CertificateInfo>,
     pub problems: Vec<NetworkProblem>,
     pub trusted: Vec<IpNet>,
-    /// The HTTPS port to send plain HTTP requests to, when redirecting.
+    /// The HTTPS port to send plain HTTP requests to, when redirecting:
+    /// the one people use.
     pub redirect_to: Option<u16>,
+    /// The ports people use, where they differ from the listeners'.
+    pub public: PublicPorts,
+}
+
+impl NetSnapshot {
+    /// The HTTP port people use, while HTTP listens.
+    pub fn public_http_port(&self) -> Option<u16> {
+        self.http_addr.map(|a| self.public.http.unwrap_or(a.port()))
+    }
+
+    /// The HTTPS port people use, while HTTPS listens.
+    pub fn public_https_port(&self) -> Option<u16> {
+        self.https_addr
+            .map(|a| self.public.https.unwrap_or(a.port()))
+    }
 }
 
 struct Listener {
@@ -358,6 +402,8 @@ pub struct ListenOptions {
     pub runtime_file: Option<PathBuf>,
     /// Listeners handed over instead of binding their ports (tests).
     pub handover: Handover,
+    /// The ports people use, where they differ.
+    pub public: PublicPorts,
 }
 
 /// Owns the listeners.
@@ -394,6 +440,7 @@ impl NetworkManager {
                 problems: Vec::new(),
                 trusted: Vec::new(),
                 redirect_to: None,
+                public: PublicPorts::default(),
             })),
             accepting: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             watch_rounds: std::sync::atomic::AtomicU64::new(0),
@@ -610,8 +657,9 @@ impl NetworkManager {
         });
         let http_addr = running.http.as_ref().map(|l| l.addr);
         let https_addr = running.https.as_ref().map(|l| l.addr);
+        let public = self.options.public;
         let redirect_to = (eff.https_enabled && eff.redirect_http_to_https)
-            .then(|| https_addr.map(|a| a.port()))
+            .then(|| https_addr.map(|a| public.https.unwrap_or(a.port())))
             .flatten();
         self.update(|s| {
             s.effective = eff.clone();
@@ -620,6 +668,7 @@ impl NetworkManager {
             s.certificate = cert.map(|c| c.info);
             s.trusted = trusted;
             s.redirect_to = redirect_to;
+            s.public = public;
             s.problems.retain(|p| {
                 !matches!(
                     p.code.as_str(),
@@ -831,6 +880,8 @@ impl NetworkManager {
             "http_port": s.http_addr.map(|a| a.port()),
             "http_address": s.http_addr.map(|a| a.ip().to_string()),
             "https_port": s.https_addr.map(|a| a.port()),
+            "public_http_port": s.public_http_port(),
+            "public_https_port": s.public_https_port(),
             "updated_at": crate::util::rfc3339(crate::util::now_ms()),
         });
         if let Err(e) = icv_engine::session::write_private(path, body.to_string().as_bytes()) {
@@ -960,6 +1011,26 @@ mod tests {
         );
         assert!(
             NetworkOverrides::from_lookup(|k| (k == "ICV_HTTPS").then(|| "maybe".into())).is_err()
+        );
+    }
+
+    #[test]
+    fn public_ports_are_ports() {
+        let p = PublicPorts::from_lookup(|k| match k {
+            "ICV_PUBLIC_HTTP_PORT" => Some("9000".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(
+            p,
+            PublicPorts {
+                http: Some(9000),
+                https: None
+            }
+        );
+        assert!(
+            PublicPorts::from_lookup(|k| (k == "ICV_PUBLIC_HTTPS_PORT").then(|| "70000".into()))
+                .is_err()
         );
     }
 

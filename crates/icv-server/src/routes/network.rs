@@ -20,11 +20,15 @@ use crate::state::AppState;
 
 /// One listener.
 #[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct ListenerView {
     /// The port listened on (inside the container).
     pub port: u16,
     /// The address listened on.
     pub address: String,
+    /// The port people use: `ICV_PUBLIC_HTTP_PORT` or
+    /// `ICV_PUBLIC_HTTPS_PORT` when set, else `port`.
+    pub public_port: u16,
 }
 
 /// What runs now.
@@ -57,8 +61,11 @@ pub struct NetworkView {
     /// Warn this many days before the certificate expires.
     pub certificate_warning_days: i64,
     /// Addresses to reach the service with the settings in effect, from
-    /// the host this page was opened with.
+    /// the host this page was opened with and the ports people use.
     pub urls: Vec<String>,
+    /// The QNAP package runs the service: its manager changes the ports
+    /// (`GET /settings/network/package`).
+    pub installed_by_package: bool,
 }
 
 fn host_only(meta: &ClientMeta) -> String {
@@ -77,20 +84,20 @@ fn view(
 ) -> NetworkView {
     let host = host_only(meta);
     let mut urls = Vec::new();
-    if let Some(a) = snap.https_addr {
-        urls.push(if a.port() == 443 {
+    if let Some(p) = snap.public_https_port() {
+        urls.push(if p == 443 {
             format!("https://{host}/")
         } else {
-            format!("https://{host}:{}/", a.port())
+            format!("https://{host}:{p}/")
         });
     }
-    if let Some(a) = snap.http_addr
+    if let Some(p) = snap.public_http_port()
         && snap.redirect_to.is_none()
     {
-        urls.push(if a.port() == 80 {
+        urls.push(if p == 80 {
             format!("http://{host}/")
         } else {
-            format!("http://{host}:{}/", a.port())
+            format!("http://{host}:{p}/")
         });
     }
     NetworkView {
@@ -99,10 +106,12 @@ fn view(
             http: snap.http_addr.map(|a| ListenerView {
                 port: a.port(),
                 address: a.ip().to_string(),
+                public_port: snap.public_http_port().unwrap_or(a.port()),
             }),
             https: snap.https_addr.map(|a| ListenerView {
                 port: a.port(),
                 address: a.ip().to_string(),
+                public_port: snap.public_https_port().unwrap_or(a.port()),
             }),
             certificate: snap.certificate.clone(),
             redirect_http_to_https: snap.redirect_to.is_some(),
@@ -113,6 +122,7 @@ fn view(
         certificate_check_seconds: state.options().watch_interval.as_secs(),
         certificate_warning_days: state.options().certificate_warning_days,
         urls,
+        installed_by_package: crate::ports::manager(state).is_some(),
     }
 }
 
@@ -231,6 +241,75 @@ pub async fn apply_network(
                 .field_message(e.field(), e.code(), e.message()))
         }
     }
+}
+
+/// What the QNAP package's manager says about the ports: whether it can
+/// change them, how they are mapped on the NAS, and the latest change. It
+/// asks the manager with a short timeout; `reachable` is false when it
+/// does not answer.
+#[utoipa::path(get, path = "/api/v1/settings/network/package", tag = "settings",
+    responses(
+        (status = 200, body = crate::ports::PackageNetwork),
+        (status = 409, body = Problem, description = "`network.not_packaged`"),
+    ), security(("session" = [])))]
+pub async fn get_package_network(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<Json<crate::ports::PackageNetwork>> {
+    crate::ports::package(&state).await.map(Json)
+}
+
+/// Asks the QNAP package's manager whether the ports can be used (the NAS
+/// side, when it follows). Nothing changes.
+#[utoipa::path(post, path = "/api/v1/settings/network/ports/check", tag = "settings",
+    request_body = crate::ports::PortsRequest,
+    responses(
+        (status = 200, body = crate::ports::PortCheck),
+        (status = 409, body = Problem, description = "`network.not_packaged`, `network.ports_unsupported`"),
+        (status = 503, body = Problem, description = "`network.manager_unreachable`"),
+    ), security(("session" = []), ("csrf" = [])))]
+pub async fn check_ports(
+    State(state): State<AppState>,
+    _admin: Admin,
+    ApiJson(req): ApiJson<crate::ports::PortsRequest>,
+) -> ApiResult<Json<crate::ports::PortCheck>> {
+    crate::ports::check(&state, req).await.map(Json)
+}
+
+/// Changes the ports through the QNAP package: its manager creates the
+/// container again with them (the website is away meanwhile) and puts the
+/// previous one back when the new one does not come up. Answers once the
+/// manager accepted; `GET /settings/network/ports/{id}` follows it.
+#[utoipa::path(post, path = "/api/v1/settings/network/ports", tag = "settings",
+    request_body = crate::ports::PortsRequest,
+    responses(
+        (status = 202, body = crate::ports::PortChange),
+        (status = 409, body = Problem, description = "`network.manager_busy`, `network.ports_unchanged`, `network.port_unavailable` (the field's code: `network.nas_port_in_use`, `network.nas_port_reserved`, `network.port_invalid`, `network.ports_equal`), `network.ports_unsupported`, `network.not_packaged`"),
+        (status = 503, body = Problem, description = "`network.manager_unreachable`"),
+    ), security(("session" = []), ("csrf" = [])))]
+pub async fn change_ports(
+    State(state): State<AppState>,
+    Admin(admin): Admin,
+    ApiJson(req): ApiJson<crate::ports::PortsRequest>,
+) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let change = crate::ports::start(&state, &admin, req).await?;
+    Ok((StatusCode::ACCEPTED, Json(change)).into_response())
+}
+
+/// A port change: while it moves, with the manager's step.
+#[utoipa::path(get, path = "/api/v1/settings/network/ports/{id}", tag = "settings",
+    params(("id" = String, Path, description = "The change's id")),
+    responses(
+        (status = 200, body = crate::ports::PortChange),
+        (status = 404, body = Problem),
+    ), security(("session" = [])))]
+pub async fn get_port_change(
+    State(state): State<AppState>,
+    _admin: Admin,
+    crate::extract::ApiPath(id): crate::extract::ApiPath<String>,
+) -> ApiResult<Json<crate::ports::PortChange>> {
+    crate::ports::get(&state, &id).await.map(Json)
 }
 
 /// One entry of a folder.

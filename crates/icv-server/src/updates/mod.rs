@@ -389,6 +389,26 @@ fn upgrade_running(state: &AppState) -> bool {
     latest_upgrade(state).is_some_and(|u| u.state == Outcome::Running)
 }
 
+/// Whether an upgrade is being prepared or runs (a port change waits).
+pub(crate) fn upgrade_busy(state: &AppState) -> bool {
+    upgrade_running(state)
+        || updates(state).preparing_unfailed()
+        || updates(state).starting.try_lock().is_err()
+}
+
+/// The newest release of the QNAP package the update check knows.
+pub(crate) fn newest_package_release(state: &AppState) -> Option<String> {
+    updates(state)
+        .store
+        .load()
+        .package
+        .releases
+        .iter()
+        .filter(|r| !r.release.prerelease)
+        .max_by(|a, b| compare(&a.release.version, &b.release.version))
+        .map(|r| r.release.version.clone())
+}
+
 /// Everything About and updates shows.
 pub(crate) async fn status(state: &AppState) -> UpdateStatus {
     let settings = check_settings(state).await;
@@ -650,7 +670,7 @@ pub(crate) async fn start_upgrade(
     let Ok(_one) = updates(state).starting.try_lock() else {
         return Err(ApiError::new(StatusCode::CONFLICT, "upgrade.in_progress"));
     };
-    if upgrade_running(state) || updates(state).preparing_unfailed() {
+    if upgrade_running(state) || updates(state).preparing_unfailed() || crate::ports::busy(state) {
         return Err(ApiError::new(StatusCode::CONFLICT, "upgrade.in_progress"));
     }
     let inst = install(state, true).await;
@@ -1058,7 +1078,7 @@ async fn cancel_with_manager(inst: &Install, req: &Request) {
 }
 
 /// Pauses the running syncs; returns their accounts.
-async fn pause_syncs(state: &AppState) -> Vec<PausedAccount> {
+pub(crate) async fn pause_syncs(state: &AppState) -> Vec<PausedAccount> {
     let accounts = state
         .db(|c| c.reader()?.accounts())
         .await
@@ -1078,7 +1098,17 @@ async fn pause_syncs(state: &AppState) -> Vec<PausedAccount> {
 /// Continues the syncs an upgrade paused: in this process (the upgrade
 /// stopped before handing over) or, after a restart, as new runs.
 async fn resume_paused(state: &AppState, req: &Request, same_process: bool) {
-    for a in &req.paused_accounts {
+    resume_accounts(state, &req.paused_accounts, same_process).await;
+}
+
+/// Continues the syncs of `accounts`: in this process when it paused
+/// them (and `same_process`), otherwise as new runs.
+pub(crate) async fn resume_accounts(
+    state: &AppState,
+    accounts: &[PausedAccount],
+    same_process: bool,
+) {
+    for a in accounts {
         let Ok(id) = a.id.parse::<i64>() else {
             continue;
         };
@@ -1091,7 +1121,7 @@ async fn resume_paused(state: &AppState, req: &Request, same_process: bool) {
                 .start_sync(id, icv_engine::SyncMode::Auto, RunCause::Manual, None)
                 .await
         {
-            tracing::info!(account = a.id, error = ?e, "could not continue a sync after the upgrade");
+            tracing::info!(account = a.id, error = ?e, "could not continue a paused sync");
         }
     }
 }

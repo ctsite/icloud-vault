@@ -124,6 +124,7 @@ pub async fn serve(settings: Settings) -> Result<u8> {
         Some(icv_server::util::rfc3339(i64::try_from(ms).ok()?))
     });
     options.overrides = NetworkOverrides::from_env().map_err(|e| anyhow!(e))?;
+    options.public_ports = icv_server::net::PublicPorts::from_env().map_err(|e| anyhow!(e))?;
     if let Ok(b) = std::env::var("ICV_BIND")
         && !b.trim().is_empty()
     {
@@ -166,11 +167,22 @@ pub async fn serve(settings: Settings) -> Result<u8> {
     // The server recovers what an earlier stop left and runs the
     // scheduler.
     let server = icv_server::start(catalog, keys, options).await?;
+    let public = server.state().network().snapshot();
     if let Some(a) = server.http_addr() {
-        tracing::info!(address = %a, "the website is served over HTTP");
+        match public.public.http.filter(|p| *p != a.port()) {
+            Some(p) => {
+                tracing::info!(address = %a, public_port = p, "the website is served over HTTP")
+            }
+            None => tracing::info!(address = %a, "the website is served over HTTP"),
+        }
     }
     if let Some(a) = server.https_addr() {
-        tracing::info!(address = %a, "the website is served over HTTPS");
+        match public.public.https.filter(|p| *p != a.port()) {
+            Some(p) => {
+                tracing::info!(address = %a, public_port = p, "the website is served over HTTPS")
+            }
+            None => tracing::info!(address = %a, "the website is served over HTTPS"),
+        }
     }
     crate::wait_for_signal().await;
     tracing::info!("stopping");

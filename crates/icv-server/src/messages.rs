@@ -94,6 +94,14 @@ messages! {
     CANNOT_CHANGE_SELF = "You cannot do this to your own user. Ask another administrator.";
     CERTIFICATE_INVALID = "The certificate cannot be used. See the fields for the reason.";
     NETWORK_APPLY_FAILED = "The new network settings could not be applied. The previous settings are still in use.";
+    NETWORK_NOT_PACKAGED = "This installation was not set up by the QNAP package; change the ports where the container is made.";
+    NETWORK_PORTS_UNSUPPORTED = "To change the ports, upgrade the QNAP package first.";
+    NETWORK_MANAGER_UNREACHABLE = "The QNAP package can't be reached, so the port did not change. Make sure the NAS's management page opens, then press Apply again.";
+    NETWORK_MANAGER_BUSY = "The QNAP package is busy with another task (an upgrade, for example), so the port did not change. Press Apply again when it is done.";
+    NETWORK_PORTS_UNCHANGED = "Both ports are as they are now.";
+    NETWORK_PORT_UNAVAILABLE = "The port did not change. See the field for the reason.";
+    NAS_PORT_IN_USE = "Something on the NAS uses port {port}. Choose another port.";
+    NAS_PORT_RESERVED = "The NAS keeps the ports below {min} for itself. Choose one from {min} to {max}.";
     FILES_OUTSIDE_ALLOWED = "Certificates must be under /data or a certificate folder mounted into the container.";
     TOO_MANY_STREAMS = "Too many live connections are open. Close some browser tabs and try again.";
     METHOD_NOT_ALLOWED = "This request is not supported.";
@@ -466,6 +474,13 @@ messages! {
     AUDIT_UPGRADE_START = "{actor} started an upgrade to {version}.";
     AUDIT_UPGRADE_DONE = "The upgrade to {version} finished.";
     AUDIT_UPGRADE_ROLLED_BACK = "The upgrade to {version} failed, so {from} was put back.";
+    NOTE_PORTS_CHANGED_TITLE = "The ports changed";
+    NOTE_PORTS_CHANGED_BODY = "HTTP is on port {http} and HTTPS on port {https} now; the QNAP package created the container again.";
+    NOTE_PORTS_ROLLED_BACK_TITLE = "The ports didn't change";
+    NOTE_PORTS_ROLLED_BACK_BODY = "The QNAP package switched back to port {http} for HTTP and {https} for HTTPS. See why in System › Network and HTTPS.";
+    AUDIT_PORTS_CHANGE = "{actor} asked the QNAP package to change the ports.";
+    AUDIT_PORTS_CHANGED = "The QNAP package changed the ports.";
+    AUDIT_PORTS_ROLLED_BACK = "The QNAP package switched back to the previous ports.";
 }
 
 /// The keys used as notification titles and activity lines (short,
@@ -491,6 +506,8 @@ pub const ALL_TITLES: &[Key] = &[
     NOTE_UPDATE_TITLE,
     NOTE_UPGRADED_TITLE,
     NOTE_UPGRADE_FAILED_TITLE,
+    NOTE_PORTS_CHANGED_TITLE,
+    NOTE_PORTS_ROLLED_BACK_TITLE,
     NOTE_FREE_SPACE_DONE_TITLE,
     NOTE_FREE_SPACE_PARTIAL_TITLE,
     ACTIVITY_SYNC_DONE,

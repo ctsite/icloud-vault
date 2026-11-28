@@ -164,6 +164,10 @@
   },
   {
     "args": [],
+    "message": "Both ports are as they are now."
+  },
+  {
+    "args": [],
     "message": "Certificates must be under /data or a certificate folder mounted into the container."
   },
   {
@@ -341,6 +345,13 @@
   {
     "args": [],
     "message": "HTTP and HTTPS need different ports."
+  },
+  {
+    "args": [
+      "http",
+      "https"
+    ],
+    "message": "HTTP is on port {http} and HTTPS on port {https} now; the QNAP package created the container again."
   },
   {
     "args": [
@@ -529,6 +540,12 @@
     "message": "Something needs your attention"
   },
   {
+    "args": [
+      "port"
+    ],
+    "message": "Something on the NAS uses port {port}. Choose another port."
+  },
+  {
     "args": [],
     "message": "Sync at most every 15 minutes and at least once a week."
   },
@@ -587,6 +604,36 @@
   {
     "args": [],
     "message": "The Docker socket is mounted, but the service can't use it. Check that the container may read and write it."
+  },
+  {
+    "args": [
+      "min",
+      "max"
+    ],
+    "message": "The NAS keeps the ports below {min} for itself. Choose one from {min} to {max}."
+  },
+  {
+    "args": [],
+    "message": "The QNAP package can't be reached, so the port did not change. Make sure the NAS's management page opens, then press Apply again."
+  },
+  {
+    "args": [],
+    "message": "The QNAP package changed the ports."
+  },
+  {
+    "args": [],
+    "message": "The QNAP package is busy with another task (an upgrade, for example), so the port did not change. Press Apply again when it is done."
+  },
+  {
+    "args": [
+      "http",
+      "https"
+    ],
+    "message": "The QNAP package switched back to port {http} for HTTP and {https} for HTTPS. See why in System › Network and HTTPS."
+  },
+  {
+    "args": [],
+    "message": "The QNAP package switched back to the previous ports."
   },
   {
     "args": [],
@@ -752,6 +799,18 @@
   {
     "args": [],
     "message": "The passkey's answer couldn't be verified. Try again, or use your password."
+  },
+  {
+    "args": [],
+    "message": "The port did not change. See the field for the reason."
+  },
+  {
+    "args": [],
+    "message": "The ports changed"
+  },
+  {
+    "args": [],
+    "message": "The ports didn't change"
   },
   {
     "args": [],
@@ -979,6 +1038,10 @@
     "message": "This installation is upgraded on the host. Run the commands shown in About and updates."
   },
   {
+    "args": [],
+    "message": "This installation was not set up by the QNAP package; change the ports where the container is made."
+  },
+  {
     "args": [
       "version"
     ],
@@ -1039,6 +1102,10 @@
   {
     "args": [],
     "message": "This value is not valid."
+  },
+  {
+    "args": [],
+    "message": "To change the ports, upgrade the QNAP package first."
   },
   {
     "args": [
@@ -1362,6 +1429,12 @@
       "actor"
     ],
     "message": "{actor} applied new network settings."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} asked the QNAP package to change the ports."
   },
   {
     "args": [

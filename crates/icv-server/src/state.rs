@@ -144,6 +144,9 @@ pub struct ServerOptions {
     pub bind: IpAddr,
     /// Network settings fixed by environment variables.
     pub overrides: NetworkOverrides,
+    /// The ports people use where they differ from the listeners'
+    /// (`ICV_PUBLIC_HTTP_PORT`, `ICV_PUBLIC_HTTPS_PORT`).
+    pub public_ports: crate::net::PublicPorts,
     /// Accept port 0 in the network settings (tests).
     pub allow_any_port: bool,
     /// Listeners opened beforehand, used instead of binding their ports
@@ -245,6 +248,7 @@ impl ServerOptions {
             data_dir: data_dir.into(),
             bind: IpAddr::from([0, 0, 0, 0]),
             overrides: NetworkOverrides::default(),
+            public_ports: crate::net::PublicPorts::default(),
             allow_any_port: false,
             handover: crate::net::Handover::default(),
             sessions: SessionLifetimes::default(),
@@ -419,6 +423,8 @@ pub(crate) struct Shared {
     /// Stops the background work (scheduler, runs, dispatcher).
     pub stop: icv_engine::Cancel,
     pub updates: crate::updates::Updates,
+    /// Port changes through the QNAP package.
+    pub ports: crate::ports::Ports,
     /// ZIP archives being written.
     pub archives: crate::archive::ArchiveSlots,
     /// Tickets for archives of files (the backup of iCloud Drive).

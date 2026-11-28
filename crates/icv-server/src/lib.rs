@@ -48,6 +48,7 @@ pub mod net;
 pub mod notify;
 pub mod passkeys;
 pub mod password;
+pub mod ports;
 pub mod routes;
 pub mod secrets;
 pub mod setup;
@@ -200,6 +201,7 @@ pub async fn start(
         max_connections: options.max_connections,
         runtime_file: Some(options.data_dir.join("server.json")),
         handover: options.handover.clone(),
+        public: options.public_ports,
     })?);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (events, _) = broadcast::channel(1024);
@@ -318,6 +320,7 @@ pub async fn start(
             access_generation: std::sync::atomic::AtomicU64::new(0),
             stop: icv_engine::Cancel::new(),
             updates: updates::Updates::new(&options.data_dir),
+            ports: ports::Ports::new(&options.data_dir),
             archives: archive::ArchiveSlots::new(options.archives, options.archives_per_caller),
             tickets: routes::downloads::Tickets::default(),
             file_tickets: routes::files::FileTickets::default(),
@@ -347,6 +350,8 @@ pub async fn start(
     let sweeper = tokio::spawn(link::sweep_loop(state.clone()));
     // Update checks, and finishing an upgrade that the restart interrupted.
     let upgrades = tokio::spawn(updates::background_loop(state.clone()));
+    // A port change that the restart interrupted (the QNAP package).
+    let port_changes = tokio::spawn(ports::background_loop(state.clone()));
     // Thumbnails, previews and playable video, made in the background.
     let media = tokio::spawn(media::run(state.clone()));
     // Webhooks: new events out, failed ones again later.
@@ -363,7 +368,14 @@ pub async fn start(
         state,
         shutdown: shutdown_tx,
         tasks: vec![
-            watcher, forwarder, dispatcher, sweeper, upgrades, media, webhooks,
+            watcher,
+            forwarder,
+            dispatcher,
+            sweeper,
+            upgrades,
+            port_changes,
+            media,
+            webhooks,
         ],
         scheduler: Some(sched),
     })
@@ -400,7 +412,10 @@ fn app(state: &AppState) -> Router {
         .layer(DefaultBodyLimit::max(opts.max_body))
         .layer(middleware::from_fn_with_state(state.clone(), net::client::client_meta))
         .layer(CompressionLayer::new().compress_when(compressible))
-        .layer(middleware::from_fn(headers::security_headers))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            headers::security_headers,
+        ))
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &http::Request<axum::body::Body>| {
                 let id = req
