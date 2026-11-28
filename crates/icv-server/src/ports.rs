@@ -46,9 +46,6 @@ pub const DIR: &str = "port-changes";
 const KEEP_MS: i64 = 30 * 24 * 3600 * 1000;
 /// Lines kept in a record's log.
 const MAX_LOG: usize = 200;
-/// A manager silent this long after taking over leaves the outcome to the
-/// ports this process listens on.
-const MANAGER_GONE_MS: i64 = 10 * 60 * 1000;
 
 /// How a port change stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -897,8 +894,14 @@ pub(crate) async fn watch_once(state: &AppState) -> bool {
             false
         }
         Err(e) => {
+            // A manager silent this long after taking over (ten minutes, as
+            // for upgrades) leaves the outcome to the ports this process
+            // listens on.
             let since = r.handed_over_at.unwrap_or(r.started_at);
-            if now_ms() - since > MANAGER_GONE_MS {
+            let gone = i64::try_from(state.options().updates.runner_gone_after.as_millis())
+                .unwrap_or(60_000)
+                .saturating_mul(10);
+            if now_ms() - since > gone {
                 tracing::warn!(error = %e, "the package's manager stopped answering about the port change");
                 decide_alone(state, r).await;
                 return false;

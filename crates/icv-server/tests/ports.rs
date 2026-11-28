@@ -651,3 +651,48 @@ async fn syncs_pause_for_the_change_and_continue_afterwards() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_package_that_stops_answering_leaves_the_outcome_to_the_ports_in_use() {
+    let m = FakeManager::start(TOKEN, ManagerOutcome::Succeeded);
+    m.hold_ports();
+    let t = packaged(&m, None).await;
+    let root = t.setup().await;
+    let r = root
+        .post("/api/v1/settings/network/ports", ports(8484, 9443))
+        .await;
+    assert_eq!(r.status, 202, "{}", r.text);
+    let id = r.body["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/settings/network/ports/{id}");
+    until("the hand-over", async || {
+        (root.get(&path).await.body["state"] == "moving").then_some(())
+    })
+    .await;
+    // Started again where the package's manager no longer answers; this
+    // process listens on neither of the new ports.
+    let mut t = t;
+    t.stop().await;
+    let (dir, keys) = (t.dir, t.keys.clone());
+    let catalog = icv_catalog::Catalog::open(dir.path().join("icloud-vault.db")).unwrap();
+    let mut o = options(dir.path());
+    o.updates.manager = Some(icv_server::updates::install::Manager {
+        url: "http://127.0.0.1:9/api/service/v1".into(),
+        token: TOKEN.into(),
+    });
+    o.updates.watch_every = Duration::from_millis(100);
+    o.updates.runner_gone_after = Duration::from_millis(1);
+    let t = TestServer::run(dir, catalog, keys, o).await;
+    let root = t.client();
+    root.sign_in("root", ROOT_PASSWORD).await;
+    let done = until("the outcome", async || {
+        let r = root.get(&path).await;
+        (r.body["state"] == "rolled_back").then_some(r.body)
+    })
+    .await;
+    assert_eq!(done["failure"]["reason"], "unknown");
+    assert!(done["log"].as_array().unwrap().iter().any(|l| {
+        l.as_str()
+            .unwrap()
+            .ends_with("the service runs on the previous ports")
+    }));
+}
