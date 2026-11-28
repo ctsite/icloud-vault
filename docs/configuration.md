@@ -19,7 +19,18 @@ does not match its key) is refused and the previous settings stay.
 The ports there are the ports *inside* the container. With Docker's usual
 bridge network, the port people use is the one you publish on the host
 (`-p 8080:8484`), so it is simpler to keep 8484 and 8485 and change the
-host side.
+host side. When you publish them under other numbers, set
+`ICV_PUBLIC_HTTP_PORT` and `ICV_PUBLIC_HTTPS_PORT` to the ports people use,
+so that the addresses the website shows and the redirect to HTTPS name them
+([container.md](container.md#ports)).
+
+Installed with the QNAP package, the two ports are changed on the same page:
+the package checks them on the NAS as you type, then creates the container
+again with them (the website is away for about 30 seconds, or a minute or
+two with an address of its own) and switches back when the new ones do not
+come up. The page moves to the new address by itself. The port people use
+on the NAS follows when it was the same number; one mapped separately on the
+QTS page stays.
 
 ### HTTPS
 
