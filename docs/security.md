@@ -14,8 +14,11 @@ what is left to you. To report a vulnerability, see
   files in each account's files folder, also under `/icloud`, with their
   earlier versions for 30 days ([files.md](files.md#in-the-backup-folder)).
 - **The catalog** (`/data/icloud-vault.db`): users, accounts, everything
-  iCloud says about each photo (places included) and each file (names,
-  paths, dates), annotations from integrations, the audit log.
+  iCloud says about each photo (locations included) and each file (names,
+  paths, dates), annotations from integrations, the audit log. The names of
+  the places photos were taken at are found from their locations with
+  place data built into the program: locations are never sent anywhere for
+  that.
 - **Apple sign-ins**: the session and trust tokens Apple hands out, and the
   Apple password if **Keep the password** was on when linking, encrypted
   (XChaCha20-Poly1305) with the **master key**. Without a kept password, it

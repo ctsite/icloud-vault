@@ -15,6 +15,10 @@ Version 2.0 or the MIT license (`LICENSE-APACHE`, `LICENSE-MIT`).
   notices are part of the website: `/licenses/javascript.txt` and
   `/licenses/fonts.txt` on any installation (the build writes them).
 
+- **Place names.** The program has place names built in, to name where a
+  photo was taken without sending its location anywhere: see
+  [Place names](#place-names) below.
+
 The container image also ships programs from Alpine Linux, installed
 unchanged with Alpine's package manager. The program starts the media tools
 as separate processes and does not link them. Each package keeps its own
@@ -65,3 +69,21 @@ Use the version in `packages.txt` of the image you have to pick the matching
 recipe and archive. The source of the program itself, and the Dockerfile
 that installs these packages, are at <https://github.com/ctsite/icloud-vault>,
 in the tag of the image's version.
+
+## Place names
+
+The names of countries, regions and cities that the program gives photos
+from their locations come from [GeoNames](https://www.geonames.org/)
+(geonames.org), licensed under the Creative Commons Attribution 4.0
+International licence ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+The data is provided "as is", without warranty of any kind.
+
+What the program holds is not GeoNames' data as published: a selection of
+it (populated places of 500 people or more, the seats of administrative
+divisions, and the divisions of Taiwan, Japan and South Korea), with names
+chosen among GeoNames' alternate names, shortened (Japanese names without
+macrons and `Shi`), and converted to Traditional Chinese with the tables of
+[OpenCC](https://github.com/BYVoid/OpenCC) (Apache License 2.0). The
+selection is the table `crates/icv-geo/data/places.tsv` in the source,
+whose header names the GeoNames files it was made from, their dates and
+checksums; `scripts/geodata.sh` makes it again from a new snapshot.

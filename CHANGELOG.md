@@ -11,7 +11,27 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
-## 0.1.2 - 2026-11-28
+## 0.1.3 - Unreleased
+
+Photos taken somewhere are named by their place, in English and in
+Traditional Chinese, and the search finds them by it.
+
+### Added
+
+- Places: every photo with a location gets the name of its country, its
+  region (a county or city of Taiwan, a prefecture of Japan, a state) and
+  its city, town or district, as in "Xinyi District, Taipei City". The
+  names are found on the NAS itself, from place data built into the
+  program (from GeoNames): locations are not sent anywhere. The timeline
+  shows each day's place, and the viewer and its info show the photo's,
+  in the website's language. Searching a place's name in English or
+  in Chinese finds its photos (also with the other form of the character
+  "Tai", as most write Taipei and Taiwan), the suggestions offer places as
+  one types, and choosing one filters by it. Photos already in the vault
+  are named in the background after the upgrade, a few hundred at a time,
+  without holding up the website or a sync.
+
+
 
 The album fills in while a first sync is still downloading, instead of
 showing grey tiles until the sync is over, and videos show their real
