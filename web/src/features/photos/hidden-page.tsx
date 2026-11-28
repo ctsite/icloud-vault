@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
@@ -51,6 +51,15 @@ export function Component() {
   // The server may close the area before the time we know of (another tab, a restart).
   const [refusedAt, setRefusedAt] = useState(0)
   const open = until > now && until > refusedAt
+  // The photos take the password form's place on the same address: they start
+  // at the top, as a new page would, not where the form was scrolled to (their
+  // title and Select would sit under the top bar). Coming back to them from
+  // the viewer keeps the grid's own place.
+  const wasOpen = useRef(open)
+  useLayoutEffect(() => {
+    if (open && !wasOpen.current) window.scrollTo({ top: 0 })
+    wasOpen.current = open
+  }, [open])
   useEffect(() => {
     if (open) return
     // Nothing of the hidden area stays in memory once it is closed.
@@ -77,8 +86,10 @@ function Gate() {
   }
 
   return (
-    // On phones the form fills the screen above the tab bar, so its button sits at the bottom.
-    <div className="flex flex-1 flex-col max-md:min-h-[calc(100dvh-78px-env(safe-area-inset-bottom))]">
+    // On phones the form fills the space the page has between the top bar and
+    // the tab bar (the main area's own height), so its button sits at the
+    // bottom, above the tab bar.
+    <div className="flex flex-1 flex-col">
       {desktop ? (
         <TopBar />
       ) : (

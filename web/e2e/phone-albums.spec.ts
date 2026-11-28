@@ -100,10 +100,16 @@ async function hiddenGate(page: Page, tr: Tr) {
     .click()
   const button = page.getByRole('button', { name: tr('Show hidden photos') })
   await expect(button).toBeVisible()
-  // At the bottom of the screen, above the tab bar, as the design has it.
+  // At the bottom of the screen, above the tab bar, as the design has it:
+  // the form fits, nothing has to be scrolled to reach the button.
   const box = await button.boundingBox()
+  const bar = await page.getByRole('navigation', { name: tr('Tabs') }).boundingBox()
   expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(680)
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(bar?.y ?? 0)
   expect(box?.height ?? 0).toBeGreaterThanOrEqual(48)
+  expect(
+    await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
+  ).toBeLessThanOrEqual(0)
   await expectNoHorizontalScroll(page)
   await scan(page)
   await page.getByLabel(tr('Vault for iCloud password')).fill(mock.password)
@@ -112,6 +118,38 @@ async function hiddenGate(page: Page, tr: Tr) {
   await expectNoHorizontalScroll(page)
   await scan(page)
 }
+
+/**
+ * On a short screen the password form scrolls to reach its button; the
+ * photos that take its place still start at the top, their title and Select
+ * clear of the top bar. The clock is set to a time whose narrow digits fit
+ * the "Open until" line on one line, the layout that puts Select highest.
+ */
+test.describe('phones with a short screen', () => {
+  test.use({ viewport: { width: 390, height: 600 } })
+  test('the hidden photos open at the top after the form was scrolled', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-11-28T10:56:30+08:00'))
+    await open(page, '/hidden', 'user')
+    const button = page.getByRole('button', { name: zhT('Show hidden photos') })
+    await page.getByLabel(zhT('Vault for iCloud password')).fill(mock.password)
+    // The button is under the tab bar until the form is scrolled to its end.
+    await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight }))
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(50)
+    await button.click()
+    const heading = page.getByRole('heading', { level: 1, name: zhT('Hidden') })
+    await expect(heading).toBeFocused()
+    await expect(
+      page.getByText(
+        zhT('Open until {time}. After that, enter your password again to see them.', {
+          time: '11:11',
+        }),
+      ),
+    ).toBeVisible()
+    await expect(tiles(page.getByRole('region', { name: zhT('Hidden') })).first()).toBeVisible()
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    await scan(page)
+  })
+})
 
 for (const [language, tr, locale] of [
   ['Traditional Chinese', zhT, 'zh-TW'],
