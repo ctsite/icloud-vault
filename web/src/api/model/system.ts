@@ -36,7 +36,8 @@ export interface InstanceSettingsUpdate {
 export type NetworkSettings = Written<Server.NetworkSettings>
 export type NetworkField = keyof NetworkSettings
 
-export type ListenerView = Server.ListenerView
+/** One listener; `publicPort` (addition) is the port people use (`ICV_PUBLIC_*_PORT`), else `port`. */
+export type ListenerView = Omit<Server.ListenerView, 'publicPort'> & { publicPort: number }
 export type CertificateInfo = Server.CertificateInfo
 export type CertificateCheck = Server.CertificateCheck
 export type NetworkProblem = Server.NetworkProblem
@@ -61,6 +62,99 @@ export interface NetworkView {
   certificateWarningDays: number
   /** Addresses that reach the service now, from the host this page was opened with; HTTPS first. */
   urls: string[]
+  /** Addition: the QNAP package runs the service; its manager changes the ports. */
+  installedByPackage: boolean
+}
+
+/** The four ports of a change: Vault for iCloud's own, and their NAS side (null with its own address). */
+export interface PortSet {
+  httpPort: number
+  httpsPort: number
+  nasHttpPort: number | null
+  nasHttpsPort: number | null
+}
+
+/** Addition: what the QNAP package's manager says about the network (`GET /network`). */
+export interface PackagePorts extends PortSet {
+  /** `nas`: the NAS's address, ports mapped; `own`: an address of its own. */
+  mode: 'nas' | 'own'
+  /** With `own`: a fixed address or one from DHCP. */
+  addressing: 'fixed' | 'dhcp' | null
+  minPort: number
+  maxPort: number
+  /** The NAS side may follow only to this or higher (1024). */
+  minNasPort: number
+}
+
+export type PortField = 'httpPort' | 'httpsPort'
+
+/** Addition: why a port can't be used (`POST /settings/network/ports/check`). */
+export type PortProblem =
+  | { code: 'out_of_range'; min: number; max: number }
+  | { code: 'same' }
+  | { code: 'reserved'; min: number; max: number }
+  | { code: 'in_use'; by: 'qts' | 'container' | 'program'; name: string | null }
+
+/** Addition: `POST /settings/network/ports/check`. */
+export interface PortCheck {
+  ok: boolean
+  problems: Partial<Record<PortField, PortProblem>>
+  /** The ports after the change; `addressChanges`: a port people use changes. */
+  result: PortSet & { addressChanges: boolean }
+}
+
+export type PortChangeState = 'starting' | 'moving' | 'succeeded' | 'rolled_back' | 'not_started'
+
+/** Addition: why a port change ended without the new ports. */
+export interface PortFailure {
+  reason:
+    | 'port_in_use'
+    | 'health_timeout'
+    | 'out_of_memory'
+    | 'exited'
+    | 'manager_unreachable'
+    | 'cancelled'
+    | 'unknown'
+  field: PortField | null
+  port: number | null
+  by: 'qts' | 'container' | 'program' | null
+  name: string | null
+  seconds: number | null
+  exitCode: number | null
+}
+
+/** Addition: a port change through the QNAP package (`POST`, `GET /settings/network/ports/{id}`). */
+export interface PortChange {
+  id: string
+  state: PortChangeState
+  /** The manager's step while `moving`. */
+  step: 'check' | 'stop' | 'start' | 'verify' | 'rollback' | null
+  from: PortSet
+  to: PortSet
+  startedAt: string
+  startedBy: UserSummary | null
+  /** When the website went away, and came back. */
+  stoppedAt: string | null
+  restartedAt: string | null
+  finishedAt: string | null
+  downSeconds: number | null
+  /** Syncs paused for the change, continued afterwards. */
+  pausedSyncs: number
+  failure: PortFailure | null
+}
+
+/** Addition: `GET /settings/network/package`. */
+export interface PackageNetwork {
+  /** The manager answered. */
+  reachable: boolean
+  /** Its capabilities include `ports`. */
+  canChangePorts: boolean
+  managerVersion: string | null
+  /** Without `ports`: the newest package release known, when newer. */
+  requiredPackage: string | null
+  network: PackagePorts | null
+  /** The latest port change (kept 30 days). */
+  change: PortChange | null
 }
 
 /** Addition: one entry of the certificate file chooser. */

@@ -523,7 +523,14 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 ```
 
 The same string is in `csp.ts`; `vite preview` sends it and the end-to-end
-tests fail on any violation. `style-src-elem` allows inline `<style>` elements
+tests fail on any violation. Installed by the QNAP package, the server adds
+the host the request came in on, on any port, to `connect-src`
+(`connect-src 'self' http://<host>:* https://<host>:*`, for a host name or
+an IPv4 address): after a port change the page asks the new address
+whether it is up before it moves there ([api/system.md](api/system.md#ports-through-the-qnap-package)).
+`GET /health` answers with `Cross-Origin-Resource-Policy: cross-origin` so
+that such a request (`mode: 'no-cors'`) gets through; every other answer
+keeps `same-origin`. `style-src-elem` allows inline `<style>` elements
 because the dialogs' scroll lock inserts one whose content depends on the
 scrollbar width; style attributes in markup stay blocked. Also send
 `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. No

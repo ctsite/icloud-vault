@@ -74,7 +74,14 @@ NetworkView = {
   problems: { code, message, args, at }[],   // network.startup_failed, network.change_failed, tls.reload_failed
   certificateCheckSeconds: number,    // how often the certificate files are looked at (5)
   certificateWarningDays: number,     // warn this many days before expiry (30)
-  urls: string[]                      // addresses that reach the service now, HTTPS first
+  urls: string[],                     // addresses that reach the service now, HTTPS first
+  installedByPackage: boolean         // addition: the QNAP package runs it (see below)
+}
+
+ListenerView = {
+  port: number,                       // listened on, inside the container
+  address: string,
+  publicPort: number                  // addition: the port people use (ICV_PUBLIC_*_PORT), else `port`
 }
 
 NetworkSettings = {
@@ -94,10 +101,10 @@ CertificateInfo = {
 }
 ```
 
-`urls` is built from the host the request came in on and the ports inside the
-container: `https://<host>:<httpsPort>/` when HTTPS is on (no port for 443),
-then `http://<host>:<httpPort>/` unless HTTP redirects to HTTPS (no port for
-80).
+`urls` is built from the host the request came in on and the ports people
+use (`publicPort`): `https://<host>:<port>/` when HTTPS is on (no port for
+443), then `http://<host>:<port>/` unless HTTP redirects to HTTPS (no port
+for 80). The redirect to HTTPS goes to the public HTTPS port too.
 
 `PUT /settings/network` `NetworkSettings` → `200 NetworkView`. It replaces
 every setting (fields left out take the server's defaults, unknown fields are
@@ -167,6 +174,158 @@ Environment variables override single fields (`ICV_HTTP_PORT`, `ICV_HTTPS`,
 `ICV_TRUSTED_PROXIES`); they are listed in `overriddenByEnvironment`, and the
 page shows those fields as fixed. `icloud-vault network reset` puts the stored
 settings back to the defaults; a running service applies it by itself.
+
+### Ports through the QNAP package
+
+Addition (0.1.1). Installed by the QNAP package (`installedByPackage`), the
+ports are fixed by the package (`ICV_HTTP_PORT`, `ICV_HTTPS_PORT`, so
+`overriddenByEnvironment` lists both) and changed through its manager, which
+creates the container again ([../../docs/package-manager-protocol.md](../../docs/package-manager-protocol.md#port-changes)).
+The website never sends a port change in `PUT /settings/network`: it sends
+the ports it read, applies the other changes there first, then asks for the
+ports below. (A `PUT` with other ports would be stored without effect while
+the package's variables are set.) Every endpoint here is for administrators;
+those that change something need the CSRF header. Without the package they
+answer `409 network.not_packaged`.
+
+`GET /settings/network/package` → `200 PackageNetwork`; asks the manager
+(`GET /info`, then `GET /network`) with a short timeout, so the page asks
+it beside `GET /settings/network`.
+
+```ts
+PackageNetwork = {
+  reachable: boolean,                 // the manager answered
+  canChangePorts: boolean,            // its capabilities include `ports`
+  managerVersion: string | null,      // the package's version, when it answered
+  requiredPackage: string | null,     // without `ports`: the newest package release the update check knows, when newer
+  network: PackagePorts | null,       // when it answered and can change ports
+  change: PortChange | null           // the latest port change (kept 30 days)
+}
+
+PackagePorts = {
+  mode: 'nas' | 'own',                // the NAS's address (ports mapped) or its own address
+  addressing: 'fixed' | 'dhcp' | null, // with `own`
+  httpPort: number, httpsPort: number, // what Vault for iCloud listens on: the two fields
+  nasHttpPort: number | null,         // the NAS side of the mapping; null with `own`
+  nasHttpsPort: number | null,
+  minPort: number, maxPort: number,   // 1, 65535
+  minNasPort: number                  // 1024
+}
+```
+
+The NAS side follows a change when it was the same number as the port it
+maps to; otherwise it stays (the manager applies this; the page words it).
+
+`POST /settings/network/ports/check` `{ httpPort, httpsPort }` → `200
+PortCheck`, relayed to the manager; nothing changes.
+
+```ts
+PortCheck = {
+  ok: boolean,
+  problems: { httpPort?: PortProblem, httpsPort?: PortProblem },
+  result: PortSet & { addressChanges: boolean }   // the ports after the change
+}
+PortSet = { httpPort: number, httpsPort: number, nasHttpPort: number | null, nasHttpsPort: number | null }
+PortProblem =
+  | { code: 'out_of_range', min: number, max: number }
+  | { code: 'same' }                  // on httpsPort
+  | { code: 'reserved', min: number, max: number } // the NAS side would follow below 1024
+  | { code: 'in_use', by: 'qts' | 'container' | 'program', name: string | null }
+```
+
+A field equal to its current value has no problem. Errors: `409
+network.not_packaged`, `409 network.ports_unsupported` ("To change the
+ports, upgrade the QNAP package first."), `503 network.manager_unreachable`
+("The QNAP package can't be reached, so the port did not change. Make sure
+the NAS's management page opens, then press Apply again."), `422
+validation.failed` for a body that is not two numbers from 0 to 65535.
+
+`POST /settings/network/ports` `{ httpPort, httpsPort }` → `202 PortChange`
+(`state: 'starting'`). The service asks the manager to prepare, answers,
+pauses the running syncs and lets the manager go on; from then on the
+website is away for a while (about 30 seconds with the NAS's address, a
+minute or two with its own). Refusals change nothing:
+
+| Status | Code | Message | |
+| --- | --- | --- | --- |
+| 503 | `network.manager_unreachable` | as above | |
+| 409 | `network.manager_busy` | The QNAP package is busy with another task (an upgrade, for example), so the port did not change. Press Apply again when it is done. | also while an upgrade of the service is prepared or runs, or another port change |
+| 409 | `network.ports_unchanged` | Both ports are as they are now. | |
+| 409 | `network.port_unavailable` | The port did not change. See the field for the reason. | one field, `httpPort` or `httpsPort`: `network.nas_port_in_use` ("Something on the NAS uses port {port}. Choose another port.", `port`, `by`, `name`), `network.nas_port_reserved` ("The NAS keeps the ports below {min} for itself. Choose one from {min} to {max}.", `min`, `max`), `network.port_invalid`, `network.ports_equal` |
+| 409 | `network.ports_unsupported` | as above | |
+| 409 | `network.not_packaged` | This installation was not set up by the QNAP package; change the ports where the container is made. | |
+
+`GET /settings/network/ports/{id}` → `200 PortChange`; `404 not_found`.
+
+```ts
+PortChange = {
+  id: string,
+  state: 'starting'                   // the manager accepted; syncs pause, then it goes on
+       | 'moving'                     // the manager creates the container again (`step`)
+       | 'succeeded' | 'rolled_back'  // final: new ports, or the previous ones back
+       | 'not_started',               // final: nothing changed (the manager refused to go on, did not answer, or a port was taken before it stopped anything)
+  step: 'check' | 'stop' | 'start' | 'verify' | 'rollback' | null,  // the manager's, while `moving`
+  from: PortSet, to: PortSet,
+  startedAt: string, startedBy: UserSummary | null,
+  stoppedAt: string | null,           // the website went away
+  restartedAt: string | null,         // it came back (new or old container)
+  finishedAt: string | null,
+  downSeconds: number | null,         // restartedAt − stoppedAt
+  pausedSyncs: number,                // syncs paused for it (continued afterwards)
+  failure: PortFailure | null         // with rolled_back and not_started
+}
+PortFailure = {
+  reason: 'port_in_use' | 'health_timeout' | 'out_of_memory' | 'exited' | 'manager_unreachable' | 'cancelled' | 'unknown',
+  field: 'httpPort' | 'httpsPort' | null,  // with port_in_use
+  port: number | null, by: 'qts' | 'container' | 'program' | null, name: string | null,
+  seconds: number | null,             // health_timeout
+  exitCode: number | null             // exited
+}
+```
+
+While the old address still answers, `GET /settings/network/ports/{id}`
+relays the manager's progress. The service that runs afterwards (on the new
+ports, or the old ones after a rollback) asks the manager until the job is
+final and then, once: writes the audit entry, notifies the administrators
+(`network.ports_changed`: title "The ports changed", body "HTTP is on port
+{http} and HTTPS on port {https} now; the QNAP package created the
+container again." / `network.ports_rolled_back`: "The ports didn't change",
+"The QNAP package switched back to port {http} for HTTP and {https} for
+HTTPS. See why in System › Network and HTTPS."), and continues the paused
+syncs. A change that did not start notifies the same way as a rollback.
+Audit entries: `network.ports_change` ("{actor} asked the QNAP package to
+change the ports."), `network.ports_changed` ("The QNAP package changed the
+ports."), `network.ports_rolled_back` ("The QNAP package switched back to
+the previous ports."). An upgrade asked for while a port change is not final
+is refused with `409 upgrade.in_progress`.
+
+What the page does with it: [the website's network page](#the-network-page-with-the-qnap-package).
+
+### The network page with the QNAP package
+
+When `installedByPackage`, the page asks `GET /settings/network/package`.
+With `canChangePorts` the two port fields are editable and show the
+manager's `httpPort` and `httpsPort`; under each, the NAS side (with
+`nas`): the same number, or another one mapped on the QTS page that does
+not follow. A change is checked when the field stops changing; the outcome
+is written under the field and a problem disables Apply. Applying a port
+change asks first (the current and the new address, what happens, that the
+page moves by itself and that a failure switches back), then applies the
+other changes in place, then `POST /settings/network/ports`. While
+`starting` and `moving` a panel shows the steps; the page asks the old
+address for the change, and once it no longer answers, asks the new
+address's `GET /health` every 3 seconds (`fetch` with `mode: 'no-cors'`,
+which the CSP above allows) and moves there with the same path when it
+answers. When the address does not change (the NAS side does not follow,
+or this page uses the other scheme), it waits for the old address to answer
+again. Back, the latest change shows its outcome while it is recent:
+"HTTPS port changed to {port}" or "The port didn't change; HTTPS is still on
+port {port}" with the reason. Without `canChangePorts` the fields are
+locked: "To change the ports, upgrade the QNAP package to {version} first."
+(`requiredPackage`; without one, "…upgrade the QNAP package first."). The
+mock answers as the package does with the tweaks `qpkg`, `qpkg-mapped`,
+`qpkg-own`, `qpkg-old`, `qpkg-unreachable`, `qpkg-busy`, `qpkg-taken` and
+`qpkg-rolled-back`.
 
 ### The certificate file chooser
 

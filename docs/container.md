@@ -49,6 +49,17 @@ change them; with Docker's bridge network the port on the host is the one
 you publish (`-p 8080:8484`). `ICV_HTTP_PORT` and the other network
 variables below override what the website saved, as a way back in.
 
+When the port people use is another number than the one in the container
+(`-p 9000:8484`), say so with `ICV_PUBLIC_HTTP_PORT` and
+`ICV_PUBLIC_HTTPS_PORT`: the addresses the website shows, and the redirect
+from HTTP to HTTPS, then use them. Without them the service takes the
+ports in the container, which is right when both sides are the same number.
+
+Ports below 1024 (80, 443) work although the service does not run as root:
+Docker gives a container its own network namespace in which
+`net.ipv4.ip_unprivileged_port_start` is 0 (Docker 20.10 and later). The
+health check follows the port the service really listens on.
+
 ## Environment
 
 | Variable | Default | What |
@@ -62,8 +73,9 @@ variables below override what the website saved, as a way back in.
 | `ICV_SECRET_KEY_FILE` | | A file with the master key (a Docker secret: `/run/secrets/...`) instead of `/data/secret.key`. |
 | `ICV_SECRET_KEY` | | The master key itself. |
 | `ICV_HTTP_PORT`, `ICV_HTTPS`, `ICV_HTTPS_PORT`, `ICV_TLS_CERT`, `ICV_TLS_KEY`, `ICV_HTTPS_REDIRECT` | | Override the network settings (`ICV_HTTPS`, `ICV_HTTPS_REDIRECT`: `on`/`off`). |
+| `ICV_PUBLIC_HTTP_PORT`, `ICV_PUBLIC_HTTPS_PORT` | | The ports people use, when the host publishes the container's ports under other numbers. Only for the addresses the service shows and the redirect to HTTPS; the service still listens on `ICV_HTTP_PORT` and `ICV_HTTPS_PORT` (or the website's ports). |
 | `ICV_TRUSTED_PROXIES` | | Addresses or networks of reverse proxies whose `X-Forwarded-*` headers count. |
-| `ICV_CERT_DIRS` | | Certificate folders mounted into the container (`:`-separated), which the website's certificate file chooser offers besides the data folder. |
+| `ICV_CERT_DIRS` | | Certificate folders mounted into the container (`:`-separated), which the website's certificate file chooser offers besides the data folder. The QNAP package mounts the owner's certificate folder read-only at `/certs` and sets `ICV_CERT_DIRS=/certs`. |
 | `ICV_BIND` | `0.0.0.0` | The address the listeners bind to. |
 | `ICV_LOG` | | A log filter (`info`, `icloud_vault=debug,info`, ...). |
 | `ICV_LOG_FORMAT` | `text` | `json` for JSON lines. |
@@ -71,7 +83,7 @@ variables below override what the website saved, as a way back in.
 | `ICV_MEDIA` | `on` | `off` stops making thumbnails and previews locally. |
 | `ICV_UPGRADES` | | `manual`: never upgrade from the website, even with the Docker socket mounted. |
 | `ICV_UPGRADE_HEALTH_TIMEOUT` | `120` | Seconds a new version may take to pass its health check during an upgrade (10 to 3600); more for very large libraries whose first start updates the database for long. |
-| `ICV_QPKG_MANAGER_URL`, `ICV_QPKG_TOKEN` (or `ICV_QPKG_TOKEN_FILE`) | | Set by the QNAP package: where its manager answers and the secret shared with it ([package-manager-protocol.md](package-manager-protocol.md)). |
+| `ICV_QPKG_MANAGER_URL`, `ICV_QPKG_TOKEN` (or `ICV_QPKG_TOKEN_FILE`) | | Set by the QNAP package: where its manager answers and the secret shared with it ([package-manager-protocol.md](package-manager-protocol.md)). The website then changes its ports through the manager, which creates the container again. |
 
 ## Users and file ownership
 
