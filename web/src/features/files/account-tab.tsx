@@ -169,9 +169,11 @@ function TurnedOff({
               variant="primary"
               disabled={update.isPending}
               onClick={() =>
-                update.mutate(
-                  { enabled: true },
-                  { onSuccess: () => toast({ title: t('The backup of files is on again.') }) },
+                // The answer may arrive after the account's update re-rendered
+                // this tab: follow the request itself (errors show as before).
+                update.mutateAsync({ enabled: true }).then(
+                  () => toast({ title: t('The backup of files is on again.') }),
+                  () => undefined,
                 )
               }
             >

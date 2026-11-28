@@ -80,8 +80,11 @@ export function EnableFlow({
   ]
 
   function start() {
-    update.mutate(
-      {
+    // The account's update may replace this flow before the answer arrives,
+    // and callbacks given to `mutate` do not run once it is gone: follow the
+    // request itself, so the confirmation is never lost.
+    update
+      .mutateAsync({
         enabled: true,
         folder: folder.trim(),
         selection: {
@@ -91,14 +94,13 @@ export function EnableFlow({
           maxFileBytes: null,
         },
         startSync: true,
-      },
-      {
-        onSuccess: () => toast({ title: t('The backup of files is on; the first sync started.') }),
-        onError: (error) => {
+      })
+      .then(
+        () => toast({ title: t('The backup of files is on; the first sync started.') }),
+        (error: unknown) => {
           if (isApiError(error) && error.field('folder')) setStep(1)
         },
-      },
-    )
+      )
   }
 
   const chosenNames = (estimate.data?.folders ?? [])
