@@ -1,4 +1,4 @@
-import { useState, type SubmitEvent } from 'react'
+import { useEffect, useState, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 
@@ -113,6 +113,13 @@ function SignInAgain({ account }: { account: AccountDetail }) {
   const total = needsPassword ? 2 : 1
   const leave = useLeave(accountPath(admin, account.id))
   useStepFocus(`${phase}-${needsPassword ? 'password' : 'stored'}`)
+  // A refusal puts focus on the password field once it is drawn: the answer
+  // comes in outside any event, so the field it brings (a stored password
+  // refused) may only be there after the next frame.
+  const [refusals, setRefusals] = useState(0)
+  useEffect(() => {
+    if (refusals > 0) document.getElementById('again-password')?.focus()
+  }, [refusals])
 
   const cancel = () => {
     if (session && phase === 'code') void cancelAppleSession(session.id)
@@ -143,7 +150,7 @@ function SignInAgain({ account }: { account: AccountDetail }) {
             setStoredRejected(true)
             setKeepPassword(true)
           }
-          requestAnimationFrame(() => document.getElementById('again-password')?.focus())
+          setRefusals((n) => n + 1)
         }
       },
     })
