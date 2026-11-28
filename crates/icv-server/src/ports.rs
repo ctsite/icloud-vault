@@ -342,6 +342,17 @@ impl Ports {
             .clone()
     }
 
+    /// Clears the change being prepared, if it is still `id`.
+    fn done_preparing(&self, id: &str) {
+        let mut p = self
+            .preparing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if p.as_deref() == Some(id) {
+            *p = None;
+        }
+    }
+
     fn set_preparing(&self, id: Option<String>) {
         *self
             .preparing
@@ -746,8 +757,9 @@ pub(crate) async fn start(
     let view = PortChange::of(&record);
     let st = state.clone();
     tokio::spawn(async move {
+        let id = record.id.clone();
         hand_over(&st, record).await;
-        ports(&st).set_preparing(None);
+        ports(&st).done_preparing(&id);
         ports(&st).wake.notify_one();
     });
     Ok(view)
@@ -791,6 +803,7 @@ async fn hand_over(state: &AppState, mut record: Record) {
             record.step = job.step.clone().or(Some("stop".into()));
             record.push_log("The QNAP package creates the container again with the new ports");
             save(&j, &record);
+            ports(state).done_preparing(&record.id);
         }
         Err(e) => {
             tracing::warn!(error = %e, "the package's manager did not go on with the port change");
@@ -805,6 +818,8 @@ async fn hand_over(state: &AppState, mut record: Record) {
 }
 
 async fn not_started(state: &AppState, mut record: Record, failure: PortFailure) {
+    // Final from here: a new change may start once this one is recorded.
+    ports(state).done_preparing(&record.id);
     record.push_log(&format!(
         "The port change did not start ({}); nothing changed",
         failure.reason
