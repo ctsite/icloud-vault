@@ -133,6 +133,13 @@ impl Drop for Active {
     }
 }
 
+/// An account held as the engine's own work on it holds it (emptying the
+/// trash, moving files): no sync starts until it is dropped. See
+/// [`Engine::hold`].
+pub struct Hold {
+    _active: Active,
+}
+
 impl Engine {
     /// An engine over `catalog`. `media` runs the media jobs; without it
     /// none are planned.
@@ -221,6 +228,15 @@ impl Engine {
         self.inner.active.lock().ok().and_then(|a| {
             a.get(&account)
                 .map(|r| r.requests.load(std::sync::atomic::Ordering::SeqCst))
+        })
+    }
+
+    /// Holds the account the way the engine's own work on it does (emptying
+    /// the trash, moving files) until the guard is dropped, for tests of
+    /// what has to wait for that work. `Busy` while anything else holds it.
+    pub fn hold(&self, account: AccountId) -> Result<Hold> {
+        Ok(Hold {
+            _active: self.activate(account, Cancel::default())?,
         })
     }
 

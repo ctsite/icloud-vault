@@ -35,6 +35,9 @@ switches back when they don't come up.
 
 ### Fixed
 
+- A sync paused for an upgrade sometimes did not continue after it: when
+  the new version was emptying the account's trash just then, the sync was
+  taken for one already running. It now waits for the account and goes on.
 - The redirect from HTTP to HTTPS, and the addresses on the network page,
   named the port inside the container even when the NAS or host published
   it under another number; set the variables above for such setups.

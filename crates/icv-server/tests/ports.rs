@@ -634,6 +634,14 @@ async fn syncs_pause_for_the_change_and_continue_afterwards() {
             o.updates.watch_every = Duration::from_millis(100);
         })
         .await;
+    // The engine works on the account as the outcome is recorded (as when
+    // it empties the trash of every account it starts with): the paused
+    // sync waits for it instead of being taken for a sync that runs.
+    let id = icv_catalog::AccountId::new(account.parse().unwrap());
+    let hold = until("the account to be free", async || {
+        t.server().state().engine().hold(id).ok()
+    })
+    .await;
     m.release_ports();
     let root = t.client();
     root.sign_in("root", ROOT_PASSWORD).await;
@@ -641,6 +649,10 @@ async fn syncs_pause_for_the_change_and_continue_afterwards() {
         (root.get(&change).await.body["state"] == "succeeded").then_some(())
     })
     .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let runs = root.get(&format!("{path}/runs")).await.body["items"].clone();
+    assert_eq!(runs.as_array().unwrap().len(), 1, "{runs}");
+    drop(hold);
     // The sync goes on in a new run, which finishes.
     until("a new run", async || {
         let runs = root.get(&format!("{path}/runs")).await.body["items"].clone();

@@ -1101,8 +1101,15 @@ async fn resume_paused(state: &AppState, req: &Request, same_process: bool) {
     resume_accounts(state, &req.paused_accounts, same_process).await;
 }
 
-/// Continues the syncs of `accounts`: in this process when it paused
-/// them (and `same_process`), otherwise as new runs.
+/// How long a paused sync waits for the account to be free (the engine
+/// empties the trash of every account when it starts) before it gives up.
+const RESUME_PATIENCE: Duration = Duration::from_secs(600);
+
+/// Continues the syncs of `accounts`: a run this process paused goes on
+/// where it stopped (`same_process`); otherwise a new run starts, once
+/// the engine's own work on the account (emptying the trash as it starts)
+/// leaves it free. A sync that already runs (the scheduler continues
+/// one the restart interrupted) is the continuation.
 pub(crate) async fn resume_accounts(
     state: &AppState,
     accounts: &[PausedAccount],
@@ -1113,17 +1120,62 @@ pub(crate) async fn resume_accounts(
             continue;
         };
         let id = icv_catalog::AccountId::new(id);
-        if same_process && state.engine().set_paused(id, false) {
+        // Only a sync that is paused here: the account may be held by the
+        // engine's other work, which has nothing to go on with.
+        if same_process && state.engine().is_paused(id) && state.engine().set_paused(id, false) {
             continue;
         }
-        if !state.engine().is_running(id)
-            && let Err(e) = state
-                .start_sync(id, icv_engine::SyncMode::Auto, RunCause::Manual, None)
-                .await
+        let st = state.clone();
+        tokio::spawn(async move { continue_sync(&st, id).await });
+    }
+}
+
+/// Starts a run for a sync that was paused, waiting while the account is
+/// held by other work.
+async fn continue_sync(state: &AppState, id: icv_catalog::AccountId) {
+    let deadline = Instant::now() + RESUME_PATIENCE;
+    let every = opts(state).watch_every.max(Duration::from_millis(50));
+    loop {
+        match state
+            .start_sync(id, icv_engine::SyncMode::Auto, RunCause::Manual, None)
+            .await
         {
-            tracing::info!(account = a.id, error = ?e, "could not continue a paused sync");
+            Ok(_) => return,
+            Err(crate::sync::StartRefused::AlreadyRunning) => {
+                if sync_runs(state, id).await {
+                    return;
+                }
+            }
+            Err(e) => {
+                tracing::info!(account = id.get(), error = ?e, "could not continue a paused sync");
+                return;
+            }
+        }
+        if Instant::now() > deadline {
+            tracing::warn!(
+                account = id.get(),
+                "could not continue a paused sync: the account stayed busy"
+            );
+            return;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(every) => {}
+            () = state.inner.stop.cancelled() => return,
         }
     }
+}
+
+/// Whether a sync of the account is under way (its run is recorded).
+async fn sync_runs(state: &AppState, id: icv_catalog::AccountId) -> bool {
+    state
+        .db(move |c| c.reader()?.sync_runs(id, None, 1))
+        .await
+        .ok()
+        .and_then(|runs| {
+            runs.first()
+                .map(|r| r.status == icv_catalog::RunStatus::Running)
+        })
+        .unwrap_or(false)
 }
 
 /// Copies the database to `icloud-vault-<from>.db` next to it.
