@@ -868,6 +868,19 @@ impl Fake {
         z.records.remove(&master);
     }
 
+    /// Lists the item's master without its asset from now on, as iCloud
+    /// may for a while (or for good), until [`Fake::attach_asset`].
+    pub fn detach_asset(&self, asset: &str) {
+        let mut s = self.state.lock().unwrap();
+        s.zone().records.remove(asset);
+    }
+
+    /// Lists a detached asset again, as a change.
+    pub fn attach_asset(&self, asset: &str) {
+        let mut s = self.state.lock().unwrap();
+        s.touch(asset, RecKind::Asset(asset.to_owned()));
+    }
+
     pub fn add_album(&self, name: &str) -> String {
         let mut s = self.state.lock().unwrap();
         let id = uuid(1_000_000 + s.seq);

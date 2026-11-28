@@ -933,3 +933,77 @@ fn an_album_arriving_after_its_members_is_searchable() {
         .unwrap();
     assert_eq!(hits.items.len(), 1);
 }
+
+#[test]
+fn claims_can_hold_the_originals_of_items_not_listed_yet() {
+    let w = world();
+    // The master comes first; where its original goes depends on the
+    // asset's date.
+    apply(
+        &w.cat,
+        w.lib_a,
+        &[RecordChange::Master(Box::new(master("x", "X.HEIC")))],
+    );
+    let mut wr = w.cat.writer().unwrap();
+    let held = wr
+        .claim_downloads_dated(w.acc_a, 10, 60_000, T0, true)
+        .unwrap();
+    let kinds: Vec<FileKind> = held.iter().map(|t| t.kind).collect();
+    assert_eq!(kinds, [FileKind::Thumb]);
+    drop(wr);
+    apply(
+        &w.cat,
+        w.lib_a,
+        &[RecordChange::Asset(Box::new(asset("x", T0)))],
+    );
+    let tasks = w
+        .cat
+        .writer()
+        .unwrap()
+        .claim_downloads_dated(w.acc_a, 10, 60_000, T0, true)
+        .unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].kind, FileKind::Original);
+    assert_eq!(tasks[0].local_ms, Some(T0));
+}
+
+#[test]
+fn a_file_moves_without_the_media_jobs_that_name_it() {
+    let w = world();
+    apply(&w.cat, w.lib_a, &pair("x", T0, "X.HEIC"));
+    download_all(&w.cat, w.acc_a, None);
+    let mut wr = w.cat.writer().unwrap();
+    let asset = wr.assets_due_for_media(w.acc_a, None, 10).unwrap()[0];
+    wr.mark_media_planned(asset, T0).unwrap();
+    let original = wr
+        .local_files(Some(w.acc_a), Some(Destination::Backup), None, 10)
+        .unwrap()[0]
+        .file;
+    let job = |key: &'static str| NewJob {
+        kind: "media.metadata",
+        account: Some(w.acc_a),
+        asset: Some(asset),
+        payload: json!({}),
+        priority: 5,
+        run_after: T0,
+        max_attempts: 4,
+        dedupe_key: Some(key),
+    };
+    // While a media job of the item runs, the file stays.
+    let running = wr.enqueue_job(&job("a"), T0).unwrap().unwrap();
+    wr.claim_job(&["media.metadata"], 60_000, T0)
+        .unwrap()
+        .unwrap();
+    assert!(!wr.prepare_file_move(original).unwrap());
+    wr.complete_job(running, T0).unwrap();
+    // A queued one goes (it names the old path); the item is planned
+    // again once the file moved.
+    let queued = wr.enqueue_job(&job("b"), T0).unwrap().unwrap();
+    assert!(wr.prepare_file_move(original).unwrap());
+    wr.relocate_file(original, "2023/11/X.HEIC", T0).unwrap();
+    assert_eq!(wr.assets_due_for_media(w.acc_a, None, 10).unwrap(), [asset]);
+    drop(wr);
+    let r = w.cat.reader().unwrap();
+    assert!(r.job(queued).unwrap().is_none());
+    assert_eq!(r.job(running).unwrap().unwrap().state, JobState::Done);
+}

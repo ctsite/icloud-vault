@@ -216,14 +216,17 @@ impl FilterState {
     }
 
     fn admits(&self, t: &DownloadTask, albums: &[String]) -> bool {
-        let local = t.local_ms.unwrap_or(0);
-        if self.from.is_some_and(|f| local < f) || self.to.is_some_and(|to| local > to) {
-            return false;
-        }
-        if let Some(Some(r)) = self.recent_from.get()
-            && local < *r
-        {
-            return false;
+        // A file without a known date is not judged by dates: skipped, it
+        // would stay so when its item's date comes.
+        if let Some(local) = t.local_ms {
+            if self.from.is_some_and(|f| local < f) || self.to.is_some_and(|to| local > to) {
+                return false;
+            }
+            if let Some(Some(r)) = self.recent_from.get()
+                && local < *r
+            {
+                return false;
+            }
         }
         if !self.media.is_empty() {
             let word = match t.media_kind {
@@ -356,7 +359,10 @@ impl Downloader {
                 break;
             }
             if queue.len() < slots {
-                let claimed = match self.claim(slots * 4).await {
+                // While the listing runs, an original whose item has not
+                // come yet waits: its folder depends on the item's date.
+                let hold_undated = !*listing_done.borrow();
+                let claimed = match self.claim(slots * 4, hold_undated).await {
                     Ok(c) => c,
                     Err(e) => {
                         self.api.cancel.cancel();
@@ -441,13 +447,16 @@ impl Downloader {
         }
     }
 
-    async fn claim(&self, limit: usize) -> Result<Vec<DownloadTask>> {
+    async fn claim(&self, limit: usize, hold_undated: bool) -> Result<Vec<DownloadTask>> {
         let account = self.account.id;
         let lease = i64::try_from(self.inner.config.lease.as_millis()).unwrap_or(300_000);
         let now = icv_catalog::time::now_ms();
         let tasks = self
             .inner
-            .db(move |c| c.writer()?.claim_downloads(account, limit, lease, now))
+            .db(move |c| {
+                c.writer()?
+                    .claim_downloads_dated(account, limit, lease, now, hold_undated)
+            })
             .await?;
         let mut out = Vec::new();
         let mut again = Vec::new();

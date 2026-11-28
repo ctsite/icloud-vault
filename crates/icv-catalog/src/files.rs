@@ -408,6 +408,11 @@ pub struct LocalFile {
     /// For layouts: as in [`DownloadTask`].
     pub asset: Option<AssetId>,
     pub asset_record: Option<String>,
+    /// The record the file belongs to (its master's, or its asset's).
+    pub owner_record: Option<String>,
+    /// Owned by a master (an original or Apple's rendition) rather than
+    /// an asset (an edited version).
+    pub of_master: bool,
     pub local_ms: Option<i64>,
     pub filename: Option<String>,
     pub uti: Option<String>,
@@ -525,6 +530,19 @@ fn file_ctx<'s>(
     ))
 }
 
+/// The assets a file belongs to, by the file's id.
+fn file_assets(conn: &Connection, file: FileId) -> Result<Vec<AssetId>> {
+    let row: Option<(Option<i64>, Option<i64>, LibraryId)> = conn
+        .prepare_cached("SELECT asset_id, master_id, library_id FROM asset_files WHERE id = ?1")?
+        .query_row([file], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    match row {
+        Some((Some(a), _, library)) => owner_assets(conn, Owner::Asset(a), library),
+        Some((None, Some(m), library)) => owner_assets(conn, Owner::Master(m), library),
+        _ => Ok(Vec::new()),
+    }
+}
+
 /// The assets a file belongs to.
 fn owner_assets(conn: &Connection, owner: Owner, library: LibraryId) -> Result<Vec<AssetId>> {
     match owner {
@@ -588,6 +606,64 @@ fn layout_info(conn: &Connection, asset: AssetId) -> Result<LayoutInfo> {
     })
 }
 
+/// The columns [`local_file_from_row`] reads, with the joins they need.
+const LOCAL_FILE_COLUMNS: &str =
+    "SELECT f.id, f.account_id, f.destination, f.kind, f.local_path, f.local_size,
+            f.sha256, f.checksum, f.state, f.uti,
+            coalesce(f.asset_id, (SELECT min(x.id) FROM assets x
+                                  WHERE x.library_id = f.library_id
+                                    AND x.master_record = m.record_name)),
+            coalesce(m.filename, am.filename),
+            coalesce(a.record_name, m.record_name), f.master_id IS NOT NULL
+     FROM asset_files f
+     LEFT JOIN masters m ON m.id = f.master_id
+     LEFT JOIN assets a ON a.id = f.asset_id
+     LEFT JOIN masters am ON am.library_id = a.library_id
+                         AND am.record_name = a.master_record";
+
+fn local_file_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalFile> {
+    let dest: String = r.get(2)?;
+    let kind: String = r.get(3)?;
+    let state: String = r.get(8)?;
+    Ok(LocalFile {
+        file: r.get(0)?,
+        account: r.get(1)?,
+        destination: parse_word(&dest, Destination::parse)?,
+        kind: parse_word(&kind, FileKind::parse)?,
+        local_path: r.get(4)?,
+        size: r.get(5)?,
+        sha256: r.get(6)?,
+        checksum: r.get(7)?,
+        state: parse_word(&state, FileState::parse)?,
+        uti: r.get(9)?,
+        asset: r.get(10)?,
+        asset_record: None,
+        owner_record: r.get(12)?,
+        of_master: r.get(13)?,
+        local_ms: None,
+        filename: r.get(11)?,
+        media_kind: MediaKind::Unknown,
+        live: false,
+        album: None,
+    })
+}
+
+/// Completes rows of [`local_file_from_row`] with their asset's layout
+/// facts.
+fn with_layout_info(conn: &Connection, mut rows: Vec<LocalFile>) -> Result<Vec<LocalFile>> {
+    for f in &mut rows {
+        if let Some(asset) = f.asset {
+            let info = layout_info(conn, asset)?;
+            f.asset_record = info.record;
+            f.local_ms = info.local_ms;
+            f.media_kind = info.media_kind;
+            f.live = info.live;
+            f.album = info.album;
+        }
+    }
+    Ok(rows)
+}
+
 impl Writer<'_> {
     /// Claims up to `limit` files of an account that are due, for
     /// `lease_ms`. Website renditions come first, so the album fills
@@ -599,9 +675,61 @@ impl Writer<'_> {
         lease_ms: i64,
         now: i64,
     ) -> Result<Vec<DownloadTask>> {
+        self.claim_downloads_dated(account, limit, lease_ms, now, false)
+    }
+
+    /// [`Writer::claim_downloads`]; with `hold_undated`, the backup files
+    /// of a master no asset uses yet are left for later: where they go
+    /// depends on the asset's date, and a listing under way may still
+    /// bring it.
+    pub fn claim_downloads_dated(
+        &mut self,
+        account: AccountId,
+        limit: usize,
+        lease_ms: i64,
+        now: i64,
+        hold_undated: bool,
+    ) -> Result<Vec<DownloadTask>> {
         let tx = self.tx()?;
-        let ids: Vec<FileId> = tx
-            .prepare_cached(
+        let ids: Vec<FileId> = if hold_undated {
+            // The renditions first, then (only when they run out) the
+            // backup files whose place is known.
+            let mut ids: Vec<FileId> = tx
+                .prepare_cached(
+                    "SELECT id FROM asset_files
+                     WHERE account_id = ?1 AND destination = 'cache'
+                       AND ((state = 'pending' AND coalesce(next_attempt_at, 0) <= ?2)
+                         OR (state = 'downloading' AND lease_until <= ?2))
+                     ORDER BY id LIMIT ?3",
+                )?
+                .query_map(params![account, now, crate::audit::limit(limit)], |r| {
+                    r.get(0)
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            if ids.len() < limit {
+                let rest = limit - ids.len();
+                let more: Vec<FileId> = tx
+                    .prepare_cached(
+                        "SELECT f.id FROM asset_files f
+                         WHERE f.account_id = ?1 AND f.destination = 'backup'
+                           AND ((f.state = 'pending' AND coalesce(f.next_attempt_at, 0) <= ?2)
+                             OR (f.state = 'downloading' AND f.lease_until <= ?2))
+                           AND (f.asset_id IS NOT NULL
+                                OR EXISTS (SELECT 1 FROM masters m
+                                           JOIN assets x ON x.library_id = m.library_id
+                                                        AND x.master_record = m.record_name
+                                           WHERE m.id = f.master_id))
+                         ORDER BY f.id LIMIT ?3",
+                    )?
+                    .query_map(params![account, now, crate::audit::limit(rest)], |r| {
+                        r.get(0)
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                ids.extend(more);
+            }
+            ids
+        } else {
+            tx.prepare_cached(
                 "SELECT id FROM asset_files
                  WHERE account_id = ?1
                    AND ((state = 'pending' AND coalesce(next_attempt_at, 0) <= ?2)
@@ -611,7 +739,8 @@ impl Writer<'_> {
             .query_map(params![account, now, crate::audit::limit(limit)], |r| {
                 r.get(0)
             })?
-            .collect::<rusqlite::Result<_>>()?;
+            .collect::<rusqlite::Result<_>>()?
+        };
         let mut tasks = Vec::with_capacity(ids.len());
         for id in ids {
             tx.prepare_cached(
@@ -916,22 +1045,12 @@ impl Writer<'_> {
     ) -> Result<Vec<LocalFile>> {
         let conn = self.conn();
         let rows: Vec<LocalFile> = conn
-            .prepare_cached(
-                "SELECT f.id, f.account_id, f.destination, f.kind, f.local_path, f.local_size,
-                        f.sha256, f.checksum, f.state, f.uti,
-                        coalesce(f.asset_id, (SELECT min(x.id) FROM assets x
-                                              WHERE x.library_id = f.library_id
-                                                AND x.master_record = m.record_name)),
-                        coalesce(m.filename, am.filename)
-                 FROM asset_files f
-                 LEFT JOIN masters m ON m.id = f.master_id
-                 LEFT JOIN assets a ON a.id = f.asset_id
-                 LEFT JOIN masters am ON am.library_id = a.library_id
-                                     AND am.record_name = a.master_record
-                 WHERE f.local_path IS NOT NULL AND (?1 IS NULL OR f.account_id = ?1)
-                   AND (?2 IS NULL OR f.destination = ?2) AND f.id > ?3
-                 ORDER BY f.id LIMIT ?4",
-            )?
+            .prepare_cached(&format!(
+                "{LOCAL_FILE_COLUMNS}
+                     WHERE f.local_path IS NOT NULL AND (?1 IS NULL OR f.account_id = ?1)
+                       AND (?2 IS NULL OR f.destination = ?2) AND f.id > ?3
+                     ORDER BY f.id LIMIT ?4"
+            ))?
             .query_map(
                 params![
                     account,
@@ -939,44 +1058,48 @@ impl Writer<'_> {
                     after.map_or(0, FileId::get),
                     crate::audit::limit(limit)
                 ],
-                |r| {
-                    let dest: String = r.get(2)?;
-                    let kind: String = r.get(3)?;
-                    let state: String = r.get(8)?;
-                    Ok(LocalFile {
-                        file: r.get(0)?,
-                        account: r.get(1)?,
-                        destination: parse_word(&dest, Destination::parse)?,
-                        kind: parse_word(&kind, FileKind::parse)?,
-                        local_path: r.get(4)?,
-                        size: r.get(5)?,
-                        sha256: r.get(6)?,
-                        checksum: r.get(7)?,
-                        state: parse_word(&state, FileState::parse)?,
-                        uti: r.get(9)?,
-                        asset: r.get(10)?,
-                        asset_record: None,
-                        local_ms: None,
-                        filename: r.get(11)?,
-                        media_kind: MediaKind::Unknown,
-                        live: false,
-                        album: None,
-                    })
-                },
+                local_file_from_row,
             )?
             .collect::<rusqlite::Result<_>>()?;
-        let mut rows = rows;
-        for f in &mut rows {
-            if let Some(asset) = f.asset {
-                let info = layout_info(conn, asset)?;
-                f.asset_record = info.record;
-                f.local_ms = info.local_ms;
-                f.media_kind = info.media_kind;
-                f.live = info.live;
-                f.album = info.album;
-            }
+        with_layout_info(conn, rows)
+    }
+
+    /// The backup files of masters of an account whose path contains one
+    /// of `marks` (see the engine's layouts: where files without a date
+    /// went), in id order after `after`.
+    pub fn local_master_files_marked(
+        &mut self,
+        account: AccountId,
+        marks: &[String],
+        after: Option<FileId>,
+        limit: usize,
+    ) -> Result<Vec<LocalFile>> {
+        let conn = self.conn();
+        let (first, second) = (marks.first(), marks.get(1));
+        if first.is_none() {
+            return Ok(Vec::new());
         }
-        Ok(rows)
+        let rows: Vec<LocalFile> = conn
+            .prepare_cached(&format!(
+                "{LOCAL_FILE_COLUMNS}
+                 WHERE f.local_path IS NOT NULL AND f.account_id = ?1
+                   AND f.destination = 'backup' AND f.master_id IS NOT NULL AND f.id > ?2
+                   AND (instr(f.local_path, ?3) > 0
+                        OR (?4 IS NOT NULL AND instr(f.local_path, ?4) > 0))
+                 ORDER BY f.id LIMIT ?5"
+            ))?
+            .query_map(
+                params![
+                    account,
+                    after.map_or(0, FileId::get),
+                    first,
+                    second,
+                    crate::audit::limit(limit)
+                ],
+                local_file_from_row,
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        with_layout_info(conn, rows)
     }
 
     /// Assets of an account whose media work is due (never planned, or a
@@ -1217,6 +1340,56 @@ impl Writer<'_> {
         )?;
         if n == 0 {
             return Err(Error::NotFound("file"));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Gets a file's items ready for it to move: their queued media jobs
+    /// (which name the file by its path) are dropped. Returns `false`, and
+    /// changes nothing, while a media job of theirs runs: the file waits
+    /// for another time.
+    pub fn prepare_file_move(&mut self, file: FileId) -> Result<bool> {
+        let tx = self.tx()?;
+        let assets = file_assets(&tx, file)?;
+        for a in &assets {
+            let running: Option<i64> = tx
+                .prepare_cached(
+                    "SELECT 1 FROM jobs WHERE asset_id = ?1 AND kind LIKE 'media.%'
+                       AND state = 'running' LIMIT 1",
+                )?
+                .query_row([a], |r| r.get(0))
+                .optional()?;
+            if running.is_some() {
+                return Ok(false);
+            }
+        }
+        for a in &assets {
+            tx.prepare_cached(
+                "DELETE FROM jobs WHERE asset_id = ?1 AND kind LIKE 'media.%' AND state = 'queued'",
+            )?
+            .execute([a])?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Records that a file moved within its folder (see
+    /// [`Writer::prepare_file_move`]); its items' media work is planned
+    /// again, with the new path.
+    pub fn relocate_file(&mut self, file: FileId, new_path: &str, now: i64) -> Result<()> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "UPDATE asset_files SET local_path = ?2, updated_at = ?3
+             WHERE id = ?1 AND local_path IS NOT NULL",
+            params![file, new_path, now],
+        )?;
+        if n == 0 {
+            return Err(Error::NotFound("file"));
+        }
+        for a in file_assets(&tx, file)? {
+            tx.prepare_cached("UPDATE assets SET media_planned_at = NULL WHERE id = ?1")?
+                .execute([a])?;
         }
         tx.commit()?;
         Ok(())

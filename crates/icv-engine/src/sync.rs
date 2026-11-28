@@ -569,6 +569,13 @@ impl Engine {
     ) -> Result<Body> {
         let inner = &self.inner;
         let account = acct.id;
+        let dry = req.mode == SyncMode::DryRun;
+        // Originals placed before their item's date was known (by an
+        // earlier run, or by versions before 0.1.2) go to their dated
+        // folders first.
+        if !dry {
+            self.date_undated_quietly(acct, settings).await?;
+        }
         self.progress(account, run, Phase::Listing, Counters::default());
         let libraries = self.discover(api, account).await?;
 
@@ -612,7 +619,6 @@ impl Engine {
             }
         }
 
-        let dry = req.mode == SyncMode::DryRun;
         let urls = Arc::new(UrlCache::default());
         let (done_tx, done_rx) = watch::channel(false);
         let downloader = if !dry && req.download {
@@ -666,10 +672,12 @@ impl Engine {
                 }
             }
         }
-        let _ = done_tx.send(true);
+        // A listing that failed stops the downloads first: the end of the
+        // listing lets the originals of items not listed yet go, undated.
         if walk_error.is_some() {
             api.cancel.cancel();
         }
+        let _ = done_tx.send(true);
         let dl_result = match handle {
             Some(h) => h.await.map_err(EngineError::from).and_then(|r| r),
             None => Ok(()),
@@ -681,6 +689,10 @@ impl Engine {
         dl_result?;
         if let Some(d) = &downloader {
             d.sweep_partials().await?;
+        }
+        // Items whose date came with this listing.
+        if !dry {
+            self.date_undated_quietly(acct, settings).await?;
         }
 
         if let Some(p) = plan.as_mut() {
@@ -836,6 +848,19 @@ impl Engine {
             files,
             files_error,
         })
+    }
+
+    /// [`Engine::date_undated_files`]; a failure is logged and leaves the
+    /// files for the next run.
+    async fn date_undated_quietly(&self, acct: &Account, settings: &AccountSettings) -> Result<()> {
+        match self.date_undated_files(acct, settings).await {
+            Ok(_) => Ok(()),
+            Err(EngineError::Cancelled) => Err(EngineError::Cancelled),
+            Err(e) => {
+                tracing::warn!(account = acct.id.get(), error = %e, "cannot move files placed without a date");
+                Ok(())
+            }
+        }
     }
 
     /// Lists the account's zones and records its photo libraries.
@@ -1262,11 +1287,14 @@ impl Engine {
                                 plan.files_to_download += 1;
                                 plan.bytes_to_download +=
                                     f.size.and_then(|s| u64::try_from(s).ok()).unwrap_or(0);
+                                // Of the originals whose date this page
+                                // gives (a sync waits for the others').
+                                let local = dates.get(m.record_name.as_str()).and_then(|d| d.0);
                                 if f.destination == Destination::Backup
                                     && f.kind == icv_catalog::FileKind::Original
                                     && plan.sample_paths.len() < 5
+                                    && local.is_some()
                                 {
-                                    let local = dates.get(m.record_name.as_str()).and_then(|d| d.0);
                                     plan.sample_paths.push(settings.template.render(&FileFacts {
                                         local_ms: local,
                                         filename: m.filename.as_deref(),

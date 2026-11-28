@@ -14,6 +14,12 @@
 //! `{media}` (`photo`, `video`, `live`), `{id}` (eight hex digits that
 //! identify the item). The last segment must contain `{filename}` or
 //! `{name}`.
+//!
+//! A file whose item has no known date (an original whose item never came
+//! with it) goes to a folder named `Undated` in place of the folders made
+//! only of date fields (`{yyyy}/{mm}/{dd}` becomes one `Undated`); date
+//! fields elsewhere in a name are left out. Versions before 0.1.2 put such
+//! files under the dates of 1970-01-01 instead ([`Template::render_epoch`]).
 
 use icv_catalog::{FileKind, MediaKind};
 use serde::{Deserialize, Serialize};
@@ -24,6 +30,9 @@ use crate::error::{EngineError, Result};
 
 /// The default template.
 pub const DEFAULT_TEMPLATE: &str = "{yyyy}/{mm}/{dd}/{filename}";
+
+/// The folder of files whose item has no known date.
+pub const UNDATED_FOLDER: &str = "Undated";
 
 /// The longest path component written, in bytes (most file systems allow
 /// 255; room is left for collision suffixes).
@@ -51,6 +60,20 @@ enum Field {
 }
 
 impl Field {
+    /// A part of the capture time.
+    fn is_date(self) -> bool {
+        matches!(
+            self,
+            Self::Year
+                | Self::Year2
+                | Self::Month
+                | Self::Day
+                | Self::Hour
+                | Self::Minute
+                | Self::Second
+        )
+    }
+
     fn parse(word: &str) -> Option<Self> {
         Some(match word {
             "yyyy" => Self::Year,
@@ -176,16 +199,29 @@ impl Template {
     }
 
     /// The relative path of a file, `/`-separated, every component safe.
+    /// Without a date, the folders of date fields become one
+    /// [`UNDATED_FOLDER`].
     pub fn render(&self, f: &FileFacts<'_>) -> String {
-        let (y, mo, d, h, mi, s) = civil(f.local_ms);
+        let date = f.local_ms.map(civil);
         let (stem, ext) = file_name_parts(f);
         let mut out = Vec::with_capacity(self.segments.len());
         let count = self.segments.len();
+        let mut undated_run = false;
         for (i, seg) in self.segments.iter().enumerate() {
+            if date.is_none() && i + 1 < count && is_date_folder(seg) {
+                if !undated_run {
+                    out.push(UNDATED_FOLDER.to_owned());
+                    undated_run = true;
+                }
+                continue;
+            }
+            undated_run = false;
+            let (y, mo, d, h, mi, s) = date.unwrap_or_default();
             let mut text = String::new();
             for part in seg {
                 match part {
                     Part::Text(t) => text.push_str(t),
+                    Part::Field(field) if field.is_date() && date.is_none() => {}
                     Part::Field(field) => {
                         let v = match field {
                             Field::Year => format!("{y:04}"),
@@ -222,6 +258,74 @@ impl Template {
         }
         out.join("/")
     }
+
+    /// Where versions before 0.1.2 put a file whose item had no known date:
+    /// under the dates of 1970-01-01 00:00:00.
+    pub fn render_epoch(&self, f: &FileFacts<'_>) -> String {
+        self.render(&FileFacts {
+            local_ms: Some(0),
+            ..f.clone()
+        })
+    }
+
+    /// Whether where a file goes depends on its date.
+    pub fn has_date_fields(&self) -> bool {
+        self.segments
+            .iter()
+            .flatten()
+            .any(|p| matches!(p, Part::Field(f) if f.is_date()))
+    }
+
+    /// Text that every path of an undated file contains, as this and
+    /// earlier versions placed them, to find such files cheaply; empty when
+    /// the template has no date fields.
+    pub fn undated_marks(&self) -> Vec<String> {
+        let fields: Vec<Field> = self
+            .segments
+            .iter()
+            .flatten()
+            .filter_map(|p| match p {
+                Part::Field(f) if f.is_date() => Some(*f),
+                _ => None,
+            })
+            .collect();
+        let mut marks = Vec::new();
+        // The dates of 1970-01-01 00:00:00 (the most telling field).
+        let epoch = if fields.contains(&Field::Year) {
+            Some("1970")
+        } else if fields.contains(&Field::Year2) {
+            Some("70")
+        } else if fields
+            .iter()
+            .any(|f| matches!(f, Field::Month | Field::Day))
+        {
+            Some("01")
+        } else if fields.is_empty() {
+            None
+        } else {
+            Some("00")
+        };
+        marks.extend(epoch.map(str::to_owned));
+        let count = self.segments.len();
+        if self.segments[..count.saturating_sub(1)]
+            .iter()
+            .any(|s| is_date_folder(s))
+        {
+            marks.push(UNDATED_FOLDER.to_owned());
+        }
+        marks
+    }
+}
+
+/// A folder made only of date fields and text, such as `{yyyy}` or
+/// `{yyyy}-{mm}`.
+fn is_date_folder(seg: &[Part]) -> bool {
+    seg.iter()
+        .any(|p| matches!(p, Part::Field(f) if f.is_date()))
+        && seg.iter().all(|p| match p {
+            Part::Text(_) => true,
+            Part::Field(f) => f.is_date(),
+        })
 }
 
 impl Default for Template {
@@ -240,10 +344,7 @@ pub fn short_id(item: &str) -> String {
 }
 
 /// `(year, month, day, hour, minute, second)` of a local time in ms.
-fn civil(local_ms: Option<i64>) -> (i32, u32, u32, u32, u32, u32) {
-    let Some(ms) = local_ms else {
-        return (1970, 1, 1, 0, 0, 0);
-    };
+fn civil(ms: i64) -> (i32, u32, u32, u32, u32, u32) {
     let days = ms.div_euclid(86_400_000);
     let (y, m, d) = icv_catalog::time::civil_from_days(days);
     let secs = ms.rem_euclid(86_400_000) / 1000;
@@ -480,6 +581,34 @@ mod tests {
                 short_id(f.item)
             )
         );
+    }
+
+    #[test]
+    fn files_without_a_date_go_to_one_undated_folder() {
+        let mut f = facts(
+            Some("IMG_0001.HEIC"),
+            FileKind::Original,
+            Some("public.heic"),
+        );
+        f.local_ms = None;
+        let t = Template::default();
+        assert_eq!(t.render(&f), "Undated/IMG_0001.HEIC");
+        // Where earlier versions put it.
+        assert_eq!(t.render_epoch(&f), "1970/01/01/IMG_0001.HEIC");
+        assert_eq!(t.undated_marks(), vec!["1970", "Undated"]);
+        let t = Template::parse("{account}/{yyyy}-{mm}/{dd}/{album}/{hh}{mi}_{filename}").unwrap();
+        assert_eq!(t.render(&f), "Family/Undated/Trips_2021/_IMG_0001.HEIC");
+        assert_eq!(
+            t.render_epoch(&f),
+            "Family/1970-01/01/Trips_2021/0000_IMG_0001.HEIC"
+        );
+        // A layout without dates puts it where it puts any other.
+        let t = Template::parse("{album}/{filename}").unwrap();
+        assert_eq!(t.render(&f), "Trips_2021/IMG_0001.HEIC");
+        assert!(t.undated_marks().is_empty() && !t.has_date_fields());
+        let t = Template::parse("{yy}/{name}-{dd}.{ext}").unwrap();
+        assert_eq!(t.render(&f), "Undated/IMG_0001-.HEIC");
+        assert_eq!(t.undated_marks(), vec!["70", "Undated"]);
     }
 
     #[test]

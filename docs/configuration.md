@@ -100,7 +100,10 @@ service writes nowhere else.
 
 The files are laid out by a template, by default
 `{yyyy}/{mm}/{dd}/{filename}` (the date the photo was taken); another one
-can be chosen when an account is linked (**File layout**).
+can be chosen when an account is linked (**File layout**). An original
+whose photo has no known date goes to a folder named `Undated` in place of
+the date folders, and moves to its dated folder when the date becomes
+known.
 
 ## Notifications
 
