@@ -53,6 +53,8 @@ export interface ServerOptions {
    * take the data folder's lock, such as `account add`.
    */
   prepare?: (server: Pick<RunningServer, 'command' | 'dataDir' | 'backups'>) => void
+  /** The HTTP port (default: a free one). */
+  httpPort?: number
 }
 
 export interface RunningServer {
@@ -70,6 +72,12 @@ export interface RunningServer {
   command: (...args: string[]) => string
   /** Runs SQL against the catalog (to age a session, for example). */
   sql: (statement: string) => string
+  /**
+   * Stops the server and starts it again on the same data folder with `env`
+   * added to its environment, as a container created anew (the QNAP
+   * package's port change); `url` and `httpPort` follow `ICV_HTTP_PORT`.
+   */
+  restart: (env: Record<string, string>) => Promise<void>
   stop: () => Promise<void>
 }
 
@@ -107,8 +115,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'icv-fullstack-')))
   const backups = join(dataDir, 'icloud')
   mkdirSync(backups)
-  const httpPort = await freePort()
-  const env = {
+  const httpPort = options.httpPort ?? (await freePort())
+  let env: Record<string, string> = {
     ...inherited(),
     ICV_TEST_GITHUB_API: nowhere,
     ICV_TEST_ICLOUD_BASE: nowhere,
@@ -128,15 +136,37 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   command('network', 'set', '--http-port', String(httpPort))
   options.prepare?.({ command, dataDir, backups })
   let output = ''
-  const child = spawn(binary, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
-  child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()))
-  child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()))
-  await waitFor(child, () => output, /served over HTTP/, 30_000)
-  if (refusedStandIn.test(output)) {
-    child.kill('SIGKILL')
-    throw new Error(`the server refused a stand-in and would use the real service:\n${output}`)
+  let child: ChildProcess
+  const launch = async () => {
+    let mine = ''
+    const started = spawn(binary, ['serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    started.stdout.on('data', (chunk: Buffer) => {
+      output += chunk.toString()
+      mine += chunk.toString()
+    })
+    started.stderr.on('data', (chunk: Buffer) => {
+      output += chunk.toString()
+      mine += chunk.toString()
+    })
+    child = started
+    await waitFor(started, () => mine, /served over HTTP/, 30_000)
+    if (refusedStandIn.test(mine)) {
+      started.kill('SIGKILL')
+      throw new Error(`the server refused a stand-in and would use the real service:\n${output}`)
+    }
   }
-  return {
+  const ended = (running: ChildProcess) =>
+    new Promise<void>((resolve) => {
+      if (running.exitCode !== null || running.signalCode !== null) {
+        resolve()
+        return
+      }
+      running.once('exit', () => resolve())
+      running.kill('SIGTERM')
+      setTimeout(() => running.kill('SIGKILL'), 10_000).unref()
+    })
+  await launch()
+  const server: RunningServer = {
     url: `http://127.0.0.1:${httpPort}`,
     httpPort,
     dataDir,
@@ -152,19 +182,18 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       execFileSync('sqlite3', [join(dataDir, 'icloud-vault.db'), statement], {
         encoding: 'utf8',
       }),
-    stop: () =>
-      new Promise<void>((resolve) => {
-        const done = () => {
-          rmSync(dataDir, { recursive: true, force: true })
-          resolve()
-        }
-        if (child.exitCode !== null) {
-          done()
-          return
-        }
-        child.once('exit', done)
-        child.kill('SIGTERM')
-        setTimeout(() => child.kill('SIGKILL'), 10_000).unref()
-      }),
+    restart: async (more) => {
+      await ended(child)
+      env = { ...env, ...more }
+      const port = Number(env.ICV_HTTP_PORT ?? server.httpPort)
+      server.httpPort = port
+      server.url = `http://127.0.0.1:${port}`
+      await launch()
+    },
+    stop: async () => {
+      await ended(child)
+      rmSync(dataDir, { recursive: true, force: true })
+    },
   }
+  return server
 }

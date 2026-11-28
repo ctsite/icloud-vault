@@ -33,8 +33,12 @@ stand-ins (`fullstack/server.ts`).
   back.
 - **GitHub's releases API, an ntfy server, the QNAP package's manager and
   the first step of Apple's sign-in**: small Node servers in
-  `fullstack/standins/` (`github.ts`, `services.ts`), for tests that need
-  to see or change what those services answer.
+  `fullstack/standins/` (`github.ts`, `services.ts`, `qpkg.ts`), for tests
+  that need to see or change what those services answer. The package's
+  manager also stands in for what the package does to the container: on a
+  port change it stops the real server and starts it again on the new
+  ports (`RunningServer.restart`), so `fullstack/ports.spec.ts` sees the
+  page move to its new address.
 
 ## What `icv-stand-in` cannot do yet
 
