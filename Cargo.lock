@@ -1303,6 +1303,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "icv-geo"
+version = "0.1.2"
+dependencies = [
+ "unicode-normalization",
+]
+
+[[package]]
 name = "icv-icloud"
 version = "0.1.2"
 dependencies = [

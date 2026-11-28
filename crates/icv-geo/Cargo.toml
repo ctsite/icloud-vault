@@ -1,0 +1,16 @@
+[package]
+name = "icv-geo"
+description = "Offline place names of icloud-vault: the country, region and city or district of a GPS position, in English and Traditional Chinese, from GeoNames data built into the program"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+unicode-normalization = "0.1"
+
+[lints]
+workspace = true
