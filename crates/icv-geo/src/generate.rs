@@ -31,8 +31,8 @@
 //!   no longer exist are left out.
 //!
 //! The administrative localities get the positions of every populated
-//! place and division within them (thinned to one per about 500 m), so that
-//! the nearest position tells the district.
+//! place and division within them (each position once, to four decimals,
+//! about 10 m), so that the nearest position tells the district.
 //!
 //! # Names
 //!
@@ -594,11 +594,11 @@ pub fn generate(
             let c = names(d.id, &d.name, &d.cc, false);
             e.insert(format!("L\t{}\t{region}\t{}\t{}\t0", d.id, d.cc, row(&c)));
         }
-        // One position per about 500 m and locality.
+        // Each position once, as written (four decimals).
         points.insert((
             d.id,
-            (p.lat * 200.0).round() as i64,
-            (p.lon * 200.0).round() as i64,
+            (p.lat * 10_000.0).round() as i64,
+            (p.lon * 10_000.0).round() as i64,
         ));
     }
     for r in regions.values() {
@@ -613,8 +613,8 @@ pub fn generate(
         let _ = writeln!(
             out,
             "P\t{:.4}\t{:.4}\t{id}",
-            lat as f64 / 200.0,
-            lon as f64 / 200.0
+            lat as f64 / 10_000.0,
+            lon as f64 / 10_000.0
         );
     }
     Ok(out)

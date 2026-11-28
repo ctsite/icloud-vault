@@ -390,6 +390,8 @@ fn makes_countries_regions_localities_and_points() {
         "{points:?}"
     );
     assert!(points.contains(&"P\t25.0600\t121.5100\t13"));
+    // Where the place is, as GeoNames has it (to about 10 m).
+    assert!(points.contains(&"P\t25.0401\t121.5751\t12"), "{points:?}");
     // Japan: the city by its kanji, without macron or suffix; the town of
     // the rural district, not the district.
     assert_eq!(

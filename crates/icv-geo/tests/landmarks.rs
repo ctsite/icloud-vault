@@ -54,6 +54,23 @@ const LANDMARKS: &[(&str, f64, f64, &str, &str, &str)] = &[
         "Tainan",
         "Anping District",
     ),
+    // Near the borders of the next district.
+    (
+        "Chihkan Tower",
+        22.9975,
+        120.2025,
+        "TW",
+        "Tainan",
+        "Zhongxi District",
+    ),
+    (
+        "Pier-2 Art Center",
+        22.6200,
+        120.2817,
+        "TW",
+        "Kaohsiung",
+        "Yancheng District",
+    ),
     (
         "Lotus Pond",
         22.6810,
