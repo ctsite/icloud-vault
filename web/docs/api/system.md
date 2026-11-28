@@ -4,7 +4,7 @@ The instance settings, network and HTTPS, the allowed backup roots and the
 notification channels: the pages under Administration › System settings.
 Conventions, errors and the event stream are in [../api.md](../api.md).
 Types: `src/api/model/system.ts`; calls: `src/api/system.ts`; mock:
-`src/mocks/areas/system.ts`.
+`src/mocks/areas/system.ts` (the QNAP package's ports: `ports.ts`).
 
 The server implements every endpoint here
 (`crates/icv-server/src/routes/settings.rs`, `network.rs`, `vault.rs`,
@@ -194,22 +194,24 @@ it beside `GET /settings/network`.
 
 ```ts
 PackageNetwork = {
-  reachable: boolean,                 // the manager answered
-  canChangePorts: boolean,            // its capabilities include `ports`
-  managerVersion: string | null,      // the package's version, when it answered
-  requiredPackage: string | null,     // without `ports`: the newest package release the update check knows, when newer
-  network: PackagePorts | null,       // when it answered and can change ports
-  change: PortChange | null           // the latest port change (kept 30 days)
+  reachable: boolean, // the manager answered
+  canChangePorts: boolean, // its capabilities include `ports`
+  managerVersion: string | null, // the package's version, when it answered
+  requiredPackage: string | null, // without `ports`: the newest package release the update check knows, when newer
+  network: PackagePorts | null, // when it answered and can change ports
+  change: PortChange | null, // the latest port change (kept 30 days)
 }
 
 PackagePorts = {
-  mode: 'nas' | 'own',                // the NAS's address (ports mapped) or its own address
+  mode: 'nas' | 'own', // the NAS's address (ports mapped) or its own address
   addressing: 'fixed' | 'dhcp' | null, // with `own`
-  httpPort: number, httpsPort: number, // what Vault for iCloud listens on: the two fields
-  nasHttpPort: number | null,         // the NAS side of the mapping; null with `own`
+  httpPort: number,
+  httpsPort: number, // what Vault for iCloud listens on: the two fields
+  nasHttpPort: number | null, // the NAS side of the mapping; null with `own`
   nasHttpsPort: number | null,
-  minPort: number, maxPort: number,   // 1, 65535
-  minNasPort: number                  // 1024
+  minPort: number,
+  maxPort: number, // 1, 65535
+  minNasPort: number, // 1024
 }
 ```
 
@@ -246,14 +248,14 @@ pauses the running syncs and lets the manager go on; from then on the
 website is away for a while (about 30 seconds with the NAS's address, a
 minute or two with its own). Refusals change nothing:
 
-| Status | Code | Message | |
-| --- | --- | --- | --- |
-| 503 | `network.manager_unreachable` | as above | |
-| 409 | `network.manager_busy` | The QNAP package is busy with another task (an upgrade, for example), so the port did not change. Press Apply again when it is done. | also while an upgrade of the service is prepared or runs, or another port change |
-| 409 | `network.ports_unchanged` | Both ports are as they are now. | |
-| 409 | `network.port_unavailable` | The port did not change. See the field for the reason. | one field, `httpPort` or `httpsPort`: `network.nas_port_in_use` ("Something on the NAS uses port {port}. Choose another port.", `port`, `by`, `name`), `network.nas_port_reserved` ("The NAS keeps the ports below {min} for itself. Choose one from {min} to {max}.", `min`, `max`), `network.port_invalid`, `network.ports_equal` |
-| 409 | `network.ports_unsupported` | as above | |
-| 409 | `network.not_packaged` | This installation was not set up by the QNAP package; change the ports where the container is made. | |
+| Status | Code                          | Message                                                                                                                              |                                                                                                                                                                                                                                                                                                                                     |
+| ------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 503    | `network.manager_unreachable` | as above                                                                                                                             |                                                                                                                                                                                                                                                                                                                                     |
+| 409    | `network.manager_busy`        | The QNAP package is busy with another task (an upgrade, for example), so the port did not change. Press Apply again when it is done. | also while an upgrade of the service is prepared or runs, or another port change                                                                                                                                                                                                                                                    |
+| 409    | `network.ports_unchanged`     | Both ports are as they are now.                                                                                                      |                                                                                                                                                                                                                                                                                                                                     |
+| 409    | `network.port_unavailable`    | The port did not change. See the field for the reason.                                                                               | one field, `httpPort` or `httpsPort`: `network.nas_port_in_use` ("Something on the NAS uses port {port}. Choose another port.", `port`, `by`, `name`), `network.nas_port_reserved` ("The NAS keeps the ports below {min} for itself. Choose one from {min} to {max}.", `min`, `max`), `network.port_invalid`, `network.ports_equal` |
+| 409    | `network.ports_unsupported`   | as above                                                                                                                             |                                                                                                                                                                                                                                                                                                                                     |
+| 409    | `network.not_packaged`        | This installation was not set up by the QNAP package; change the ports where the container is made.                                  |                                                                                                                                                                                                                                                                                                                                     |
 
 `GET /settings/network/ports/{id}` → `200 PortChange`; `404 not_found`.
 
@@ -272,7 +274,8 @@ PortChange = {
   finishedAt: string | null,
   downSeconds: number | null,         // restartedAt − stoppedAt
   pausedSyncs: number,                // syncs paused for it (continued afterwards)
-  failure: PortFailure | null         // with rolled_back and not_started
+  failure: PortFailure | null,        // with rolled_back and not_started
+  log: string[]                       // English lines, each starting with its time: the service's and the manager's
 }
 PortFailure = {
   reason: 'port_in_use' | 'health_timeout' | 'out_of_memory' | 'exited' | 'manager_unreachable' | 'cancelled' | 'unknown',
@@ -322,10 +325,19 @@ again. Back, the latest change shows its outcome while it is recent:
 "HTTPS port changed to {port}" or "The port didn't change; HTTPS is still on
 port {port}" with the reason. Without `canChangePorts` the fields are
 locked: "To change the ports, upgrade the QNAP package to {version} first."
-(`requiredPackage`; without one, "…upgrade the QNAP package first."). The
-mock answers as the package does with the tweaks `qpkg`, `qpkg-mapped`,
-`qpkg-own`, `qpkg-old`, `qpkg-unreachable`, `qpkg-busy`, `qpkg-taken` and
-`qpkg-rolled-back`.
+(`requiredPackage`; without one, "…upgrade the QNAP package first."). When
+the package does not answer as the page opens, the fields stay editable,
+the NAS side is not shown, and applying says the package can't be reached.
+Other changes made at the same time are applied in place first
+(`PUT /settings/network` with the ports as they are stored), then the
+ports. The mock answers as the package does with the tweak `qpkg` and its
+variants `qpkg-mapped` (the NAS side of HTTPS mapped to 9000), `qpkg-own`
+(its own address, 80 and 443), `qpkg-old` (a package without `ports`),
+`qpkg-unreachable`, `qpkg-busy`, `qpkg-taken` (8581 used by the container
+homebridge, 8080 by QTS), `qpkg-rolled-back` (the next change is switched
+back), `qpkg-refused` (the next change never starts), `qpkg-hold` (a change
+stays away, for pictures), `qpkg-was-changed` and `qpkg-was-rolled-back` (a
+change that ended a minute ago); see `src/mocks/areas/ports.ts`.
 
 ### The certificate file chooser
 

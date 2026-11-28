@@ -11,6 +11,8 @@ import { http, HttpResponse, type HttpHandler } from 'msw'
 import type { MockDb, MockUser } from '../db'
 import type { MockKit } from '../kit'
 
+import { packagePublicPorts, settlePorts, type PackageState } from './ports'
+
 import { systemMessages } from '@/api/model/system'
 import type {
   BackupRoot,
@@ -144,6 +146,8 @@ interface SystemState {
   channelTestFails: boolean
   /** Answer the file chooser as the server does today: 404 (a tweak). */
   noFileChooser?: boolean
+  /** Installed by the QNAP package (the `qpkg` tweaks; ports.ts). */
+  package?: PackageState
 }
 
 function seed(now: number): SystemState {
@@ -545,14 +549,18 @@ export function loadCertificate(
   return { ok: describe(cert, now), id: certFile.cert }
 }
 
-function effectiveBody(state: SystemState, now: number): EffectiveNetwork {
+function effectiveBody(state: SystemState, now: number, db?: MockDb): EffectiveNetwork {
   const s = state.network.running
   const loaded = s.httpsEnabled && state.network.runningCert
   const cert = loaded ? state.certificates[state.network.runningCert ?? ''] : undefined
   const certificate = cert ? describe(cert, now) : null
+  // With the package, the ports people use are the NAS side of its mapping.
+  const people = db ? packagePublicPorts(db) : null
   return {
-    http: { port: s.httpPort, address: '0.0.0.0' },
-    https: s.httpsEnabled ? { port: s.httpsPort, address: '0.0.0.0' } : null,
+    http: { port: s.httpPort, address: '0.0.0.0', publicPort: people?.http ?? s.httpPort },
+    https: s.httpsEnabled
+      ? { port: s.httpsPort, address: '0.0.0.0', publicPort: people?.https ?? s.httpsPort }
+      : null,
     certificate,
     redirectHttpToHttps: s.httpsEnabled && s.redirectHttpToHttps,
     trustedProxies: s.trustedProxies,
@@ -573,24 +581,20 @@ const overridable: (keyof NetworkSettings)[] = [
 export function urlsFor(effective: EffectiveNetwork, host: string): string[] {
   const urls: string[] = []
   if (effective.https) {
-    urls.push(
-      effective.https.port === 443
-        ? `https://${host}/`
-        : `https://${host}:${effective.https.port}/`,
-    )
+    const port = effective.https.publicPort
+    urls.push(port === 443 ? `https://${host}/` : `https://${host}:${port}/`)
   }
   if (effective.http && !effective.redirectHttpToHttps) {
-    urls.push(
-      effective.http.port === 80 ? `http://${host}/` : `http://${host}:${effective.http.port}/`,
-    )
+    const port = effective.http.publicPort
+    urls.push(port === 80 ? `http://${host}/` : `http://${host}:${port}/`)
   }
   return urls
 }
 
 const certificateWarningDays = 30
 
-function networkView(state: SystemState, request: Request, now: number): NetworkView {
-  const effective = effectiveBody(state, now)
+function networkView(state: SystemState, request: Request, now: number, db?: MockDb): NetworkView {
+  const effective = effectiveBody(state, now, db)
   return {
     settings: { ...state.network.stored },
     effective,
@@ -599,6 +603,7 @@ function networkView(state: SystemState, request: Request, now: number): Network
     certificateCheckSeconds: 5,
     certificateWarningDays,
     urls: urlsFor(effective, new URL(request.url).hostname),
+    installedByPackage: state.package !== undefined,
   }
 }
 
@@ -1085,8 +1090,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
       route(({ request }) => {
         const found = admin()
         if (found instanceof Response) return found
+        settlePorts(found.db, kit)
         syncSystemWarnings(found.db)
-        return HttpResponse.json(networkView(systemState(found.db), request, Date.now()))
+        return HttpResponse.json(networkView(systemState(found.db), request, Date.now(), found.db))
       }),
     ),
 
@@ -1118,7 +1124,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
           })
           return fieldProblem(409, 'network.apply_failed', serverText.networkApplyFailed, failed)
         }
-        const view = networkView(state, request, Date.now())
+        const view = networkView(state, request, Date.now(), db)
         kit.audit(db, {
           actor: user,
           action: 'network.apply',

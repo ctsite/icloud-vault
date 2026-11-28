@@ -119,6 +119,18 @@ export const notificationMessages = {
     title: msg('Version {version} is available'),
     body: msg("See what's new in About and updates."),
   },
+  'network.ports_changed': {
+    title: msg('The ports changed'),
+    body: msg(
+      'HTTP is on port {http} and HTTPS on port {https} now; the QNAP package created the container again.',
+    ),
+  },
+  'network.ports_rolled_back': {
+    title: msg("The ports didn't change"),
+    body: msg(
+      'The QNAP package switched back to port {http} for HTTP and {https} for HTTPS. See why in System › Network and HTTPS.',
+    ),
+  },
   'free_space.finished': {
     title: msg('iCloud storage freed for {account}'),
     body: msg(

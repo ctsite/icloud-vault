@@ -18,6 +18,7 @@ import * as users from './users'
 import * as integrations from './integrations'
 import * as audit from './audit'
 import * as system from './system'
+import * as ports from './ports'
 import * as trash from './trash'
 import * as updates from './updates'
 import * as viewer from './viewer'
@@ -42,6 +43,7 @@ const areas = [
   integrations,
   audit,
   system,
+  ports,
   updates,
   freeSpace,
   overview,

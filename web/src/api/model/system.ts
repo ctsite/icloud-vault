@@ -36,8 +36,8 @@ export interface InstanceSettingsUpdate {
 export type NetworkSettings = Written<Server.NetworkSettings>
 export type NetworkField = keyof NetworkSettings
 
-/** One listener; `publicPort` (addition) is the port people use (`ICV_PUBLIC_*_PORT`), else `port`. */
-export type ListenerView = Omit<Server.ListenerView, 'publicPort'> & { publicPort: number }
+/** One listener; `publicPort` is the port people use (`ICV_PUBLIC_*_PORT`), else `port`. */
+export type ListenerView = Server.ListenerView
 export type CertificateInfo = Server.CertificateInfo
 export type CertificateCheck = Server.CertificateCheck
 export type NetworkProblem = Server.NetworkProblem
@@ -62,7 +62,7 @@ export interface NetworkView {
   certificateWarningDays: number
   /** Addresses that reach the service now, from the host this page was opened with; HTTPS first. */
   urls: string[]
-  /** Addition: the QNAP package runs the service; its manager changes the ports. */
+  /** The QNAP package runs the service; its manager changes the ports. */
   installedByPackage: boolean
 }
 
@@ -141,6 +141,8 @@ export interface PortChange {
   /** Syncs paused for the change, continued afterwards. */
   pausedSyncs: number
   failure: PortFailure | null
+  /** English, one entry per line, each starting with its time. */
+  log: string[]
 }
 
 /** Addition: `GET /settings/network/package`. */

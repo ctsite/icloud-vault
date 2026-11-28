@@ -77,6 +77,9 @@ export const responses: {
   instanceSettings: Fits<Server.InstanceSettings, Web.InstanceSettings>
   networkView: Fits<Server.NetworkView, Web.NetworkView>
   certificateInfo: Fits<Server.CertificateInfo, Web.CertificateInfo>
+  packageNetwork: Fits<Server.PackageNetwork, Web.PackageNetwork>
+  portCheck: Fits<Server.PortCheck, Web.PortCheck>
+  portChange: Fits<Server.PortChange, Web.PortChange>
   sessionList: Fits<Server.SessionList, Web.SessionList>
   appleSession: Fits<Server.AppleSessionView, Web.AppleSession>
   // `reason` is described as a free object (it is a Message with a code).
@@ -169,6 +172,9 @@ export const responses: {
   instanceSettings: true,
   networkView: true,
   certificateInfo: true,
+  packageNetwork: true,
+  portCheck: true,
+  portChange: true,
   sessionList: true,
   appleSession: true,
   linkContext: true,

@@ -29,8 +29,10 @@ function view(settings: NetworkSettings, host = 'nas.local'): NetworkView {
   return {
     settings,
     effective: {
-      http: { port: settings.httpPort, address: '0.0.0.0' },
-      https: settings.httpsEnabled ? { port: settings.httpsPort, address: '0.0.0.0' } : null,
+      http: { port: settings.httpPort, address: '0.0.0.0', publicPort: settings.httpPort },
+      https: settings.httpsEnabled
+        ? { port: settings.httpsPort, address: '0.0.0.0', publicPort: settings.httpsPort }
+        : null,
       certificate: null,
       redirectHttpToHttps: redirect,
       trustedProxies: settings.trustedProxies,
@@ -43,6 +45,7 @@ function view(settings: NetworkSettings, host = 'nas.local'): NetworkView {
       ...(settings.httpsEnabled ? [`https://${host}:${settings.httpsPort}/`] : []),
       ...(redirect ? [] : [`http://${host}:${settings.httpPort}/`]),
     ],
+    installedByPackage: false,
   }
 }
 

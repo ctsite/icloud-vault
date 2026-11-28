@@ -23,6 +23,9 @@ import type {
   InstanceSettingsUpdate,
   NetworkSettings,
   NetworkView,
+  PackageNetwork,
+  PortChange,
+  PortCheck,
   SecuritySummary,
 } from './types'
 
@@ -30,6 +33,10 @@ export const systemKeys = {
   instance: ['instance'] as const,
   settings: ['settings'] as const,
   network: ['settings', 'network'] as const,
+  package: ['settings', 'network', 'package'] as const,
+  portCheck: (http: number, https: number) =>
+    ['settings', 'network', 'ports', 'check', http, https] as const,
+  portChange: (id: string) => ['settings', 'network', 'ports', id] as const,
   files: (path: string | null) => ['settings', 'network', 'files', path ?? ''] as const,
   roots: ['settings', 'roots'] as const,
   channels: ['settings', 'channels'] as const,
@@ -52,6 +59,20 @@ export const systemApi = {
     apiRequest<NetworkView>('PUT', '/settings/network', body),
   validateCertificate: (body: CertificateCheck) =>
     apiRequest<CertificateInfo>('POST', '/settings/network/validate', body),
+  /** Addition: what the QNAP package's manager says (it is asked with a short timeout). */
+  packageNetwork: (options?: RequestOptions) =>
+    apiRequest<PackageNetwork>('GET', '/settings/network/package', undefined, options),
+  checkPorts: (body: { httpPort: number; httpsPort: number }, options?: RequestOptions) =>
+    apiRequest<PortCheck>('POST', '/settings/network/ports/check', body, options),
+  changePorts: (body: { httpPort: number; httpsPort: number }) =>
+    apiRequest<PortChange>('POST', '/settings/network/ports', body),
+  portChange: (id: string, options?: RequestOptions) =>
+    apiRequest<PortChange>(
+      'GET',
+      `/settings/network/ports/${encodeURIComponent(id)}`,
+      undefined,
+      options,
+    ),
   files: (path: string | null, options?: RequestOptions) =>
     apiRequest<FileListing>(
       'GET',
@@ -131,6 +152,64 @@ export function useApplyNetwork() {
   return useMutation({
     mutationFn: (body: NetworkSettings) => systemApi.applyNetwork(body),
     onSuccess: (view) => networkChanged(client, view),
+  })
+}
+
+/** Addition: the QNAP package's view of the ports, when it installed the service. */
+export function usePackageNetwork(enabled: boolean) {
+  return useQuery({
+    queryKey: systemKeys.package,
+    queryFn: ({ signal }) => systemApi.packageNetwork({ signal }),
+    enabled,
+    staleTime: 0,
+  })
+}
+
+/** Asks the package whether the ports can be used (nothing changes). */
+export function useCheckPorts(ports: { http: number; https: number } | null) {
+  return useQuery({
+    queryKey: systemKeys.portCheck(ports?.http ?? 0, ports?.https ?? 0),
+    queryFn: ({ signal }) =>
+      systemApi.checkPorts(
+        { httpPort: ports?.http ?? 0, httpsPort: ports?.https ?? 0 },
+        { signal },
+      ),
+    enabled: ports !== null,
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+export function useChangePorts() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { httpPort: number; httpsPort: number }) => systemApi.changePorts(body),
+    onSuccess: (change) => client.setQueryData(systemKeys.portChange(change.id), change),
+  })
+}
+
+/** How often a port change is asked about while it is under way. */
+export const portChangePollMs = 2_000
+
+/**
+ * A port change while it is under way: asked every two seconds, also while
+ * the service is away (the container is being created again); the answers
+ * stop once it is final.
+ */
+export function usePortChange(id: string | null) {
+  return useQuery({
+    queryKey: systemKeys.portChange(id ?? ''),
+    queryFn: ({ signal }) => systemApi.portChange(id ?? '', { signal }),
+    enabled: id !== null,
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: true,
+    refetchInterval: (query) => {
+      const state = query.state.data?.state
+      if (state && state !== 'starting' && state !== 'moving' && !query.state.error) return false
+      return portChangePollMs
+    },
   })
 }
 

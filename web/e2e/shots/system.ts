@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { expect, type Translate } from '../fixtures'
+import { expect, literal, type Translate } from '../fixtures'
 
 import type { ShotList } from './types'
 
@@ -211,6 +211,94 @@ export const systemShots: ShotList = {
       },
     ],
     ['system-storage-unreadable', '/settings/system/storage?tweak=root-disk-unreadable', 'admin'],
+    // Installed by the QNAP package (boards SystemPorts and its variants).
+    [
+      'system-ports',
+      `${net}?tweak=qpkg`,
+      'super-admin',
+      async (page) => {
+        await httpsPort(page, tr).fill('9443')
+        await expect(
+          page
+            .getByText(tr('The address stays the same.'), { exact: false })
+            .or(
+              page.getByText(
+                tr(
+                  'The port people use on the NAS becomes {port} too, and no program uses it there; it was {old}',
+                  { port: 9443, old: 8485 },
+                ),
+              ),
+            ),
+        ).toBeVisible()
+        await toBottom(page)
+      },
+    ],
+    [
+      'system-ports-taken',
+      `${net}?tweak=qpkg&tweak=qpkg-taken`,
+      'super-admin',
+      async (page) => {
+        await httpsPort(page, tr).fill('8581')
+        await expect(httpsPort(page, tr)).toHaveAttribute('aria-invalid', 'true')
+        await toBottom(page)
+      },
+    ],
+    [
+      'system-ports-confirm',
+      `${net}?tweak=qpkg`,
+      'super-admin',
+      async (page) => {
+        await httpsPort(page, tr).fill('9443')
+        await page.waitForTimeout(700)
+        await page.getByRole('button', { name: tr('Apply') }).click()
+        await expect(page.getByRole('dialog')).toBeVisible()
+      },
+    ],
+    [
+      'system-ports-moving',
+      `${net}?tweak=qpkg&tweak=qpkg-hold`,
+      'super-admin',
+      async (page) => {
+        await httpsPort(page, tr).fill('9443')
+        await page.waitForTimeout(700)
+        await page.getByRole('button', { name: tr('Apply') }).click()
+        await page
+          .getByRole('dialog')
+          .getByRole('button', { name: tr('Apply') })
+          .click()
+        const [head = ''] = tr(
+          'The website is unreachable for now, {seconds} seconds so far; trying again every 3 seconds',
+          { seconds: '\u0000' },
+        ).split('\u0000')
+        await expect(page.getByRole('dialog').getByText(new RegExp(literal(head)))).toBeVisible({
+          timeout: 15_000,
+        })
+        await page.waitForTimeout(4_000)
+      },
+    ],
+    ['system-ports-failed', `${net}?tweak=qpkg-was-rolled-back`, 'super-admin'],
+    ['system-ports-changed', `${net}?tweak=qpkg-was-changed`, 'super-admin'],
+    ['system-ports-locked', `${net}?tweak=qpkg-old`, 'super-admin'],
+    [
+      'system-ports-own',
+      `${net}?tweak=qpkg-own`,
+      'super-admin',
+      async (page) => {
+        await page.getByRole('textbox', { name: new RegExp(`^${tr('HTTP port')}`) }).fill('8080')
+        await toBottom(page)
+      },
+    ],
+    [
+      'system-ports-mapped',
+      `${net}?tweak=qpkg-mapped`,
+      'super-admin',
+      async (page) => {
+        await httpsPort(page, tr).fill('9443')
+        await page.waitForTimeout(700)
+        await page.getByRole('button', { name: tr('Apply') }).click()
+        await expect(page.getByRole('dialog')).toBeVisible()
+      },
+    ],
   ],
   overlays: [
     'system-file-chooser',
@@ -221,7 +309,11 @@ export const systemShots: ShotList = {
     'system-channel-deliveries',
     'system-channel-new',
     'system-channel-kinds',
+    'system-ports-confirm',
+    'system-ports-moving',
+    'system-ports-mapped',
   ],
+  serverMayGoAway: ['system-ports-moving'],
   english: [
     'system-network',
     'system-network-failed',
@@ -235,6 +327,15 @@ export const systemShots: ShotList = {
     'system-channel-kinds',
     'system-network-no-chooser',
     'system-general',
+    'system-ports',
+    'system-ports-taken',
+    'system-ports-confirm',
+    'system-ports-moving',
+    'system-ports-failed',
+    'system-ports-changed',
+    'system-ports-locked',
+    'system-ports-own',
+    'system-ports-mapped',
   ],
   main: ['system-network', 'system-security', 'system-storage', 'system-notifications'],
 }
