@@ -196,6 +196,9 @@ pub struct PortChange {
     /// Syncs paused for the change (continued afterwards).
     pub paused_syncs: usize,
     pub failure: Option<PortFailure>,
+    /// English, one entry per line, each starting with its time: the
+    /// service's and the manager's.
+    pub log: Vec<String>,
 }
 
 impl PortChange {
@@ -226,6 +229,7 @@ impl PortChange {
             },
             paused_syncs: r.paused_accounts.len(),
             failure: r.failure.clone(),
+            log: r.log.clone(),
         }
     }
 }

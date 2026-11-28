@@ -437,6 +437,17 @@ async fn a_change_the_package_switched_back_says_why() {
     assert_eq!(done["failure"]["port"], 9443);
     assert_eq!(done["failure"]["by"], "program");
     assert_eq!(done["downSeconds"], 48);
+    let log: Vec<&str> = done["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    assert!(
+        log.iter()
+            .any(|l| l.ends_with("Put the old container back")),
+        "{log:?}"
+    );
     let n = until("the notification", async || {
         notifications(&root)
             .await
