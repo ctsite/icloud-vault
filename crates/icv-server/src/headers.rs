@@ -53,10 +53,13 @@ pub async fn security_headers(
 ) -> Response {
     let api = req.uri().path().starts_with("/api/");
     let health = req.uri().path() == "/api/v1/health";
+    // The host the page was opened with: the `Host` header, or with
+    // HTTP/2 (HTTPS in browsers) the request's authority.
     let policy = if crate::ports::packaged(&state) {
         req.headers()
             .get(header::HOST)
             .and_then(|h| h.to_str().ok())
+            .or_else(|| req.uri().authority().map(http::uri::Authority::as_str))
             .and_then(packaged_policy)
     } else {
         None
@@ -128,4 +131,30 @@ async fn with_request_id(res: Response, id: &str) -> Response {
         _ => Body::from(bytes),
     };
     Response::from_parts(parts, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_packaged_policy_names_the_host_on_any_port() {
+        let p = packaged_policy("nas.example.test:8485").unwrap();
+        assert!(
+            p.contains("connect-src 'self' http://nas.example.test:* https://nas.example.test:*;")
+        );
+        assert_eq!(
+            p.replace(" http://nas.example.test:* https://nas.example.test:*", ""),
+            CONTENT_SECURITY_POLICY
+        );
+        assert!(
+            packaged_policy("192.0.2.10")
+                .unwrap()
+                .contains("http://192.0.2.10:*")
+        );
+        // An IPv6 address or anything odd: no source expression fits.
+        for bad in ["[::1]:8484", "", "a b", "x;y", ".example", "-x"] {
+            assert!(packaged_policy(bad).is_none(), "{bad}");
+        }
+    }
 }
