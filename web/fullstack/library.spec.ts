@@ -326,6 +326,49 @@ test('search finds by keyword and by album, and the filters narrow it', async ({
   await scan(page)
 })
 
+test('places come from the locations, and Chinese or English finds them', async ({
+  page,
+  server,
+  icloud,
+}) => {
+  await library(page, server, icloud)
+  // The stand-in's located items are in Taipei City: found by its name in
+  // English, and in Chinese with either form of Tai.
+  const located = (await everything(page, 'hasLocation=true')).map((item) => item.id)
+  expect(located.length).toBeGreaterThan(0)
+  for (const query of [
+    'place=taipei',
+    `place=${encodeURIComponent('\u81fa\u5317\u5e02')}`,
+    `q=${encodeURIComponent('\u53f0\u5317')}`,
+    'q=taipei',
+  ]) {
+    expect(
+      (await everything(page, query)).map((item) => item.id),
+      query,
+    ).toEqual(located)
+  }
+  // The viewer's info names the place in Chinese, with the country.
+  const id = located[0] ?? ''
+  const detail: { status: number; body: { placeName: { full: { zhHant: string } } | null } } =
+    await callApi(page, 'GET', `/assets/${encodeURIComponent(id)}`)
+  const full = detail.body.placeName?.full.zhHant ?? ''
+  expect(full.startsWith('\u81fa\u7063\u81fa\u5317\u5e02')).toBe(true)
+  await page.goto(`/photo/${encodeURIComponent(id)}`)
+  await openInfo(page)
+  await expect(
+    page.getByRole('complementary', { name: zhT('Info') }).getByText(full, { exact: true }),
+  ).toBeVisible()
+  // The suggestions offer Taipei City's districts as one types.
+  await page.goto('/search')
+  await page.getByRole('combobox').first().fill('\u53f0\u5317')
+  await expect(
+    page
+      .getByRole('group', { name: zhT('Places') })
+      .getByRole('option', { name: /^\u81fa\u5317\u5e02/ })
+      .first(),
+  ).toBeVisible()
+})
+
 test('several items download as one ZIP of their originals', async ({ page, server, icloud }) => {
   await library(page, server, icloud)
   const all = await everything(page)
