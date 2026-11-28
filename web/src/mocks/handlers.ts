@@ -393,6 +393,10 @@ export function createHandlers(store: MockStore) {
         tick(current, Date.now())
         for (const account of current.accounts) {
           if (!account.detail.run || (!canSee(user, account) && !admin)) continue
+          // A run the list leaves out (started elsewhere just now) is not told here
+          // either, or the page would learn of it on the next tick, as soon as one
+          // second after the stream opened, whatever the scenario is about.
+          if (account.detail.run.unlisted) continue
           const progress = progressBody(current, account, Date.now())
           send('sync.progress', { accountId: account.id, progress })
         }

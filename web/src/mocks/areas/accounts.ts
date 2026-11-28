@@ -1129,11 +1129,18 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
       0,
     ).getTime()
   },
-  /** Someone else just started Ming's sync, and the list read before does not show it yet. */
+  /**
+   * Someone else just started Ming's sync, and the list read before does not
+   * show it yet. It holds there, so it is still running when the page asks to
+   * start one, however long the page took to get that far.
+   */
   'sync-started-elsewhere': (db) => {
     mingSyncing(db)
     const run = ming(db)?.detail.run
-    if (run) run.unlisted = true
+    if (run) {
+      run.unlisted = true
+      run.progressFrom = Date.now() + 60 * minute
+    }
   },
   /** The same, but Apple named no time (the service waits 15 minutes). */
   'sync-throttled-no-time': (db) => {
