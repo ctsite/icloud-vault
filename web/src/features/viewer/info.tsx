@@ -33,6 +33,7 @@ import { Pill } from '@/components/ui/status'
 import { Switch } from '@/components/ui/switch'
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { placeText } from '@/lib/place'
 
 export interface InfoProps {
   detail: AssetDetail
@@ -326,6 +327,7 @@ export function InfoPanel({
   const storedText = useStoredText()
   const camera = useCameraLines(detail)
   const taken = useTakenLines(detail)
+  const place = placeText(detail.placeName, 'full', i18n.language) ?? detail.place
   const annotations = detail.annotations.map(readAnnotation)
   const original = backupFiles(detail).find((f) => f.kind === 'original')
   return (
@@ -369,10 +371,10 @@ export function InfoPanel({
               </>
             ) : null}
           </dd>
-          {detail.place ? (
+          {place ? (
             <>
               <dt className="text-muted-foreground">{t('Place')}</dt>
-              <dd className="break-words">{detail.place}</dd>
+              <dd className="break-words">{place}</dd>
             </>
           ) : null}
           {camera.first || camera.second ? (
@@ -451,6 +453,7 @@ export function InfoSheet({
   const headingId = useId()
   const join = useJoin()
   const storedText = useStoredText()
+  const place = placeText(detail.placeName, 'full', i18n.language) ?? detail.place
   const annotations = detail.annotations.map(readAnnotation)
   const labelled = annotations.find((a) => a.labels.length > 0)
   const rest = annotations.filter(
@@ -526,10 +529,10 @@ export function InfoSheet({
               ? t('{before}, {after}', { before: date, after: formatOffset(detail.tzOffset) })
               : date}
           </dd>
-          {detail.place ? (
+          {place ? (
             <>
               <dt className="text-muted-foreground">{t('Place')}</dt>
-              <dd className="break-words">{detail.place}</dd>
+              <dd className="break-words">{place}</dd>
             </>
           ) : null}
           {camera ? (

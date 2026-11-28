@@ -59,6 +59,7 @@ import type {
   LibraryCounts,
   ListFacets,
   MediaType,
+  PlaceName,
   SearchOptions,
   SearchSuggestions,
   SharedLibrarySummary,
@@ -454,6 +455,42 @@ const vocabulary = {
   title: new Vocabulary(),
   extension: new Vocabulary(),
 }
+/**
+ * Every form of each place's names, as the server searches them: both
+ * labels in English and Chinese, in lower case, and each Chinese one also
+ * with the other way of writing Tai.
+ */
+const placeForms: string[][] = []
+const placeLabels: PlaceName[] = []
+const cjk = /[\u3400-\u9fff\uf900-\ufaff]/
+
+function formsOf(label: PlaceName): string[] {
+  const out = new Set<string>()
+  for (const text of [label.short.en, label.full.en, label.short.zhHant, label.full.zhHant]) {
+    const lower = text.toLowerCase()
+    out.add(lower)
+    out.add(lower.replaceAll('\u81fa', '\u53f0'))
+    out.add(lower.replaceAll('\u53f0', '\u81fa'))
+  }
+  return [...out]
+}
+
+/** Whether a word of a search starts a word of a place's names (Chinese: is in them). */
+function placeFits(id: number, word: string): boolean {
+  return (placeForms[id] ?? []).some(
+    (form) =>
+      tokenize(form).some((t) => t.startsWith(word)) || (cjk.test(word) && form.includes(word)),
+  )
+}
+
+function placeIds(test: (id: number) => boolean): Set<number> {
+  const out = new Set<number>()
+  placeForms.forEach((_, id) => {
+    if (test(id)) out.add(id)
+  })
+  return out
+}
+
 /** Labels integrations wrote (at most 32: the index keeps them as bits), and their sources. */
 const labels = new Vocabulary()
 const sources = new Vocabulary()
@@ -515,7 +552,14 @@ function indexOf(spec: LibrarySpec, today: number): SpecIndex {
     index.offsets[i] = k
     for (const item of dayItems(spec, day, today)) {
       const meta = metadataOf(item)
-      index.place[k] = meta.place ? vocabulary.place.id(meta.place.name) : -1
+      if (meta.place) {
+        const id = vocabulary.place.id(meta.place.name)
+        placeLabels[id] = meta.place.label
+        placeForms[id] ??= formsOf(meta.place.label)
+        index.place[k] = id
+      } else {
+        index.place[k] = -1
+      }
       index.camera[k] = meta.camera ? vocabulary.camera.id(meta.camera.model) : -1
       index.keyword[k] = meta.keywords[0] ? vocabulary.keyword.id(meta.keywords[0]) : -1
       index.title[k] = meta.title ? vocabulary.title.id(meta.title) : -1
@@ -655,7 +699,7 @@ function compile(
       if (bit < 32 && tokens.some((t) => t.startsWith(word))) mask |= 1 << bit
     })
     return {
-      places: matchingIds(vocabulary.place, word),
+      places: placeIds((id) => placeFits(id, word)),
       cameras: new Set<number>(),
       keywords: matchingIds(vocabulary.keyword, word),
       titles: matchingIds(vocabulary.title, word),
@@ -673,16 +717,12 @@ function compile(
       : vocabulary.camera.names.findIndex(
           (name) => name.toLowerCase() === selection.camera?.toLowerCase(),
         )
+  // Text one of the place's names contains, in either language.
   const placeText = selection.place?.toLowerCase() ?? null
   const places =
     placeText === null
       ? null
-      : new Set(
-          vocabulary.place.names
-            .map((name, id) => [name, id] as const)
-            .filter(([name]) => name.toLowerCase().includes(placeText))
-            .map(([, id]) => id),
-        )
+      : placeIds((id) => (placeForms[id] ?? []).some((form) => form.includes(placeText)))
   const media = selection.media
   // After the index is made, the namespace has its number (−1: no item of this account has it).
   const source = selection.source === null ? null : sources.names.indexOf(selection.source)
@@ -1049,7 +1089,14 @@ function suggestions(db: MockDb, state: LibraryState, accounts: MockAccount[], q
       text: name,
       count,
     })),
-    places: named(vocabulary.place, (t) => t.place),
+    places: [...sumTallies(counted, (t) => t.place)]
+      .filter(([id, n]) => n > 0 && words.length > 0 && words.every((w) => placeFits(id, w)))
+      .flatMap(([id, count]) => {
+        const placeName = placeLabels[id]
+        return placeName ? [{ name: placeName.short.en, count, placeName }] : []
+      })
+      .sort(byCount)
+      .slice(0, 5),
     cameras: named(vocabulary.camera, (t) => t.camera).map(({ name, count }) => ({
       model: name,
       count,

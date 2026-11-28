@@ -315,7 +315,8 @@ test('shows the info as designed, with face boxes on the photo on demand', async
   const detail = await detailOf(page, id)
   const info = page.getByRole('complementary', { name: zhT('Info') })
   await expect(info.getByText(detail.title ?? '', { exact: true }).first()).toBeVisible()
-  await expect(info.getByText(detail.place ?? '', { exact: true })).toBeVisible()
+  // The place in the page's language, with the country.
+  await expect(info.getByText(detail.placeName?.full.zhHant ?? '', { exact: true })).toBeVisible()
   for (const keyword of detail.keywords) await expect(info.getByText(keyword).first()).toBeVisible()
   await expect(info.getByRole('link', { name: 'Travel › Northern Taiwan' })).toHaveAttribute(
     'href',

@@ -38,6 +38,7 @@ import type { AssetSummary, Language } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/ui/states'
 import { useIsDesktop } from '@/lib/hooks'
+import { placeText } from '@/lib/place'
 
 import { blockQuery, cachedBlock, useBlockData, useListBuckets } from './grid/data'
 import { GridEngine } from './grid/engine'
@@ -1064,7 +1065,7 @@ function GridView({
             inMonth={!!metrics.banner}
             group={section.key}
             count={section.count}
-            place={engine.placeOf(i)}
+            place={placeText(engine.placeOf(i), 'short', language)}
             custom={header ? header(section.key, groupItems) : null}
             selecting={selecting}
             selectable={!!selection}

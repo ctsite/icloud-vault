@@ -176,8 +176,12 @@ describe('the library lists', () => {
     const days = await get<BucketList>('/library/buckets?granularity=day')
     const places = days.buckets.slice(0, 50).map((b) => b.place)
     expect(places.every((p) => typeof p === 'string' && p.length > 0)).toBe(true)
+    // In every language, the English one the same.
+    expect(days.buckets.slice(0, 50).every((b) => b.placeName?.short.en === b.place)).toBe(true)
+    expect(days.buckets.some((b) => b.placeName?.short.zhHant !== b.place)).toBe(true)
     const months = await get<BucketList>('/library/buckets?granularity=month')
     expect(months.buckets[0]?.place).toBeUndefined()
+    expect(months.buckets[0]?.placeName).toBeUndefined()
   })
 
   it('shows the hidden photos only after the password', async () => {

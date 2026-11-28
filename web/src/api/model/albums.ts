@@ -7,6 +7,8 @@
  * (docs/api/library.md), with the parameters below.
  */
 
+import type { PlaceName } from './library'
+
 /** A thumbnail to show for an album or a shared library: one of its items. */
 export interface AlbumCover {
   /** The item's id. */
@@ -117,7 +119,8 @@ export interface SearchSuggestions {
     cover: AlbumCover | null
   }[]
   keywords: { text: string; count: number }[]
-  places: { name: string; count: number }[]
+  /** `name` is the place in English; the `place` filter takes it or the name in another language. */
+  places: { name: string; count: number; placeName: PlaceName }[]
   cameras: { model: string; count: number }[]
   labels: { name: string; source: AnnotationSource; count: number }[]
   /**

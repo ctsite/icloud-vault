@@ -90,7 +90,8 @@ BucketList = {
     key: 'YYYY-MM' | 'YYYY-MM-DD' | '',
     count: number,
     start: string,
-    place?: string | null,   // day buckets of the capture order: where the day was spent (addition)
+    place?: string | null,          // day buckets of the capture order: where the day was spent, in English (addition)
+    placeName?: PlaceName | null,   // the same in every language (addition)
   }[],  // newest first
   total: number
 }
@@ -114,10 +115,35 @@ the bucket from its newest item, and `before=<start>` lists the items just
 newer than it, so the next bucket's `start` also ends a bucket. The counts
 add up to the list's length.
 
-`place` (addition): for day buckets of a list in capture order, the address
-text most of the day's items carry (the catalog's `place`), or null; the
-grid's day headings show it. The mock takes the place of the account with
-the most items that day.
+`place` and `placeName` (additions): for day buckets of a list in capture
+order, the place most of the day's items were taken at, or none; the grid's
+day headings show it in the page's language. The mock takes the place of
+the account with the most items that day.
+
+### Places
+
+The server names the place of every item with a location from the
+location itself, with place data built into the program (GeoNames; nothing
+is sent anywhere): its country, its region (a county or city of Taiwan, a
+prefecture of Japan, a state) and its city, town or district.
+
+```ts
+PlaceName = {
+  short: { en: string, zhHant: string }, // the two most specific names: "Xinyi District, Taipei City"
+  full: { en: string, zhHant: string }, // all of them with the country
+  country: string, // ISO 3166-1 alpha-2
+}
+```
+
+`zhHant` is Traditional Chinese, the English name standing in for a part
+without a Chinese one. The website shows `zhHant` when its language is
+Chinese and `en` otherwise. Searching (`q`), the `place` filter and the
+suggestions find a place by any of its names, in either language, and in
+Chinese with Tai written either way. Items brought by a sync are named as
+they are written; the items of a catalog from a version without places,
+and every item again with new place data, are named in the background
+after the server starts (`library.changed` with reason `places` tells the
+website).
 
 Buckets carry counts, not sizes, so the grid estimates the height of a
 bucket it has not loaded from its count (an average aspect ratio and the

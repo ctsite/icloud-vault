@@ -6,7 +6,7 @@
  * height replaces the estimate, and the grid scrolls by the difference so
  * the item on screen stays where it was.
  */
-import type { AssetSummary, Bucket } from '@/api/types'
+import type { AssetSummary, Bucket, PlaceName } from '@/api/types'
 
 import type { BlockData } from './data'
 import { aspectOf, justify, rowAt, rowOf, squareGrid, type GroupLayout } from './layout'
@@ -362,10 +362,10 @@ export class GridEngine {
   }
 
   /** Where a day group's photos were taken, when the list says (day buckets only). */
-  placeOf(i: number): string | null {
+  placeOf(i: number): PlaceName | null {
     const section = this.sections[i]
     if (!section || this.heading !== 'day') return null
-    return this.input?.buckets[section.buckets[0]]?.place ?? null
+    return this.input?.buckets[section.buckets[0]]?.placeName ?? null
   }
 
   /**

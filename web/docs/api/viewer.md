@@ -40,7 +40,8 @@ AssetDetail = {
   description: string | null,
   keywords: string[],
   location: { latitude, longitude, altitude: number | null } | null,
-  place: string | null,               // address text
+  place: string | null,               // where it was taken, in English, with the country (addition)
+  placeName: PlaceName | null,        // the same in every language (library.md, "Places")
   edited: boolean,                    // renditions show the edited version
   icloudState: 'present' | 'recently_deleted' | 'gone',
   leftIcloudAt: string | null,

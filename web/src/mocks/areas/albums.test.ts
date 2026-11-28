@@ -275,6 +275,17 @@ describe('search', () => {
     expect(
       place.every((f) => !f.inIcloud && /taipei/i.test(metadataOf(item(f.id)).place?.name ?? '')),
     ).toBe(true)
+    // A place by its Chinese name, written with either Tai: Xinyi District, Taipei City.
+    const xinyi = await everything('place=xinyi&from=2025-01-01')
+    expect(xinyi.length).toBeGreaterThan(0)
+    for (const name of [
+      '\u4fe1\u7fa9',
+      '\u81fa\u5317\u5e02\u4fe1\u7fa9\u5340',
+      '\u53f0\u5317\u5e02\u4fe1\u7fa9\u5340',
+    ]) {
+      const chinese = await everything(`place=${encodeURIComponent(name)}&from=2025-01-01`)
+      expect(chinese.map((f) => f.id)).toEqual(xinyi.map((f) => f.id))
+    }
     const nowhere = await everything('hasLocation=false&from=2026-06-01')
     expect(nowhere.every((f) => metadataOf(item(f.id)).place === null)).toBe(true)
     const tagged = await everything('annotationSource=scene-tags&from=2026-09-01')
@@ -316,6 +327,18 @@ describe('search', () => {
     expect(eos.cameras.map((c) => c.model)).toEqual(['EOS R6'])
     const taipei = await get<SearchSuggestions>('/search/suggestions?q=taipei')
     expect(taipei.places.length).toBeGreaterThan(1)
+    // In Chinese too, with either Tai: Taipei City's places, not New Taipei City's.
+    for (const typed of ['\u53f0\u5317', '\u81fa\u5317']) {
+      const chinese = await get<SearchSuggestions>(
+        `/search/suggestions?q=${encodeURIComponent(typed)}`,
+      )
+      expect(chinese.places.map((p) => p.name)).toEqual(
+        taipei.places.map((p) => p.name).filter((n) => !n.includes('New Taipei')),
+      )
+      expect(
+        chinese.places.every((p) => p.placeName.short.zhHant.startsWith('\u81fa\u5317\u5e02')),
+      ).toBe(true)
+    }
     const coast = await get<SearchSuggestions>('/search/suggestions?q=coa')
     expect(coast.labels[0]).toMatchObject({ name: 'coast', source: { namespace: 'scene-tags' } })
     expect(coast.labels[0]?.count).toBeGreaterThan(0)

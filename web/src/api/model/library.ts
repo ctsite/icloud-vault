@@ -108,10 +108,32 @@ export interface Bucket {
   /** Pass as `after` to list the group from its newest item. */
   start: string
   /**
-   * Day buckets: where most of the day's items were taken (an address text),
-   * when known. Server addition.
+   * Day buckets: where most of the day's items were taken, in English
+   * (`placeName.short.en`), when known. Server addition.
    */
   place?: string | null
+  /** The same place in every language the website has. */
+  placeName?: PlaceName | null
+}
+
+/** A name in the website's languages (the server's `LocalText`). */
+export interface LocalText {
+  en: string
+  /** Traditional Chinese (English for a part without a Chinese name). */
+  zhHant: string
+}
+
+/**
+ * Where items were taken, by name (the server's `PlaceNameView`): found from
+ * their location with the server's offline place data (GeoNames).
+ */
+export interface PlaceName {
+  /** The two most specific names: `Xinyi District, Taipei City`. */
+  short: LocalText
+  /** All of them with the country: `Xinyi District, Taipei City, Taiwan`. */
+  full: LocalText
+  /** ISO 3166-1 alpha-2. */
+  country: string
 }
 
 export interface BucketList {

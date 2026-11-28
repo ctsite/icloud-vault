@@ -297,8 +297,17 @@ async function expectResults(page: Page, tr: Tr, locale: string, params: string,
   return n
 }
 
+/**
+ * Kyoto as the page names it: in Chinese, Kyoto City in Kyoto Prefecture;
+ * in English the city once.
+ */
+export function kyotoIn(locale: string): string {
+  return locale.startsWith('zh') ? '\u4eac\u90fd\u5e9c\u4eac\u90fd\u5e02' : 'Kyoto'
+}
+
 /** The search field's suggestions, the words, the results and the viewer within them. */
 export async function searchFlow(page: Page, tr: Tr, locale: string) {
+  const kyoto = kyotoIn(locale)
   await open(page, '/search', 'super-admin')
   await expect(page.getByRole('heading', { name: tr('Search your photos') })).toBeVisible()
   const box = page.getByRole('combobox', { name: tr('Search photos') })
@@ -310,7 +319,7 @@ export async function searchFlow(page: Page, tr: Tr, locale: string) {
   await expect(
     suggestions
       .getByRole('group', { name: tr('Places') })
-      .getByRole('option', { name: /Higashiyama, Kyoto/ }),
+      .getByRole('option', { name: new RegExp(`^${escape(kyoto)}`) }),
   ).toBeVisible()
   await expect(box).toHaveAttribute('aria-expanded', 'true')
   await scan(page)
@@ -382,6 +391,7 @@ function escape(text: string): string {
 
 /** Each filter of the toolbar, one after another, against the list it names. */
 export async function filtersFlow(page: Page, tr: Tr, locale: string) {
+  const kyoto = kyotoIn(locale)
   await open(page, '/search?q=taipei', 'super-admin')
   const toolbar = page.getByRole('toolbar', { name: tr('Filters') })
   /** Opens one of the toolbar's windows (its button's name starts with the filter's). */
@@ -513,15 +523,18 @@ export async function filtersFlow(page: Page, tr: Tr, locale: string) {
     async () => {
       const box = page.getByRole('combobox', { name: tr('Search photos') })
       await box.fill('kyo')
-      await page.getByRole('option', { name: /Higashiyama, Kyoto/ }).click()
+      await page
+        .getByRole('group', { name: tr('Places') })
+        .getByRole('option', { name: new RegExp(`^${escape(kyoto)}`) })
+        .click()
     },
-    'place=Higashiyama%2C%20Kyoto',
-    /place=Higashiyama/,
+    `place=${encodeURIComponent(kyoto)}`,
+    new RegExp(`place=${escape(encodeURIComponent(kyoto))}`),
   )
   await expect(
     toolbar.getByRole('button', {
       name: tr('Remove filter: {filter}', {
-        filter: tr('Place: {place}', { place: 'Higashiyama, Kyoto' }),
+        filter: tr('Place: {place}', { place: kyoto }),
       }),
     }),
   ).toBeVisible()

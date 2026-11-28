@@ -5,8 +5,9 @@
  */
 import type { TFunction } from 'i18next'
 
-import type { MediaType, SearchSuggestions } from '@/api/types'
+import type { Language, MediaType, SearchSuggestions } from '@/api/types'
 import { formatNumber } from '@/lib/format'
+import { placeText } from '@/lib/place'
 
 import { filterCount, readSearch, type SearchState } from './search-state'
 
@@ -36,9 +37,14 @@ export type SearchOption =
 
 export type Group = 'albums' | 'keywords' | 'places' | 'cameras' | 'labels' | 'files' | 'recent'
 
-/** The suggestions in the order they are shown and moved through. */
+/**
+ * The suggestions in the order they are shown and moved through. A place is
+ * named in `language` (the website's by default), the name its filter then
+ * takes.
+ */
 export function suggestionGroups(
   suggestions: SearchSuggestions | undefined,
+  language?: Language,
 ): { group: Group; options: SearchOption[] }[] {
   if (!suggestions) return []
   const groups: { group: Group; options: SearchOption[] }[] = [
@@ -52,7 +58,11 @@ export function suggestionGroups(
     },
     {
       group: 'places',
-      options: suggestions.places.map((p) => ({ kind: 'place' as const, ...p })),
+      options: suggestions.places.map((p) => ({
+        kind: 'place' as const,
+        name: placeText(p.placeName, 'short', language) ?? p.name,
+        count: p.count,
+      })),
     },
     {
       group: 'cameras',

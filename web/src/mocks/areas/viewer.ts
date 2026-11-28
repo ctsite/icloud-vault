@@ -11,7 +11,7 @@ import type { MockDb } from '../db'
 import { areaState, type MockKit } from '../kit'
 import { dayNumber, hash, random, type GeneratedItem } from '../library/generate'
 import { albumsOf } from '../library/item-albums'
-import { annotationsOf, metadataOf, type ItemAnnotation } from '../library/metadata'
+import { annotationsOf, metadataOf, placeName, type ItemAnnotation } from '../library/metadata'
 import { byteRange, canMakeClips, clipFor } from '../library/video'
 
 import { findItem, libraryState, listFromRequest, summary, thumbnailSvg } from './library'
@@ -23,6 +23,7 @@ import type {
   DownloadOption,
   FileKind,
   FileState,
+  PlaceName,
 } from '@/api/types'
 
 export const previewWidths = [640, 1280, 2048]
@@ -177,7 +178,7 @@ interface Showcase {
   title: string
   description: string
   keywords: string[]
-  place: string
+  place: PlaceName
   edited: boolean
   albums: AlbumRef[]
   annotations: ItemAnnotation[]
@@ -197,7 +198,11 @@ const showcases: Record<'desktop' | 'phone', (item: GeneratedItem) => Showcase> 
     title: 'Sunset at Tamsui',
     description: "Waiting for the sun to go down at Fisherman's Wharf with Grandma.",
     keywords: ['sunset', 'Tamsui', 'family'],
-    place: "Fisherman's Wharf, Tamsui District, New Taipei",
+    place: placeName('TW', [
+      ['Taiwan', '\u81fa\u7063'],
+      ['New Taipei City', '\u65b0\u5317\u5e02'],
+      ['Tamsui District', '\u6de1\u6c34\u5340'],
+    ]),
     edited: true,
     albums: [
       showcaseAlbum(item, 'Sunset at Tamsui', []),
@@ -227,7 +232,11 @@ const showcases: Record<'desktop' | 'phone', (item: GeneratedItem) => Showcase> 
     title: 'Morning on Hehuan Mountain',
     description: 'Two degrees below zero, and an hour of waiting for the sunrise.',
     keywords: [],
-    place: "Hehuan Mountain, Ren'ai Township, Nantou",
+    place: placeName('TW', [
+      ['Taiwan', '\u81fa\u7063'],
+      ['Nantou County', '\u5357\u6295\u7e23'],
+      ["Ren'ai Township", '\u4ec1\u611b\u9109'],
+    ]),
     edited: false,
     albums: [showcaseAlbum(item, 'Hehuan Mountain', ['Travel'])],
     annotations: [
@@ -362,7 +371,8 @@ export function detailOf(db: MockDb, item: GeneratedItem): AssetDetail {
     location: meta.place
       ? { latitude: meta.place.latitude, longitude: meta.place.longitude, altitude: null }
       : null,
-    place: dressed?.place ?? meta.place?.name ?? null,
+    place: (dressed?.place ?? meta.place?.label)?.full.en ?? null,
+    placeName: dressed?.place ?? meta.place?.label ?? null,
     edited,
     icloudState: item.inIcloud ? 'present' : 'gone',
     leftIcloudAt: iso(item.leftIcloudAt),

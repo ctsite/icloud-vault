@@ -23,6 +23,10 @@ export interface AssetDetail {
   summary: AssetSummary
   title: string | null
   place: string | null
+  placeName: {
+    short: { en: string; zhHant: string }
+    full: { en: string; zhHant: string }
+  } | null
   keywords: string[]
   files: { kind: string; name: string | null; path: string | null }[]
   downloads: { variant: string; name: string }[]

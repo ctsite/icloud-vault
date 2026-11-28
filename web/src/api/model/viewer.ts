@@ -8,7 +8,7 @@
  * marked "server addition".
  */
 
-import type { AssetSummary } from './library'
+import type { AssetSummary, PlaceName } from './library'
 
 /** Where a record is in iCloud (the catalog's `IcloudState`). */
 export type IcloudState = 'present' | 'recently_deleted' | 'gone'
@@ -177,8 +177,10 @@ export interface AssetDetail {
   description: string | null
   keywords: string[]
   location: { latitude: number; longitude: number; altitude: number | null } | null
-  /** The place as address text. */
+  /** Where it was taken, in English, with the country (`placeName.full.en`). */
   place: string | null
+  /** Where it was taken, in every language the website has. */
+  placeName: PlaceName | null
   /** Edited in Photos: the renditions show the edited version. */
   edited: boolean
   icloudState: IcloudState

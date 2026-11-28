@@ -9,7 +9,20 @@ import { emptySearch } from './search-state'
 const suggestions: SearchSuggestions = {
   albums: [{ id: 'al_1', accountId: 'a', name: 'Japan 2024', count: 172, cover: null }],
   keywords: [],
-  places: [{ name: 'Shibuya, Tokyo', count: 40 }],
+  places: [
+    {
+      name: 'Shibuya, Tokyo',
+      count: 40,
+      placeName: {
+        short: { en: 'Shibuya, Tokyo', zhHant: '\u6771\u4eac\u90fd\u6f80\u8c37\u5340' },
+        full: {
+          en: 'Shibuya, Tokyo, Japan',
+          zhHant: '\u65e5\u672c\u6771\u4eac\u90fd\u6f80\u8c37\u5340',
+        },
+        country: 'JP',
+      },
+    },
+  ],
   cameras: [{ model: 'EOS R6', count: 12 }],
   labels: [{ name: 'coast', source: { namespace: 'scene-tags', name: 'Scene tags' }, count: 9 }],
   files: [],
@@ -26,6 +39,19 @@ describe('search suggestions', () => {
       'label',
     ])
     expect(suggestionGroups(undefined)).toEqual([])
+  })
+
+  it('name a place in the language shown, the name its filter takes', () => {
+    const place = (language: string) =>
+      suggestionGroups(suggestions, language)
+        .flatMap((g) => g.options)
+        .find((o) => o.kind === 'place')
+    expect(place('en')).toEqual({ kind: 'place', name: 'Shibuya, Tokyo', count: 40 })
+    expect(place('zh-TW')).toEqual({
+      kind: 'place',
+      name: '\u6771\u4eac\u90fd\u6f80\u8c37\u5340',
+      count: 40,
+    })
   })
 
   it('become a filter (album, place, camera) or the words (keyword, label)', () => {

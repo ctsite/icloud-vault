@@ -2,13 +2,18 @@
  * Made-up metadata of a generated item, as the catalog keeps it from iCloud
  * and the files: place, camera and exposure, title, keywords, file name and
  * size. Deterministic from the item, so the viewer's info and search agree.
- * Places and words are English, as all mock data.
+ * Words are English, as all mock data; places are named in English and
+ * Traditional Chinese, as the server names them.
  */
+import type { PlaceName } from '@/api/types'
+
 import { hash, random, type GeneratedItem } from './generate'
 
 export interface Place {
-  /** Address text, as the viewer shows it. */
+  /** In English, as the server's `placeName.short.en` (a day group's `place`). */
   name: string
+  /** In every language, as the server names it from the location. */
+  label: PlaceName
   latitude: number
   longitude: number
 }
@@ -41,29 +46,126 @@ export interface ItemMetadata {
   edited: boolean
 }
 
+/** A name in English and Traditional Chinese (English where there is no Chinese name). */
+type Names = readonly [en: string, zhHant: string]
+
+const cjk = /[\u3400-\u9fff\uf900-\ufaff]/
+
+/**
+ * A place's labels as the server makes them (crates/icv-catalog/src/places.rs):
+ * the two most specific names and all of them with the country, a name said
+ * once; Chinese biggest first, written together.
+ */
+export function placeName(country: string, names: readonly Names[]): PlaceName {
+  const distinct = (parts: string[]) =>
+    parts.filter((p, i) => i === 0 || p.toLowerCase() !== parts[i - 1]?.toLowerCase())
+  // Most specific first.
+  const en = distinct([...names].reverse().map((n) => n[0]))
+  const zh = distinct([...names].reverse().map((n) => n[1]))
+  const short = (parts: string[]) => parts.slice(0, Math.min(2, Math.max(1, parts.length - 1)))
+  const together = (parts: string[]) =>
+    [...parts]
+      .reverse()
+      .reduce(
+        (out, p) =>
+          !out ? p : cjk.test(out.slice(-1)) && cjk.test(p.charAt(0)) ? out + p : `${out} ${p}`,
+        '',
+      )
+  return {
+    short: { en: short(en).join(', '), zhHant: together(short(zh)) },
+    full: { en: en.join(', '), zhHant: together(zh) },
+    country,
+  }
+}
+
+function at(country: string, names: readonly Names[], latitude: number, longitude: number): Place {
+  const label = placeName(country, names)
+  return { name: label.short.en, label, latitude, longitude }
+}
+
+const taiwan: Names = ['Taiwan', '\u81fa\u7063']
+const taipei: Names = ['Taipei City', '\u81fa\u5317\u5e02']
+const japan: Names = ['Japan', '\u65e5\u672c']
+
 const home: Place[] = [
-  { name: "Da'an District, Taipei", latitude: 25.026, longitude: 121.543 },
-  { name: 'Xinyi District, Taipei', latitude: 25.033, longitude: 121.565 },
-  { name: 'Tamsui District, New Taipei', latitude: 25.169, longitude: 121.441 },
-  { name: 'Zhongshan District, Taipei', latitude: 25.064, longitude: 121.533 },
+  at('TW', [taiwan, taipei, ["Da'an District", '\u5927\u5b89\u5340']], 25.026, 121.543),
+  at('TW', [taiwan, taipei, ['Xinyi District', '\u4fe1\u7fa9\u5340']], 25.033, 121.565),
+  at(
+    'TW',
+    [taiwan, ['New Taipei City', '\u65b0\u5317\u5e02'], ['Tamsui District', '\u6de1\u6c34\u5340']],
+    25.169,
+    121.441,
+  ),
+  at('TW', [taiwan, taipei, ['Zhongshan District', '\u4e2d\u5c71\u5340']], 25.064, 121.533),
 ]
 
 const away: [Place, string, string][] = [
-  [{ name: 'Shibuya, Tokyo', latitude: 35.659, longitude: 139.7 }, '+09:00', 'Asia/Tokyo'],
-  [{ name: 'Higashiyama, Kyoto', latitude: 34.996, longitude: 135.778 }, '+09:00', 'Asia/Tokyo'],
   [
-    { name: 'West Central District, Tainan', latitude: 22.992, longitude: 120.197 },
+    at(
+      'JP',
+      [japan, ['Tokyo', '\u6771\u4eac\u90fd'], ['Shibuya', '\u6f80\u8c37\u5340']],
+      35.659,
+      139.7,
+    ),
+    '+09:00',
+    'Asia/Tokyo',
+  ],
+  [
+    at(
+      'JP',
+      [japan, ['Kyoto', '\u4eac\u90fd\u5e9c'], ['Kyoto', '\u4eac\u90fd\u5e02']],
+      34.996,
+      135.778,
+    ),
+    '+09:00',
+    'Asia/Tokyo',
+  ],
+  [
+    at(
+      'TW',
+      [taiwan, ['Tainan', '\u81fa\u5357\u5e02'], ['West Central District', '\u4e2d\u897f\u5340']],
+      22.992,
+      120.197,
+    ),
     '+08:00',
     'Asia/Taipei',
   ],
   [
-    { name: 'Hualien City, Hualien', latitude: 23.977, longitude: 121.604 },
+    at(
+      'TW',
+      [taiwan, ['Hualien County', '\u82b1\u84ee\u7e23'], ['Hualien City', '\u82b1\u84ee\u5e02']],
+      23.977,
+      121.604,
+    ),
     '+08:00',
     'Asia/Taipei',
   ],
-  [{ name: 'Jung-gu, Seoul', latitude: 37.563, longitude: 126.997 }, '+09:00', 'Asia/Seoul'],
+  // A district with no Chinese name: its English one.
   [
-    { name: '4th Arrondissement, Paris', latitude: 48.854, longitude: 2.357 },
+    at(
+      'KR',
+      [
+        ['South Korea', '\u5357\u97d3'],
+        ['Seoul', '\u9996\u723e\u7279\u5225\u5e02'],
+        ['Jung-gu', 'Jung-gu'],
+      ],
+      37.563,
+      126.997,
+    ),
+    '+09:00',
+    'Asia/Seoul',
+  ],
+  [
+    at(
+      'FR',
+      [
+        ['France', '\u6cd5\u570b'],
+        ['Île-de-France', '\u6cd5\u862d\u897f\u5cf6'],
+        ['Paris', '\u5df4\u9ece'],
+      ],
+      48.854,
+      2.357,
+    ),
     '+01:00',
     'Europe/Paris',
   ],

@@ -484,7 +484,9 @@ class DayList implements LibraryList {
             best = spec
           }
         }
-        bucket.place = best ? (dayPlace(best.accountId, day)?.name ?? null) : null
+        const place = best ? dayPlace(best.accountId, day) : null
+        bucket.place = place?.name ?? null
+        bucket.placeName = place?.label ?? null
       }
     }
     return list

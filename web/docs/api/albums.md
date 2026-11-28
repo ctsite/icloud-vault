@@ -180,7 +180,7 @@ Search is the list endpoints with these parameters added (the catalog's
 | `q`                | Words; each must match the start of a word in a title, description, keyword, file name, album name, place or annotation (the catalog's full-text index). Case does not matter |
 | `media`            | Comma-separated media types, any of them: `photo`, `video`, `live` (Live Photos), `screenshot`. **Server addition** (the catalog filters one `media_kind`)                    |
 | `camera`           | A camera model, exactly, case not mattering                                                                                                                                   |
-| `place`            | Text the item's place name contains. **Server addition** (the catalog keeps the place; it filters only on whether there is a location)                                        |
+| `place`            | Text one of the item's place names contains: in English or Traditional Chinese, case not mattering, Tai written either way. **Server addition**                               |
 | `hasLocation`      | `true` or `false`                                                                                                                                                             |
 | `album`            | An album's id. With `order=taken` the results stay in capture order; see "An album's items"                                                                                   |
 | `annotationSource` | An annotation namespace (`scene-tags`): only items annotated by it                                                                                                            |
@@ -215,7 +215,7 @@ scope"): `files` leaves out the photo suggestions (their lists are empty),
 SearchSuggestions = {
   albums:   { id, accountId, name: string | null, count, cover: AlbumCover | null }[],   // name: null when iCloud gave none
   keywords: { text, count }[],
-  places:   { name, count }[],
+  places:   { name, count, placeName: PlaceName }[],   // name: the short name in English (library.md, "Places")
   cameras:  { model, count }[],
   labels:   { name, source: { namespace, name }, count }[],  // annotation labels
   files:    { id, accountId, name, kind: 'folder' | 'file', path: string[], size: number | null }[]   // addition: files and folders (files.md)
@@ -230,8 +230,9 @@ is the name of the token that wrote it. **Server addition**: suggestions
 keeps the distinct values with their counts).
 
 What the website does with a choice: an album, a place or a camera
-becomes that filter; a keyword or a label becomes the search text; a file
-opens its preview and a folder opens it in Files.
+becomes that filter (a place's by its short name in the page's language,
+which the filter finds in any language); a keyword or a label becomes the
+search text; a file opens its preview and a folder opens it in Files.
 
 `files` (addition): files and folders whose name (or a folder above them)
 matches every word of `q`, of the drives the user sees ([files.md](files.md),

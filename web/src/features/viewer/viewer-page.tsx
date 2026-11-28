@@ -51,6 +51,7 @@ import { formatNumber } from '@/lib/format'
 import { useIsDesktop, useMediaQuery } from '@/lib/hooks'
 import { setThemeColorOverride } from '@/lib/theme'
 import { cn } from '@/lib/utils'
+import { placeText } from '@/lib/place'
 
 const infoKey = 'icloud-vault.viewer-info'
 
@@ -321,7 +322,8 @@ export function Component() {
     : ''
   usePageTitle(title || t('Photos'))
 
-  const place = detail.data?.place ?? null
+  const place =
+    placeText(detail.data?.placeName, 'short', i18n.language) ?? detail.data?.place ?? null
   const subtitle =
     place && position
       ? t('{place}, item {n} of {total}', {
