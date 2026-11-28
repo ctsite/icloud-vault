@@ -380,7 +380,8 @@ impl State {
             "trashReason": t("INT64", json!(0)),
             "assetSubtypeV2": t("INT64", json!(if it.uti == "public.png" || it.screenshot { 3 } else { 0 })),
             "orientation": t("INT64", json!(1)),
-            "duration": if it.video { t("DOUBLE", json!(2.0)) } else { t("INT64", json!(0)) },
+            // Milliseconds, as iCloud sends them: two seconds.
+            "duration": t("INT64", json!(if it.video { 2000 } else { 0 })),
             "adjustmentRenderType": t("INT64", json!(0)),
             "people": t("UNKNOWN_LIST", json!([])),
             "facesVersion": t("INT64", json!(0)),

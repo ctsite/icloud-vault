@@ -1168,7 +1168,7 @@ fn offline_summary(runs: &[PathBuf]) -> Result<()> {
                     ("time zone offset", a.time_zone_offset.is_some()),
                     ("time zone name", a.time_zone_name.is_some()),
                     ("burst", a.burst_id.is_some()),
-                    ("duration > 0", a.duration.is_some_and(|d| d > 0.0)),
+                    ("duration > 0", a.duration_ms.is_some_and(|d| d > 0)),
                     ("master ref", a.master.is_some()),
                 ] {
                     if set {

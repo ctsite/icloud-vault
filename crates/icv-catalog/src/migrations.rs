@@ -75,6 +75,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drive_round2",
         sql: include_str!("../migrations/0009_drive_round2.sql"),
     },
+    Migration {
+        version: 10,
+        name: "video_durations",
+        sql: include_str!("../migrations/0010_video_durations.sql"),
+    },
 ];
 
 /// The schema version this build writes.
@@ -308,6 +313,80 @@ mod tests {
         assert_eq!(current_version(&old).unwrap(), 1);
         let x: i64 = old.query_row("SELECT x FROM a", [], |r| r.get(0)).unwrap();
         assert_eq!(x, 7);
+    }
+
+    #[test]
+    fn video_durations_are_read_again_in_milliseconds() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..9], None).unwrap();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, display_name, apple_id, backup_dir, layout_template,
+                 created_at, updated_at)
+             VALUES (1, 'A', 'a@example.invalid', '/b', '{yyyy}/{filename}', 0, 0);
+             INSERT INTO libraries (id, account_id, ck_database, zone_name, kind, created_at,
+                 updated_at)
+             VALUES (1, 1, 'private', 'PrimarySync', 'primary', 0, 0);",
+        )
+        .unwrap();
+        // What earlier versions stored (a thousand times too long) and the
+        // record each came from.
+        let items: &[(&str, Option<i64>, Option<&str>)] = &[
+            (
+                "v1",
+                Some(4_250_000),
+                Some(r#"{"type":"INT64","value":4250}"#),
+            ),
+            (
+                "v2",
+                Some(612_000),
+                Some(r#"{"type":"DOUBLE","value":611.6}"#),
+            ),
+            ("v3", Some(9_000_000), None),
+            ("v4", Some(1_234_567), Some("not a record")),
+            ("p1", None, Some(r#"{"type":"INT64","value":0}"#)),
+        ];
+        for (i, (name, stored, duration)) in items.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO assets (id, library_id, account_id, record_name, sort_key, area,
+                     duration_ms, first_seen_at, updated_at)
+                 VALUES (?1, 1, 1, ?2, 0, 0, ?3, 0, 0)",
+                rusqlite::params![i as i64 + 1, name, stored],
+            )
+            .unwrap();
+            if let Some(d) = duration {
+                let record = if d.starts_with('{') {
+                    format!(r#"{{"recordName":"{name}","fields":{{"duration":{d}}}}}"#)
+                } else {
+                    (*d).to_owned()
+                };
+                conn.execute(
+                    "INSERT INTO raw_records (library_id, record_name, record_type, record,
+                         updated_at)
+                     VALUES (1, ?1, 'CPLAsset', ?2, 0)",
+                    rusqlite::params![name, record],
+                )
+                .unwrap();
+            }
+        }
+        migrate(&mut conn, MIGRATIONS, None).unwrap();
+        let got: Vec<(String, Option<i64>)> = conn
+            .prepare("SELECT record_name, duration_ms FROM assets ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                ("v1".to_owned(), Some(4250)),
+                ("v2".to_owned(), Some(612)),
+                ("v3".to_owned(), Some(9000)),
+                ("v4".to_owned(), Some(1235)),
+                ("p1".to_owned(), None),
+            ]
+        );
     }
 
     #[test]

@@ -211,7 +211,8 @@ pub fn asset(a: &Asset, raw: Option<String>, versions: &Versions) -> AssetRecord
     }
     // A duration says video; otherwise the master's type decides (the
     // catalog takes it from the master whichever arrives first).
-    let media_kind = if a.duration.is_some_and(|d| d > 0.0) {
+    let duration_ms = a.duration_ms.filter(|d| *d > 0);
+    let media_kind = if duration_ms.is_some() {
         MediaKind::Video
     } else {
         MediaKind::Unknown
@@ -239,10 +240,7 @@ pub fn asset(a: &Asset, raw: Option<String>, versions: &Versions) -> AssetRecord
         width: edited_full.and_then(|r| dim(r.width)),
         height: edited_full.and_then(|r| dim(r.height)),
         orientation: a.orientation,
-        duration_ms: a
-            .duration
-            .filter(|d| *d > 0.0 && d.is_finite())
-            .map(|d| (d * 1000.0).round() as i64),
+        duration_ms,
         title: a.caption.clone(),
         description: a.description.clone(),
         keywords: a.keywords.clone(),
@@ -528,6 +526,25 @@ mod tests {
             (FileKind::Full, Destination::Backup, true)
         );
         assert_eq!(a.duration_ms, None);
+    }
+
+    #[test]
+    fn a_videos_duration_stays_in_milliseconds() {
+        let r = record(json!({
+            "recordName": "1E1E1E1E-2D2D-4C3C-8B4B-5A5A5A5A5A5A",
+            "recordType": "CPLAsset",
+            "recordChangeTag": "a1",
+            "fields": {
+                "masterRef": {"type": "REFERENCE", "value": {"recordName": "AYmadeUpVideoMaster"}},
+                "assetDate": {"type": "TIMESTAMP", "value": 1_600_000_000_000_i64},
+                "duration": int(7250),
+            }
+        }));
+        let Mapped::Change(RecordChange::Asset(a)) = map_record(&r, &Versions::default()) else {
+            panic!("not an asset")
+        };
+        assert_eq!(a.duration_ms, Some(7250), "7.25 seconds");
+        assert_eq!(a.media_kind, MediaKind::Video);
     }
 
     #[test]

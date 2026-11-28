@@ -259,8 +259,10 @@ pub struct Asset {
     /// Shared library: who added it.
     pub contributors: Vec<String>,
     pub orientation: Option<i64>,
-    /// Seconds, for videos.
-    pub duration: Option<f64>,
+    /// How long a video plays, in milliseconds (`duration`; 0 on stills).
+    /// iCloud sends it as an `INT64` of milliseconds; a `DOUBLE`, which no
+    /// response seen so far had, is read in the same unit and rounded.
+    pub duration_ms: Option<i64>,
     pub subtype: Option<i64>,
     /// 3 on every screenshot seen so far (no other kind was there to
     /// compare with).
@@ -309,7 +311,14 @@ impl Asset {
                 .map(str::to_owned)
                 .collect(),
             orientation: r.int("orientation"),
-            duration: r.float("duration"),
+            duration_ms: r.field("duration").and_then(|f| {
+                f.value.as_i64().or_else(|| {
+                    f.value
+                        .as_f64()
+                        .filter(|d| d.is_finite())
+                        .map(|d| d.round() as i64)
+                })
+            }),
             subtype: r.int("assetSubtype"),
             subtype_v2: r.int("assetSubtypeV2"),
             hdr_type: r.int("assetHDRType"),
@@ -1035,11 +1044,7 @@ mod tests {
         assert_eq!(a.trash_reason, Some(1));
         assert_eq!(a.time_zone_name.as_deref(), Some("Europe/Lisbon"));
         assert!(a.keywords.is_empty());
-        assert_eq!(
-            a.duration,
-            Some(0.0),
-            "an INT64 duration reads as seconds too"
-        );
+        assert_eq!(a.duration_ms, Some(0));
         assert_eq!(a.subtype_v2, Some(3));
         assert_eq!(
             a.adjustment, None,
@@ -1052,5 +1057,33 @@ mod tests {
         // A record deleted for good carries nothing but its name.
         let gone = record(json!({"recordName": "AYanotherMadeUpMasterName2", "deleted": true}));
         assert!(matches!(classify(&gone), Change::Purged { .. }));
+    }
+
+    #[test]
+    fn a_videos_duration_is_in_milliseconds() {
+        let video = |duration: Value| {
+            let r = record(json!({
+                "recordName": "2468ACE0-1357-4BDF-8ACE-13579BDF0246",
+                "recordType": "CPLAsset",
+                "fields": {
+                    "masterRef": {"type": "REFERENCE", "value": {
+                        "recordName": "AYmadeUpVideoMasterName003", "action": "DELETE_SELF"}},
+                    "assetDate": {"type": "TIMESTAMP", "value": 1_600_000_000_000_i64},
+                    "duration": duration,
+                },
+            }));
+            let Change::Asset(a) = classify(&r) else {
+                panic!("not an asset")
+            };
+            a.duration_ms
+        };
+        // How iCloud sends it: a clip of 4.25 seconds.
+        assert_eq!(video(json!({"type": "INT64", "value": 4250})), Some(4250));
+        // Never seen: the same unit, rounded to the millisecond.
+        assert_eq!(
+            video(json!({"type": "DOUBLE", "value": 4250.6})),
+            Some(4251)
+        );
+        assert_eq!(video(json!({"type": "INT64", "value": null})), None);
     }
 }
