@@ -150,10 +150,15 @@ impl fmt::Debug for Geocoder {
 
 impl Geocoder {
     /// The place names built into the program.
+    ///
+    /// The build compiled and checked them, so only their shape is checked
+    /// here: reading every record would bring all of them into memory,
+    /// where a lookup reads a few hundred bytes. (Malformed data could at
+    /// worst panic a lookup, never read out of bounds.)
     pub fn embedded() -> &'static Geocoder {
         static G: OnceLock<Geocoder> = OnceLock::new();
         G.get_or_init(|| {
-            Geocoder::from_bytes(Cow::Borrowed(EMBEDDED)).expect("the build checked the place data")
+            Geocoder::open(Cow::Borrowed(EMBEDDED), false).expect("the build made the place data")
         })
     }
 
@@ -167,6 +172,12 @@ impl Geocoder {
     /// Place names from compiled data, checked once here so that lookups
     /// cannot fail.
     pub fn from_bytes(data: Cow<'static, [u8]>) -> Result<Self, Error> {
+        Self::open(data, true)
+    }
+
+    /// Place names from compiled data: its header and size, and with
+    /// `every_record` each record too.
+    fn open(data: Cow<'static, [u8]>, every_record: bool) -> Result<Self, Error> {
         let d: &[u8] = &data;
         if d.len() < HEADER || &d[..8] != MAGIC {
             return Err(Error::Data("not place data of this version"));
@@ -197,7 +208,9 @@ impl Geocoder {
             at_ends,
             at_bytes,
         };
-        g.check(d)?;
+        if every_record {
+            g.check(d)?;
+        }
         Ok(Self { data, ..g })
     }
 

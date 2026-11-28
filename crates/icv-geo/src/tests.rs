@@ -250,7 +250,10 @@ fn sizes_grow_with_the_square_root_of_the_population() {
 }
 
 #[test]
-fn the_embedded_data_opens() {
+fn the_embedded_data_opens_and_every_record_is_in_shape() {
     let g = Geocoder::embedded();
     assert!(g.version() >= 20000101, "{}", g.version());
+    // What the build made passes the full check too.
+    let checked = Geocoder::from_bytes(Cow::Borrowed(EMBEDDED)).unwrap();
+    assert_eq!(checked.counts(), g.counts());
 }
