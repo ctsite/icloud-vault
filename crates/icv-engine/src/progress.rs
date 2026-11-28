@@ -137,6 +137,13 @@ pub enum EngineEvent {
         kind: String,
         ok: bool,
     },
+    /// Planning recorded renditions to show (Apple's, or files shown as
+    /// they are) or queued media jobs for items of the account.
+    MediaPlanned {
+        account: AccountId,
+        derivatives: u64,
+        jobs_queued: u64,
+    },
     /// Items of the account went to the vault's trash, came back from it,
     /// or were purged.
     LibraryChanged {

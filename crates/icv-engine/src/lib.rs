@@ -94,6 +94,9 @@ pub(crate) struct Inner {
     /// Per account: held while a purge removes files of the trash, and by
     /// a restore.
     pub trash_locks: Mutex<HashMap<AccountId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Per account: held while its media work is planned, and while a sync
+    /// moves its files (media jobs name their input by its path).
+    pub planning_locks: Mutex<HashMap<AccountId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// Work running on an account: how to stop it, and its pause switch.
@@ -161,6 +164,7 @@ impl Engine {
                 global_downloads: Arc::new(Semaphore::new(global)),
                 active: Mutex::new(HashMap::new()),
                 trash_locks: Mutex::new(HashMap::new()),
+                planning_locks: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -254,6 +258,16 @@ impl Engine {
         let mut locks = self
             .inner
             .trash_locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.entry(account).or_default().clone()
+    }
+
+    /// The account's planning lock (see [`Inner::planning_locks`]).
+    pub(crate) fn planning_lock(&self, account: AccountId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .inner
+            .planning_locks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         locks.entry(account).or_default().clone()

@@ -92,6 +92,9 @@ impl Harness {
         c.fsync = false;
         c.attempts_per_run = 2;
         c.max_throttle_wait = std::time::Duration::from_secs(2);
+        // Media is planned at the end of a run, whatever the machine's
+        // speed, unless a test asks for it beside the downloads.
+        c.media_plan_interval = std::time::Duration::from_secs(3600);
         c
     }
 

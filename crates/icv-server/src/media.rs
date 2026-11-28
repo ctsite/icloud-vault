@@ -3,17 +3,19 @@
 //! background with the engine's media queue, at the engine's configured
 //! concurrency, and the website hears of it.
 //!
-//! * Each sync plans the media work of what it brought ([`icv_engine`]);
-//!   this loop also plans what is due outside a sync (an item whose files
-//!   changed, a request for a rendition that was never planned) for the
-//!   accounts that are not syncing, and runs the queue.
+//! * Each sync plans the media work of what it brought ([`icv_engine`]),
+//!   as its files land and at its end; this loop plans what is due outside
+//!   a sync (an item whose files changed, a request for a rendition that
+//!   was never planned) for the accounts the engine is not working on
+//!   (which may be moving or removing their files), and runs the queue of
+//!   every account, also during a sync.
 //! * A job that needs a missing tool fails at once and waits for the tool
 //!   (the engine queues it again when it starts with the tool present);
 //!   meanwhile the item shows what there is (Apple's rendition, or its
 //!   thumbnail in place of a preview).
-//! * Finished jobs are told to the website as `library.changed` with
-//!   reason `media`, at most once per interval per account (a first sync
-//!   finishes thousands).
+//! * Renditions planning recorded and finished jobs are told to the
+//!   website as `library.changed` with reason `media`, at most once per
+//!   interval per account (a first sync brings thousands).
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -48,6 +50,15 @@ pub(crate) fn job_done(state: &AppState, account: Option<AccountId>) {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(a);
+    }
+}
+
+/// Records that planning gave items of an account something to show, or
+/// queued jobs for them (which the loop then runs at once).
+pub(crate) fn planned(state: &AppState, account: AccountId, jobs_queued: u64) {
+    job_done(state, Some(account));
+    if jobs_queued > 0 {
+        state.inner.media_wake.notify_one();
     }
 }
 

@@ -68,6 +68,10 @@ pub struct EngineConfig {
     pub claim_batch: usize,
     /// Media jobs at a time.
     pub media_concurrency: usize,
+    /// While a sync downloads, the media work of the items whose files
+    /// landed is planned this often, so that the website shows Apple's
+    /// renditions as they come rather than once the sync is over.
+    pub media_plan_interval: Duration,
     /// Each sync checks again (in full) the backup files last confirmed
     /// longer ago than this, up to `recheck_files` files and about
     /// `recheck_bytes` bytes per run, least recently confirmed first.
@@ -118,6 +122,7 @@ impl EngineConfig {
             lookup_batch: 50,
             claim_batch: 64,
             media_concurrency: 1,
+            media_plan_interval: Duration::from_secs(10),
             recheck_after: Duration::from_secs(30 * 86_400),
             recheck_files: 500,
             recheck_bytes: 8 << 30,

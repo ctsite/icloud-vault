@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::Command;
 
 use common::*;
-use icv_catalog::{AssetId, DerivativeSource, Purpose, RunStatus};
+use icv_catalog::{AssetId, DerivativeSource, JobState, Purpose, RunStatus};
 use icv_engine::{Cancel, Engine, SyncMode, SyncRequest};
 use icv_media::{Capabilities, MediaConfig, MediaProcessor, ToolPaths};
 
@@ -102,6 +102,170 @@ fn without_tools_metadata_is_read_and_derivatives_wait() {
         .requeue_failed_jobs(&["media.still"], Some("missing tool: "), 0)
         .unwrap();
     assert_eq!(n, 2);
+}
+
+/// A media processor that finds none of its tools: planning works, the
+/// jobs wait.
+fn without_tools() -> MediaProcessor {
+    let none = ToolPaths {
+        vips: "/nonexistent/vips".into(),
+        ffmpeg: "/nonexistent/ffmpeg".into(),
+        ffprobe: "/nonexistent/ffprobe".into(),
+        nice: None,
+    };
+    let config = MediaConfig {
+        tools: none.clone(),
+        ..MediaConfig::default()
+    };
+    MediaProcessor::new(config, Capabilities::detect(&none))
+}
+
+/// Waits (up to 20 seconds) for `done`.
+fn eventually(mut done: impl FnMut() -> bool) -> bool {
+    for _ in 0..400 {
+        if done() {
+            return true;
+        }
+        pause(50);
+    }
+    false
+}
+
+/// The items of the account without a ready thumbnail (the summary's
+/// `thumb` is null for them).
+fn without_thumb(h: &Harness) -> Vec<AssetId> {
+    h.catalog()
+        .writer()
+        .unwrap()
+        .assets_missing_derivative(h.account, Purpose::Thumb, None, 1000)
+        .unwrap()
+}
+
+#[test]
+fn renditions_show_while_the_sync_still_downloads() {
+    let h = Harness::new();
+    h.fake.add_photos(0, 3);
+    // The originals take their time; Apple's thumbnails come first.
+    h.fake.hold_downloads("public.heic");
+    let rt = runtime();
+    let mut config = h.config();
+    config.media_plan_interval = std::time::Duration::from_millis(50);
+    let store = icv_engine::FileSessionStore::new(&h.sessions).unwrap();
+    let engine = Engine::new(
+        h.catalog(),
+        config,
+        std::sync::Arc::new(store),
+        Some(without_tools()),
+    );
+    rt.block_on(engine.recover()).unwrap();
+    let mut events = engine.subscribe();
+    let account = h.account;
+    let e2 = engine.clone();
+    let sync = rt.spawn(async move {
+        e2.sync_account(account, SyncRequest::new(SyncMode::Auto))
+            .await
+    });
+    // Every item shows its thumbnail while the originals still download.
+    let shown = eventually(|| {
+        // Every item is listed (photos have no poster), none without its
+        // thumbnail.
+        let listed = h
+            .catalog()
+            .writer()
+            .unwrap()
+            .assets_missing_derivative(h.account, Purpose::Poster, None, 1000)
+            .unwrap()
+            .len();
+        listed == 3 && without_thumb(&h).is_empty()
+    });
+    assert!(
+        shown,
+        "no thumbnails during the sync: {:?}",
+        without_thumb(&h)
+    );
+    assert!(!sync.is_finished() && engine.is_running(account));
+    // And it was told.
+    let told = rt.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match events.recv().await {
+                    Ok(icv_engine::EngineEvent::MediaPlanned {
+                        account: a,
+                        derivatives,
+                        ..
+                    }) if a == account && derivatives > 0 => return true,
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return false,
+                }
+            }
+        })
+        .await
+        .unwrap_or(false)
+    });
+    assert!(told);
+    h.fake.release_downloads("public.heic");
+    let r = rt.block_on(sync).unwrap().unwrap();
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert!(without_thumb(&h).is_empty());
+    h.check_invariants();
+}
+
+#[test]
+fn nothing_is_made_here_for_apples_thumbnail_still_to_come() {
+    let h = Harness::new();
+    h.fake.add_photos(0, 3);
+    // Apple's thumbnails take their time; the originals land first.
+    h.fake.hold_downloads("public.jpeg");
+    let rt = runtime();
+    let mut config = h.config();
+    config.media_plan_interval = std::time::Duration::from_millis(50);
+    let store = icv_engine::FileSessionStore::new(&h.sessions).unwrap();
+    let engine = Engine::new(
+        h.catalog(),
+        config,
+        std::sync::Arc::new(store),
+        Some(without_tools()),
+    );
+    rt.block_on(engine.recover()).unwrap();
+    let account = h.account;
+    let e2 = engine.clone();
+    let sync = rt.spawn(async move {
+        e2.sync_account(account, SyncRequest::new(SyncMode::Auto))
+            .await
+    });
+    let queued = |h: &Harness| {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .jobs(JobState::Queued, 100)
+            .unwrap()
+    };
+    // The originals are in and planned: their metadata is to be read, a
+    // preview made (no medium rendition), but no thumbnail.
+    let planned = eventually(|| {
+        queued(&h)
+            .iter()
+            .filter(|j| j.kind == "media.metadata")
+            .count()
+            == 3
+    });
+    assert!(planned, "{:?}", queued(&h));
+    pause(300);
+    let thumbs = |h: &Harness| {
+        queued(h)
+            .into_iter()
+            .filter(|j| j.payload["purpose"] == "thumb")
+            .count()
+    };
+    assert_eq!(thumbs(&h), 0, "{:?}", queued(&h));
+    assert!(!sync.is_finished());
+    h.fake.release_downloads("public.jpeg");
+    let r = rt.block_on(sync).unwrap().unwrap();
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    // Apple's thumbnails, once there.
+    assert!(without_thumb(&h).is_empty());
+    assert_eq!(thumbs(&h), 0);
+    h.check_invariants();
 }
 
 fn tools_or_skip(test: &str) -> Option<MediaProcessor> {

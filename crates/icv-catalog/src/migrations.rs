@@ -80,6 +80,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "video_durations",
         sql: include_str!("../migrations/0010_video_durations.sql"),
     },
+    Migration {
+        version: 11,
+        name: "media_replan",
+        sql: include_str!("../migrations/0011_media_replan.sql"),
+    },
 ];
 
 /// The schema version this build writes.

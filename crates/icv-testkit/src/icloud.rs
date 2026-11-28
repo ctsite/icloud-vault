@@ -42,7 +42,7 @@
 //! throttling answers (other clients report 429/503 and `THROTTLED` in a
 //! 200 body).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -263,6 +263,9 @@ pub struct State {
     pub checksum_type: u8,
     /// Each download waits this long before it answers (a slow line).
     pub download_delay_ms: u64,
+    /// Downloads of files of these types wait until the type is let go
+    /// ([`Fake::hold_downloads`]).
+    pub held_types: HashSet<String>,
     /// The sign-in service and the account login.
     pub identity: crate::apple::Identity,
     /// `records/modify` refuses these assets with this code (as if they
@@ -618,6 +621,7 @@ impl Fake {
             url_ttl: 900,
             checksum_type: 1,
             download_delay_ms: 0,
+            held_types: HashSet::new(),
             identity: crate::apple::Identity::default(),
             refuse_records: HashMap::new(),
             modify_requests: Vec::new(),
@@ -866,6 +870,17 @@ impl Fake {
         let z = s.zone();
         z.records.remove(asset);
         z.records.remove(&master);
+    }
+
+    /// Downloads of files of type `uti` wait from now on (each until
+    /// [`Fake::release_downloads`]).
+    pub fn hold_downloads(&self, uti: &str) {
+        self.state.lock().unwrap().held_types.insert(uti.to_owned());
+    }
+
+    /// Lets the held downloads of `uti` go.
+    pub fn release_downloads(&self, uti: &str) {
+        self.state.lock().unwrap().held_types.remove(uti);
     }
 
     /// Lists the item's master without its asset from now on, as iCloud
@@ -1179,6 +1194,23 @@ async fn handle_icloud(
         let delay = state.lock().unwrap().download_delay_ms;
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+        let key = path
+            .trim_start_matches("/dl/")
+            .split('/')
+            .next()
+            .unwrap_or("");
+        loop {
+            let held = {
+                let s = state.lock().unwrap();
+                s.file_uti
+                    .get(key)
+                    .is_some_and(|uti| s.held_types.contains(uti))
+            };
+            if !held {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
     let mut s = state.lock().unwrap();

@@ -187,12 +187,10 @@ impl TestServer {
         o.media_idle_interval = Duration::from_millis(300);
         f(&mut o);
         let mut parts = sync_parts(dir.path(), &catalog, &keys, &o);
-        parts.engine = icv_engine::Engine::new(
-            catalog.clone(),
-            parts.engine.config().clone(),
-            parts.sessions.clone(),
-            Some(media),
-        );
+        let mut config = parts.engine.config().clone();
+        config.media_plan_interval = Duration::from_millis(200);
+        parts.engine =
+            icv_engine::Engine::new(catalog.clone(), config, parts.sessions.clone(), Some(media));
         o.sync = Some(parts);
         Self::run(dir, catalog, keys, o).await
     }

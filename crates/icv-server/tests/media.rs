@@ -58,6 +58,56 @@ async fn fetch(c: &Client, path: &str) -> (u16, String, Vec<u8>) {
 }
 
 #[tokio::test]
+async fn thumbnails_show_while_a_first_sync_still_downloads() {
+    let fake = Fake::start();
+    fake.add_photos(0, 4);
+    // The originals take their time (a first sync takes days); Apple's
+    // thumbnails come first.
+    fake.hold_downloads("public.heic");
+    fake.add_apple_account(AppleAccount::new("ann@example.invalid", PW));
+    let t = TestServer::with_fake_media(&fake, media_without_tools(), |_| {}).await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    let account = link_account(
+        &t,
+        &fake,
+        &ann,
+        "ann@example.invalid",
+        PW,
+        json!({"firstRun": "none"}),
+    )
+    .await;
+    let mut events = Events::open(&ann, None).await;
+    sync_now(&ann, &account).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let r = ann.get("/api/v1/library/assets?limit=10").await;
+        let items = r.body["items"].as_array().unwrap().clone();
+        if items.len() == 4 && items.iter().all(|i| i["thumb"]["url"].is_string()) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no thumbnails during the sync: {}",
+            r.text
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // The website hears of them, and the sync is still under way.
+    assert!(
+        events
+            .until("\"reason\":\"media\"", Duration::from_secs(10))
+            .await,
+        "{}",
+        events.seen
+    );
+    let a = ann.get(&format!("/api/v1/accounts/{account}")).await;
+    assert!(!a.body["sync"].is_null(), "{}", a.text);
+    fake.release_downloads("public.heic");
+    settled(&ann, &account, "ok").await;
+}
+
+#[tokio::test]
 async fn serve_makes_thumbnails_previews_posters_and_web_video() {
     let Some(processor) = tools_or_skip("serve_makes_thumbnails_previews_posters_and_web_video")
     else {

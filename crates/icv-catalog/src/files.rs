@@ -530,6 +530,16 @@ fn file_ctx<'s>(
     ))
 }
 
+/// What planning makes of a file's state: written, still coming, or
+/// neither.
+fn state_class(state: FileState) -> u8 {
+    match state {
+        FileState::Downloaded | FileState::Verified => 0,
+        FileState::Pending | FileState::Downloading => 1,
+        FileState::Failed | FileState::Skipped | FileState::Removed => 2,
+    }
+}
+
 /// The assets a file belongs to, by the file's id.
 fn file_assets(conn: &Connection, file: FileId) -> Result<Vec<AssetId>> {
     let row: Option<(Option<i64>, Option<i64>, LibraryId)> = conn
@@ -1127,6 +1137,40 @@ impl Writer<'_> {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    /// [`Writer::assets_due_for_media`], only those with a file written
+    /// (planning beside a sync: what has nothing written yet gets nothing
+    /// from it, and a file that lands makes its item due anyway).
+    pub fn assets_with_files_due_for_media(
+        &mut self,
+        account: AccountId,
+        after: Option<AssetId>,
+        limit: usize,
+    ) -> Result<Vec<AssetId>> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT a.id FROM assets a WHERE a.account_id = ?1 AND a.media_planned_at IS NULL
+                 AND a.id > ?2
+                 AND (EXISTS (SELECT 1 FROM asset_files f
+                              WHERE f.asset_id = a.id AND f.state IN ('downloaded', 'verified'))
+                      OR EXISTS (SELECT 1 FROM masters m
+                                 JOIN asset_files f ON f.master_id = m.id
+                                 WHERE m.library_id = a.library_id
+                                   AND m.record_name = a.master_record
+                                   AND f.state IN ('downloaded', 'verified')))
+                 ORDER BY a.id LIMIT ?3",
+            )?
+            .query_map(
+                params![
+                    account,
+                    after.map_or(0, AssetId::get),
+                    crate::audit::limit(limit)
+                ],
+                |r| r.get(0),
+            )?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// An asset's kind and files, for planning its media work.
     pub fn media_inputs(&mut self, asset: AssetId) -> Result<Option<MediaInputs>> {
         let conn = self.conn();
@@ -1200,29 +1244,47 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Records that an asset's media work was planned from what it had at
-    /// `read_at`: unless a file of it was written since (planning ran
-    /// beside a sync), in which case it stays due and is planned again.
-    /// Returns whether it was marked.
-    pub fn mark_media_planned_since(
+    /// Records that an asset's media work was planned from `read`, its
+    /// files as [`Writer::media_inputs`] gave them: unless one of them was
+    /// written since, stopped coming (failed, skipped, removed) or came
+    /// anew (planning ran beside a sync), in which case it stays due and
+    /// is planned again. Returns whether it was marked.
+    pub fn mark_media_planned_as_read(
         &mut self,
         asset: AssetId,
-        read_at: i64,
+        read: &[MediaFile],
         now: i64,
     ) -> Result<bool> {
         let tx = self.tx()?;
-        let n = tx
+        let mut current: Vec<(FileId, u8)> = tx
             .prepare_cached(
-                "UPDATE assets SET media_planned_at = ?2 WHERE id = ?1
-                   AND NOT EXISTS (SELECT 1 FROM asset_files f
-                                   WHERE f.asset_id = ?1 AND f.downloaded_at >= ?3)
-                   AND NOT EXISTS (SELECT 1 FROM assets a
-                                   JOIN masters m ON m.library_id = a.library_id
-                                                 AND m.record_name = a.master_record
-                                   JOIN asset_files f ON f.master_id = m.id
-                                   WHERE a.id = ?1 AND f.downloaded_at >= ?3)",
+                "SELECT f.id, f.state FROM asset_files f
+                 WHERE f.asset_id = ?1
+                    OR f.master_id = (SELECT m.id FROM assets a
+                                      JOIN masters m ON m.library_id = a.library_id
+                                                    AND m.record_name = a.master_record
+                                      WHERE a.id = ?1)",
             )?
-            .execute(params![asset, now, read_at])?;
+            .query_map([asset], |r| {
+                let state: String = r.get(1)?;
+                Ok((
+                    r.get(0)?,
+                    state_class(parse_word(&state, FileState::parse)?),
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut seen: Vec<(FileId, u8)> = read
+            .iter()
+            .map(|f| (f.file, state_class(f.state)))
+            .collect();
+        current.sort_unstable();
+        seen.sort_unstable();
+        if current != seen {
+            return Ok(false);
+        }
+        let n = tx
+            .prepare_cached("UPDATE assets SET media_planned_at = ?2 WHERE id = ?1")?
+            .execute(params![asset, now])?;
         tx.commit()?;
         Ok(n > 0)
     }

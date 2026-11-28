@@ -304,20 +304,61 @@ fn an_item_asked_for_is_planned_again_only_when_nothing_was_tried() {
 fn planning_beside_a_download_leaves_the_item_due() {
     let w = world();
     apply(&w.cat, w.lib_a, &pair("x", T0, "X.HEIC"));
-    // Files written at T0 (the original on the master, the thumbnail).
+    let mut wr = w.cat.writer().unwrap();
+    let x = wr.assets_due_for_media(w.acc_a, None, 10).unwrap()[0];
+    // Nothing written yet: not due beside a sync.
+    assert!(
+        wr.assets_with_files_due_for_media(w.acc_a, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+    let before = wr.media_inputs(x).unwrap().unwrap().files;
+    drop(wr);
+    // The files land between reading them and marking the plan (their
+    // time says nothing: a download takes it before it gets the catalog).
     download_all(&w.cat, w.acc_a, None);
     let mut wr = w.cat.writer().unwrap();
-    let due = wr.assets_due_for_media(w.acc_a, None, 10).unwrap();
-    assert_eq!(due.len(), 1);
-    let x = due[0];
-    // Read before the files landed: stays due.
-    assert!(!wr.mark_media_planned_since(x, T0 - 1, T0 + 5).unwrap());
+    assert_eq!(
+        wr.assets_with_files_due_for_media(w.acc_a, None, 10)
+            .unwrap(),
+        [x]
+    );
+    assert!(!wr.mark_media_planned_as_read(x, &before, T0 - 5).unwrap());
     assert_eq!(wr.assets_due_for_media(w.acc_a, None, 10).unwrap(), [x]);
     // Read after: planned.
-    assert!(wr.mark_media_planned_since(x, T0 + 1, T0 + 5).unwrap());
+    let after = wr.media_inputs(x).unwrap().unwrap().files;
+    assert!(wr.mark_media_planned_as_read(x, &after, T0 + 5).unwrap());
     assert!(
         wr.assets_due_for_media(w.acc_a, None, 10)
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn a_file_that_stops_coming_makes_its_item_due() {
+    let w = world();
+    apply(&w.cat, w.lib_a, &pair("x", T0, "X.HEIC"));
+    let mut wr = w.cat.writer().unwrap();
+    let x = wr.assets_due_for_media(w.acc_a, None, 10).unwrap()[0];
+    let files = wr.media_inputs(x).unwrap().unwrap().files;
+    assert!(wr.mark_media_planned_as_read(x, &files, T0).unwrap());
+    // The thumbnail fails for good: planned again, without it.
+    let thumb = files
+        .iter()
+        .find(|f| f.kind == FileKind::Thumb)
+        .unwrap()
+        .file;
+    let policy = RetryPolicy {
+        max_attempts: 1,
+        base_delay_ms: 1,
+        max_delay_ms: 1,
+    };
+    wr.claim_downloads(w.acc_a, 10, 60_000, T0).unwrap();
+    assert_eq!(
+        wr.fail_download(thumb, "gone", false, &policy, None, T0)
+            .unwrap(),
+        FileState::Failed
+    );
+    assert_eq!(wr.assets_due_for_media(w.acc_a, None, 10).unwrap(), [x]);
 }

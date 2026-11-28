@@ -574,6 +574,8 @@ impl Engine {
         // earlier run, or by versions before 0.1.2) go to their dated
         // folders first.
         if !dry {
+            let lock = self.planning_lock(account);
+            let _planning = lock.lock().await;
             self.date_undated_quietly(acct, settings).await?;
         }
         self.progress(account, run, Phase::Listing, Counters::default());
@@ -644,6 +646,11 @@ impl Engine {
             .as_ref()
             .map(|d| tokio::spawn(d.clone().run(done_rx)));
         let ticker = self.spawn_ticker(account, run, downloader.clone());
+        // The media work of what lands is planned as the downloads go, so
+        // that the website shows Apple's renditions without waiting for the
+        // end of a sync that may take days.
+        let planner =
+            (downloader.is_some() && inner.media.is_some()).then(|| self.spawn_planner(account));
 
         let mut reports = Vec::new();
         let mut plan = dry.then(DryRunPlan::default);
@@ -683,6 +690,13 @@ impl Engine {
             None => Ok(()),
         };
         ticker.abort();
+        // No media planning from here on until the run's own at its end:
+        // what follows moves and removes files.
+        if let Some(p) = planner {
+            p.finish().await;
+        }
+        let planning_lock = self.planning_lock(account);
+        let planning = planning_lock.lock().await;
         if let Some(e) = walk_error {
             return Err(e);
         }
@@ -798,6 +812,7 @@ impl Engine {
                 }
             }
         }
+        drop(planning);
         let downloads = downloader.map(|d| d.report()).unwrap_or_default();
         // Plan the media work of what landed; the jobs run on their own. A
         // failure here is recorded and does not fail the sync: the next run
@@ -850,8 +865,9 @@ impl Engine {
         })
     }
 
-    /// [`Engine::date_undated_files`]; a failure is logged and leaves the
-    /// files for the next run.
+    /// [`Engine::date_undated_files`], called with the account's planning
+    /// lock held (media jobs name their input by its path). A failure is
+    /// logged and leaves the files for the next run.
     async fn date_undated_quietly(&self, acct: &Account, settings: &AccountSettings) -> Result<()> {
         match self.date_undated_files(acct, settings).await {
             Ok(_) => Ok(()),
@@ -1324,6 +1340,43 @@ impl Engine {
         Ok(())
     }
 
+    /// Plans, every `media_plan_interval`, the media work of the items
+    /// whose files landed, until [`Planner::finish`].
+    fn spawn_planner(&self, account: AccountId) -> Planner {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let me = self.clone();
+        let (s, w) = (stop.clone(), wake.clone());
+        let every = self
+            .inner
+            .config
+            .media_plan_interval
+            .max(Duration::from_millis(10));
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    () = tokio::time::sleep(every) => {}
+                    () = w.notified() => {}
+                }
+                if s.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                if let Err(e) = me.plan_media_beside_sync(account, &s).await {
+                    tracing::warn!(
+                        account = account.get(),
+                        error = %e,
+                        "planning media work beside the sync failed"
+                    );
+                }
+            }
+        });
+        Planner {
+            stop,
+            wake,
+            task: Some(task),
+        }
+    }
+
     fn spawn_ticker(
         &self,
         account: AccountId,
@@ -1377,6 +1430,33 @@ impl Engine {
             phase,
             counters,
         });
+    }
+}
+
+/// The media planning beside a sync's downloads.
+struct Planner {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    wake: Arc<tokio::sync::Notify>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Planner {
+    /// Stops it and waits until a planning under way has stopped.
+    async fn finish(mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.wake.notify_one();
+        if let Some(t) = self.task.take() {
+            let _ = t.await;
+        }
+    }
+}
+
+impl Drop for Planner {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(t) = &self.task {
+            t.abort();
+        }
     }
 }
 

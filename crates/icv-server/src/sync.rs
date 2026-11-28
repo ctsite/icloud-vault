@@ -555,6 +555,11 @@ pub(crate) async fn forward_engine_events(state: AppState) {
                     crate::media::job_done(&state, account);
                 }
             }
+            Ok(EngineEvent::MediaPlanned {
+                account,
+                jobs_queued,
+                ..
+            }) => crate::media::planned(&state, account, jobs_queued),
             Err(broadcast::error::RecvError::Lagged(n)) => {
                 tracing::debug!(missed = n, "the engine's events came too fast");
             }
