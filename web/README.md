@@ -73,6 +73,10 @@ screen (with the user menu and the account filter open), light and dark, at
 1440 and 390 px wide, in Traditional Chinese (`1440-light/`…) and, for the
 screens with the most text, in English (`en-1440-light/`…).
 
+`ICV_E2E_CPU_SLOWDOWN=6 npm run test:e2e` runs every test's page with the CPU
+slowed six times (Chrome's throttling), to bring out tests that pass only on a
+fast machine; give it room with `-- --timeout 120000`. It is off unless set.
+
 The end-to-end tests use `channel: 'chrome'`, the Google Chrome already on the
 machine; Playwright does not download browsers. They run against `vite
 preview`, which sends the same Content-Security-Policy the server must send

@@ -12,7 +12,25 @@ export const test = base.extend<{
   problems: string[]
   serverMayGoAway: boolean
   serverMayBeBusy: boolean
+  /** How many times the CPU is slowed (1: not at all). */
+  cpuSlowdown: number
 }>({
+  /**
+   * `ICV_E2E_CPU_SLOWDOWN=6` runs every page with the CPU slowed that many
+   * times (Chrome's throttling), to bring out tests that pass only because
+   * the machine is fast. Off unless set.
+   */
+  cpuSlowdown: [
+    async ({ page }, use) => {
+      const rate = Number(process.env.ICV_E2E_CPU_SLOWDOWN ?? 1)
+      if (rate > 1) {
+        const cdp = await page.context().newCDPSession(page)
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate })
+      }
+      await use(rate)
+    },
+    { auto: true },
+  ],
   /**
    * Set for tests where the mock server is unreachable on purpose (an upgrade
    * restarting it): failed API requests and the stream's reconnects are then expected.
