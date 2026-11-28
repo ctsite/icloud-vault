@@ -304,8 +304,10 @@ export type AssetDetailView = {
   description?: string | null
   keywords: string[]
   location?: null | LocationView
-  /** Address text. */
+  /** Where it was taken, in English: the names of its place with the
+   * country (`placeName.full.en`). */
   place?: string | null
+  placeName?: null | PlaceNameView
   /** The renditions show the edited version. */
   edited: boolean
   /** `present`, `recently_deleted` or `gone`. */
@@ -541,8 +543,9 @@ export type BucketView = {
    * lists the items just before it. */
   start: string
   /** Day groups of the capture order: where most of the day's items were
-   * taken. */
+   * taken, in English (`placeName.short.en`). */
   place?: string | null
+  placeName?: null | PlaceNameView
 }
 
 export type CameraCount = {
@@ -1484,6 +1487,14 @@ export type ListFacets = {
   media: MediaCounts
 }
 
+/** A name in the website's languages. */
+export type LocalText = {
+  en: string
+  /** Traditional Chinese (the English name for a part without a Chinese
+   * one). */
+  zhHant: string
+}
+
 export type LocationsView = {
   drives: DriveLocationView[]
   leftIcloud: CountView
@@ -1567,11 +1578,6 @@ export type MyChannelChange = {
 
 export type MyChannelList = {
   items: MyChannel[]
-}
-
-export type NamedCount = {
-  name: string
-  count: number
 }
 
 /** A problem with the network that people should know about. */
@@ -1956,6 +1962,27 @@ export type PasswordResetResult = {
 export type PausedAccountView = {
   id: string
   name: string
+}
+
+/** Where an item was taken, by name: found from its location with the
+ * program's offline place data (GeoNames). */
+export type PlaceNameView = {
+  /** The two most specific names (`Xinyi District, Taipei City`). */
+  short: LocalText
+  /** All of them, with the country (`Xinyi District, Taipei City,
+   * Taiwan`). */
+  full: LocalText
+  /** ISO 3166-1 alpha-2. */
+  country: string
+}
+
+/** A place items were taken at. */
+export type PlaceSuggestion = {
+  /** In English (`placeName.short.en`); the `place` filter finds its
+   * items by it, or by the short name in another language. */
+  name: string
+  count: number
+  placeName: PlaceNameView
 }
 
 /** What a run would do. */
@@ -2378,7 +2405,7 @@ export type SearchRowView = FileItemView & {
 export type SearchSuggestions = {
   albums: AlbumSuggestion[]
   keywords: KeywordSuggestion[]
-  places: NamedCount[]
+  places: PlaceSuggestion[]
   cameras: CameraCount[]
   labels: LabelSuggestionView[]
   /** Files and folders of the drives the caller sees. */
