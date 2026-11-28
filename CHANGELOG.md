@@ -11,6 +11,32 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
+## 0.1.2 - 2026-11-28
+
+The album fills in while a first sync is still downloading, instead of
+showing grey tiles until the sync is over, and videos show their real
+length.
+
+### Fixed
+
+- The album showed only grey tiles until a sync was over, which can take
+  hours or days for the first sync of a large library: Apple's thumbnails
+  and previews already downloaded were put to use only at the end. They now
+  show a few seconds after they land, and the album fills in without a
+  reload. Previews made on the NAS are also planned while a sync runs.
+- Videos showed a length a thousand times too long (a 14-second clip as
+  about four hours): iCloud gives the length in milliseconds. The lengths
+  already stored are corrected when the new version starts.
+- An original that came before iCloud had listed its photo was filed under
+  `1970/01/01`. Originals now wait for their photo's date, and the few that
+  never get one go to a folder named `Undated`. Files that earlier versions
+  put under 1970 move to their dated folders at the next sync.
+- On a phone, the button that opens the hidden photos after the password
+  could sit under the tab bar, out of reach; the photos now also open at
+  the top.
+- When Apple refused a saved password and the website asked for it again,
+  the password field did not always get the focus.
+
 ## 0.1.1 - 2026-11-28
 
 Installed with the QNAP package, the website's ports are changed on the
