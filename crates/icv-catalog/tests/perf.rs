@@ -581,6 +581,36 @@ fn hundred_thousand_assets() {
     }
     drop(r);
 
+    // The places of a catalog an earlier version made: every item with a
+    // location named again, in the background's batches.
+    let due = {
+        let conn = rusqlite::Connection::open(w.dir.path().join("catalog.db")).unwrap();
+        conn.execute_batch("UPDATE assets SET place_id = NULL, place_version = NULL")
+            .unwrap();
+        conn.query_row(
+            "SELECT count(*) FROM assets WHERE latitude IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    let start = Instant::now();
+    let (mut batches, mut slowest) = (0, Duration::ZERO);
+    loop {
+        let one = Instant::now();
+        let f = w.cat.writer().unwrap().fill_places(FILL_BATCH).unwrap();
+        slowest = slowest.max(one.elapsed());
+        batches += 1;
+        if !f.more {
+            break;
+        }
+    }
+    println!(
+        "places: {due} items named again in {batches} batches of {FILL_BATCH}: {} (slowest batch {})",
+        ms(start.elapsed()),
+        ms(slowest)
+    );
+
     // The vault: 30% of account A's photos leave iCloud (a third of them
     // with an album relation Apple drops), and stay.
     let leave = Instant::now();
