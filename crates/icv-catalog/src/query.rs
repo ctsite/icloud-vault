@@ -26,6 +26,7 @@ use crate::model::{
     Area, DerivativeSource, Destination, FileKind, FileState, IcloudState, MediaFlags, MediaKind,
     Purpose, SmartAlbum, parse_word,
 };
+use crate::places::PlaceLabel;
 use crate::scope::{Narrowing, Scope, Viewer};
 use crate::sql::{parse_json, parse_strings, placeholders};
 use crate::time::{DAY_MS, Day, Month};
@@ -262,7 +263,8 @@ pub struct AssetDetail {
     pub description: Option<String>,
     pub keywords: Vec<String>,
     pub location: Option<Location>,
-    pub place: Option<String>,
+    /// Where it was taken, by name (found from the location).
+    pub place: Option<PlaceLabel>,
     pub orientation: Option<i64>,
     pub burst_id: Option<String>,
     pub subtype: Option<i64>,
@@ -1305,10 +1307,10 @@ pub(crate) fn detail_of(c: &Connection, asset: AssetId) -> Result<AssetDetail> {
         ))?
         .query_row([asset], summary_from_row)?;
     fill_thumbs(c, std::slice::from_mut(&mut summary))?;
-    let mut detail = c
+    let (mut detail, place_id) = c
         .prepare_cached(
             "SELECT record_name, added_at, tz_offset, tz_name, title, description, keywords,
-                    latitude, longitude, altitude, place, orientation, burst_id, subtype,
+                    latitude, longitude, altitude, place_id, orientation, burst_id, subtype,
                     subtype_v2, hdr_type, edited, adjustment, contributors, icloud_state,
                     left_icloud_at, trashed_at, first_seen_at, updated_at
              FROM assets WHERE id = ?1",
@@ -1319,7 +1321,8 @@ pub(crate) fn detail_of(c: &Connection, asset: AssetId) -> Result<AssetDetail> {
             let lon: Option<f64> = r.get(8)?;
             let adjustment: Option<String> = r.get(17)?;
             let contributors: Option<String> = r.get(18)?;
-            Ok(AssetDetail {
+            let place_id: Option<i64> = r.get(10)?;
+            let detail = AssetDetail {
                 summary: summary.clone(),
                 record_name: r.get(0)?,
                 added_at: r.get(1)?,
@@ -1336,7 +1339,7 @@ pub(crate) fn detail_of(c: &Connection, asset: AssetId) -> Result<AssetDetail> {
                     }),
                     _ => None,
                 },
-                place: r.get(10)?,
+                place: None,
                 orientation: r.get(11)?,
                 burst_id: r.get(12)?,
                 subtype: r.get(13)?,
@@ -1356,8 +1359,12 @@ pub(crate) fn detail_of(c: &Connection, asset: AssetId) -> Result<AssetDetail> {
                 exif: None,
                 albums: Vec::new(),
                 annotations: Vec::new(),
-            })
+            };
+            Ok((detail, place_id))
         })?;
+    if let Some(id) = place_id {
+        detail.place = crate::places::labels(c, &[id])?.remove(&id);
+    }
     let master = master_of(c, asset)?;
     if let Some(m) = master {
         detail.master = Some(

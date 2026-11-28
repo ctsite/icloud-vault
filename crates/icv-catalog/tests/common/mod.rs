@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
 use icv_catalog::time::now_ms;
 use icv_catalog::*;
 use serde_json::json;
@@ -309,4 +311,56 @@ pub fn download_all(cat: &Catalog, account: AccountId, run: Option<SyncRunId>) -
         }
     }
     announced
+}
+
+/// Names places by an item's latitude: [`place_at`]`(i)` is a location it
+/// names `names[i]` (a locality without a Chinese name in the made-up
+/// country `Q`, with no region), any other location none.
+pub struct NamedPlaces {
+    pub names: Vec<String>,
+    pub version: i64,
+}
+
+impl PlaceResolver for NamedPlaces {
+    fn version(&self) -> i64 {
+        self.version
+    }
+
+    fn resolve(&self, latitude: f64, longitude: f64) -> Option<PlaceInput> {
+        if longitude != 0.0 || latitude.fract() != 0.0 || latitude < 0.0 {
+            return None;
+        }
+        let name = self.names.get(latitude as usize)?;
+        Some(PlaceInput {
+            key: format!("test-{latitude}"),
+            country_code: "QQ".into(),
+            country: PlaceName {
+                en: "Q".into(),
+                zh_hant: None,
+            },
+            region: None,
+            locality: Some(PlaceName {
+                en: name.clone(),
+                zh_hant: None,
+            }),
+            aliases: Vec::new(),
+        })
+    }
+}
+
+/// A location [`NamedPlaces`] names with its `i`-th name.
+pub fn place_at(i: usize) -> Location {
+    Location {
+        latitude: i as f64,
+        longitude: 0.0,
+        altitude: None,
+    }
+}
+
+/// Lets the catalog name places with [`NamedPlaces`] of `names`.
+pub fn name_places(cat: &Catalog, names: &[&str]) {
+    cat.set_place_resolver(Arc::new(NamedPlaces {
+        names: names.iter().map(|n| (*n).to_owned()).collect(),
+        version: 1,
+    }));
 }

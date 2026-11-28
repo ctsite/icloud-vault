@@ -249,7 +249,6 @@ pub fn asset(a: &Asset, raw: Option<String>, versions: &Versions) -> AssetRecord
             longitude: l.longitude,
             altitude: l.altitude,
         }),
-        place: None,
         burst_id: a.burst_id.clone(),
         burst_flags: a.burst_flags,
         subtype: a.subtype,

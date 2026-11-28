@@ -39,6 +39,7 @@ pub mod hooks;
 pub mod layout;
 pub mod mapping;
 pub mod media;
+pub mod places;
 pub mod progress;
 pub mod rearrange;
 pub mod schedule;
@@ -145,13 +146,17 @@ pub struct Hold {
 
 impl Engine {
     /// An engine over `catalog`. `media` runs the media jobs; without it
-    /// none are planned.
+    /// none are planned. The catalog names the places of what syncs bring
+    /// with the built-in place data, unless it was given other names.
     pub fn new(
         catalog: Catalog,
         config: EngineConfig,
         sessions: Arc<dyn SessionStore>,
         media: Option<MediaProcessor>,
     ) -> Self {
+        if catalog.place_resolver().is_none() {
+            catalog.set_place_resolver(places::resolver());
+        }
         let (events, _) = broadcast::channel(256);
         let global = config.global_downloads.max(1);
         Self {

@@ -64,6 +64,7 @@ const PLACES: [&str; 4] = ["Lisbon", "Porto", "50% Bay_side", "\u{53f0}\u{5317}"
 
 fn build(seed: u64, n: usize) -> Fixture {
     let w = world();
+    name_places(&w.cat, &PLACES);
     let shared = library(&w.cat, w.acc_a, "SharedSync-0001", LibraryKind::Shared);
     let mut g = Lcg(seed);
     let libs = [(w.lib_a, "a"), (w.lib_b, "b"), (shared, "s")];
@@ -88,10 +89,10 @@ fn build(seed: u64, n: usize) -> Fixture {
             MediaKind::Photo
         };
         a.flags = MediaFlags(g.below(8) & 0b111);
+        // At one of the places, or at a location with no place.
         if g.chance(40) {
-            a.place = Some(PLACES[usize::try_from(g.below(4)).unwrap()].to_owned());
-        }
-        if g.chance(30) {
+            a.location = Some(place_at(usize::try_from(g.below(4)).unwrap()));
+        } else if g.chance(30) {
             a.location = Some(Location {
                 latitude: 38.7,
                 longitude: -9.1,
@@ -185,8 +186,9 @@ fn build(seed: u64, n: usize) -> Fixture {
     let rows: Vec<Row> = conn
         .prepare(
             "SELECT id, library_id, account_id, area, hidden, sort_key, trashed_at, left_icloud_at,
-                    media_kind, flags, favorite, icloud_state, latitude IS NOT NULL, place
-             FROM assets",
+                    media_kind, flags, favorite, icloud_state, latitude IS NOT NULL,
+                    (SELECT short_en FROM places p WHERE p.id = a.place_id)
+             FROM assets a",
         )
         .unwrap()
         .query_map([], |r| {
@@ -788,7 +790,12 @@ fn day_groups_of_the_capture_order_name_the_most_common_place() {
             .iter()
             .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
             .map(|(p, _)| (*p).to_owned());
-        assert_eq!(bucket.place, best, "{}", bucket.key);
+        assert_eq!(
+            bucket.place.as_ref().map(|p| p.short.en.clone()),
+            best,
+            "{}",
+            bucket.key
+        );
         if best.is_some() {
             seen += 1;
         }

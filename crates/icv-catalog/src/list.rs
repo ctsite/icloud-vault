@@ -31,6 +31,7 @@ use crate::error::{Error, Result};
 use crate::fts;
 use crate::ids::{AccountId, AlbumId, AssetId, LibraryId, UserId};
 use crate::model::{Area, MediaFlags, MediaKind};
+use crate::places::{self, PlaceLabel};
 use crate::query::{AssetSummary, Cursor, summaries};
 use crate::scope::{Narrowing, Scope, Viewer};
 use crate::sql::placeholders;
@@ -98,7 +99,8 @@ pub struct ListQuery<'a> {
     pub media: Option<MediaTypes>,
     /// A camera model, exactly, case aside.
     pub camera: Option<&'a str>,
-    /// Text the place name contains, case aside.
+    /// Text one of the names of the place contains (in English or in
+    /// Chinese, either way of writing Tai), case aside.
     pub place: Option<&'a str>,
     pub has_location: Option<bool>,
     /// Only items annotated in this namespace.
@@ -195,8 +197,8 @@ pub struct ListBucket {
     /// `PageAt::Before(start)` the items just before it.
     pub start: Cursor,
     /// Day groups of the capture order: the place most of the day's items
-    /// name.
-    pub place: Option<String>,
+    /// were taken at.
+    pub place: Option<PlaceLabel>,
 }
 
 /// The groups of a list, first group first.
@@ -472,8 +474,11 @@ fn plan(
     }
     if let Some(place) = q.place.map(str::trim).filter(|p| !p.is_empty()) {
         cond.push(
-            "a.place LIKE ? ESCAPE '\\'",
-            [Sql::Text(format!("%{}%", like_escape(&clip(place))))],
+            "a.place_id IN (SELECT id FROM places WHERE search LIKE ? ESCAPE '\\')",
+            [Sql::Text(format!(
+                "%{}%",
+                like_escape(&clip(place).to_lowercase())
+            ))],
         );
     }
     if let Some(ns) = q.annotation_namespace {
@@ -1036,31 +1041,38 @@ fn read_buckets(
     })
 }
 
-/// For each capture day of the list, the place most of its items name.
-fn day_places(conn: &Connection, plan: &Plan) -> Result<HashMap<String, String>> {
+/// For each capture day of the list, the place most of its items were
+/// taken at (of two as many, the one whose English label comes first).
+fn day_places(conn: &Connection, plan: &Plan) -> Result<HashMap<String, PlaceLabel>> {
     let (from, args) = plan.aggregate_source();
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {DAY_NUMBER} AS d, a.place, count(*) {from} AND a.place IS NOT NULL
-         GROUP BY d, a.place"
+        "SELECT {DAY_NUMBER} AS d, a.place_id, count(*) {from} AND a.place_id IS NOT NULL
+         GROUP BY d, a.place_id"
     ))?;
-    let mut best: HashMap<i64, (i64, String)> = HashMap::new();
-    let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
-        ))
-    })?;
-    for row in rows {
-        let (day, place, n) = row?;
-        let e = best.entry(day).or_insert((0, String::new()));
-        if n > e.0 || (n == e.0 && place < e.1) {
-            *e = (n, place);
+    let rows: Vec<(i64, i64, i64)> = stmt
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut ids: Vec<i64> = rows.iter().map(|r| r.1).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let labels = places::labels(conn, &ids)?;
+    let mut best: HashMap<i64, (i64, &PlaceLabel)> = HashMap::new();
+    for (day, place, n) in &rows {
+        let Some(label) = labels.get(place) else {
+            continue;
+        };
+        match best.get(day) {
+            Some((m, l)) if *m > *n || (*m == *n && l.short.en <= label.short.en) => {}
+            _ => {
+                best.insert(*day, (*n, label));
+            }
         }
     }
     Ok(best
         .into_iter()
-        .map(|(d, (_, p))| (Day::from_number(d).to_string(), p))
+        .map(|(d, (_, l))| (Day::from_number(d).to_string(), l.clone()))
         .collect())
 }
 

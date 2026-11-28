@@ -54,6 +54,7 @@ pub mod migrations;
 mod model;
 mod notifications;
 mod passkeys;
+mod places;
 mod query;
 mod scope;
 mod server;
@@ -115,6 +116,7 @@ pub use model::{
 };
 pub use notifications::{Channel, Notification};
 pub use passkeys::{AddRefused, NewPasskey, Passkey, PasskeySummary};
+pub use places::{FILL_BATCH, PlaceFill, PlaceInput, PlaceLabel, PlaceName, PlaceResolver};
 pub use query::{
     AlbumRef, AlbumSummary, AssetDetail, AssetFilter, AssetSummary, Bucket, BucketKey, Counts,
     Cursor, DerivativeLocation, DerivativeSummary, FileLocation, FileSummary, Granularity,

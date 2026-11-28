@@ -622,3 +622,60 @@ fn a_run_leaves_other_accounts_partial_downloads_alone() {
     );
     assert!(!orphan.exists(), "a partial file of no download is removed");
 }
+
+/// The place, by its English label, and the version of the place data
+/// that looked for it, of each item by its file name.
+fn places(h: &Harness) -> Vec<(String, Option<String>, Option<i64>)> {
+    let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
+    conn.prepare(
+        "SELECT m.filename, p.short_en, a.place_version FROM assets a
+         JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
+         LEFT JOIN places p ON p.id = a.place_id ORDER BY m.filename",
+    )
+    .unwrap()
+    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+#[test]
+fn items_are_named_by_where_they_were_taken_as_they_arrive() {
+    let h = Harness::new();
+    let version = Some(icv_engine::places::BuiltInPlaces::data_version());
+    // Taipei 101, the sea 100 km east of Taiwan, and no location.
+    let mut taipei = NewItem::photo(1);
+    taipei.location = Some((25.0340, 121.5645));
+    let a = h.fake.add(1, taipei);
+    let mut sea = NewItem::photo(2);
+    sea.location = Some((23.5, 122.5));
+    h.fake.add(2, sea);
+    h.fake.add_photos(3, 1);
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(
+        places(&h),
+        [
+            (
+                "IMG_0001.HEIC".to_owned(),
+                Some("Xinyi District, Taipei City".to_owned()),
+                version
+            ),
+            ("IMG_0002.HEIC".to_owned(), None, version),
+            ("IMG_0003.HEIC".to_owned(), None, None),
+        ]
+    );
+    // Moved to Kiyomizu-dera: named again; a favourite keeps its place.
+    h.fake.locate(&a, Some((34.9949, 135.7850)));
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(places(&h)[0].1.as_deref(), Some("Kyoto"));
+    h.fake.favorite(&a, true);
+    h.sync(SyncMode::Auto);
+    assert_eq!(places(&h)[0].1.as_deref(), Some("Kyoto"));
+    // Its location forgotten: no place.
+    h.fake.locate(&a, None);
+    h.sync(SyncMode::Auto);
+    assert_eq!(places(&h)[0], ("IMG_0001.HEIC".to_owned(), None, None));
+    h.check_invariants();
+}

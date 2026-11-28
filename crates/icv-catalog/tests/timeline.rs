@@ -256,6 +256,7 @@ fn smart_albums_filters_and_narrowing() {
 fn search_finds_words_in_every_field_and_any_script() {
     let w = world();
     let v = viewer(&w.cat, w.alice);
+    name_places(&w.cat, &["\u{4fe1}\u{7fa9}\u{5340}"]);
     // Han text without spaces: "Taipei 101 at night" and a place name.
     let title = "\u{53f0}\u{5317}101\u{591c}\u{666f}";
     let mut changes = pair("x", T0, "IMG_4021.HEIC");
@@ -263,7 +264,7 @@ fn search_finds_words_in_every_field_and_any_script() {
         a.title = Some(title.into());
         a.description = Some("Fireworks over the river".into());
         a.keywords = vec!["Festival".into(), "Caf\u{e9}".into()];
-        a.place = Some("\u{4fe1}\u{7fa9}\u{5340}".into());
+        a.location = Some(place_at(0));
         a.favorite = true;
     }
     changes.extend(pair("y", T0 - DAY, "IMG_4022.MOV"));

@@ -15,7 +15,7 @@ use crate::error::Result;
 use crate::sql::parse_strings;
 
 /// Han ideographs, kana and bopomofo: scripts written without spaces.
-fn is_unspaced(c: char) -> bool {
+pub(crate) fn is_unspaced(c: char) -> bool {
     matches!(c,
         '\u{3040}'..='\u{30FF}'   // Hiragana, Katakana
         | '\u{3100}'..='\u{312F}' // Bopomofo
@@ -69,7 +69,8 @@ pub(crate) fn match_query(input: &str) -> Option<String> {
 
 /// Recomputes the index row of one asset from what the catalog holds:
 /// title, description, keywords, the master's file name, the names of the
-/// albums it is in, its place name, and the text of its annotations.
+/// albums it is in, every form of its place's names, and the text of its
+/// annotations.
 pub(crate) fn reindex_asset(conn: &Connection, asset: i64) -> Result<()> {
     let row: Option<(
         Option<String>,
@@ -81,10 +82,11 @@ pub(crate) fn reindex_asset(conn: &Connection, asset: i64) -> Result<()> {
         String,
     )> = conn
         .prepare_cached(
-            "SELECT a.title, a.description, a.keywords, m.filename, a.place, a.library_id,
+            "SELECT a.title, a.description, a.keywords, m.filename, p.search, a.library_id,
                     a.record_name
              FROM assets a
              LEFT JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
+             LEFT JOIN places p ON p.id = a.place_id
              WHERE a.id = ?1",
         )?
         .query_row([asset], |r| {

@@ -14,13 +14,14 @@
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::error::{Error, Result};
 use crate::migrations::{self, MIGRATIONS, MigrationReport};
+use crate::places::PlaceResolver;
 use crate::time::Clock;
 
 /// How a catalog is opened.
@@ -62,6 +63,8 @@ struct Inner {
     readers: Option<ReaderPool>,
     path: Option<PathBuf>,
     migration: MigrationReport,
+    /// Names the places of items from their coordinates, once set.
+    places: RwLock<Option<Arc<dyn PlaceResolver>>>,
 }
 
 impl Catalog {
@@ -102,6 +105,7 @@ impl Catalog {
                 }),
                 path: Some(path),
                 migration,
+                places: RwLock::new(None),
             }),
             clock: Clock::system(),
         })
@@ -120,6 +124,7 @@ impl Catalog {
                 readers: None,
                 path: None,
                 migration,
+                places: RwLock::new(None),
             }),
             clock: Clock::system(),
         })
@@ -168,7 +173,28 @@ impl Catalog {
     pub fn writer(&self) -> Result<Writer<'_>> {
         Ok(Writer {
             conn: lock(&self.inner.writer),
+            places: self.place_resolver(),
         })
+    }
+
+    /// Lets the catalog name the places of items from their coordinates:
+    /// the batches a sync writes from now on, and [`Writer::fill_places`]
+    /// for the rest. Shared by every clone of the catalog.
+    pub fn set_place_resolver(&self, resolver: Arc<dyn PlaceResolver>) {
+        *self
+            .inner
+            .places
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(resolver);
+    }
+
+    /// The resolver [`Catalog::set_place_resolver`] set.
+    pub fn place_resolver(&self) -> Option<Arc<dyn PlaceResolver>> {
+        self.inner
+            .places
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The schema version of this catalog.
@@ -371,6 +397,7 @@ impl Reader<'_> {
 /// never fail half way on a lock upgrade.
 pub struct Writer<'a> {
     conn: MutexGuard<'a, Connection>,
+    pub(crate) places: Option<Arc<dyn PlaceResolver>>,
 }
 
 impl Writer<'_> {

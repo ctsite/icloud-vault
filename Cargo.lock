@@ -1274,6 +1274,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "icv-catalog",
+ "icv-geo",
  "icv-icloud",
  "icv-media",
  "icv-testkit",

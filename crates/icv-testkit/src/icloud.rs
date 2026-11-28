@@ -840,6 +840,11 @@ impl Fake {
         self.change_asset(asset, true, |i| i.state = ItemState::Expunged);
     }
 
+    /// Moves where an item was taken (or forgets it, with `None`).
+    pub fn locate(&self, asset: &str, location: Option<(f64, f64)>) {
+        self.change_asset(asset, false, |i| i.location = location);
+    }
+
     /// Edits an item: a new edited full-size rendition on the asset.
     pub fn edit(&self, asset: &str) {
         let key = {

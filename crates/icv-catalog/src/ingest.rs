@@ -13,7 +13,7 @@
 //! asset before its master); links are kept as record names and resolved
 //! when read.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -26,6 +26,7 @@ use crate::files::{self, Owner};
 use crate::fts;
 use crate::ids::{AccountId, AssetId, LibraryId, SyncRunId};
 use crate::model::{Area, Destination, FileKind, IcloudState, MediaFlags, MediaKind};
+use crate::places;
 use crate::sql::{fnv1a, json_strings};
 
 /// One file iCloud has for an asset or master.
@@ -82,7 +83,6 @@ pub struct AssetRecord {
     pub description: Option<String>,
     pub keywords: Vec<String>,
     pub location: Option<Location>,
-    pub place: Option<String>,
     pub burst_id: Option<String>,
     pub burst_flags: Option<i64>,
     pub subtype: Option<i64>,
@@ -349,7 +349,9 @@ fn visible_hash(a: &AssetRecord) -> Result<i64> {
         description: a.description.as_deref(),
         keywords: &a.keywords,
         location: a.location,
-        place: a.place.as_deref(),
+        // Places are found from the location, which counts already; the
+        // field stays so that the hashes of earlier versions stay valid.
+        place: None,
         adjustment: a.adjustment.as_ref(),
         master: a.master_record.as_deref(),
         burst_id: a.burst_id.as_deref(),
@@ -605,13 +607,13 @@ fn write_asset(
                  taken_at, added_at, tz_offset, tz_name, sort_key, area, media_kind, flags,
                  favorite, hidden, icloud_state, left_icloud_at, icloud_expires_at, width,
                  height, orientation, duration_ms, title, description, keywords, latitude,
-                 longitude, altitude, place, burst_id, burst_flags, subtype, subtype_v2, hdr_type,
+                 longitude, altitude, burst_id, burst_flags, subtype, subtype_v2, hdr_type,
                  edited, adjustment, contributors, meta_hash, extract_version, seen_enumeration,
                  first_seen_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 CASE WHEN ?16 <> 0 THEN ?41 END, ?17,
-                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33,
-                 ?34, ?35, ?36, ?37, ?38, coalesce(?39, 0), ?40, ?41)
+                 CASE WHEN ?16 <> 0 THEN ?40 END, ?17,
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32,
+                 ?33, ?34, ?35, ?36, ?37, coalesce(?38, 0), ?39, ?40)
              ON CONFLICT (library_id, record_name) DO UPDATE SET
                  change_tag = excluded.change_tag, master_record = excluded.master_record,
                  taken_at = excluded.taken_at, added_at = excluded.added_at,
@@ -629,7 +631,13 @@ fn write_asset(
                  title = excluded.title, description = excluded.description,
                  keywords = excluded.keywords, latitude = excluded.latitude,
                  longitude = excluded.longitude, altitude = excluded.altitude,
-                 place = excluded.place, burst_id = excluded.burst_id,
+                 -- The place was found from the coordinates: found again when
+                 -- they change.
+                 place_id = CASE WHEN latitude IS excluded.latitude
+                                  AND longitude IS excluded.longitude THEN place_id END,
+                 place_version = CASE WHEN latitude IS excluded.latitude
+                                       AND longitude IS excluded.longitude THEN place_version END,
+                 burst_id = excluded.burst_id,
                  burst_flags = excluded.burst_flags, subtype = excluded.subtype,
                  subtype_v2 = excluded.subtype_v2, hdr_type = excluded.hdr_type,
                  edited = excluded.edited, adjustment = excluded.adjustment,
@@ -668,20 +676,19 @@ fn write_asset(
                 a.location.map(|l| l.latitude),              // 25
                 a.location.map(|l| l.longitude),             // 26
                 a.location.and_then(|l| l.altitude),         // 27
-                a.place,                                     // 28
-                a.burst_id,                                  // 29
-                a.burst_flags,                               // 30
-                a.subtype,                                   // 31
-                a.subtype_v2,                                // 32
-                a.hdr_type,                                  // 33
-                a.adjustment.is_some(),                      // 34
-                a.adjustment.as_ref().map(Value::to_string), // 35
-                json_strings(&a.contributors),               // 36
-                hash,                                        // 37
-                ctx.extract_version,                         // 38
-                ctx.enumeration,                             // 39
-                first_seen,                                  // 40
-                ctx.now,                                     // 41
+                a.burst_id,                                  // 28
+                a.burst_flags,                               // 29
+                a.subtype,                                   // 30
+                a.subtype_v2,                                // 31
+                a.hdr_type,                                  // 32
+                a.adjustment.is_some(),                      // 33
+                a.adjustment.as_ref().map(Value::to_string), // 34
+                json_strings(&a.contributors),               // 35
+                hash,                                        // 36
+                ctx.extract_version,                         // 37
+                ctx.enumeration,                             // 38
+                first_seen,                                  // 39
+                ctx.now,                                     // 40
             ],
             |r| r.get(0),
         )?;
@@ -1316,6 +1323,7 @@ impl Writer<'_> {
     /// Applies a batch of changes and saves the zone's new token, all in
     /// one transaction.
     pub fn apply_changes(&mut self, batch: &ChangeBatch<'_>, now: i64) -> Result<ApplyStats> {
+        let places = self.places.clone();
         let tx = self.tx()?;
         let account = library_account(&tx, batch.library)?;
         if let Some(generation) = batch.enumeration {
@@ -1370,6 +1378,13 @@ impl Writer<'_> {
                 {
                     upsert_master(&tx, &mut ctx, m)?;
                 }
+            }
+        }
+        // The places of the items written (new, or with new coordinates).
+        if let Some(resolver) = places {
+            let mut cache = HashMap::new();
+            for id in &ctx.fts {
+                places::name_asset(&tx, resolver.as_ref(), *id, &mut cache)?;
             }
         }
         finish(&tx, &mut ctx)?;

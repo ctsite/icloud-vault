@@ -12,6 +12,7 @@ publish.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 getrandom = { version = "0.3", features = ["std"] }
 icv-catalog = { path = "../icv-catalog" }
+icv-geo = { path = "../icv-geo" }
 icv-icloud = { path = "../icv-icloud" }
 icv-media = { path = "../icv-media" }
 serde = { version = "1", features = ["derive"] }

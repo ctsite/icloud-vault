@@ -12,16 +12,17 @@ use serde_json::json;
 /// and annotations that differ.
 fn world_with_metadata() -> (World, Vec<AssetId>, Vec<AssetId>) {
     let w = world();
-    for (lib, prefix, word, camera) in [
-        (w.lib_a, "a", "alpaca", "Alpha Cam"),
-        (w.lib_b, "b", "albatross", "Bravo Cam"),
+    name_places(&w.cat, &["alpaca bay", "albatross bay"]);
+    for (place, lib, prefix, word, camera) in [
+        (0, w.lib_a, "a", "alpaca", "Alpha Cam"),
+        (1, w.lib_b, "b", "albatross", "Bravo Cam"),
     ] {
         let mut changes = Vec::new();
         for i in 0..6 {
             let name = format!("{prefix}{i}");
             let mut a = asset(&name, T0 - i * HOUR);
             a.keywords = vec![word.to_owned(), format!("{word}-{}", i % 2)];
-            a.place = Some(format!("{word} bay"));
+            a.location = Some(place_at(place));
             changes.push(RecordChange::Asset(Box::new(a)));
             changes.push(RecordChange::Master(Box::new(master(
                 &name,
@@ -160,7 +161,13 @@ fn suggestions_and_options_come_only_from_the_viewers_accounts() {
         "{kw:?}"
     );
     assert_eq!(s.keywords.iter().find(|(k, _)| k == "alpaca").unwrap().1, 6);
-    assert_eq!(s.places, [("alpaca bay".to_owned(), 6)]);
+    assert_eq!(
+        s.places
+            .iter()
+            .map(|(p, n)| (p.short.en.as_str(), *n))
+            .collect::<Vec<_>>(),
+        [("alpaca bay", 6)]
+    );
     assert_eq!(s.cameras, [("Alpha Cam".to_owned(), 6)]);
     let cams = r
         .suggestions(&alice, &Narrowing::default(), "alpha c")

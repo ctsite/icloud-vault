@@ -17,6 +17,7 @@ use crate::model::{
     Area, DerivativeSource, Destination, FileKind, LibraryKind, MediaFlags, MediaKind, Purpose,
     parse_word,
 };
+use crate::places::PlaceLabel;
 use crate::query::{
     AlbumSummary, AssetDetail, ThumbRef, derivative_version, detail_of, thumbs_of, visible_asset,
 };
@@ -104,7 +105,7 @@ pub struct LabelSuggestion {
 pub struct Suggestions {
     pub albums: Vec<AlbumSummary>,
     pub keywords: Vec<(String, i64)>,
-    pub places: Vec<(String, i64)>,
+    pub places: Vec<(PlaceLabel, i64)>,
     pub cameras: Vec<(String, i64)>,
     pub labels: Vec<LabelSuggestion>,
 }
@@ -431,15 +432,13 @@ fn suggestions_in(
         );
         // Keywords and places of the items the index finds.
         let mut keywords: BTreeMap<String, i64> = BTreeMap::new();
-        let mut places: BTreeMap<String, i64> = BTreeMap::new();
+        let mut place_counts: BTreeMap<i64, i64> = BTreeMap::new();
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT a.keywords, a.place {found} AND (a.keywords IS NOT NULL OR a.place IS NOT NULL)"
+            "SELECT a.keywords, a.place_id {found}
+               AND (a.keywords IS NOT NULL OR a.place_id IS NOT NULL)"
         ))?;
         let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
-            Ok((
-                r.get::<_, Option<String>>(0)?,
-                r.get::<_, Option<String>>(1)?,
-            ))
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
         })?;
         for row in rows {
             let (kw, place) = row?;
@@ -450,14 +449,27 @@ fn suggestions_in(
                     seen.push(k);
                 }
             }
-            if let Some(p) = place
-                && matches_terms(&terms, &p)
-            {
-                *places.entry(p).or_default() += 1;
+            if let Some(p) = place {
+                *place_counts.entry(p).or_default() += 1;
             }
         }
         out.keywords = top(keywords, SUGGESTIONS);
-        out.places = top(places, SUGGESTIONS);
+        // The places whose names (any of their forms) the words start.
+        let mut places: Vec<(PlaceLabel, i64)> = Vec::new();
+        let mut search = conn.prepare_cached("SELECT search FROM places WHERE id = ?1")?;
+        let ids: Vec<i64> = place_counts.keys().copied().collect();
+        let labels = crate::places::labels(conn, &ids)?;
+        for (id, n) in place_counts {
+            let text: Option<String> = search.query_row([id], |r| r.get(0)).optional()?;
+            if let (Some(text), Some(label)) = (text, labels.get(&id))
+                && matches_terms(&terms, &text)
+            {
+                places.push((label.clone(), n));
+            }
+        }
+        places.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.short.en.cmp(&b.0.short.en)));
+        places.truncate(SUGGESTIONS);
+        out.places = places;
         // Labels of the annotations of those items.
         let mut labels: BTreeMap<(String, String), (i64, Option<String>)> = BTreeMap::new();
         let mut stmt = conn.prepare_cached(&format!(

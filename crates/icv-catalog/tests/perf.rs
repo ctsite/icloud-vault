@@ -59,8 +59,15 @@ fn generate(prefix: &str, i: usize, asset_raw: &str, master_raw: &str) -> [Recor
     if i % 1000 == 7 {
         a.description = Some("A rare zeppelin overhead".into());
     }
+    // Every 333rd at one place; the rest at none (also with a location).
     if i.is_multiple_of(333) {
-        a.place = Some("\u{53f0}\u{5317}\u{5e02}".into());
+        a.location = Some(place_at(0));
+    } else if i.is_multiple_of(3) {
+        a.location = Some(Location {
+            latitude: 25.03,
+            longitude: 121.56,
+            altitude: None,
+        });
     }
     a.raw = Some(asset_raw.replace("NAME", &name));
     let mut m = master(&name, &format!("IMG_{i:06}.HEIC"));
@@ -312,6 +319,7 @@ fn ms(d: Duration) -> String {
 #[ignore = "slow: builds a 100,000-asset catalog"]
 fn hundred_thousand_assets() {
     let w = world();
+    name_places(&w.cat, &["\u{53f0}\u{5317}\u{5e02}"]);
     let asset_raw = raw("CPLAsset", "NAME", 1500);
     let master_raw = raw("CPLMaster", "NAME", 1500);
     println!(
