@@ -1,3 +1,4 @@
+import { expectHuaDownloading, huaSync } from './accounts-flows'
 import { expect, open, scan, test, zhT } from './fixtures'
 
 test.describe('administration overview', () => {
@@ -25,7 +26,7 @@ test.describe('administration overview', () => {
     await expect(backups.getByRole('link')).toHaveCount(6) // five rows and "All accounts"
     // Each row: the photos (the first sync's progress), the state and the last success.
     const hua = backups.getByRole('link', { name: /Hua's iCloud/ })
-    await expect(hua).toContainText('1,284 / 3,208')
+    await expectHuaDownloading(hua)
     await expect(hua).toContainText(zhT('First sync'))
     await expect(backups.getByRole('link', { name: /Ming's old iCloud/ })).toContainText(
       zhT('Disabled', {}, 'status'),
@@ -81,9 +82,9 @@ test.describe('administration overview', () => {
     await page.clock.install()
     await open(page, '/settings/overview', 'admin')
     const row = page.getByRole('link', { name: new RegExp("Hua's iCloud") })
-    await expect(row).toContainText('1,284 / 3,208')
+    const done = await expectHuaDownloading(row)
     await page.clock.fastForward('02:00')
-    await expect(row).not.toContainText('1,284 / 3,208')
+    await expect.poll(async () => (await huaSync(row)).done).toBeGreaterThan(done)
   })
 
   test('retrying a failed account starts a sync', async ({ page }) => {

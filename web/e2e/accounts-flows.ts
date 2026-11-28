@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 
 import { expect, open, scan } from './fixtures'
+import { textPattern } from './sync-flows'
 
 /** The text lookup of a language, with the `context` of a key (zhT; enT ignores it). */
 export type Tr = (
@@ -27,6 +28,32 @@ export function daysAgoText(page: Page, days: number, locale: string): Promise<s
     },
     [days, locale] as const,
   )
+}
+
+/**
+ * What a row shows of Hua's first sync, read at one moment: the files
+ * downloaded ("1,284 / 3,208") and its bar's value. The mock starts the run
+ * at 1,284 and moves it on about two files a second from then (the event
+ * stream sends it once a second), so how far it got when the page shows it
+ * depends on how fast the machine is: tests check a range, and that it moves.
+ */
+export function huaSync(place: Locator): Promise<{ done: number | null; percent: string | null }> {
+  return place.first().evaluate((element) => {
+    const found = /(\d[\d,]*) \/ 3,208/.exec(element.textContent)
+    return {
+      done: found?.[1] ? Number(found[1].replaceAll(',', '')) : null,
+      percent: element.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow') ?? null,
+    }
+  })
+}
+
+/** Hua's first sync where `place` shows it: at least 1,284 of 3,208, not done yet. */
+export async function expectHuaDownloading(place: Locator): Promise<number> {
+  await expect(place).toContainText(' / 3,208')
+  const { done } = await huaSync(place)
+  expect(done).toBeGreaterThanOrEqual(1_284)
+  expect(done).toBeLessThan(3_208)
+  return done ?? 0
 }
 
 /** The row (or phone card) of an account in the list, found by its Apple ID. */
@@ -56,11 +83,16 @@ export async function listFlow(page: Page, tr: Tr, locale: string) {
   const hua = accountRow(page, 'hua.wang@example.com')
   await expect(hua.getByText(tr('First sync'))).toBeVisible()
   await expect(
-    hua.getByText(tr('Downloading {done} / {total}', { done: '1,284', total: '3,208' })),
+    hua.getByText(textPattern(tr, 'Downloading {done} / {total}', ['done', 'total'])),
   ).toBeVisible()
   await expect(
     hua.getByRole('progressbar', { name: tr('Sync progress of {name}', { name: "Hua's iCloud" }) }),
-  ).toHaveAttribute('aria-valuenow', '40')
+  ).toBeVisible()
+  const shown = await huaSync(hua)
+  expect(shown.done).toBeGreaterThanOrEqual(1_284)
+  expect(shown.done).toBeLessThan(3_208)
+  // The bar says the same, in percent (40 at the start).
+  expect(shown.percent).toBe(String(Math.round(((shown.done ?? 0) / 3_208) * 100)))
 
   const meiling = accountRow(page, 'meiling.chen@example.com')
   // When it was last verified with a code, not when some trust runs out.
@@ -83,9 +115,7 @@ export async function listFlow(page: Page, tr: Tr, locale: string) {
 
   // Live: the stream moves Hua's download on.
   await page.clock.runFor(30_000)
-  await expect(
-    hua.getByText(tr('Downloading {done} / {total}', { done: '1,284', total: '3,208' })),
-  ).toHaveCount(0)
+  await expect.poll(async () => (await huaSync(hua)).done).toBeGreaterThan(shown.done ?? 0)
 
   // The filter, with counts, kept in the address.
   await page.getByRole('radio', { name: new RegExp(tr('Needs attention', {}, 'filter')) }).click()
