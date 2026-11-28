@@ -48,6 +48,7 @@ pub mod net;
 pub mod notify;
 pub mod passkeys;
 pub mod password;
+mod places;
 pub mod ports;
 pub mod routes;
 pub mod secrets;
@@ -356,6 +357,8 @@ pub async fn start(
     let media = tokio::spawn(media::run(state.clone()));
     // Webhooks: new events out, failed ones again later.
     let webhooks = tokio::spawn(webhooks::delivery_loop(state.clone()));
+    // Places of items no sync named (after an upgrade, with new place data).
+    let places = tokio::spawn(places::run(state.clone()));
     let sched = {
         let (s, stop) = (scheduler, state.inner.stop.clone());
         tokio::spawn(async move {
@@ -376,6 +379,7 @@ pub async fn start(
             port_changes,
             media,
             webhooks,
+            places,
         ],
         scheduler: Some(sched),
     })

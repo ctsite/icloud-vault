@@ -33,6 +33,7 @@ use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiPath, ApiQuery};
 use crate::files::{self, Caching, Serve};
 use crate::routes::library::{AssetSummaryView, ThumbView, summary_view, thumb_view, viewer_of};
+use crate::routes::views::PlaceNameView;
 use crate::routes::views::UserSummary;
 use crate::state::AppState;
 use crate::util::{hex, rfc3339, rfc3339_opt, sha256};
@@ -691,8 +692,12 @@ pub struct AssetDetailView {
     pub description: Option<String>,
     pub keywords: Vec<String>,
     pub location: Option<LocationView>,
-    /// Address text.
+    /// Where it was taken, in English: the names of its place with the
+    /// country (`placeName.full.en`).
     pub place: Option<String>,
+    /// Where it was taken, by name in every language: found from the
+    /// location.
+    pub place_name: Option<PlaceNameView>,
     /// The renditions show the edited version.
     pub edited: bool,
     /// `present`, `recently_deleted` or `gone`.
@@ -874,7 +879,8 @@ fn detail_view(
             longitude: l.longitude,
             altitude: l.altitude,
         }),
-        place: d.place.clone(),
+        place: d.place.as_ref().map(|p| p.full.en.clone()),
+        place_name: d.place.as_ref().map(PlaceNameView::from),
         edited: d.edited,
         icloud_state: icloud_word(d.icloud_state).into(),
         left_icloud_at: rfc3339_opt(d.left_icloud_at),

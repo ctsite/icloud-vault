@@ -17,6 +17,7 @@ use crate::extract::{ApiPath, ApiQuery};
 use crate::routes::library::{
     AccountsParams, PLACEHOLDER_COLOR, ThumbView, parse_accounts, thumb_view, viewer_of,
 };
+use crate::routes::views::PlaceNameView;
 use crate::state::AppState;
 use crate::util::rfc3339_opt;
 
@@ -204,10 +205,15 @@ pub struct KeywordSuggestion {
     pub count: i64,
 }
 
+/// A place items were taken at.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct NamedCount {
+#[serde(rename_all = "camelCase")]
+pub struct PlaceSuggestion {
+    /// In English (`placeName.short.en`); the `place` filter finds its
+    /// items by it, or by the short name in another language.
     pub name: String,
     pub count: i64,
+    pub place_name: PlaceNameView,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -235,7 +241,7 @@ pub struct LabelSuggestionView {
 pub struct SearchSuggestions {
     pub albums: Vec<AlbumSuggestion>,
     pub keywords: Vec<KeywordSuggestion>,
-    pub places: Vec<NamedCount>,
+    pub places: Vec<PlaceSuggestion>,
     pub cameras: Vec<CameraCount>,
     pub labels: Vec<LabelSuggestionView>,
     /// Files and folders of the drives the caller sees.
@@ -304,7 +310,11 @@ pub async fn search_suggestions(
         places: s
             .places
             .into_iter()
-            .map(|(name, count)| NamedCount { name, count })
+            .map(|(p, count)| PlaceSuggestion {
+                name: p.short.en.clone(),
+                count,
+                place_name: PlaceNameView::from(&p),
+            })
             .collect(),
         cameras: s
             .cameras

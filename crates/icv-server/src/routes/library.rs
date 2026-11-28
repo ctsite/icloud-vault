@@ -27,7 +27,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::auth::{Caller, SignedIn};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiJson, ApiQuery};
-use crate::routes::views::UserSummary;
+use crate::routes::views::{PlaceNameView, UserSummary};
 use crate::state::AppState;
 use crate::util::rfc3339;
 
@@ -74,7 +74,8 @@ pub struct ListParams {
     pub media: Option<String>,
     /// A camera model, exactly (case aside).
     pub camera: Option<String>,
-    /// Text the place name contains.
+    /// Text one of the place's names contains, in English or Chinese
+    /// (case aside; either way of writing Tai).
     pub place: Option<String>,
     pub has_location: Option<String>,
     /// An annotation namespace.
@@ -592,9 +593,12 @@ pub struct BucketView {
     /// lists the items just before it.
     pub start: String,
     /// Day groups of the capture order: where most of the day's items were
-    /// taken.
+    /// taken, in English (`placeName.short.en`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    /// The same place in every language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place_name: Option<PlaceNameView>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -645,11 +649,15 @@ pub async fn list_buckets(
         buckets: out
             .buckets
             .into_iter()
-            .map(|b| BucketView {
-                key: b.key,
-                count: b.count,
-                start: b.start.encode(),
-                place: if day_places { Some(b.place) } else { None }.flatten(),
+            .map(|b| {
+                let place = b.place.filter(|_| day_places);
+                BucketView {
+                    key: b.key,
+                    count: b.count,
+                    start: b.start.encode(),
+                    place: place.as_ref().map(|p| p.short.en.clone()),
+                    place_name: place.as_ref().map(PlaceNameView::from),
+                }
             })
             .collect(),
     }))

@@ -2,7 +2,7 @@
 //! (of digits); times are RFC 3339 strings in UTC; enumerations use the
 //! catalog's words.
 
-use icv_catalog::{Role, SuperAdministrator, User, UserId};
+use icv_catalog::{PlaceLabel, Role, SuperAdministrator, User, UserId};
 use serde::{Deserialize, Deserializer, Serialize};
 use utoipa::ToSchema;
 
@@ -303,5 +303,43 @@ mod tests {
         assert_eq!(display_name("   "), None);
         assert_eq!(display_name("a\u{7}b"), None);
         assert_eq!(avatar_color(UserId::new(6)), 2);
+    }
+}
+
+/// A name in the website's languages.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct LocalText {
+    pub en: String,
+    /// Traditional Chinese (the English name for a part without a Chinese
+    /// one).
+    #[serde(rename = "zhHant")]
+    pub zh_hant: String,
+}
+
+/// Where an item was taken, by name: found from its location with the
+/// program's offline place data (GeoNames).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceNameView {
+    /// The two most specific names (`Xinyi District, Taipei City`).
+    pub short: LocalText,
+    /// All of them, with the country (`Xinyi District, Taipei City,
+    /// Taiwan`).
+    pub full: LocalText,
+    /// ISO 3166-1 alpha-2.
+    pub country: String,
+}
+
+impl From<&PlaceLabel> for PlaceNameView {
+    fn from(p: &PlaceLabel) -> Self {
+        let text = |n: &icv_catalog::PlaceName| LocalText {
+            en: n.en.clone(),
+            zh_hant: n.zh_hant.clone().unwrap_or_else(|| n.en.clone()),
+        };
+        Self {
+            short: text(&p.short),
+            full: text(&p.full),
+            country: p.country.clone(),
+        }
     }
 }
