@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use super::checksum::FileChecksum;
 use super::enc::{self, Location};
+use super::faces::{self, FaceAnalysis};
 use super::wire::Record;
 
 /// Record type names.
@@ -280,6 +281,17 @@ pub struct Asset {
     pub adjustment: Option<Adjustment>,
     /// The version of face detection run on it (`facesVersion`); 0 if none.
     pub faces_version: Option<i64>,
+    /// Who is in it (`faces`): `None` when the field is absent or cannot be
+    /// read (encrypted with Advanced Data Protection, say); empty when the
+    /// photo has no confirmed face.
+    pub faces: Option<FaceAnalysis>,
+    /// Which version of the photo the faces were found on
+    /// (`facesAdjustmentsFingerprint`): `UNADJUSTED` for the original, else
+    /// the fingerprint of an edit ([`Asset::adjustments_fingerprint`]).
+    pub faces_fingerprint: Option<String>,
+    /// The fingerprint of the photo's current edit
+    /// (`otherAdjustmentsFingerprint`).
+    pub adjustments_fingerprint: Option<String>,
     /// When it was last added to the library (`mostRecentAddedDate`).
     pub most_recent_added_date: Option<i64>,
     /// Renditions that belong to the asset rather than the master: the
@@ -337,6 +349,9 @@ impl Asset {
                 source_type: r.int("adjustmentSourceType"),
             }),
             faces_version: r.int("facesVersion"),
+            faces: r.bytes("faces").and_then(|b| faces::parse(&b).ok()),
+            faces_fingerprint: s("facesAdjustmentsFingerprint").filter(|f| !f.is_empty()),
+            adjustments_fingerprint: s("otherAdjustmentsFingerprint").filter(|f| !f.is_empty()),
             most_recent_added_date: r.int("mostRecentAddedDate"),
             resources: resources(r),
         }
@@ -523,6 +538,9 @@ pub struct Person {
     /// `detectionTypeEnc`, a property-list integer.
     pub detection_type: Option<i64>,
     pub manual_sort_order: Option<i64>,
+    /// The person this one was merged into (`mergeTargetRef`); such a
+    /// person (`verifiedType` -2) has no faces or crops of their own.
+    pub merge_target: Option<String>,
 }
 
 impl Person {
@@ -536,6 +554,7 @@ impl Person {
             verified_type: r.int("verifiedType"),
             detection_type: enc::plist_int(r, "detectionTypeEnc"),
             manual_sort_order: r.int("manualSortOrder"),
+            merge_target: r.reference("mergeTargetRef").map(str::to_owned),
         }
     }
 }
@@ -549,6 +568,8 @@ pub struct FaceCrop {
     pub person: Option<String>,
     /// `type`.
     pub crop_type: Option<i64>,
+    /// A person the face was said not to be (`rejectedPersonIdentifier`).
+    pub rejected_person: Option<String>,
     /// The image (`resFaceCropRes`).
     pub image: Option<Resource>,
 }
@@ -560,6 +581,7 @@ impl FaceCrop {
             change_tag: r.record_change_tag.clone(),
             person: r.reference("personRef").map(str::to_owned),
             crop_type: r.int("type"),
+            rejected_person: enc::text(r, "rejectedPersonIdentifier"),
             image: resources(r)
                 .into_iter()
                 .find(|res| res.kind == ResourceKind::FaceCrop),
@@ -790,6 +812,95 @@ mod tests {
         assert_eq!(image.file.checksum().unwrap().kind(), 1);
         let debug = format!("{image:?}");
         assert!(!debug.contains("example.invalid") && !debug.contains("AAAAAAAA"));
+        assert_eq!(c.rejected_person, None);
+    }
+
+    #[test]
+    fn reads_merged_people_and_crops_of_a_rejected_face() {
+        let merged = record(json!({
+            "recordName": "11111111-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            "recordType": "CPLPerson",
+            "fields": {
+                "verifiedType": {"type": "INT64", "value": -2},
+                "mergeTargetRef": {"type": "REFERENCE", "value": {
+                    "recordName": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "action": "NONE",
+                    "zoneID": {"zoneName": "PrimarySync"}}},
+            },
+        }));
+        let Change::Person(p) = classify(&merged) else {
+            panic!("not a person")
+        };
+        assert_eq!(
+            p.merge_target.as_deref(),
+            Some("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+        );
+        let crop = record(json!({
+            "recordName": "ffffffff-0000-4111-8222-444444444444",
+            "recordType": "CPLFaceCrop",
+            "fields": {
+                "rejectedPersonIdentifier": {"type": "ENCRYPTED_BYTES",
+                    "value": b64("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")},
+                "type": {"type": "INT64", "value": 5},
+            },
+        }));
+        let Change::FaceCrop(c) = classify(&crop) else {
+            panic!("not a face crop")
+        };
+        assert_eq!(
+            c.rejected_person.as_deref(),
+            Some("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+        );
+        assert_eq!(c.person, None);
+    }
+
+    #[test]
+    fn reads_who_is_in_a_photo_and_which_version_they_were_found_on() {
+        use super::super::faces::tests::{Writer, face_bytes};
+        let faces = Writer::default()
+            .int(1, 1)
+            .bytes(
+                2,
+                &face_bytes(Some("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"), 0.4, 0.6, 0.1),
+            )
+            .bytes(2, &face_bytes(None, 0.7, 0.5, 0.05))
+            .0;
+        let base = |fields: Value| {
+            record(json!({
+                "recordName": "AAAAAAAA-0000-4000-8000-000000000001",
+                "recordType": "CPLAsset",
+                "fields": fields,
+            }))
+        };
+        let a = Asset::from_record(&base(json!({
+            "faces": {"type": "ENCRYPTED_BYTES", "value": BASE64.encode(&faces)},
+            "facesVersion": {"type": "INT64", "value": 15},
+            "facesAdjustmentsFingerprint": {"type": "STRING", "value": "AbCdEfGhIjKlMnOpQrStUvWxYz01"},
+            "otherAdjustmentsFingerprint": {"type": "STRING", "value": "AbCdEfGhIjKlMnOpQrStUvWxYz01"},
+            "people": {"type": "UNKNOWN_LIST", "value": []},
+        })));
+        let found = a.faces.unwrap();
+        assert_eq!(found.faces.len(), 2);
+        assert_eq!(
+            found.faces[0].person.as_deref(),
+            Some("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+        );
+        assert_eq!(a.faces_version, Some(15));
+        assert_eq!(a.faces_fingerprint, a.adjustments_fingerprint);
+        assert!(a.faces_fingerprint.is_some());
+        // An empty field: analysed, nobody confirmed.
+        let a = Asset::from_record(&base(json!({
+            "faces": {"type": "ENCRYPTED_BYTES", "value": ""},
+            "facesAdjustmentsFingerprint": {"type": "STRING", "value": "UNADJUSTED"},
+        })));
+        assert_eq!(a.faces, Some(FaceAnalysis::default()));
+        assert_eq!(a.faces_fingerprint.as_deref(), Some("UNADJUSTED"));
+        assert_eq!(a.adjustments_fingerprint, None);
+        // No field, or one that is not a face analysis (encrypted, say).
+        assert_eq!(Asset::from_record(&base(json!({}))).faces, None);
+        let a = Asset::from_record(&base(json!({
+            "faces": {"type": "ENCRYPTED_BYTES", "value": BASE64.encode([0xff; 16])},
+        })));
+        assert_eq!(a.faces, None);
     }
 
     #[test]

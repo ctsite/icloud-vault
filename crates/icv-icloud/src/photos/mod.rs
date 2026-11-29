@@ -16,6 +16,7 @@ pub mod checksum;
 pub(crate) mod client;
 pub mod enc;
 mod error;
+pub mod faces;
 pub mod index;
 pub mod records;
 pub mod sync;
