@@ -14,7 +14,24 @@ export const test = base.extend<{
   serverMayBeBusy: boolean
   /** How many times the CPU is slowed (1: not at all). */
   cpuSlowdown: number
+  /** The day the pages think it is (`YYYY-MM-DD`), when not today. */
+  today: string | null
 }>({
+  /**
+   * `ICV_E2E_TODAY=2026-10-19` runs every page as if it were that day (from
+   * 10:00 in Taipei, the clock then running on). The mock's library is
+   * generated around today, so each day lays out other groups: this brings
+   * out tests that pass only on some days. Off unless set; a test that sets
+   * the clock itself still does.
+   */
+  today: [
+    async ({ page }, use) => {
+      const day = process.env.ICV_E2E_TODAY ?? null
+      if (day) await page.clock.install({ time: new Date(`${day}T10:00:00+08:00`) })
+      await use(day)
+    },
+    { auto: true },
+  ],
   /**
    * `ICV_E2E_CPU_SLOWDOWN=6` runs every page with the CPU slowed that many
    * times (Chrome's throttling), to bring out tests that pass only because

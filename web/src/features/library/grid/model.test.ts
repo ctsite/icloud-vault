@@ -240,6 +240,65 @@ describe('the engine', () => {
     expect(again.body(3)).toBe(exact)
   })
 
+  it('moves an anchor to its row when its group’s items arrive, even at a remembered height', () => {
+    const loaded = new Map<string, BlockData>()
+    const memory = { heights: new Map<string, number>(), average: null }
+    const shape = (n: number): [number, number] => (n % 3 ? [4000, 3000] : [3000, 4000])
+    const fill = (block: Block) =>
+      loaded.set(block.key, {
+        items: Array.from({ length: block.count }, (_, n) =>
+          item(`${block.key}/${n}`, ...shape(n)),
+        ),
+        next: null,
+      })
+    // A first visit lays the group of 30 October out, and remembers its height.
+    const first = new GridEngine(memory, (b: Block) => loaded.get(b.key))
+    first.configure({ buckets: days, dated: true, heading: 'day', metrics })
+    const block = first.blocks[1]
+    const section = first.sections[3]
+    if (!block || !section) throw new Error('a block')
+    fill(block)
+    first.ingest([block])
+    const row = first.layoutOf(3)?.rows[5]
+    if (!row) throw new Error('a row')
+    const anchor = {
+      section: section.key,
+      id: `${block.key}/${String(section.first - block.first + row.start)}`,
+      within: row.start,
+      fraction: 0,
+      offset: -40,
+    }
+    const exact = first.bodyTop(3) + row.top
+    expect(first.anchorY(anchor)).toBe(exact)
+    // Coming back: the height is known, the items not yet; the anchor is an estimate within it.
+    loaded.clear()
+    const again = new GridEngine(memory, (b: Block) => loaded.get(b.key))
+    again.configure({ buckets: days, dated: true, heading: 'day', metrics })
+    expect(again.body(3)).toBe(first.body(3))
+    expect(again.anchorY(anchor)).not.toBe(exact)
+    // The items arrive: no height changes, yet the anchor moved, and the engine says so.
+    fill(block)
+    const version = again.version
+    expect(again.ingest([block])).toBe(true)
+    expect(again.version).not.toBe(version)
+    expect(again.body(3)).toBe(first.body(3))
+    expect(again.anchorY(anchor)).toBe(exact)
+  })
+
+  it('corrects the height of a group drawn before its items were taken in', () => {
+    const loaded = new Map<string, BlockData>()
+    const { engine, arrive } = engineWith(loaded)
+    const block = engine.blocks[1]
+    if (!block) throw new Error('a block')
+    arrive(block, () => [3000, 4000])
+    // Drawing lays it out first (its items were cached); its height is still the estimate.
+    const layout = engine.layoutOf(3)
+    expect(layout).not.toBeNull()
+    expect(engine.body(3)).not.toBe(layout?.height)
+    expect(engine.ingest([block])).toBe(true)
+    expect(engine.body(3)).toBe(layout?.height)
+  })
+
   it('knows square cells’ heights from the counts alone', () => {
     const engine = new GridEngine({ heights: new Map(), average: null }, () => undefined)
     engine.configure({

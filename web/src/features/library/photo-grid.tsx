@@ -488,12 +488,16 @@ function GridView({
   const restored = useRef(false)
   useLayoutEffect(() => {
     if (!ready || restored.current) return
+    // The scrubber may just have narrowed the grid: restore at the width it keeps
+    // (the next render), so that what is in view is judged by the final rows.
+    const element = container.current
+    if (element && Math.floor(element.clientWidth) !== width) return
     restored.current = true
     if (restore) goTo(restore.anchor)
     const viewed = lastViewed(source)
     // Back from the viewer: the item it showed last (it may have moved on from the one opened).
     if (viewed && restore?.opened) queueMicrotask(() => void reveal(viewed, true))
-  }, [ready, restore, goTo, reveal, source])
+  }, [ready, width, restore, goTo, reveal, source])
 
   // Selection and pointer handling for every tile, on the grid itself.
   const latest = useRef({ selection, navigate, itemHref, source, gridSize, changeSize })
@@ -932,6 +936,15 @@ function GridView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, dated, version])
 
+  const railShown =
+    scrubber && dated && ready && months.length > 1 && engine.height > view.height * 2
+  useLayoutEffect(() => {
+    // The scrubber takes room beside the grid: lay out at the new width before
+    // anything is painted at the old one.
+    const element = container.current
+    if (element) setWidth(Math.floor(element.clientWidth))
+  }, [railShown])
+
   const jumpTo = useCallback(
     (_month: MonthMark, y: number) => {
       const i = engine.positions.at(y)
@@ -1089,17 +1102,16 @@ function GridView({
     )
   })
 
-  const rail =
-    scrubber && dated && ready && months.length > 1 && engine.height > view.height * 2 ? (
-      <Scrubber
-        variant={desktop ? 'rail' : 'handle'}
-        months={months}
-        total={engine.height}
-        view={viewNow}
-        onJump={jumpTo}
-        language={language}
-      />
-    ) : null
+  const rail = railShown ? (
+    <Scrubber
+      variant={desktop ? 'rail' : 'handle'}
+      months={months}
+      total={engine.height}
+      view={viewNow}
+      onJump={jumpTo}
+      language={language}
+    />
+  ) : null
 
   return (
     <div className="flex items-start gap-4">

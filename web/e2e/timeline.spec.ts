@@ -56,3 +56,24 @@ test.describe('the timeline in English', () => {
   test.use({ locale: 'en-US' })
   flows(enT)
 })
+
+// The mock's library is generated around today, so every day lays it out
+// differently. On these days coming back once landed elsewhere: the viewer's
+// item was judged off screen at the width before the scrubber took its room
+// (29 November), and an item in a group whose height was remembered stayed at
+// its estimate when the group's rows arrived (19 and 20 October).
+test.describe('the timeline on days that once moved it', () => {
+  for (const day of ['2026-10-19', '2026-10-20', '2026-11-29']) {
+    test(`comes back to the same place on ${day}`, async ({ page }) => {
+      await page.clock.install({ time: new Date(`${day}T10:00:00+08:00`) })
+      await scrollComesBack(page, zhT)
+    })
+  }
+  test.describe('in English', () => {
+    test.use({ locale: 'en-US' })
+    test('comes back to the same place on 2026-11-29', async ({ page }) => {
+      await page.clock.install({ time: new Date('2026-11-29T10:00:00+08:00') })
+      await scrollComesBack(page, enT)
+    })
+  })
+})

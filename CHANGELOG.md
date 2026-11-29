@@ -31,7 +31,15 @@ Traditional Chinese, and the search finds them by it.
   are named in the background after the upgrade, a few hundred at a time,
   without holding up the website or a sync.
 
+### Fixed
 
+- Coming back to the timeline from a photo could land a screen away from
+  where it was: the photo was judged out of view by the rows before the
+  month scrubber had taken its room, or a day whose height was remembered
+  kept its photos at estimated places when they arrived. It now comes back
+  to the same place.
+
+## 0.1.2 - 2026-11-28
 
 The album fills in while a first sync is still downloading, instead of
 showing grey tiles until the sync is over, and videos show their real

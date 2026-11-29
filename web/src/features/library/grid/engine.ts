@@ -43,7 +43,7 @@ export class GridEngine {
   sections: Section[] = []
   blocks: Block[] = []
   positions = new Positions([])
-  /** Bumped whenever a height changes. */
+  /** Bumped whenever a height changes, or a group's rows replace its estimate. */
   version = 0
 
   private input: EngineInput | null = null
@@ -231,16 +231,20 @@ export class GridEngine {
       this.memory.heights.set(this.memoryKey(section), layout.height)
     }
     this.layouts.set(section.key, layout)
+    // Its items now sit in rows rather than at estimated heights within it,
+    // even when the group's height was known (remembered): an anchor in it moves.
+    this.version += 1
     return layout
   }
 
   /**
-   * Lays out the groups whose items have arrived among `blocks`; true when a
-   * height changed. The first items to arrive set the average aspect ratio
-   * the estimates use.
+   * Lays out the groups whose items have arrived among `blocks`; true when
+   * anything moved (a height, or a group's rows). The first items to arrive
+   * set the average aspect ratio the estimates use.
    */
   ingest(blocks: readonly Block[]): boolean {
     if (!this.input || this.input.metrics.tiles.kind === 'square') return false
+    const version = this.version
     if (this.memory.average === null) {
       const sample = blocks.map((b) => this.lookup(b)).find((d) => d && d.items.length >= 20)
       if (sample) {
@@ -255,8 +259,7 @@ export class GridEngine {
       const from = sectionOf(this.sections, block.first)
       const to = sectionOf(this.sections, block.first + block.count - 1)
       for (let i = from; i <= to; i += 1) {
-        const section = this.sections[i]
-        if (!section || this.layouts.has(section.key)) continue
+        // A group drawn before its block came this way has rows but its estimated height.
         const layout = this.layoutOf(i)
         if (layout && layout.height !== this.bodies[i]) {
           this.bodies[i] = layout.height
@@ -265,7 +268,7 @@ export class GridEngine {
       }
     }
     if (changed) this.place()
-    return changed
+    return this.version !== version
   }
 
   /** The point a window top at `viewTop` (grid coordinates) shows, to keep in place. */
