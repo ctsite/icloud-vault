@@ -11,7 +11,7 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
-## 0.1.3 - Unreleased
+## 0.1.3 - 2026-11-29
 
 Photos taken somewhere are named by their place, in English and in
 Traditional Chinese, and the people named in Photos come along with their
