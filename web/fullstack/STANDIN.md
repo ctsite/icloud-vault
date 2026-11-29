@@ -13,7 +13,8 @@ stand-ins (`fullstack/server.ts`).
   `icloud` fixture: Apple IDs that sign in with SRP and a fixed code, and a
   deterministic synthetic library (JPEG photos, videos with Apple's
   playable rendition, Live Photos, HEIC stand-ins, hidden items,
-  favourites, keywords and three albums). `linkAccount` in
+  favourites, keywords, three albums and named people with their faces).
+  `linkAccount` in
   `fullstack/fixtures.ts` links an account through the API and waits for
   its first sync; `syncNow` runs another. `fullstack/library.spec.ts` uses
   it for the photo pages.

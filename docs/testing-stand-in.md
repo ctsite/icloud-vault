@@ -98,7 +98,12 @@ newest item 2024-06-01, about one item every seven hours before that:
 - favourites (every ninth), hidden items (every seventeenth, from the
   fifth), titles ("Harbour walk …"), keywords (`holiday`, `trip0` to
   `trip2`) and locations on some;
-- albums "Summer trip", "Family" and "Cats".
+- albums "Summer trip", "Family" and "Cats";
+- people (`library::PEOPLE`): "Alex Example" in every fourth item from the
+  third, a person with a Chinese name in every fifth from the fourth, and
+  a person nobody named in every seventh from the seventh (JPEG and HEIC
+  photos only), with their faces in each photo's `faces` field and a face
+  crop of each named person.
 
 The pictures are small (640×480 and 480×640, thumbnails 320×240, large enough to be the final thumbnails) and each
 item's copy is unique, so no two items share an original. Without libvips
