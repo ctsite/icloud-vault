@@ -25,6 +25,8 @@ export interface SearchState {
   camera: string
   album: string
   source: string
+  /** A person's id (from iCloud): the photos showing them. */
+  person: string
 }
 
 export const emptySearch: SearchState = {
@@ -41,6 +43,7 @@ export const emptySearch: SearchState = {
   camera: '',
   album: '',
   source: '',
+  person: '',
 }
 
 const mediaOrder: readonly MediaType[] = ['photo', 'video', 'live', 'screenshot']
@@ -69,6 +72,7 @@ export function readSearch(params: URLSearchParams): SearchState {
     camera: params.get('camera') ?? '',
     album: params.get('album') ?? '',
     source: params.get('annotationSource') ?? '',
+    person: params.get('person') ?? '',
   }
 }
 
@@ -90,6 +94,7 @@ export function writeSearch(state: SearchState): URLSearchParams {
   set('camera', state.camera)
   set('album', state.album)
   set('annotationSource', state.source)
+  set('person', state.person)
   if (state.scope !== 'all') params.set('scope', state.scope)
   return params
 }
@@ -104,7 +109,8 @@ export function photoFilters(state: SearchState): boolean {
     state.storage !== 'all' ||
     !!state.camera ||
     !!state.album ||
-    !!state.source
+    !!state.source ||
+    !!state.person
   )
 }
 
@@ -120,6 +126,7 @@ export function withoutPhotoFilters(state: SearchState): SearchState {
     camera: '',
     album: '',
     source: '',
+    person: '',
   }
 }
 
@@ -161,5 +168,6 @@ export function searchSource(state: SearchState): ListSource {
     album: state.album,
     order: state.album ? 'taken' : undefined,
     annotationSource: state.source,
+    person: state.person,
   })
 }

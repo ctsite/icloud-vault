@@ -6,7 +6,7 @@ import type { TFunction } from 'i18next'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useAlbums } from '@/api/albums'
+import { useAlbums, usePerson } from '@/api/albums'
 import type { AccountSummary } from '@/api/types'
 import { joinNames } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
@@ -73,11 +73,20 @@ export function moreCount(state: SearchState): number {
 }
 
 /** The place and album values (set from the suggestions), with their names. */
-export function useSuggestedValues(state: SearchState): { key: 'place' | 'album'; text: string }[] {
+export function useSuggestedValues(
+  state: SearchState,
+): { key: 'place' | 'album' | 'person'; text: string }[] {
   const { t } = useTranslation()
   const scope = state.accounts.length ? state.accounts : undefined
   const albums = useAlbums(scope).data?.albums
-  const out: { key: 'place' | 'album'; text: string }[] = []
+  const person = usePerson(state.person).data
+  const out: { key: 'place' | 'album' | 'person'; text: string }[] = []
+  if (state.person) {
+    out.push({
+      key: 'person',
+      text: person ? t('Person: {name}', { name: person.name }) : t('A person'),
+    })
+  }
   if (state.place) out.push({ key: 'place', text: t('Place: {place}', { place: state.place }) })
   if (state.album) {
     const album = albums?.find((a) => a.id === state.album)

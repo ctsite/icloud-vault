@@ -485,7 +485,7 @@ function Results({
           <p id="search-summary" className="text-cap text-muted-foreground" aria-live="polite">
             {state.q
               ? t(
-                  '{summary}. Compares titles, descriptions, keywords, file names, albums, places and labels written back by integrations.',
+                  '{summary}. Compares titles, descriptions, keywords, file names, albums, places, people and labels written back by integrations.',
                   { summary },
                 )
               : t('{summary}.', { summary })}

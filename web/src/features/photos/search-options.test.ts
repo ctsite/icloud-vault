@@ -25,19 +25,33 @@ const suggestions: SearchSuggestions = {
   ],
   cameras: [{ model: 'EOS R6', count: 12 }],
   labels: [{ name: 'coast', source: { namespace: 'scene-tags', name: 'Scene tags' }, count: 9 }],
+  people: [
+    {
+      id: 'p_1',
+      accountId: 'a',
+      name: 'Alex Example',
+      count: 7,
+      avatar: '/api/v1/people/p_1/avatar?v=1',
+    },
+  ],
   files: [],
 }
 
 describe('search suggestions', () => {
   it('come in groups, in the order they are shown, without empty groups', () => {
     const groups = suggestionGroups(suggestions)
-    expect(groups.map((g) => g.group)).toEqual(['albums', 'places', 'cameras', 'labels'])
+    expect(groups.map((g) => g.group)).toEqual(['albums', 'people', 'places', 'cameras', 'labels'])
     expect(groups.flatMap((g) => g.options).map((o) => o.kind)).toEqual([
       'album',
+      'person',
       'place',
       'camera',
       'label',
     ])
+    // A server without people.
+    expect(
+      suggestionGroups({ ...suggestions, people: undefined }).map((g) => g.group),
+    ).not.toContain('people')
     expect(suggestionGroups(undefined)).toEqual([])
   })
 
@@ -52,6 +66,19 @@ describe('search suggestions', () => {
       name: '\u6771\u4eac\u90fd\u6f80\u8c37\u5340',
       count: 40,
     })
+  })
+
+  it('filter by a person, leaving the words', () => {
+    const state = { ...emptySearch, q: 'alex', favorite: true }
+    expect(
+      applyOption(state, {
+        kind: 'person',
+        id: 'p_1',
+        name: 'Alex Example',
+        count: 7,
+        avatar: null,
+      }),
+    ).toEqual({ ...state, q: '', person: 'p_1' })
   })
 
   it('become a filter (album, place, camera) or the words (keyword, label)', () => {

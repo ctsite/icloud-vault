@@ -9,12 +9,15 @@ import type {
   BucketList,
   LibraryCounts,
   ListFacets,
+  PeopleList,
+  Person,
   SearchOptions,
   SearchSuggestions,
 } from '@/api/types'
 import { libraryState } from '@/mocks/areas/library'
 import { albumsOf } from '@/mocks/library/item-albums'
 import { annotationsOf, metadataOf } from '@/mocks/library/metadata'
+import { facesOf } from '@/mocks/library/people'
 import { setupMockApi } from '@/test/server'
 
 import { itemById } from './library'
@@ -352,5 +355,52 @@ describe('search', () => {
     const cameras = options.cameras.reduce((sum, c) => sum + c.count, 0)
     const hers = await get<BucketList>('/library/buckets?granularity=none')
     expect(cameras).toBeLessThanOrEqual(hers.total)
+  })
+})
+
+describe('people, from iCloud', () => {
+  it("lists each account's named people with how many photos show them, and filters by one", async () => {
+    await as('user')
+    const { people } = await get<PeopleList>('/people')
+    expect(people.length).toBe(3)
+    expect(people.every((p) => p.accountId === 'a_hua' && p.count > 0 && p.avatar)).toBe(true)
+    const [first] = people
+    if (!first) throw new Error('a person')
+    expect(await get<Person>(`/people/${encodeURIComponent(first.id)}`)).toEqual(first)
+    // The filter lists the photos showing them, as many as counted.
+    const shown = await everything(`person=${encodeURIComponent(first.id)}`)
+    expect(shown.length).toBe(first.count)
+    for (const s of shown.slice(0, 5)) {
+      expect(facesOf(item(s.id), false).some((f) => f.person.id === first.id)).toBe(true)
+    }
+    // Searching the name finds the same photos (and the suggestion offers them).
+    const word = first.name.split(' ')[0] ?? first.name
+    const found = await everything(`q=${encodeURIComponent(word)}`)
+    expect(found.map((f) => f.id)).toEqual(expect.arrayContaining(shown.map((s) => s.id)))
+    const suggested = await get<SearchSuggestions>(
+      `/search/suggestions?q=${encodeURIComponent(word)}`,
+    )
+    expect(suggested.people?.map((p) => p.id)).toContain(first.id)
+    // The viewer names them, with their faces where a box fits.
+    const detail = await get<{ people: { id: string; name: string }[] }>(
+      `/assets/${encodeURIComponent(shown[0]?.id ?? '')}`,
+    )
+    expect(detail.people.map((p) => p.id)).toContain(first.id)
+  })
+
+  it('keeps people to those who see their account', async () => {
+    await as('super-admin')
+    const all = (await get<PeopleList>('/people')).people
+    const ming = all.find((p) => p.accountId === 'a_ming')
+    if (!ming) throw new Error("someone in Ming's photos")
+    await as('user')
+    expect((await get<PeopleList>('/people')).people.some((p) => p.accountId === 'a_ming')).toBe(
+      false,
+    )
+    expect((await failure(get(`/people/${encodeURIComponent(ming.id)}`))).status).toBe(404)
+    expect((await failure(get(`/people/${encodeURIComponent(ming.id)}/avatar`))).status).toBe(404)
+    expect(await everything(`person=${encodeURIComponent(ming.id)}`)).toEqual([])
+    const s = await get<SearchSuggestions>(`/search/suggestions?q=${encodeURIComponent(ming.name)}`)
+    expect(s.people?.some((p) => p.accountId === 'a_ming')).toBe(false)
   })
 })

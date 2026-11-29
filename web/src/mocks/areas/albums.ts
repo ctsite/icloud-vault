@@ -33,6 +33,15 @@ import {
   type LibrarySpec,
 } from '../library/generate'
 import { annotationsOf, metadataOf } from '../library/metadata'
+import {
+  avatarSvg,
+  avatarUrl,
+  facesOf,
+  nameFits,
+  peopleOfAccount,
+  personById,
+  type MockPerson,
+} from '../library/people'
 
 import { fileSuggestions } from './files'
 import {
@@ -59,6 +68,8 @@ import type {
   LibraryCounts,
   ListFacets,
   MediaType,
+  PeopleList,
+  Person,
   PlaceName,
   SearchOptions,
   SearchSuggestions,
@@ -524,6 +535,8 @@ interface SpecIndex {
   labels: Uint32Array
   /** Annotation sources, one bit each. */
   sources: Uint8Array
+  /** The account's people in it, one bit each. */
+  people: Uint8Array
   attrs: Uint8Array
 }
 
@@ -545,6 +558,7 @@ function indexOf(spec: LibrarySpec, today: number): SpecIndex {
     extension: new Int8Array(n),
     labels: new Uint32Array(n),
     sources: new Uint8Array(n),
+    people: new Uint8Array(n),
     attrs: new Uint8Array(n),
   }
   let k = 0
@@ -584,6 +598,9 @@ function indexOf(spec: LibrarySpec, today: number): SpecIndex {
           if (bit < 32) index.labels[k] = (index.labels[k] ?? 0) | (1 << bit)
         }
       }
+      for (const face of facesOf(item, false)) {
+        index.people[k] = (index.people[k] ?? 0) | (1 << face.person.n)
+      }
       let a = 0
       if (item.kind === 'video') a |= attr.video
       if (item.favorite) a |= attr.favorite
@@ -618,6 +635,7 @@ const ownParams = [
   'hasLocation',
   'annotationSource',
   'media',
+  'person',
 ] as const
 
 function hasOwnParams(request: Request): boolean {
@@ -641,6 +659,8 @@ interface WordMatch {
   labels: number
   /** Ids of the items in albums whose name matches. */
   inAlbums: Set<string>
+  /** The account's named people whose names match, one bit each. */
+  people: number
 }
 
 function matchingIds(vocab: Vocabulary, word: string): Set<number> {
@@ -659,6 +679,8 @@ interface Selection {
   /** An annotation namespace. */
   source: string | null
   media: MediaType[]
+  /** A person (`person`); `none` for one the user does not see, which matches nothing. */
+  person: MockPerson | 'none' | null
   /** The album's members (in its order) or the shared library's. */
   members: GeneratedItem[] | null
   /** Sort by the album's position. */
@@ -673,7 +695,8 @@ function searches(selection: Selection): boolean {
     selection.place !== null ||
     selection.hasLocation !== null ||
     selection.source !== null ||
-    selection.media.length > 0
+    selection.media.length > 0 ||
+    selection.person !== null
   )
 }
 
@@ -698,6 +721,10 @@ function compile(
     labels.tokens.forEach((tokens, bit) => {
       if (bit < 32 && tokens.some((t) => t.startsWith(word))) mask |= 1 << bit
     })
+    let people = 0
+    for (const person of peopleOfAccount(spec.accountId)) {
+      if (person.name && nameFits(person.name, word)) people |= 1 << person.n
+    }
     return {
       places: placeIds((id) => placeFits(id, word)),
       cameras: new Set<number>(),
@@ -709,6 +736,7 @@ function compile(
       stem: /^\d+$/.test(word) ? word : null,
       labels: mask,
       inAlbums,
+      people,
     }
   })
   const camera =
@@ -726,7 +754,15 @@ function compile(
   const media = selection.media
   // After the index is made, the namespace has its number (−1: no item of this account has it).
   const source = selection.source === null ? null : sources.names.indexOf(selection.source)
+  const person = selection.person
   return (k, id) => {
+    if (person === 'none') return false
+    if (
+      person &&
+      (person.accountId !== spec.accountId || !((index.people[k] ?? 0) & (1 << person.n)))
+    ) {
+      return false
+    }
     const a = index.attrs[k] ?? 0
     if (media.length > 0) {
       const video = (a & attr.video) !== 0
@@ -756,6 +792,7 @@ function compile(
         word.extensions.has(index.extension[k] ?? -1) ||
         (stem !== null && String(index.stem[k] ?? 0).startsWith(stem)) ||
         ((index.labels[k] ?? 0) & word.labels) !== 0 ||
+        ((index.people[k] ?? 0) & word.people) !== 0 ||
         (word.inAlbums.size > 0 && word.inAlbums.has(id()))
       if (!found) return false
     }
@@ -806,6 +843,15 @@ function readSelection(
   }
   const bool = (name: string) => (params.has(name) ? params.get(name) === 'true' : null)
   const source = params.get('annotationSource')
+  // A person of an account the user does not see matches nothing (no error).
+  const personId = nonEmpty(params.get('person'))
+  const found = personId === null ? null : personById(personId)
+  const person =
+    personId === null
+      ? null
+      : found?.name && accounts.some((a) => a.id === found.accountId)
+        ? found
+        : ('none' as const)
   const media = (params.get('media') ?? '')
     .split(',')
     .filter((m): m is MediaType => mediaTypes.includes(m as MediaType))
@@ -817,6 +863,7 @@ function readSelection(
       hasLocation: bool('hasLocation'),
       source: nonEmpty(source),
       media,
+      person,
       members,
       albumKeys,
     },
@@ -995,6 +1042,7 @@ interface Tally {
   keyword: Map<number, number>
   labels: Map<number, number>
   sources: Map<number, number>
+  people: Map<number, number>
 }
 
 const tallies = new WeakMap<LibraryState, Map<LibrarySpec, Tally>>()
@@ -1016,6 +1064,7 @@ function tallyOf(state: LibraryState, spec: LibrarySpec): Tally {
     keyword: new Map(),
     labels: new Map(),
     sources: new Map(),
+    people: new Map(),
   }
   const add = (k: number, by: number) => {
     const bump = (map: Map<number, number>, id: number) => {
@@ -1031,6 +1080,7 @@ function tallyOf(state: LibraryState, spec: LibrarySpec): Tally {
     }
     bits(tally.labels, index.labels[k] ?? 0)
     bits(tally.sources, index.sources[k] ?? 0)
+    bits(tally.people, index.people[k] ?? 0)
   }
   const total = index.offsets[spec.days.length] ?? 0
   for (let k = 0; k < total; k += 1) {
@@ -1110,12 +1160,42 @@ function suggestions(db: MockDb, state: LibraryState, accounts: MockAccount[], q
       }))
       .sort(byCount)
       .slice(0, 5),
+    people: peopleShown(state, accounts)
+      .filter((p) => words.length > 0 && words.every((w) => nameFits(p.name, w)))
+      .slice(0, 5),
     files: [],
   }
   return out
 }
 
-const noPhotoSuggestions = { albums: [], keywords: [], places: [], cameras: [], labels: [] }
+/** The named people of the accounts who show in items of the library, the most shown first. */
+function peopleShown(state: LibraryState, accounts: MockAccount[]): Person[] {
+  const out: Person[] = []
+  for (const account of accounts) {
+    const tally = tallyOf(state, specOf(state, account))
+    for (const person of peopleOfAccount(account.id)) {
+      const count = tally.people.get(person.n) ?? 0
+      if (!person.name || count <= 0) continue
+      out.push({
+        id: person.id,
+        accountId: account.id,
+        name: person.name,
+        count,
+        avatar: avatarUrl(person),
+      })
+    }
+  }
+  return out.sort(byCount)
+}
+
+const noPhotoSuggestions = {
+  albums: [],
+  keywords: [],
+  places: [],
+  cameras: [],
+  labels: [],
+  people: [],
+}
 
 function sourceRef(namespace: string) {
   return { namespace, name: sourceNames.get(namespace) ?? namespace }
@@ -1242,6 +1322,49 @@ export function handlers(kit: MockKit): HttpHandler[] {
             scope === 'photos'
               ? []
               : fileSuggestions(db, user, q, asked ? asked.split(',').filter(Boolean) : null),
+        })
+      }),
+    ),
+
+    http.get(
+      `${base}/people`,
+      route(({ request }) => {
+        const session = signedIn()
+        if (!session) return kit.problem(401, 'auth.unauthenticated')
+        const { db, user, state } = session
+        const body: PeopleList = {
+          people: peopleShown(state, askedAccounts(kit, db, user, request)),
+        }
+        return HttpResponse.json(body)
+      }),
+    ),
+
+    http.get(
+      `${base}/people/:id`,
+      route(({ params }) => {
+        const session = signedIn()
+        if (!session) return kit.problem(401, 'auth.unauthenticated')
+        const { db, user, state } = session
+        const found = peopleShown(state, visibleAccounts(kit, db, user)).find(
+          (p) => p.id === String(params.id),
+        )
+        return found ? HttpResponse.json(found) : kit.problem(404, 'not_found')
+      }),
+    ),
+
+    http.get(
+      `${base}/people/:id/avatar`,
+      route(({ params }) => {
+        const session = signedIn()
+        if (!session) return kit.problem(401, 'auth.unauthenticated')
+        const { db, user } = session
+        const person = personById(String(params.id))
+        const account = person && db.accounts.find((a) => a.id === person.accountId)
+        if (!person?.name || !account || !kit.canSee(user, account)) {
+          return kit.problem(404, 'not_found')
+        }
+        return new HttpResponse(avatarSvg(person), {
+          headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'private, max-age=3600' },
         })
       }),
     ),

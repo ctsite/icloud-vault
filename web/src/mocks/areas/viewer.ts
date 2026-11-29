@@ -12,6 +12,7 @@ import { areaState, type MockKit } from '../kit'
 import { dayNumber, hash, random, type GeneratedItem } from '../library/generate'
 import { albumsOf } from '../library/item-albums'
 import { annotationsOf, metadataOf, placeName, type ItemAnnotation } from '../library/metadata'
+import { avatarUrl, facesOf } from '../library/people'
 import { byteRange, canMakeClips, clipFor } from '../library/video'
 
 import { findItem, libraryState, listFromRequest, summary, thumbnailSvg } from './library'
@@ -462,6 +463,9 @@ export function detailOf(db: MockDb, item: GeneratedItem): AssetDetail {
       updatedAt: new Date(Math.min(Date.now(), captured + a.minutesAfter * 60_000)).toISOString(),
       source: a.source,
     })),
+    people: facesOf(item, edited).flatMap(({ person, box }) =>
+      person.name ? [{ id: person.id, name: person.name, box, avatar: avatarUrl(person) }] : [],
+    ),
     renditions: {
       preview: video ? null : { url: `/api/v1/assets/${id}/preview?v=${v}`, widths: previewWidths },
       video: video ? { url: `/api/v1/assets/${id}/video?v=${v}`, type: 'video/webm' } : null,

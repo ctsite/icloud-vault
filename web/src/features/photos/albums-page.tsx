@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
-import { useAlbums, useLibraryCounts } from '@/api/albums'
+import { useAlbums, useLibraryCounts, usePeople } from '@/api/albums'
 import { errorMessage } from '@/api/errors'
 import { libraryApi, libraryKeys } from '@/api/library'
 import { useTrashDays } from '@/api/trash'
@@ -26,15 +26,16 @@ import { AccountMark, CoverImage } from './album-parts'
 import { albumTree, childrenOf, topCounts, type AlbumTree } from './album-tree'
 import { albumsPageState } from './albums-state'
 import { LibraryEmpty } from './library-empty'
+import { PersonFace } from './person-face'
 import { mediaTypeAlbums, smartCount, smartIcon, smartName } from './smart-albums'
 import { filterAccounts } from './timeline-filter'
 import { useAccountMap, useChosenAccount } from './use-account-map'
 
 /**
  * Albums: iCloud's albums and folders in iCloud's order, the shared
- * library, the media types and the other views (favourites, hidden, what
- * left iCloud, the trash). The structure follows iCloud; nothing is made
- * here.
+ * library, the media types, the people named in iCloud and the other views
+ * (favourites, hidden, what left iCloud, the trash). The structure follows
+ * iCloud; nothing is made here.
  *
  * Only what exists is shown: without albums of one's own, the page says so
  * once, in a line under its title, and leads with the media types and the
@@ -103,6 +104,7 @@ export function Component() {
               <SharedLibraries libraries={albums.data.sharedLibraries} />
             ) : null}
             <MediaTypes accounts={accounts} account={account} />
+            <People accounts={accounts} />
             <Other accounts={accounts} account={account} />
           </>
         )}
@@ -233,6 +235,42 @@ function SharedLibraries({ libraries }: { libraries: readonly SharedLibrarySumma
 }
 
 const cardClass = 'flex items-center rounded-xl border border-border bg-card hover:bg-muted'
+
+/**
+ * The people named in iCloud (on the owner's devices), with their faces from
+ * iCloud; each opens the photos showing them. Nothing when nobody is named.
+ */
+function People({ accounts }: { accounts?: string[] }) {
+  const { t } = useTranslation()
+  const people = usePeople(accounts).data?.people ?? []
+  if (people.length === 0) return null
+  return (
+    <Section id="albums-people" title={t('People')} meta={t('From iCloud')}>
+      <ul className="grid grid-cols-2 gap-3 md:grid-cols-[repeat(auto-fill,minmax(min(220px,100%),1fr))]">
+        {people.map((person) => (
+          <li key={person.id} className="min-w-0">
+            <Link
+              to={`/search?person=${encodeURIComponent(person.id)}`}
+              className={cn(cardClass, 'min-h-16 gap-3 py-3 pr-4 pl-3 max-md:gap-2.5 max-md:pr-3')}
+            >
+              <PersonFace person={person} size="lg" className="size-10" />
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-sm font-semibold">{person.name}</span>
+                <span className="truncate text-cap text-muted-foreground">
+                  {t('{n} items', {
+                    count: person.count,
+                    n: formatNumber(person.count),
+                    defaultValue_one: '{n} item',
+                  })}
+                </span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
 
 function MediaTypes({ accounts, account }: { accounts?: string[]; account: string | null }) {
   const { t } = useTranslation()

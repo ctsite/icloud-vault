@@ -52,6 +52,7 @@ AssetDetail = {
   exif: Exif | null,
   albums: AlbumRef[],
   annotations: Annotation[],
+  people: PhotoPerson[],              // server addition: the named people in it, from iCloud
   renditions: Renditions,             // server addition
   downloads: DownloadOption[],        // server addition
   archive: { url: string, name: string }  // server addition
@@ -61,6 +62,31 @@ AssetDetail = {
 Where it is stored is `summary.inIcloud`: the info says "In the vault and
 iCloud" or "Only in the vault" as a plain fact, like the date (never a
 warning, never "deleted").
+
+### People
+
+**Server addition.** The named people in the photo, from iCloud, in the
+order of their faces (albums.md, "People"); the website does not recognise
+faces itself.
+
+```ts
+PhotoPerson = {
+  id: string, // the person (albums.md, "People")
+  name: string,
+  box: { x, y, width, height } | null, // their face on the photo as shown, fractions from its top-left corner
+  avatar: string | null,
+}
+```
+
+iCloud gives each face as a centre and a size, as fractions of the version
+of the picture the faces were found on (upright, from its bottom-left
+corner; the size is the side of a square, a fraction of the longer side);
+the server turns them into the same boxes as annotations' and cuts them to
+the picture. `box` is null when iCloud gives no position, or when the faces
+were found on another version of the photo than the one shown: on the
+original of a photo edited since, or on an earlier edit. The viewer's info
+names the people, and its "Show their faces on the photo" switch draws
+their boxes, labelled with their names.
 
 ### Files
 

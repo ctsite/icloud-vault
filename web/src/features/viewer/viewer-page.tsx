@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 
-import { boxesOf, readAnnotation, type ShownBox } from './annotations'
+import { boxesOf, PEOPLE_BOXES, peopleBoxes, readAnnotation, type ShownBox } from './annotations'
 import { formatTaken } from './format'
 import { InfoPanel, InfoSheet } from './info'
 import { canGoBack, listHref } from './list-href'
@@ -253,10 +253,12 @@ export function Component() {
     [id],
   )
   const boxes: ShownBox[] = useMemo(
-    () =>
-      (detail.data?.annotations ?? [])
+    () => [
+      ...(shownIds.has(PEOPLE_BOXES) ? peopleBoxes(detail.data?.people) : []),
+      ...(detail.data?.annotations ?? [])
         .filter((a) => shownIds.has(a.id))
         .flatMap((a) => boxesOf(readAnnotation(a))),
+    ],
     [detail.data, shownIds],
   )
 

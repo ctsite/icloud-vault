@@ -54,6 +54,8 @@ export interface ICloudStandIn {
   heic: number
   screenshots: number
   albums: { name: string; items: number }[]
+  /** The people named in the library (made-up names), and how many items not hidden show each. */
+  people: { name: string; items: number }[]
   gone: number
   /**
    * Resolves once the `gone` items have left iCloud (about five quiet
@@ -76,6 +78,7 @@ interface Ready {
   heic: number
   screenshots: number
   albums: { name: string; items: number }[]
+  people: { name: string; items: number }[]
   gone: number
 }
 
@@ -129,6 +132,7 @@ export function startICloud(options: ICloudOptions = {}): Promise<ICloudStandIn>
         heic: ready.heic,
         screenshots: ready.screenshots,
         albums: ready.albums,
+        people: ready.people,
         gone: ready.gone,
         leftICloud: (timeoutMs = 30_000) =>
           new Promise<void>((done, fail) => {

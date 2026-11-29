@@ -3,7 +3,7 @@
  * info panel shows: the shapes the contract names (`labels`, `description`,
  * `faces`, `objects`; docs/api/viewer.md), and anything else as JSON.
  */
-import type { Annotation } from '@/api/types'
+import type { Annotation, PhotoPerson } from '@/api/types'
 
 export interface Box {
   x: number
@@ -101,4 +101,15 @@ export function readAnnotation(annotation: Annotation): ShownAnnotation {
 /** The boxes an annotation can draw on the photo. */
 export function boxesOf(annotation: ShownAnnotation): ShownBox[] {
   return [...annotation.faces, ...annotation.objects]
+}
+
+/** What the people's boxes are shown under, beside the annotations' ids. */
+export const PEOPLE_BOXES = 'icloud-people'
+
+/** The faces of the named people in a photo, from iCloud, labelled with their names. */
+export function peopleBoxes(people: readonly PhotoPerson[] | undefined): ShownBox[] {
+  return (people ?? []).flatMap((p) => {
+    const box = readBox(p.box)
+    return box ? [{ box, label: p.name }] : []
+  })
 }

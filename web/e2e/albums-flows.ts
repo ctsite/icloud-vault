@@ -289,7 +289,7 @@ async function expectResults(page: Page, tr: Tr, locale: string, params: string,
   await expect(page.locator('#search-summary')).toHaveText(
     q
       ? tr(
-          '{summary}. Compares titles, descriptions, keywords, file names, albums, places and labels written back by integrations.',
+          '{summary}. Compares titles, descriptions, keywords, file names, albums, places, people and labels written back by integrations.',
           { summary: matches },
         )
       : tr('{summary}.', { summary: matches }),

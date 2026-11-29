@@ -175,16 +175,17 @@ Search is the list endpoints with these parameters added (the catalog's
 `SearchQuery`), together with the list's own filters (`accounts`, `favorite`,
 `inIcloud`, `from`, `until`):
 
-| Parameter          | Meaning                                                                                                                                                                       |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `q`                | Words; each must match the start of a word in a title, description, keyword, file name, album name, place or annotation (the catalog's full-text index). Case does not matter |
-| `media`            | Comma-separated media types, any of them: `photo`, `video`, `live` (Live Photos), `screenshot`. **Server addition** (the catalog filters one `media_kind`)                    |
-| `camera`           | A camera model, exactly, case not mattering                                                                                                                                   |
-| `place`            | Text one of the item's place names contains: in English or Traditional Chinese, case not mattering, Tai written either way. **Server addition**                               |
-| `hasLocation`      | `true` or `false`                                                                                                                                                             |
-| `album`            | An album's id. With `order=taken` the results stay in capture order; see "An album's items"                                                                                   |
-| `annotationSource` | An annotation namespace (`scene-tags`): only items annotated by it                                                                                                            |
-| `library`          | A shared library's id                                                                                                                                                         |
+| Parameter          | Meaning                                                                                                                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `q`                | Words; each must match the start of a word in a title, description, keyword, file name, album name, place, person's name or annotation (the catalog's full-text index). Case does not matter |
+| `media`            | Comma-separated media types, any of them: `photo`, `video`, `live` (Live Photos), `screenshot`. **Server addition** (the catalog filters one `media_kind`)                                   |
+| `camera`           | A camera model, exactly, case not mattering                                                                                                                                                  |
+| `place`            | Text one of the item's place names contains: in English or Traditional Chinese, case not mattering, Tai written either way. **Server addition**                                              |
+| `hasLocation`      | `true` or `false`                                                                                                                                                                            |
+| `album`            | An album's id. With `order=taken` the results stay in capture order; see "An album's items"                                                                                                  |
+| `annotationSource` | An annotation namespace (`scene-tags`): only items annotated by it                                                                                                                           |
+| `person`           | A person's id (see "People"): only items showing them (or anyone merged into them). **Server addition**                                                                                      |
+| `library`          | A shared library's id                                                                                                                                                                        |
 
 Results are newest first by capture time. The website's search page puts
 its state in its address (`/search?q=…&from=…&to=…`, `to` inclusive) and
@@ -218,6 +219,7 @@ SearchSuggestions = {
   places:   { name, count, placeName: PlaceName }[],   // name: the short name in English (library.md, "Places")
   cameras:  { model, count }[],
   labels:   { name, source: { namespace, name }, count }[],  // annotation labels
+  people:   Person[],   // addition: named people (see "People")
   files:    { id, accountId, name, kind: 'folder' | 'file', path: string[], size: number | null }[]   // addition: files and folders (files.md)
 }
 ```
@@ -229,16 +231,51 @@ is the name of the token that wrote it. **Server addition**: suggestions
 (the catalog's full-text index finds items, not these values; the server
 keeps the distinct values with their counts).
 
-What the website does with a choice: an album, a place or a camera
-becomes that filter (a place's by its short name in the page's language,
-which the filter finds in any language); a keyword or a label becomes the
-search text; a file opens its preview and a folder opens it in Files.
+What the website does with a choice: an album, a person, a place or a
+camera becomes that filter (a place's by its short name in the page's
+language, which the filter finds in any language); a keyword or a label
+becomes the search text; a file opens its preview and a folder opens it in
+Files.
 
 `files` (addition): files and folders whose name (or a folder above them)
 matches every word of `q`, of the drives the user sees ([files.md](files.md),
 "Search"), most recently modified first; `path` names the folders from the
 drive's top level (its first part is the account's name). Empty for those
 who see no files.
+
+### People
+
+**Server addition.** Who is in a photo comes from iCloud: the owner's
+Apple devices find faces, and the faces the owner confirmed or named are
+kept in iCloud with the photo. The website does not recognise faces itself.
+A person belongs to an account's library, so whoever sees the account sees
+its people and their names, and nobody else; a person merged into another
+in Photos stands for that one.
+
+```ts
+Person = {
+  id: string,
+  accountId: string,
+  name: string, // the full name, else the name Photos shows
+  count: number, // items of the library area showing them
+  avatar: string | null, // their face from iCloud (a JPEG of about 256 px), once a sync fetched it
+}
+```
+
+- `GET /people?accounts=…` → `200 { people: Person[] }`: the named people,
+  the most shown first. People nobody named, and people only in hidden
+  photos, are not listed.
+- `GET /people/{id}` → `200 Person`; `404` for a person of an account the
+  caller does not see.
+- `GET /people/{id}/avatar?v=…` → the image; cached for good when `v` is the
+  current version. `404` without one.
+
+Their photos are the lists with `person={id}`, and `q` finds them by a word
+of their name (any part of a Chinese one). The viewer's detail lists the
+named people in a photo with where their faces are ([viewer.md](viewer.md)).
+After an upgrade from a version without people, the server reads the
+records it keeps again in the background, without asking iCloud
+(`library.changed` with reason `people`); avatars come with the next sync.
 
 `GET /search/options?accounts=…` → `200 SearchOptions`, the values the
 filters offer:

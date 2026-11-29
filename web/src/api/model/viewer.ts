@@ -165,6 +165,19 @@ export interface DownloadOption {
   url: string
 }
 
+/**
+ * A named person in a photo, from iCloud (the website does not recognise
+ * faces itself). `box`: their face on the photo as shown, in fractions from
+ * its top-left corner; null when iCloud gives no position or the faces were
+ * found on another version of the photo (before an edit).
+ */
+export interface PhotoPerson {
+  id: string
+  name: string
+  box: { x: number; y: number; width: number; height: number } | null
+  avatar: string | null
+}
+
 /** Everything about one item (`GET /assets/{id}`; the catalog's `AssetDetail`). */
 export interface AssetDetail {
   summary: AssetSummary
@@ -198,6 +211,8 @@ export interface AssetDetail {
   exif: Exif | null
   albums: AlbumRef[]
   annotations: Annotation[]
+  /** The named people in it, in the order of their faces; left out by a server without people. */
+  people?: PhotoPerson[]
   /** Server addition. */
   renditions: Renditions
   /** What can be downloaded, in menu order. Server addition. */

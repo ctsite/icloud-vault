@@ -108,6 +108,25 @@ export interface AnnotationSource {
   name: string
 }
 
+/**
+ * A named person of a library, from iCloud (`GET /people`, `GET /people/{id}`,
+ * the suggestions): the full name, else the name iCloud shows; how many items
+ * of the library area show them; their face from iCloud as an avatar, once
+ * a sync fetched it. Their items: the lists' `person` filter.
+ */
+export interface Person {
+  id: string
+  accountId: string
+  name: string
+  count: number
+  avatar: string | null
+}
+
+/** `GET /people`: the named people of the libraries the caller sees, the most shown first. */
+export interface PeopleList {
+  people: Person[]
+}
+
 /** `GET /search/suggestions`: what the typed words could mean, up to five of each. */
 export interface SearchSuggestions {
   /** `name` is null for an album iCloud gave no name. */
@@ -123,6 +142,8 @@ export interface SearchSuggestions {
   places: { name: string; count: number; placeName: PlaceName }[]
   cameras: { model: string; count: number }[]
   labels: { name: string; source: AnnotationSource; count: number }[]
+  /** Named people, from iCloud, by any form of their names; left out by a server without people. */
+  people?: Person[]
   /**
    * Files and folders whose name (or a folder above them) matches every word
    * (addition, docs/api/files.md): `path` names the folders from the

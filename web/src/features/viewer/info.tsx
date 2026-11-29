@@ -1,7 +1,8 @@
 /**
  * The info about an item: a side panel on wider screens, a bottom sheet on
  * phones. Date and zone, place, camera, the iCloud account, where it is
- * stored (a plain fact, never a warning), keywords, albums, what
+ * stored (a plain fact, never a warning), keywords, albums, the people in
+ * it as iCloud knows them (their faces can be drawn on the photo), what
  * integrations wrote (labels, face and object boxes to draw on the photo),
  * and the files with their verification.
  */
@@ -9,7 +10,7 @@ import { useId, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
-import { readAnnotation, type ShownAnnotation } from './annotations'
+import { PEOPLE_BOXES, readAnnotation, type ShownAnnotation } from './annotations'
 import {
   cameraName,
   dimensionsText,
@@ -24,7 +25,9 @@ import {
 import { fileKindLabel, fileStateLabel } from './labels'
 
 import { saveDownload } from '@/api/downloads'
-import type { AccountSummary, AlbumRef, AssetDetail, AssetFile } from '@/api/types'
+import type { AccountSummary, AlbumRef, AssetDetail, AssetFile, PhotoPerson } from '@/api/types'
+import { paths } from '@/app/paths'
+import { PersonFace } from '@/features/photos/person-face'
 import { CloseIcon, DownloadIcon, HeartIcon } from '@/components/icons/icons'
 import { PersonAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -131,6 +134,62 @@ function Albums({ albums }: { albums: readonly AlbumRef[] }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+/** Each named person once, in the order of their faces. */
+function distinctPeople(people: readonly PhotoPerson[] | undefined): PhotoPerson[] {
+  const seen = new Set<string>()
+  return (people ?? []).filter((p) => !seen.has(p.id) && !!seen.add(p.id))
+}
+
+/**
+ * The people in the photo, from iCloud: each opens the photos showing them.
+ * The website does not recognise faces; it says so, and where the names
+ * come from. Their faces can be drawn on a photo shown as the version they
+ * were found on.
+ */
+function People({ detail, shownBoxes, onShowBoxes }: Omit<InfoProps, 'account'>) {
+  const { t } = useTranslation()
+  const people = distinctPeople(detail.people)
+  const boxed = (detail.people ?? []).some((p) => p.box !== null)
+  return (
+    <Section
+      title={t('People')}
+      aside={<span className="text-cap text-muted-foreground">{t('From iCloud')}</span>}
+    >
+      <ul className="flex flex-col gap-1" data-testid="viewer-people">
+        {people.map((person) => (
+          <li key={person.id}>
+            <Link
+              to={`${paths.search}?person=${encodeURIComponent(person.id)}`}
+              className="flex min-h-8 items-center gap-2.5 rounded-md text-sm hover:underline max-md:min-h-11"
+            >
+              <PersonFace person={person} size="sm" className="size-7" />
+              <span className="min-w-0 break-words">{person.name}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {detail.summary.kind === 'photo' && boxed ? (
+        <label className="flex min-h-8 items-center justify-between gap-3 text-sm">
+          <span>{t('Show their faces on the photo')}</span>
+          <Switch
+            checked={shownBoxes.has(PEOPLE_BOXES)}
+            onCheckedChange={(shown) => onShowBoxes(PEOPLE_BOXES, shown)}
+          />
+        </label>
+      ) : null}
+      <p className="text-cap text-muted-foreground">
+        {boxed || detail.summary.kind !== 'photo'
+          ? t(
+              'Named on your Apple devices and kept in iCloud. This website does not recognise faces itself.',
+            )
+          : t(
+              'Named on your Apple devices and kept in iCloud, on another version of this photo: their faces are not drawn on this one. This website does not recognise faces itself.',
+            )}
+      </p>
+    </Section>
   )
 }
 
@@ -423,6 +482,12 @@ export function InfoPanel({
             ) : null}
           </>
         ) : null}
+        {detail.people?.length ? (
+          <>
+            <hr className="border-0 border-t border-border" />
+            <People detail={detail} shownBoxes={shownBoxes} onShowBoxes={onShowBoxes} />
+          </>
+        ) : null}
         {annotations.length > 0 ? (
           <>
             <hr className="border-0 border-t border-border" />
@@ -570,6 +635,9 @@ export function InfoSheet({
           <dt className="text-muted-foreground">{t('Stored')}</dt>
           <dd data-testid="viewer-stored">{storedText(detail.summary.inIcloud)}</dd>
         </dl>
+        {detail.people?.length ? (
+          <People detail={detail} shownBoxes={shownBoxes} onShowBoxes={onShowBoxes} />
+        ) : null}
         {labelled ? (
           <div className="flex flex-wrap items-center gap-1.5">
             {labelled.labels.map((label) => (

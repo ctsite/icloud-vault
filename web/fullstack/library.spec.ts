@@ -369,6 +369,60 @@ test('places come from the locations, and Chinese or English finds them', async 
   ).toBeVisible()
 })
 
+test('people come from iCloud: their names find their photos, and the viewer draws their faces', async ({
+  page,
+  server,
+  icloud,
+}) => {
+  await library(page, server, icloud)
+  // The stand-in names two people (one in Chinese) and leaves a third unnamed.
+  expect(icloud.people.length).toBe(2)
+  const people: {
+    status: number
+    body: { people: { id: string; name: string; count: number; avatar: string | null }[] }
+  } = await callApi(page, 'GET', '/people')
+  expect(people.body.people.map((p) => [p.name, p.count]).sort()).toEqual(
+    icloud.people.map((p) => [p.name, p.items]).sort(),
+  )
+  for (const person of people.body.people) {
+    const shown = await everything(page, `person=${encodeURIComponent(person.id)}`)
+    expect(shown.length).toBe(person.count)
+    // The name finds the same photos: a word of it, or a part of a Chinese one.
+    const part = /[\u3400-\u9fff]/.test(person.name)
+      ? person.name.slice(1)
+      : (person.name.split(' ')[0] ?? '')
+    const found = (await everything(page, `q=${encodeURIComponent(part)}`)).map((i) => i.id)
+    expect(found).toEqual(expect.arrayContaining(shown.map((i) => i.id)))
+    // Their face from iCloud, fetched by the first sync.
+    expect(person.avatar).toMatch(/^\/api\/v1\/people\/\d+\/avatar\?v=/)
+    const avatar = await page.request.get(person.avatar ?? '')
+    expect(avatar.status()).toBe(200)
+    expect(avatar.headers()['content-type']).toBe('image/jpeg')
+  }
+  // The suggestions offer a person as one types; choosing one filters by them.
+  const alex = people.body.people.find((p) => p.name.startsWith('Alex'))
+  if (!alex) throw new Error('Alex')
+  await page.goto('/search')
+  await page.getByRole('combobox').first().fill('ale')
+  const option = page
+    .getByRole('group', { name: zhT('People') })
+    .getByRole('option', { name: /^Alex Example/ })
+  await expect(option).toBeVisible()
+  await option.click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('person')).toBe(alex.id)
+  // The viewer's info names them and draws their face on the photo.
+  const [first] = await everything(page, `person=${encodeURIComponent(alex.id)}`)
+  await page.goto(`/photo/${encodeURIComponent(first?.id ?? '')}`)
+  await openInfo(page)
+  const info = page.getByRole('complementary', { name: zhT('Info') })
+  await expect(
+    info.getByTestId('viewer-people').getByRole('link', { name: 'Alex Example' }),
+  ).toBeVisible()
+  await info.getByRole('switch', { name: zhT('Show their faces on the photo') }).click()
+  await expect(page.getByTestId('viewer-box').getByText('Alex Example')).toBeVisible()
+  await scan(page)
+})
+
 test('several items download as one ZIP of their originals', async ({ page, server, icloud }) => {
   await library(page, server, icloud)
   const all = await everything(page)

@@ -20,6 +20,14 @@ export type SearchOption =
       count: number
       cover: SearchSuggestions['albums'][number]['cover']
     }
+  | {
+      kind: 'person'
+      id: string
+      name: string
+      count: number
+      /** Their face from iCloud, once a sync fetched it. */
+      avatar: string | null
+    }
   | { kind: 'keyword'; text: string; count: number }
   | { kind: 'place'; name: string; count: number }
   | { kind: 'camera'; model: string; count: number }
@@ -35,7 +43,8 @@ export type SearchOption =
       path: string[]
     }
 
-export type Group = 'albums' | 'keywords' | 'places' | 'cameras' | 'labels' | 'files' | 'recent'
+export type Group =
+  'albums' | 'people' | 'keywords' | 'places' | 'cameras' | 'labels' | 'files' | 'recent'
 
 /**
  * The suggestions in the order they are shown and moved through. A place is
@@ -51,6 +60,16 @@ export function suggestionGroups(
     {
       group: 'albums',
       options: suggestions.albums.map((a) => ({ kind: 'album' as const, ...a })),
+    },
+    {
+      group: 'people',
+      options: (suggestions.people ?? []).map((p) => ({
+        kind: 'person' as const,
+        id: p.id,
+        name: p.name,
+        count: p.count,
+        avatar: p.avatar,
+      })),
     },
     {
       group: 'keywords',
@@ -97,6 +116,8 @@ export function applyOption(state: SearchState, option: SearchOption): SearchSta
   switch (option.kind) {
     case 'album':
       return { ...state, q: '', album: option.id }
+    case 'person':
+      return { ...state, q: '', person: option.id }
     case 'keyword':
       return { ...state, q: option.text }
     case 'label':

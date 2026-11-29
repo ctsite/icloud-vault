@@ -13,6 +13,8 @@ import type {
   AlbumSummary,
   LibraryCounts,
   ListFacets,
+  PeopleList,
+  Person,
   SearchOptions,
   SearchSuggestions,
   Confirmation,
@@ -42,6 +44,9 @@ export const albumKeys = {
     [...libraryKeys.all, 'suggestions', q, accountsKey(accounts)] as const,
   options: (accounts?: readonly string[]) =>
     [...libraryKeys.all, 'search-options', accountsKey(accounts)] as const,
+  people: (accounts?: readonly string[]) =>
+    [...libraryKeys.all, 'people', accountsKey(accounts)] as const,
+  person: (id: string) => [...libraryKeys.all, 'person', id] as const,
 }
 
 export const albumsApi = {
@@ -72,6 +77,11 @@ export const albumsApi = {
       undefined,
       options,
     ),
+  /** The named people of the accounts, from iCloud (docs/api/albums.md, "People"). */
+  people: (accounts?: readonly string[], options?: RequestOptions) =>
+    apiRequest<PeopleList>('GET', `/people${accountsQuery(accounts)}`, undefined, options),
+  person: (id: string, options?: RequestOptions) =>
+    apiRequest<Person>('GET', `/people/${encodeURIComponent(id)}`, undefined, options),
   options: (accounts?: readonly string[], options?: RequestOptions) =>
     apiRequest<SearchOptions>(
       'GET',
@@ -96,6 +106,22 @@ export function useAlbums(accounts?: readonly string[]) {
   return useQuery({
     queryKey: albumKeys.list(accounts),
     queryFn: ({ signal }) => albumsApi.list(accounts, { signal }),
+  })
+}
+
+export function usePeople(accounts?: readonly string[]) {
+  return useQuery({
+    queryKey: albumKeys.people(accounts),
+    queryFn: ({ signal }) => albumsApi.people(accounts, { signal }),
+  })
+}
+
+/** A person by id (the search's person filter names them). */
+export function usePerson(id: string) {
+  return useQuery({
+    queryKey: albumKeys.person(id),
+    queryFn: ({ signal }) => albumsApi.person(id, { signal }),
+    enabled: !!id,
   })
 }
 

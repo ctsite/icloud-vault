@@ -28,10 +28,14 @@ describe('the search in the address', () => {
       camera: 'iPhone 15 Pro',
       album: 'al_1',
       source: 'scene-tags',
+      person: 'p_7',
     }
     const written = writeSearch(state)
     expect(readSearch(written)).toEqual({ ...state, media: ['photo', 'video'] })
     expect(written.get('media')).toBe('photo,video')
+    // A person is a filter of the list, and only photos have one.
+    expect(searchSource(state).params.person).toBe('p_7')
+    expect(filterCount({ ...emptySearch, person: 'p_7' })).toBe(1)
   })
 
   it('leaves out what is not set, and ignores what it does not know', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { boxesOf, readAnnotation, readBox } from './annotations'
+import { boxesOf, peopleBoxes, readAnnotation, readBox } from './annotations'
 import {
   cameraName,
   dimensionsText,
@@ -24,6 +24,19 @@ const annotation = (body: unknown): Annotation => ({
   createdAt: '2026-11-22T10:05:00Z',
   updatedAt: '2026-11-22T10:05:00Z',
   source: 'Scene tags',
+})
+
+describe("the people's faces, from iCloud", () => {
+  it('are drawn with the names, only where iCloud gives a box on this version', () => {
+    const box = { x: 0.1, y: 0.2, width: 0.1, height: 0.13 }
+    expect(
+      peopleBoxes([
+        { id: 'p1', name: 'Alex Example', box, avatar: null },
+        { id: 'p2', name: 'Sam Example', box: null, avatar: null },
+      ]),
+    ).toEqual([{ box, label: 'Alex Example' }])
+    expect(peopleBoxes(undefined)).toEqual([])
+  })
 })
 
 describe('annotations', () => {

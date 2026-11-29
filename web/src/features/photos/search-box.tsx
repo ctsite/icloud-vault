@@ -1,6 +1,6 @@
 /**
  * The search field: a combobox that suggests, as the user types, albums,
- * keywords, places, cameras and labels from integrations (and, while
+ * people, keywords, places, cameras and labels from integrations (and, while
  * empty, the recent searches). Enter searches for the words; a suggestion
  * becomes a filter or the words (docs/api/albums.md, "Suggestions").
  */
@@ -26,6 +26,7 @@ import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { CoverImage } from './album-parts'
+import { PersonFace } from './person-face'
 import type { RecentSearch } from './recent-searches'
 import {
   applyOption,
@@ -40,6 +41,8 @@ function groupName(t: TFunction, group: Group): string {
   switch (group) {
     case 'albums':
       return t('Albums')
+    case 'people':
+      return t('People')
     case 'keywords':
       return t('Keywords')
     case 'places':
@@ -284,6 +287,12 @@ function OptionContent({ option }: { option: SearchOption }) {
       return row(
         <CoverImage cover={option.cover} sizes="28px" className="size-7 shrink-0 rounded-md" />,
         option.name ?? t('Untitled album'),
+        count(option.count),
+      )
+    case 'person':
+      return row(
+        <PersonFace person={option} size="sm" className="mx-0.5" />,
+        option.name,
         count(option.count),
       )
     case 'keyword':
