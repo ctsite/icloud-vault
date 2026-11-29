@@ -90,6 +90,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "places",
         sql: include_str!("../migrations/0012_places.sql"),
     },
+    Migration {
+        version: 13,
+        name: "people",
+        sql: include_str!("../migrations/0013_people.sql"),
+    },
 ];
 
 /// The schema version this build writes.
@@ -448,6 +453,68 @@ mod tests {
     }
 
     #[test]
+    fn the_search_index_takes_people_and_keeps_its_text() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..12], None).unwrap();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, display_name, apple_id, backup_dir, layout_template,
+                 created_at, updated_at)
+             VALUES (1, 'A', 'a@example.invalid', '/b', '{yyyy}/{filename}', 0, 0);
+             INSERT INTO libraries (id, account_id, ck_database, zone_name, kind, created_at,
+                 updated_at)
+             VALUES (1, 1, 'private', 'PrimarySync', 'primary', 0, 0);
+             INSERT INTO assets (id, library_id, account_id, record_name, sort_key, area,
+                 first_seen_at, updated_at)
+             VALUES (7, 1, 1, 'a', 0, 0, 0, 0);
+             INSERT INTO assets_fts (rowid, title, description, keywords, filename, albums,
+                 places, annotations)
+             VALUES (7, 'harbour walk', '', '', 'IMG_0001.HEIC', '', '', '');
+             INSERT INTO people (library_id, account_id, record_name, full_name,
+                 first_seen_at, updated_at)
+             VALUES (1, 1, 'P1', 'Alex Example', 0, 0);
+             INSERT INTO raw_records (library_id, record_name, record_type, record, updated_at)
+             VALUES (1, 'P1', 'CPLPerson',
+                     '{\"recordName\":\"P1\",\"fields\":{\"contactDescriptor\":{\"type\":\"BYTES\",\"value\":\"AAAA\"},\"verifiedType\":{\"type\":\"INT64\",\"value\":1}}}', 0);",
+        )
+        .unwrap();
+        migrate(&mut conn, MIGRATIONS, None).unwrap();
+        // The old text is still found, the new column is there and empty.
+        let found: i64 = conn
+            .query_row(
+                "SELECT rowid FROM assets_fts WHERE assets_fts MATCH 'harbour'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(found, 7);
+        let people: String = conn
+            .query_row("SELECT people FROM assets_fts WHERE rowid = 7", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(people, "");
+        // Removing the asset still removes its row of the index.
+        conn.execute("DELETE FROM assets WHERE id = 7", []).unwrap();
+        let left: i64 = conn
+            .query_row("SELECT count(*) FROM assets_fts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+        // A person stands for itself; contact details are gone, the rest kept.
+        let canonical: String = conn
+            .query_row("SELECT canonical FROM people", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(canonical, "P1");
+        let raw: String = conn
+            .query_row("SELECT record FROM raw_records", [], |r| r.get(0))
+            .unwrap();
+        assert!(
+            !raw.contains("contactDescriptor") && raw.contains("verifiedType"),
+            "{raw}"
+        );
+    }
+
+    #[test]
     fn the_real_schema_applies_from_empty() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", true).unwrap();
@@ -475,6 +542,7 @@ mod tests {
             "album_members",
             "people",
             "face_crops",
+            "asset_faces",
             "assets_fts",
             "sync_runs",
             "sync_failures",

@@ -710,6 +710,9 @@ pub struct AssetDetailView {
     pub exif: Option<ExifView>,
     pub albums: Vec<AlbumRefView>,
     pub annotations: Vec<AnnotationView>,
+    /// The named people in it, from iCloud (the website does not
+    /// recognise faces itself), in the order of their faces.
+    pub people: Vec<crate::routes::people::PhotoPersonView>,
     pub renditions: RenditionsView,
     pub downloads: Vec<DownloadOption>,
     pub archive: ArchiveLink,
@@ -935,6 +938,11 @@ fn detail_view(
                     .zip(a.cover_asset)
                     .map(|(t, asset)| thumb_view(asset, t)),
             })
+            .collect(),
+        people: d
+            .people
+            .iter()
+            .map(crate::routes::people::photo_person_view)
             .collect(),
         annotations: d
             .annotations

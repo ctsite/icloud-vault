@@ -241,10 +241,10 @@ fn gone_records_of_every_kind() {
             ..MembershipRecord::default()
         }));
     }
-    changes.push(RecordChange::Person(PersonRecord {
+    changes.push(RecordChange::Person(Box::new(PersonRecord {
         record_name: "person".into(),
         ..PersonRecord::default()
-    }));
+    })));
     apply(&w.cat, w.lib_a, &changes);
     let v = viewer(&w.cat, w.alice);
     let wedding = |cat: &Catalog| {

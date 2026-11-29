@@ -69,8 +69,8 @@ pub(crate) fn match_query(input: &str) -> Option<String> {
 
 /// Recomputes the index row of one asset from what the catalog holds:
 /// title, description, keywords, the master's file name, the names of the
-/// albums it is in, every form of its place's names, and the text of its
-/// annotations.
+/// albums it is in, every form of its place's names, the text of its
+/// annotations, and the names of the people in it.
 pub(crate) fn reindex_asset(conn: &Connection, asset: i64) -> Result<()> {
     let row: Option<(
         Option<String>,
@@ -118,11 +118,12 @@ pub(crate) fn reindex_asset(conn: &Connection, asset: i64) -> Result<()> {
         .prepare_cached("SELECT group_concat(text, ' ') FROM annotations WHERE asset_id = ?1")?
         .query_row([asset], |r| r.get(0))?;
     let keywords = parse_strings(keywords.as_deref()).join(" ");
+    let people = crate::people::names_of(conn, asset)?;
     let prep = |s: Option<&str>| s.map(index_text).unwrap_or_default();
     conn.prepare_cached(
         "INSERT INTO assets_fts (rowid, title, description, keywords, filename, albums, places,
-                                 annotations)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                 annotations, people)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?
     .execute(params![
         asset,
@@ -133,6 +134,7 @@ pub(crate) fn reindex_asset(conn: &Connection, asset: i64) -> Result<()> {
         prep(albums.as_deref()),
         prep(place.as_deref()),
         prep(annotations.as_deref()),
+        index_text(&people),
     ])?;
     Ok(())
 }

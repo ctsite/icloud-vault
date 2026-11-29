@@ -525,6 +525,7 @@ fn file_ctx<'s>(
             fts: Default::default(),
             announce: Default::default(),
             retake: Default::default(),
+            people: Default::default(),
         },
         owner,
     ))

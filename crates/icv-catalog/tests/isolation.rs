@@ -1386,11 +1386,11 @@ fn people_libraries_and_single_annotations_are_scoped() {
         apply(
             &w.cat,
             lib,
-            &[RecordChange::Person(PersonRecord {
+            &[RecordChange::Person(Box::new(PersonRecord {
                 record_name: name.into(),
                 full_name: Some(name.into()),
                 ..PersonRecord::default()
-            })],
+            }))],
         );
     }
     let alice = viewer(&w.cat, w.alice);
@@ -1479,10 +1479,10 @@ fn the_super_administrator_sees_every_account_without_grants() {
         apply(
             &w.cat,
             lib,
-            &[RecordChange::Person(PersonRecord {
+            &[RecordChange::Person(Box::new(PersonRecord {
                 record_name: name.into(),
                 ..PersonRecord::default()
-            })],
+            }))],
         );
     }
     let root = viewer(&w.cat, w.root);

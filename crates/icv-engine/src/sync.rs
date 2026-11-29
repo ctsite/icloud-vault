@@ -763,6 +763,23 @@ impl Engine {
                     tracing::warn!(account = account.get(), error = %e, "checking files again failed")
                 }
             }
+            // The avatars of named people. A problem here leaves them for
+            // the next run and does not fail the sync; a stop stops it.
+            match crate::faces::fetch_crops(inner, api, acct, &libraries).await {
+                Ok(n) if n > 0 => {
+                    tracing::info!(account = account.get(), crops = n, "face crops fetched");
+                }
+                Ok(_) => {}
+                Err(
+                    e @ (EngineError::Cancelled
+                    | EngineError::NeedsReauth
+                    | EngineError::SessionRejected
+                    | EngineError::Throttled { .. }),
+                ) => return Err(e),
+                Err(e) => {
+                    tracing::warn!(account = account.get(), error = %e, "fetching face crops failed");
+                }
+            }
         }
         // The backup of files, after the photos. A failure of its own is
         // recorded and does not fail the photos' part; a stop (session,

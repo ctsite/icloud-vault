@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::Reader;
 use crate::error::{Error, Result};
 use crate::fts;
-use crate::ids::{AccountId, AlbumId, AssetId, LibraryId, UserId};
+use crate::ids::{AccountId, AlbumId, AssetId, LibraryId, PersonId, UserId};
 use crate::model::{Area, MediaFlags, MediaKind};
 use crate::places::{self, PlaceLabel};
 use crate::query::{AssetSummary, Cursor, summaries};
@@ -103,6 +103,9 @@ pub struct ListQuery<'a> {
     /// Chinese, either way of writing Tai), case aside.
     pub place: Option<&'a str>,
     pub has_location: Option<bool>,
+    /// Only items showing this person (or anyone merged into them); a
+    /// person of a library the viewer does not see matches nothing.
+    pub person: Option<PersonId>,
     /// Only items annotated in this namespace.
     pub annotation_namespace: Option<&'a str>,
     /// Where the days of the removal and the departure begin: this many
@@ -130,6 +133,7 @@ impl Default for ListQuery<'_> {
             camera: None,
             place: None,
             has_location: None,
+            person: None,
             annotation_namespace: None,
             utc_offset_min: None,
         }
@@ -480,6 +484,9 @@ fn plan(
                 like_escape(&clip(place).to_lowercase())
             ))],
         );
+    }
+    if let Some(person) = q.person {
+        cond.push(crate::people::SHOWS_PERSON, [Sql::Integer(person.get())]);
     }
     if let Some(ns) = q.annotation_namespace {
         cond.push(

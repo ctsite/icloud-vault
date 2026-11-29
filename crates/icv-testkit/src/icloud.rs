@@ -139,6 +139,52 @@ pub struct Item {
     /// Apple's playable rendition of a video or a Live Photo
     /// (`resVidMed`).
     pub video_rendition: Option<String>,
+    /// Who is in it: the `faces` field ([`faces_field`]) and the version of
+    /// the picture they were found on.
+    pub faces: Option<(Vec<u8>, String)>,
+}
+
+/// A face in a made-up `faces` field: the person's record name (or none),
+/// the centre from the bottom-left and the size, fractions of the picture.
+pub type MadeUpFace<'a> = (Option<&'a str>, f64, f64, f64);
+
+/// The bytes of a `CPLAsset.faces` field (a face analysis, protocol
+/// buffers) holding these faces.
+pub fn faces_field(faces: &[MadeUpFace<'_>]) -> Vec<u8> {
+    fn varint(out: &mut Vec<u8>, mut v: u64) {
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                out.push(b);
+                return;
+            }
+            out.push(b | 0x80);
+        }
+    }
+    fn bytes(out: &mut Vec<u8>, field: u64, b: &[u8]) {
+        varint(out, (field << 3) | 2);
+        varint(out, b.len() as u64);
+        out.extend_from_slice(b);
+    }
+    fn double(out: &mut Vec<u8>, field: u64, v: f64) {
+        varint(out, (field << 3) | 1);
+        out.extend_from_slice(&v.to_bits().to_le_bytes());
+    }
+    let mut out = vec![0x08, 0x01];
+    for (person, cx, cy, size) in faces {
+        let mut f = Vec::new();
+        if let Some(p) = person {
+            bytes(&mut f, 1, p.as_bytes());
+        }
+        double(&mut f, 2, *cx);
+        double(&mut f, 3, *cy);
+        double(&mut f, 4, *size);
+        varint(&mut f, 5 << 3);
+        varint(&mut f, 0);
+        bytes(&mut out, 2, &f);
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -165,6 +211,18 @@ enum RecKind {
     Info,
     JobStatus,
     Person,
+    /// A person with a name, maybe merged into another.
+    NamedPerson {
+        full_name: Option<String>,
+        merged_into: Option<String>,
+        tag: u64,
+    },
+    /// The face crop of a person: its image is a file.
+    FaceCrop {
+        person: String,
+        file: String,
+        tag: u64,
+    },
     Gone,
 }
 
@@ -418,6 +476,11 @@ impl State {
             f["locationLatitude"] = t("DOUBLE", json!(lat));
             f["locationLongitude"] = t("DOUBLE", json!(lon));
         }
+        if let Some((faces, found_on)) = &it.faces {
+            f["faces"] = t("ENCRYPTED_BYTES", json!(B64.encode(faces)));
+            f["facesVersion"] = t("INT64", json!(15));
+            f["facesAdjustmentsFingerprint"] = t("STRING", json!(found_on));
+        }
         let mut rec = json!({
             "recordName": it.asset,
             "recordType": "CPLAsset",
@@ -536,6 +599,41 @@ impl State {
                 "recordName": name, "recordType": "CPLPerson", "recordChangeTag": "p1",
                 "fields": {"displayName": t("ENCRYPTED_BYTES", json!("")), "personType": t("INT64", json!(0))},
             }),
+            RecKind::NamedPerson {
+                full_name,
+                merged_into,
+                tag,
+            } => {
+                let mut f = json!({
+                    "displayName": t("ENCRYPTED_BYTES", json!("")),
+                    "personType": t("INT64", json!(0)),
+                    "verifiedType": t("INT64", json!(if merged_into.is_some() { -2 } else { 1 })),
+                    // Contact details, which a copy must not keep.
+                    "contactDescriptor": t("BYTES", json!(B64.encode("made-up contact card"))),
+                });
+                if let Some(n) = full_name {
+                    f["personFullNameEnc"] = b64(n);
+                }
+                if let Some(m) = merged_into {
+                    f["mergeTargetRef"] = t(
+                        "REFERENCE",
+                        json!({"recordName": m, "action": "NONE",
+                        "zoneID": {"zoneName": "PrimarySync"}}),
+                    );
+                }
+                json!({"recordName": name, "recordType": "CPLPerson",
+                       "recordChangeTag": format!("pn{tag}"), "fields": f})
+            }
+            RecKind::FaceCrop { person, file, tag } => {
+                let mut f = json!({
+                    "personRef": t("REFERENCE", json!({"recordName": person, "action": "NONE",
+                        "zoneID": {"zoneName": "PrimarySync"}})),
+                    "type": t("INT64", json!(5)),
+                });
+                self.resource(&mut f, "resFaceCrop", file, 256, 256, base);
+                json!({"recordName": name, "recordType": "CPLFaceCrop",
+                       "recordChangeTag": format!("fc{tag}"), "fields": f})
+            }
             RecKind::Gone => json!({"recordName": name, "deleted": true}),
         }
     }
@@ -744,6 +842,7 @@ impl Fake {
             original_size: new.original_size,
             thumb_size,
             video_rendition,
+            faces: None,
         };
         s.items.insert(asset.clone(), item);
         s.touch(&master, RecKind::Master(asset.clone()));
@@ -791,6 +890,7 @@ impl Fake {
             original_size: (4032, 3024),
             thumb_size: (480, 360),
             video_rendition: None,
+            faces: None,
         };
         s.items.insert(asset.clone(), item);
         s.touch(&master, RecKind::Master(asset.clone()));
@@ -822,6 +922,71 @@ impl Fake {
 
     pub fn favorite(&self, asset: &str, on: bool) {
         self.change_asset(asset, false, |i| i.favorite = on);
+    }
+
+    /// Who is in an item: its faces, found on the version `found_on`
+    /// (`UNADJUSTED` or an edit's fingerprint); `None` takes the field away.
+    pub fn set_faces(&self, asset: &str, faces: Option<(&[MadeUpFace<'_>], &str)>) {
+        self.change_asset(asset, false, |i| {
+            i.faces = faces.map(|(f, on)| (faces_field(f), on.to_owned()));
+        });
+    }
+
+    /// Adds or renames a person (`CPLPerson`, with made-up contact details);
+    /// returns its record name. `n` makes the name.
+    pub fn person(&self, n: u64, full_name: Option<&str>) -> String {
+        let name = uuid(500_000 + n);
+        let mut s = self.state.lock().unwrap();
+        let tag = s.seq + 1;
+        let merged_into = match s.zone().records.get(&name).map(|r| r.kind.clone()) {
+            Some(RecKind::NamedPerson { merged_into, .. }) => merged_into,
+            _ => None,
+        };
+        s.touch(
+            &name,
+            RecKind::NamedPerson {
+                full_name: full_name.map(str::to_owned),
+                merged_into,
+                tag,
+            },
+        );
+        name
+    }
+
+    /// Merges a person into another (both made with [`Fake::person`]).
+    pub fn merge_person(&self, person: &str, into: &str) {
+        let mut s = self.state.lock().unwrap();
+        let tag = s.seq + 1;
+        let full_name = match s.zone().records.get(person).map(|r| r.kind.clone()) {
+            Some(RecKind::NamedPerson { full_name, .. }) => full_name,
+            _ => None,
+        };
+        s.touch(
+            person,
+            RecKind::NamedPerson {
+                full_name,
+                merged_into: Some(into.to_owned()),
+                tag,
+            },
+        );
+    }
+
+    /// Adds a face crop of a person whose image is `jpeg`; returns its
+    /// record name.
+    pub fn face_crop(&self, n: u64, person: &str, jpeg: Vec<u8>) -> String {
+        let name = uuid(600_000 + n);
+        let mut s = self.state.lock().unwrap();
+        let file = s.put_file("public.jpeg", jpeg);
+        let tag = s.seq + 1;
+        s.touch(
+            &name,
+            RecKind::FaceCrop {
+                person: person.to_owned(),
+                file,
+                tag,
+            },
+        );
+        name
     }
 
     pub fn hide(&self, asset: &str, on: bool) {

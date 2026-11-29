@@ -33,6 +33,7 @@ pub mod deletions;
 pub mod download;
 pub mod drive;
 mod error;
+mod faces;
 pub mod free_space;
 pub mod fsx;
 pub mod hooks;

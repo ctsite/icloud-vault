@@ -189,6 +189,26 @@ impl Harness {
                 );
             }
         }
+        // The images of face crops (avatars) are recorded with the crops.
+        let conn = rusqlite::Connection::open(&self.catalog_path).unwrap();
+        let crops: Vec<String> = conn
+            .prepare("SELECT image_path FROM face_crops WHERE image_path IS NOT NULL")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        for path in crops {
+            let bytes =
+                std::fs::read(self.cache.join(&path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let digest = Sha256::digest(&bytes).to_vec();
+            assert!(
+                recorded
+                    .insert((Destination::Cache, path.to_lowercase()), digest)
+                    .is_none(),
+                "two rows share {path}"
+            );
+        }
         for dest in [Destination::Backup, Destination::Cache] {
             let root = self.root(dest);
             for path in walk(root) {

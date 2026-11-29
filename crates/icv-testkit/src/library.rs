@@ -1,7 +1,8 @@
 //! A deterministic synthetic photo library for the fake iCloud
 //! ([`crate::Fake`]): JPEG photos that browsers show as they are, HEIC ones
 //! that need a preview, videos, Live Photos, screenshots, favourites,
-//! hidden items, titles, keywords, locations and albums. Every file is
+//! hidden items, titles, keywords, locations, albums and the people in
+//! some photos (made-up names, one in Chinese). Every file is
 //! small and real enough for its use: the JPEGs and Apple's thumbnails
 //! decode, the videos are H.264 (made once with ffmpeg's test pattern and
 //! kept as fixtures), and each item's copy is made unique (a JPEG comment,
@@ -89,7 +90,18 @@ pub struct Synthetic {
     pub items: Vec<SyntheticItem>,
     /// Album record names, their names and their items' record names.
     pub albums: Vec<(String, String, Vec<String>)>,
+    /// People: their record names, their names (none for one nobody named)
+    /// and the record names of the items showing them.
+    pub people: Vec<(String, Option<String>, Vec<String>)>,
 }
+
+/// The people of the synthetic library: their names (made up; the second
+/// is "Chen Meiling" in Chinese), and which items show them (by index).
+pub const PEOPLE: [(Option<&str>, usize, usize); 3] = [
+    (Some("Alex Example"), 4, 2),
+    (Some("\u{9673}\u{7f8e}\u{73b2}"), 5, 3),
+    (None, 7, 6),
+];
 
 /// The newest capture time of the synthetic library: 2024-06-01 12:00 UTC.
 pub const NEWEST_MS: i64 = 1_717_243_200_000;
@@ -183,6 +195,38 @@ pub fn populate(fake: &Fake, first: u64, count: usize) -> Synthetic {
             fake.add_to_album(m, &album);
         }
         out.albums.push((album, name.to_owned(), members));
+    }
+    // People, and their faces: Alex's in the upper left, Meiling's in the
+    // middle, the unnamed person's in the lower right; a face crop of each
+    // named person.
+    let mut faces: Vec<Vec<(String, f64, f64, f64)>> = vec![Vec::new(); out.items.len()];
+    for (n, (name, every, at)) in PEOPLE.iter().enumerate() {
+        let person = fake.person(n as u64 + 1, *name);
+        let mut shown = Vec::new();
+        for (i, it) in out.items.iter().enumerate() {
+            if i % every == *at && matches!(it.kind, Kind::Jpeg | Kind::Heic) {
+                let (cx, cy) = [(0.3, 0.7), (0.5, 0.5), (0.75, 0.3)][n];
+                faces[i].push((person.clone(), cx, cy, 0.12));
+                shown.push(it.asset.clone());
+            }
+        }
+        if name.is_some() {
+            fake.face_crop(
+                n as u64 + 1,
+                &person,
+                unique_jpeg(THUMBS[n], &format!("face {n}")),
+            );
+        }
+        out.people.push((person, name.map(str::to_owned), shown));
+    }
+    for (it, f) in out.items.iter().zip(&faces) {
+        if !f.is_empty() {
+            let f: Vec<crate::icloud::MadeUpFace<'_>> = f
+                .iter()
+                .map(|(p, x, y, s)| (Some(p.as_str()), *x, *y, *s))
+                .collect();
+            fake.set_faces(&it.asset, Some((&f, "UNADJUSTED")));
+        }
     }
     out
 }

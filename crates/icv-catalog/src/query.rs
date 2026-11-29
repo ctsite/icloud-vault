@@ -286,6 +286,8 @@ pub struct AssetDetail {
     pub exif: Option<Exif>,
     pub albums: Vec<AlbumRef>,
     pub annotations: Vec<Annotation>,
+    /// The named people in it, from iCloud.
+    pub people: Vec<crate::people::PersonInPhoto>,
 }
 
 /// The raw iCloud records of an asset.
@@ -1359,12 +1361,14 @@ pub(crate) fn detail_of(c: &Connection, asset: AssetId) -> Result<AssetDetail> {
                 exif: None,
                 albums: Vec::new(),
                 annotations: Vec::new(),
+                people: Vec::new(),
             };
             Ok((detail, place_id))
         })?;
     if let Some(id) = place_id {
         detail.place = crate::places::labels(c, &[id])?.remove(&id);
     }
+    detail.people = crate::people::people_in(c, asset)?;
     let master = master_of(c, asset)?;
     if let Some(m) = master {
         detail.master = Some(

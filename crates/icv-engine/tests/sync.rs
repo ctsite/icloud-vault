@@ -679,3 +679,172 @@ fn items_are_named_by_where_they_were_taken_as_they_arrive() {
     assert_eq!(places(&h)[0], ("IMG_0001.HEIC".to_owned(), None, None));
     h.check_invariants();
 }
+
+/// The items showing a person, by their file names: through the faces of
+/// the person and of anyone merged into them.
+fn showing(h: &Harness, person: &str) -> Vec<String> {
+    let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
+    conn.prepare(
+        "SELECT DISTINCT m.filename FROM asset_faces f
+         JOIN people p ON p.library_id = f.library_id AND p.record_name = f.person_record
+         JOIN assets a ON a.id = f.asset_id
+         JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
+         WHERE p.canonical = ?1 ORDER BY m.filename",
+    )
+    .unwrap()
+    .query_map([person], |r| r.get(0))
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+/// The items the search finds by a word in the people's names.
+fn found_by_name(h: &Harness, word: &str) -> Vec<String> {
+    let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
+    conn.prepare(
+        "SELECT m.filename FROM assets a
+         JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
+         WHERE a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH ?1)
+         ORDER BY m.filename",
+    )
+    .unwrap()
+    .query_map([format!("people:\"{word}\"*")], |r| r.get(0))
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+#[test]
+fn people_arrive_with_their_names_their_merges_and_their_avatars() {
+    let h = Harness::new();
+    let alex = h.fake.person(1, Some("Alex Example"));
+    let nobody = h.fake.person(2, None);
+    let robin = h.fake.person(3, Some("Robin Example"));
+    let photos = h.fake.add_photos(1, 3);
+    h.fake.set_faces(
+        &photos[0],
+        Some((
+            &[
+                (Some(&alex), 0.3, 0.6, 0.1),
+                (Some(&nobody), 0.7, 0.4, 0.05),
+            ],
+            "UNADJUSTED",
+        )),
+    );
+    h.fake.set_faces(
+        &photos[1],
+        Some((&[(Some(&robin), 0.5, 0.5, 0.1)], "UNADJUSTED")),
+    );
+    h.fake.set_faces(&photos[2], Some((&[], "UNADJUSTED")));
+    let jpeg = content("public.jpeg", 1500, 41);
+    h.fake.face_crop(1, &alex, jpeg.clone());
+    h.fake
+        .face_crop(2, &nobody, content("public.jpeg", 900, 42));
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(showing(&h, &alex), ["IMG_0001.HEIC"]);
+    assert_eq!(found_by_name(&h, "alex"), ["IMG_0001.HEIC"]);
+    assert_eq!(found_by_name(&h, "robin"), ["IMG_0002.HEIC"]);
+    let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
+    // The avatar of the named person is in the cache; the unnamed one's is not fetched.
+    let images: Vec<(String, Option<String>)> = conn
+        .prepare(
+            "SELECT p.full_name, c.image_path FROM face_crops c
+             JOIN people p ON p.record_name = c.person_record ORDER BY c.id",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                r.get(1)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(images.len(), 2);
+    assert_eq!(images[0].0, "Alex Example");
+    let path = images[0].1.clone().expect("the avatar was fetched");
+    assert_eq!(std::fs::read(h.cache.join(&path)).unwrap(), jpeg);
+    assert_eq!(images[1].1, None);
+    // Contact details are not kept.
+    let contacts: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM raw_records WHERE record LIKE '%contactDescriptor%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(contacts, 0);
+    h.check_invariants();
+
+    // Robin is merged into Alex: their photo is Alex's, under Alex's name.
+    h.fake.merge_person(&robin, &alex);
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(showing(&h, &alex), ["IMG_0001.HEIC", "IMG_0002.HEIC"]);
+    assert_eq!(
+        found_by_name(&h, "alex"),
+        ["IMG_0001.HEIC", "IMG_0002.HEIC"]
+    );
+    assert!(found_by_name(&h, "robin").is_empty());
+
+    // As a catalog of the version before people: no faces, no merges, rows
+    // of the older parsing. Reading the kept records again brings them back
+    // without asking iCloud.
+    conn.execute_batch(
+        "DELETE FROM asset_faces;
+         UPDATE assets SET extract_version = 1, faces_version = NULL, faces_fingerprint = NULL;
+         UPDATE people SET merge_target = NULL, canonical = record_name, extract_version = 1;
+         UPDATE face_crops SET extract_version = 1;
+         DELETE FROM assets_fts;
+         UPDATE libraries SET reread_version = 0, reread_after = NULL;",
+    )
+    .unwrap();
+    let cat = h.catalog();
+    let asset_ids: Vec<i64> = conn
+        .prepare("SELECT id FROM assets")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    drop(conn);
+    // The search text without names, as an older version left it.
+    for id in asset_ids {
+        let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
+        conn.execute(
+            "INSERT INTO assets_fts (rowid, title, description, keywords, filename, albums,
+                 places, annotations, people) VALUES (?1, '', '', '', '', '', '', '', '')",
+            [id],
+        )
+        .unwrap();
+    }
+    assert!(found_by_name(&h, "alex").is_empty());
+    let lookups = h.fake.count(Endpoint::Lookup);
+    let mut steps = 0;
+    loop {
+        let step = cat
+            .writer()
+            .unwrap()
+            .reread_records(
+                icv_engine::mapping::EXTRACT_VERSION,
+                icv_catalog::REREAD_BATCH,
+                0,
+                &icv_engine::mapping::reparse,
+            )
+            .unwrap();
+        if !step.more {
+            break;
+        }
+        steps += 1;
+        assert!(steps < 10);
+    }
+    assert_eq!(h.fake.count(Endpoint::Lookup), lookups);
+    assert_eq!(showing(&h, &alex), ["IMG_0001.HEIC", "IMG_0002.HEIC"]);
+    assert_eq!(
+        found_by_name(&h, "alex"),
+        ["IMG_0001.HEIC", "IMG_0002.HEIC"]
+    );
+    h.check_invariants();
+}

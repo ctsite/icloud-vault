@@ -15,6 +15,7 @@ pub mod me;
 pub mod meta;
 pub mod network;
 pub mod passkeys;
+pub mod people;
 pub mod photos;
 pub mod session;
 pub mod settings;
@@ -274,6 +275,9 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(albums::get_album))
         .routes(routes!(albums::search_suggestions))
         .routes(routes!(albums::search_options))
+        .routes(routes!(people::list_people))
+        .routes(routes!(people::get_person))
+        .routes(routes!(people::get_avatar))
         .routes(routes!(
             integrations::list_tokens,
             integrations::create_token

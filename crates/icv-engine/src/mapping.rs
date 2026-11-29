@@ -7,9 +7,11 @@
 //! pre-signed download URLs and wrapping keys.
 
 use icv_catalog::{
-    AlbumRecord, AssetRecord, Destination, FaceCropRecord, FileKind, Location, MasterRecord,
-    MediaFlags, MediaKind, MembershipRecord, PersonRecord, RecordChange, RemoteFile,
+    AlbumRecord, AssetRecord, Destination, FaceCropRecord, FaceRecord, FileKind, Location,
+    MasterRecord, MediaFlags, MediaKind, MembershipRecord, PersonRecord, RawRecord, RecordChange,
+    RemoteFile,
 };
+use icv_icloud::photos::faces::{Face, FaceAnalysis};
 use icv_icloud::photos::records::{
     Album, AlbumKind, Asset, FaceCrop, LibraryInfo, Master, Membership, Person, Resource,
     ResourceKind,
@@ -21,8 +23,11 @@ use serde_json::{Value, json};
 use crate::config::Versions;
 
 /// The version of this mapping. Raising it makes the catalog rewrite rows
-/// on their next delivery even when their change tag is the same.
-pub const EXTRACT_VERSION: i64 = 1;
+/// on their next delivery even when their change tag is the same, and the
+/// server read the kept records again ([`reparse`]) for what the new
+/// version adds. 2: who is in a photo, merged people, face crops of a face
+/// said not to be someone.
+pub const EXTRACT_VERSION: i64 = 2;
 
 /// `assetSubtypeV2` of every screenshot seen so far. Other values are not
 /// known yet.
@@ -56,7 +61,10 @@ pub fn map_record(record: &Record, versions: &Versions) -> Mapped {
             Some(m) => Mapped::Change(RecordChange::Membership(m)),
             None => Mapped::Ignored,
         },
-        Change::Person(p) => Mapped::Change(RecordChange::Person(person(&p, strip_raw(record)))),
+        Change::Person(p) => Mapped::Change(RecordChange::Person(Box::new(person(
+            &p,
+            strip_raw(record),
+        )))),
         Change::FaceCrop(f) => {
             Mapped::Change(RecordChange::FaceCrop(face_crop(&f, strip_raw(record))))
         }
@@ -67,11 +75,36 @@ pub fn map_record(record: &Record, versions: &Versions) -> Mapped {
     }
 }
 
+/// A kept record as the current mapping reads it, for what a newer
+/// version adds to rows written by an older one ([`EXTRACT_VERSION`]):
+/// without its raw JSON (it is kept already) and with the files the
+/// default options want (files are not taken from it).
+pub fn reparse(raw: &RawRecord) -> Option<RecordChange> {
+    let record: Record = serde_json::from_str(&raw.record).ok()?;
+    match map_record(&record, &Versions::default()) {
+        Mapped::Change(RecordChange::Asset(mut a)) => {
+            a.raw = None;
+            Some(RecordChange::Asset(a))
+        }
+        Mapped::Change(RecordChange::Person(mut p)) => {
+            p.raw = None;
+            Some(RecordChange::Person(p))
+        }
+        Mapped::Change(RecordChange::FaceCrop(mut f)) => {
+            f.raw = None;
+            Some(RecordChange::FaceCrop(f))
+        }
+        _ => None,
+    }
+}
+
 /// The record as JSON, without what must not be stored: the pre-signed
-/// download URLs (bearer links while they last) and the wrapping keys.
+/// download URLs (bearer links while they last), the wrapping keys, and a
+/// person's contact details (`contactDescriptor`).
 pub fn strip_raw(record: &Record) -> Option<String> {
     let mut v = serde_json::to_value(record).ok()?;
     if let Some(fields) = v.get_mut("fields").and_then(Value::as_object_mut) {
+        fields.remove("contactDescriptor");
         for field in fields.values_mut() {
             if let Some(inner) = field.get_mut("value").and_then(Value::as_object_mut) {
                 inner.remove("downloadURL");
@@ -265,8 +298,34 @@ pub fn asset(a: &Asset, raw: Option<String>, versions: &Versions) -> AssetRecord
         }),
         contributors: a.contributors.clone(),
         files: files(&a.resources, true, versions, gone),
+        faces: a.faces.as_ref().map(faces_of).unwrap_or_default(),
+        faces_version: a.faces_version,
+        faces_fingerprint: a.faces_fingerprint.clone(),
+        adjustments_fingerprint: a.adjustments_fingerprint.clone(),
         raw,
     }
+}
+
+/// The faces of a photo, people's and pets', for the catalog.
+fn faces_of(analysis: &FaceAnalysis) -> Vec<FaceRecord> {
+    let one = |f: &Face, pet: bool| FaceRecord {
+        person_record: f.person.clone(),
+        center_x: f.center_x,
+        center_y: f.center_y,
+        size: f.size,
+        state: f.state.and_then(|v| i64::try_from(v).ok()),
+        rejected: f.rejected.clone(),
+        name_source: f.name_source.and_then(|v| i64::try_from(v).ok()),
+        detection_type: f.detection_type.and_then(|v| i64::try_from(v).ok()),
+        body: f.body,
+        pet,
+    };
+    analysis
+        .faces
+        .iter()
+        .map(|f| one(f, false))
+        .chain(analysis.pets.iter().map(|f| one(f, true)))
+        .collect()
 }
 
 /// Maps a `CPLMaster`.
@@ -348,6 +407,7 @@ fn person(p: &Person, raw: Option<String>) -> PersonRecord {
         verified_type: p.verified_type,
         detection_type: p.detection_type,
         manual_sort_order: p.manual_sort_order,
+        merge_target: p.merge_target.clone(),
         raw,
     }
 }
@@ -359,6 +419,7 @@ fn face_crop(f: &FaceCrop, raw: Option<String>) -> FaceCropRecord {
         change_tag: f.change_tag.clone(),
         person_record: f.person.clone(),
         crop_type: f.crop_type,
+        rejected_person: f.rejected_person.clone(),
         image_size: image
             .and_then(|r| r.size())
             .and_then(|s| i64::try_from(s).ok()),
@@ -587,5 +648,67 @@ mod tests {
         assert_eq!(kind_of_uti(Some("com.adobe.raw-image")), MediaKind::Photo);
         assert_eq!(kind_of_uti(Some("public.text")), MediaKind::Unknown);
         assert_eq!(kind_of_uti(None), MediaKind::Unknown);
+    }
+    #[test]
+    fn faces_and_merges_are_mapped_and_contact_details_left_out() {
+        let faces = icv_testkit::icloud::faces_field(&[
+            (Some("P-1"), 0.25, 0.75, 0.1),
+            (None, 0.6, 0.4, 0.05),
+        ]);
+        let asset = record(json!({
+            "recordName": "A1", "recordType": "CPLAsset", "recordChangeTag": "t1",
+            "fields": {
+                "faces": {"type": "ENCRYPTED_BYTES", "value": BASE64.encode(&faces)},
+                "facesVersion": int(15),
+                "facesAdjustmentsFingerprint": {"type": "STRING", "value": "UNADJUSTED"},
+                "people": {"type": "UNKNOWN_LIST", "value": []},
+            },
+        }));
+        let Mapped::Change(RecordChange::Asset(a)) = map_record(&asset, &Versions::default())
+        else {
+            panic!()
+        };
+        assert_eq!(a.faces.len(), 2);
+        assert_eq!(a.faces[0].person_record.as_deref(), Some("P-1"));
+        assert_eq!(a.faces[0].center_y, Some(0.75));
+        assert_eq!(a.faces[1].person_record, None);
+        assert_eq!(a.faces_version, Some(15));
+        assert_eq!(a.faces_fingerprint.as_deref(), Some("UNADJUSTED"));
+        let person = record(json!({
+            "recordName": "P-2", "recordType": "CPLPerson", "recordChangeTag": "p1",
+            "fields": {
+                "personFullNameEnc": {"type": "ENCRYPTED_BYTES", "value": BASE64.encode("Alex Example")},
+                "verifiedType": int(-2),
+                "mergeTargetRef": {"type": "REFERENCE", "value": {"recordName": "P-1", "action": "NONE"}},
+                "contactDescriptor": {"type": "BYTES", "value": BASE64.encode("made-up card")},
+            },
+        }));
+        let Mapped::Change(RecordChange::Person(p)) = map_record(&person, &Versions::default())
+        else {
+            panic!()
+        };
+        assert_eq!(p.merge_target.as_deref(), Some("P-1"));
+        let raw = p.raw.unwrap();
+        assert!(!raw.contains("contactDescriptor"), "{raw}");
+        assert!(raw.contains("mergeTargetRef"));
+        // Read again from what is kept: the same, without the raw JSON.
+        let again = reparse(&RawRecord {
+            record_name: "A1".into(),
+            record_type: Some("CPLAsset".into()),
+            change_tag: Some("t1".into()),
+            record: strip_raw(&asset).unwrap(),
+        });
+        let Some(RecordChange::Asset(b)) = again else {
+            panic!()
+        };
+        assert_eq!(b.faces, a.faces);
+        assert_eq!(b.raw, None);
+        let album = RawRecord {
+            record_name: "B".into(),
+            record_type: Some("CPLAlbum".into()),
+            change_tag: None,
+            record: json!({"recordName": "B", "recordType": "CPLAlbum", "fields": {}}).to_string(),
+        };
+        assert_eq!(reparse(&album), None);
     }
 }

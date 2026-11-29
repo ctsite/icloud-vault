@@ -94,10 +94,42 @@ pub struct AssetRecord {
     pub contributors: Vec<String>,
     /// The asset's own files: edited versions and their renditions.
     pub files: Vec<RemoteFile>,
+    /// Who is in it, as iCloud's devices found and the user confirmed;
+    /// empty when nobody is (or the record does not say).
+    pub faces: Vec<FaceRecord>,
+    /// The version of the face analysis (`facesVersion`).
+    pub faces_version: Option<i64>,
+    /// Which version of the picture the faces were found on: `UNADJUSTED`,
+    /// or the fingerprint of an edit (as in `adjustments_fingerprint`).
+    pub faces_fingerprint: Option<String>,
+    /// The fingerprint of the current edit.
+    pub adjustments_fingerprint: Option<String>,
     /// The record as received (JSON text). Pre-signed download URLs are
     /// better left out: they expire within minutes, work without any other
     /// credential while they last, and make up much of a record's size.
     pub raw: Option<String>,
+}
+
+/// A face in a photo. Positions are fractions of the picture as shown (the
+/// version the faces were found on), from its bottom-left corner; the size
+/// is the side of a square, a fraction of the longer side.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FaceRecord {
+    /// The `CPLPerson` it is; `None` for a face of nobody yet.
+    pub person_record: Option<String>,
+    pub center_x: Option<f64>,
+    pub center_y: Option<f64>,
+    pub size: Option<f64>,
+    /// Bits: placed by the user, the person's key face.
+    pub state: Option<i64>,
+    /// The `CPLPerson`s the user said it is not.
+    pub rejected: Vec<String>,
+    pub name_source: Option<i64>,
+    pub detection_type: Option<i64>,
+    /// The body around it: centre x, centre y, width, height.
+    pub body: Option<[f64; 4]>,
+    /// A pet's face.
+    pub pet: bool,
 }
 
 /// A `CPLMaster`, as the engine understood it.
@@ -168,6 +200,8 @@ pub struct PersonRecord {
     pub verified_type: Option<i64>,
     pub detection_type: Option<i64>,
     pub manual_sort_order: Option<i64>,
+    /// The person this one was merged into.
+    pub merge_target: Option<String>,
     pub raw: Option<String>,
 }
 
@@ -178,6 +212,8 @@ pub struct FaceCropRecord {
     pub change_tag: Option<String>,
     pub person_record: Option<String>,
     pub crop_type: Option<i64>,
+    /// A person the face was said not to be.
+    pub rejected_person: Option<String>,
     pub image_size: Option<i64>,
     pub image_fingerprint: Option<String>,
     pub image_checksum: Option<String>,
@@ -191,7 +227,7 @@ pub enum RecordChange {
     Master(Box<MasterRecord>),
     Album(AlbumRecord),
     Membership(MembershipRecord),
-    Person(PersonRecord),
+    Person(Box<PersonRecord>),
     FaceCrop(FaceCropRecord),
     /// The library's counters (`CPLLibraryInfo`) as JSON.
     LibraryInfo(Value),
@@ -308,6 +344,8 @@ pub(crate) struct Ctx<'a> {
     /// Masters purged from the vault that a new asset uses again: their
     /// tombstone is gone, and the batch's record of them is applied again.
     pub retake: BTreeSet<String>,
+    /// People written or removed: the names in the search follow them.
+    pub people: BTreeSet<String>,
 }
 
 /// The metadata a user sees; its hash decides `asset.updated`.
@@ -701,6 +739,7 @@ fn write_asset(
         a.raw.as_deref(),
     )?;
     files::sync_files(conn, ctx, Owner::Asset(id), &a.files)?;
+    crate::people::write_faces(conn, ctx.library, id, a)?;
     ctx.fts.insert(id);
     ctx.announce.insert(id);
 
@@ -1021,17 +1060,20 @@ fn upsert_membership(conn: &Connection, ctx: &mut Ctx<'_>, m: &MembershipRecord)
     Ok(())
 }
 
-fn upsert_person(conn: &Connection, ctx: &mut Ctx<'_>, p: &PersonRecord) -> Result<()> {
+pub(crate) fn upsert_person(conn: &Connection, ctx: &mut Ctx<'_>, p: &PersonRecord) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO people (library_id, account_id, record_name, change_tag, display_name,
              full_name, person_type, verified_type, detection_type, manual_sort_order,
-             extract_version, seen_enumeration, first_seen_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, coalesce(?12, 0), ?13, ?13)
+             extract_version, seen_enumeration, first_seen_at, updated_at, merge_target,
+             canonical)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, coalesce(?12, 0), ?13, ?13, ?14,
+             ?3)
          ON CONFLICT (library_id, record_name) DO UPDATE SET
              change_tag = excluded.change_tag, display_name = excluded.display_name,
              full_name = excluded.full_name, person_type = excluded.person_type,
              verified_type = excluded.verified_type, detection_type = excluded.detection_type,
              manual_sort_order = excluded.manual_sort_order,
+             merge_target = excluded.merge_target,
              extract_version = excluded.extract_version,
              seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
              updated_at = excluded.updated_at",
@@ -1049,8 +1091,10 @@ fn upsert_person(conn: &Connection, ctx: &mut Ctx<'_>, p: &PersonRecord) -> Resu
         p.manual_sort_order,
         ctx.extract_version,
         ctx.enumeration,
-        ctx.now
+        ctx.now,
+        p.merge_target,
     ])?;
+    ctx.people.insert(p.record_name.clone());
     put_raw(
         conn,
         ctx,
@@ -1063,16 +1107,28 @@ fn upsert_person(conn: &Connection, ctx: &mut Ctx<'_>, p: &PersonRecord) -> Resu
     Ok(())
 }
 
-fn upsert_face_crop(conn: &Connection, ctx: &mut Ctx<'_>, f: &FaceCropRecord) -> Result<()> {
+pub(crate) fn upsert_face_crop(
+    conn: &Connection,
+    ctx: &mut Ctx<'_>,
+    f: &FaceCropRecord,
+) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO face_crops (library_id, account_id, record_name, change_tag, person_record,
              crop_type, image_size, image_fingerprint, image_checksum, extract_version,
-             seen_enumeration, first_seen_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, coalesce(?11, 0), ?12, ?12)
+             seen_enumeration, first_seen_at, updated_at, rejected_person)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, coalesce(?11, 0), ?12, ?12, ?13)
          ON CONFLICT (library_id, record_name) DO UPDATE SET
              change_tag = excluded.change_tag, person_record = excluded.person_record,
              crop_type = excluded.crop_type, image_size = excluded.image_size,
+             -- A new image is fetched again; the one in the cache serves until then.
+             image_state = CASE WHEN image_fingerprint IS excluded.image_fingerprint
+                                THEN image_state END,
+             image_attempts = CASE WHEN image_fingerprint IS excluded.image_fingerprint
+                                   THEN image_attempts ELSE 0 END,
+             image_next_at = CASE WHEN image_fingerprint IS excluded.image_fingerprint
+                                  THEN image_next_at END,
              image_fingerprint = excluded.image_fingerprint,
+             rejected_person = excluded.rejected_person,
              image_checksum = excluded.image_checksum, extract_version = excluded.extract_version,
              seen_enumeration = max(seen_enumeration, excluded.seen_enumeration),
              updated_at = excluded.updated_at",
@@ -1089,7 +1145,8 @@ fn upsert_face_crop(conn: &Connection, ctx: &mut Ctx<'_>, f: &FaceCropRecord) ->
         f.image_checksum,
         ctx.extract_version,
         ctx.enumeration,
-        ctx.now
+        ctx.now,
+        f.rejected_person,
     ])?;
     put_raw(
         conn,
@@ -1140,9 +1197,13 @@ fn gone(conn: &Connection, ctx: &mut Ctx<'_>, record_name: &str) -> Result<()> {
     if member > 0 {
         return Ok(());
     }
-    let n = conn
+    let person = conn
         .prepare_cached("DELETE FROM people WHERE library_id = ?1 AND record_name = ?2")?
-        .execute(params![lib, record_name])?
+        .execute(params![lib, record_name])?;
+    if person > 0 {
+        ctx.people.insert(record_name.to_owned());
+    }
+    let n = person
         + conn
             .prepare_cached("DELETE FROM face_crops WHERE library_id = ?1 AND record_name = ?2")?
             .execute(params![lib, record_name])?;
@@ -1243,7 +1304,12 @@ fn library_account(conn: &Connection, library: LibraryId) -> Result<AccountId> {
 }
 
 /// Rebuilds search text and sends `asset.added` where due.
-fn finish(conn: &Connection, ctx: &mut Ctx<'_>) -> Result<()> {
+pub(crate) fn finish(conn: &Connection, ctx: &mut Ctx<'_>) -> Result<()> {
+    if !ctx.people.is_empty() {
+        let people = std::mem::take(&mut ctx.people);
+        ctx.fts
+            .extend(crate::people::settle(conn, ctx.library, &people)?);
+    }
     for id in std::mem::take(&mut ctx.fts) {
         fts::reindex_asset(conn, id)?;
     }
@@ -1351,6 +1417,7 @@ impl Writer<'_> {
             fts: BTreeSet::new(),
             announce: BTreeSet::new(),
             retake: BTreeSet::new(),
+            people: BTreeSet::new(),
         };
         for change in batch.changes {
             match change {
@@ -1452,6 +1519,7 @@ impl Writer<'_> {
             fts: BTreeSet::new(),
             announce: BTreeSet::new(),
             retake: BTreeSet::new(),
+            people: BTreeSet::new(),
         };
         let unseen = |table: &str, extra: &str| -> Result<Vec<String>> {
             Ok(tx

@@ -281,6 +281,12 @@ fn main() -> ExitCode {
             "heic": kinds(library::Kind::Heic),
             "screenshots": kinds(library::Kind::Screenshot),
             "albums": synthetic.albums.iter().map(|(_, n, m)| json!({"name": n, "items": m.len()})).collect::<Vec<_>>(),
+            // Named people and how many items not hidden show them.
+            "people": synthetic.people.iter().filter_map(|(_, n, shown)| {
+                let n = n.as_ref()?;
+                let visible = shown.iter().filter(|a| synthetic.items.iter().any(|i| &i.asset == *a && !i.hidden)).count();
+                Some(json!({"name": n, "items": visible}))
+            }).collect::<Vec<_>>(),
             "gone": o.gone,
         })
     );

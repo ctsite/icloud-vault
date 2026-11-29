@@ -8,7 +8,7 @@ Vault for iCloud (`icloud-vault`) is a single Docker service:
 
 - **Backup.** Syncs the photo libraries of several Apple IDs, each into its own folder, with incremental updates and downloads checked against iCloud's checksums.
 - **A vault, not a mirror.** Photos deleted in iCloud stay here, so you can free up iCloud storage without losing them. Mirror mode, which follows deletions, is there if you want it.
-- **Everything about each photo.** Keeps iCloud's albums, favourites, titles, captions, keywords, locations and edits next to the files, in a searchable catalog. Photos taken somewhere get the place's name (country, region, city or district, in English and Traditional Chinese), found on your own machine: locations are not sent anywhere.
+- **Everything about each photo.** Keeps iCloud's albums, favourites, titles, captions, keywords, locations and edits next to the files, in a searchable catalog. Photos taken somewhere get the place's name (country, region, city or district, in English and Traditional Chinese), found on your own machine: locations are not sent anywhere. The people you named in Photos come along too: search finds their photos by name, and the viewer shows where their faces are (the service does not recognise faces itself).
 - **iCloud Drive too.** Backs up each account's iCloud Drive, folder by folder, with earlier versions of changed files, to browse, preview and download on the website (turned on per account).
 - **A web album.** A complete photo website for the household. Each person sees only the iCloud accounts they own or were given access to.
 - **Integrations.** Tells other services when new photos arrive, and lets them add their own information (labels, descriptions, faces) back to the catalog.

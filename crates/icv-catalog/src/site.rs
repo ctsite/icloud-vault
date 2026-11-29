@@ -108,6 +108,8 @@ pub struct Suggestions {
     pub places: Vec<(PlaceLabel, i64)>,
     pub cameras: Vec<(String, i64)>,
     pub labels: Vec<LabelSuggestion>,
+    /// Named people, from iCloud.
+    pub people: Vec<crate::people::PersonSummary>,
 }
 
 /// An annotation namespace with items.
@@ -509,6 +511,10 @@ fn suggestions_in(
         labels.truncate(SUGGESTIONS);
         out.labels = labels;
     }
+    // People by any form of their names (not in the index: a person, not an item).
+    let mut people = crate::people::people_of(conn, &libraries, &|n| matches_terms(&terms, n))?;
+    people.truncate(SUGGESTIONS);
+    out.people = people;
     // Cameras are not in the index: every model of the visible items.
     let cameras = cameras_in(conn, &libraries)?
         .into_iter()
@@ -896,9 +902,9 @@ impl Reader<'_> {
     }
 
     /// What a search suggests for what was typed: albums, keywords,
-    /// places, camera models and annotation labels where every word starts
-    /// a word of theirs, up to five of each, those with the most items of
-    /// the library area first.
+    /// places, people, camera models and annotation labels where every word
+    /// starts a word of theirs, up to five of each, those with the most items
+    /// of the library area first.
     pub fn suggestions(
         &self,
         viewer: &Viewer,

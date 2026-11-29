@@ -244,12 +244,15 @@ pub struct SearchSuggestions {
     pub places: Vec<PlaceSuggestion>,
     pub cameras: Vec<CameraCount>,
     pub labels: Vec<LabelSuggestionView>,
+    /// Named people, from iCloud (any form of their names); choosing one
+    /// lists their photos (`person=<id>`).
+    pub people: Vec<crate::routes::people::PersonView>,
     /// Files and folders of the drives the caller sees.
     pub files: Vec<crate::routes::files::FileSuggestion>,
 }
 
-/// Suggestions while typing a search: albums, keywords, places, camera
-/// models, annotation labels, and files and folders.
+/// Suggestions while typing a search: albums, keywords, places, people,
+/// camera models, annotation labels, and files and folders.
 #[utoipa::path(get, path = "/api/v1/search/suggestions", tag = "library", params(SuggestParams),
     responses((status = 200, body = SearchSuggestions), (status = 401, body = Problem)),
     security(("session" = []), ("bearer" = [])))]
@@ -291,6 +294,11 @@ pub async fn search_suggestions(
     };
     Ok(Json(SearchSuggestions {
         files: file_hits,
+        people: s
+            .people
+            .iter()
+            .map(crate::routes::people::person_view)
+            .collect(),
         albums: s
             .albums
             .iter()

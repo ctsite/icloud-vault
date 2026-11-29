@@ -18,7 +18,10 @@ what is left to you. To report a vulnerability, see
   paths, dates), annotations from integrations, the audit log. The names of
   the places photos were taken at are found from their locations with
   place data built into the program: locations are never sent anywhere for
-  that.
+  that. The people named in Photos are kept with the photos showing them
+  (names, where their faces are, and a small picture of each face from
+  iCloud, in the cache); the contact details iCloud keeps with a person are
+  not. Only those who see an account see its people.
 - **Apple sign-ins**: the session and trust tokens Apple hands out, and the
   Apple password if **Keep the password** was on when linking, encrypted
   (XChaCha20-Poly1305) with the **master key**. Without a kept password, it

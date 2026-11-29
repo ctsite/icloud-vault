@@ -17,8 +17,8 @@ use http::StatusCode;
 use icv_catalog::time::Day;
 use icv_catalog::{
     AccountId, AlbumId, Area, AssetId, Cursor, LibraryId, ListGranularity, ListItem, ListOrder,
-    ListQuery, MediaFlags, MediaKind, MediaTypes, Narrowing, PageAt, Role, SmartAlbum, User,
-    UserId, Viewer,
+    ListQuery, MediaFlags, MediaKind, MediaTypes, Narrowing, PageAt, PersonId, Role, SmartAlbum,
+    User, UserId, Viewer,
 };
 use icv_engine::{EngineError, PurgeSelection};
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,9 @@ pub struct ListParams {
     /// (case aside; either way of writing Tai).
     pub place: Option<String>,
     pub has_location: Option<String>,
+    /// A person's id (`/people`, the suggestions, the viewer): the items
+    /// showing them, from iCloud.
+    pub person: Option<String>,
     /// An annotation namespace.
     pub annotation_source: Option<String>,
     /// The viewer's offset from UTC in minutes east (`-new
@@ -107,6 +110,7 @@ pub struct OwnedList {
     pub camera: Option<String>,
     pub place: Option<String>,
     pub has_location: Option<bool>,
+    pub person: Option<PersonId>,
     pub annotation_namespace: Option<String>,
     pub utc_offset_min: Option<i32>,
 }
@@ -130,6 +134,7 @@ impl OwnedList {
             camera: self.camera.as_deref(),
             place: self.place.as_deref(),
             has_location: self.has_location,
+            person: self.person,
             annotation_namespace: self.annotation_namespace.as_deref(),
             utc_offset_min: self.utc_offset_min,
         }
@@ -294,6 +299,16 @@ impl ListParams {
             camera: text(&self.camera, "camera")?,
             place: text(&self.place, "place")?,
             has_location: parse_bool("hasLocation", &self.has_location)?,
+            person: match non_empty(&self.person) {
+                None => None,
+                Some(p) => Some(
+                    p.parse::<i64>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .map(PersonId::new)
+                        .ok_or_else(|| invalid("person"))?,
+                ),
+            },
             annotation_namespace: text(&self.annotation_source, "annotationSource")?,
             utc_offset_min: match non_empty(&self.utc_offset) {
                 None => None,

@@ -565,6 +565,9 @@ fn table() -> Vec<Route> {
         route(Method::GET, "/api/v1/albums/{id}", UserOrToken, None),
         route(Method::GET, "/api/v1/search/suggestions", UserOrToken, None),
         route(Method::GET, "/api/v1/search/options", UserOrToken, None),
+        route(Method::GET, "/api/v1/people", UserOrToken, None),
+        route(Method::GET, "/api/v1/people/{id}", UserOrToken, None),
+        route(Method::GET, "/api/v1/people/{id}/avatar", UserOrToken, None),
         // Files (the backup of iCloud Drive): reads for users and tokens
         // with drive:read; changes for web sessions.
         route(Method::GET, "/api/v1/files/locations", UserOrToken, None),

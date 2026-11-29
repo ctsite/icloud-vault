@@ -54,6 +54,7 @@ pub mod migrations;
 mod model;
 mod notifications;
 mod passkeys;
+mod people;
 mod places;
 mod query;
 mod scope;
@@ -102,8 +103,8 @@ pub use free_space::{
 pub use ids::*;
 pub use ingest::{
     AlbumRecord, ApplyStats, AssetRecord, ChangeBatch, EnumerationCoverage, FaceCropRecord,
-    Location, MasterRecord, MembershipRecord, PersonRecord, RawRecord, RecordChange, RecordState,
-    RemoteFile,
+    FaceRecord, Location, MasterRecord, MembershipRecord, PersonRecord, RawRecord, RecordChange,
+    RecordState, RemoteFile,
 };
 pub use list::{
     BucketList, ListBucket, ListFacets, ListGranularity, ListItem, ListOrder, ListPage, ListQuery,
@@ -116,6 +117,9 @@ pub use model::{
 };
 pub use notifications::{Channel, Notification};
 pub use passkeys::{AddRefused, NewPasskey, Passkey, PasskeySummary};
+pub use people::{
+    AvatarFile, CropTask, FaceBox, PersonInPhoto, PersonSummary, REREAD_BATCH, Reread,
+};
 pub use places::{FILL_BATCH, PlaceFill, PlaceInput, PlaceLabel, PlaceName, PlaceResolver};
 pub use query::{
     AlbumRef, AlbumSummary, AssetDetail, AssetFilter, AssetSummary, Bucket, BucketKey, Counts,

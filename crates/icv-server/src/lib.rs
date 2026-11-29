@@ -50,6 +50,7 @@ pub mod passkeys;
 pub mod password;
 mod places;
 pub mod ports;
+mod reread;
 pub mod routes;
 pub mod secrets;
 pub mod setup;
@@ -359,6 +360,8 @@ pub async fn start(
     let webhooks = tokio::spawn(webhooks::delivery_loop(state.clone()));
     // Places of items no sync named (after an upgrade, with new place data).
     let places = tokio::spawn(places::run(state.clone()));
+    // Who is in each photo, from the kept records (after an upgrade).
+    let reread = tokio::spawn(reread::run(state.clone()));
     let sched = {
         let (s, stop) = (scheduler, state.inner.stop.clone());
         tokio::spawn(async move {
@@ -380,6 +383,7 @@ pub async fn start(
             media,
             webhooks,
             places,
+            reread,
         ],
         scheduler: Some(sched),
     })
