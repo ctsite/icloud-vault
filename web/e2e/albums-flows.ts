@@ -390,12 +390,10 @@ function escape(text: string): string {
 }
 
 /** Each filter of the toolbar, one after another, against the list it names. */
-export async function filtersFlow(page: Page, tr: Tr, locale: string) {
-  const kyoto = kyotoIn(locale)
-  await open(page, '/search?q=taipei', 'super-admin')
+/** Opens one of the search toolbar's windows (its button's name starts with the filter's). */
+function filterWindow(page: Page, tr: Tr) {
   const toolbar = page.getByRole('toolbar', { name: tr('Filters') })
-  /** Opens one of the toolbar's windows (its button's name starts with the filter's). */
-  const window = async (name: string) => {
+  return async (name: string) => {
     await toolbar
       .getByRole('button', { name: new RegExp(`^${escape(name)}`) })
       .first()
@@ -404,6 +402,17 @@ export async function filtersFlow(page: Page, tr: Tr, locale: string) {
     await expect(panel).toBeVisible()
     return panel
   }
+}
+
+/**
+ * Filters added one after the other to a search (favourites, location,
+ * storage, date, media type, account), each counted with the ones before;
+ * then removed one by one and all at once.
+ */
+export async function stackedFiltersFlow(page: Page, tr: Tr, locale: string) {
+  await open(page, '/search?q=taipei', 'super-admin')
+  const toolbar = page.getByRole('toolbar', { name: tr('Filters') })
+  const window = filterWindow(page, tr)
   let params = 'q=taipei'
   /** Does something, then checks the address shows it and the results count the list it names. */
   const step = async (action: () => Promise<void>, add: string, shown = add) => {
@@ -415,7 +424,7 @@ export async function filtersFlow(page: Page, tr: Tr, locale: string) {
     }
     await expectResults(page, tr, locale, params, 'taipei')
   }
-  let more = await window(tr('More filters'))
+  const more = await window(tr('More filters'))
   await step(
     () => more.getByRole('switch', { name: tr('Only favourites') }).click(),
     'favorite=true',
@@ -485,58 +494,94 @@ export async function filtersFlow(page: Page, tr: Tr, locale: string) {
   await expect(page).not.toHaveURL(/media=/)
   await toolbar.getByRole('button', { name: tr('Clear all') }).click()
   await expect(page).toHaveURL('/search?q=taipei')
+}
 
-  // Camera, source and no location from "More filters"; a place and an album from the suggestions.
-  const one = async (action: () => Promise<void>, expected: string, url: RegExp) => {
-    await open(page, '/search', 'super-admin')
-    await action()
-    await expect(page).toHaveURL(url)
-    await expectResults(page, tr, locale, expected)
-  }
-  await one(
-    async () => {
-      more = await window(tr('More filters'))
-      await more.getByRole('combobox', { name: tr('Camera') }).click()
-      await page.getByRole('option', { name: 'EOS R6' }).click()
-    },
-    'camera=EOS%20R6',
-    /camera=EOS(\+|%20)R6/,
-  )
-  await one(
-    async () => {
-      more = await window(tr('More filters'))
-      await more.getByRole('combobox', { name: tr('Source from integrations') }).click()
-      await page.getByRole('option', { name: 'Scene tags' }).click()
-    },
-    'annotationSource=scene-tags',
-    /annotationSource=scene-tags/,
-  )
-  await one(
-    async () => {
-      more = await window(tr('More filters'))
-      await more.getByRole('radio', { name: tr('Without a location'), exact: true }).click()
-    },
-    'hasLocation=false',
-    /hasLocation=false/,
-  )
-  await one(
-    async () => {
-      const box = page.getByRole('combobox', { name: tr('Search photos') })
-      await box.fill('kyo')
-      await page
-        .getByRole('group', { name: tr('Places') })
-        .getByRole('option', { name: new RegExp(`^${escape(kyoto)}`) })
-        .click()
-    },
-    `place=${encodeURIComponent(kyoto)}`,
-    new RegExp(`place=${escape(encodeURIComponent(kyoto))}`),
-  )
-  await expect(
-    toolbar.getByRole('button', {
-      name: tr('Remove filter: {filter}', {
-        filter: tr('Place: {place}', { place: kyoto }),
+/** The filters tried one at a time from an empty search, by what they filter. */
+export const singleFilters = {
+  /** A camera, from "More filters". */
+  'a camera': async (page: Page, tr: Tr, locale: string) => {
+    await one(
+      page,
+      tr,
+      locale,
+      async () => {
+        const more = await filterWindow(page, tr)(tr('More filters'))
+        await more.getByRole('combobox', { name: tr('Camera') }).click()
+        await page.getByRole('option', { name: 'EOS R6' }).click()
+      },
+      'camera=EOS%20R6',
+      /camera=EOS(\+|%20)R6/,
+    )
+  },
+  /** The source of labels an integration wrote, from "More filters". */
+  'a source of labels': async (page: Page, tr: Tr, locale: string) => {
+    await one(
+      page,
+      tr,
+      locale,
+      async () => {
+        const more = await filterWindow(page, tr)(tr('More filters'))
+        await more.getByRole('combobox', { name: tr('Source from integrations') }).click()
+        await page.getByRole('option', { name: 'Scene tags' }).click()
+      },
+      'annotationSource=scene-tags',
+      /annotationSource=scene-tags/,
+    )
+  },
+  /** Items without a location, from "More filters". */
+  'no location': async (page: Page, tr: Tr, locale: string) => {
+    await one(
+      page,
+      tr,
+      locale,
+      async () => {
+        const more = await filterWindow(page, tr)(tr('More filters'))
+        await more.getByRole('radio', { name: tr('Without a location'), exact: true }).click()
+      },
+      'hasLocation=false',
+      /hasLocation=false/,
+    )
+  },
+  /** A place, from the suggestions; the toolbar shows it as a filter. */
+  'a suggested place': async (page: Page, tr: Tr, locale: string) => {
+    const kyoto = kyotoIn(locale)
+    await one(
+      page,
+      tr,
+      locale,
+      async () => {
+        const box = page.getByRole('combobox', { name: tr('Search photos') })
+        await box.fill('kyo')
+        await page
+          .getByRole('group', { name: tr('Places') })
+          .getByRole('option', { name: new RegExp(`^${escape(kyoto)}`) })
+          .click()
+      },
+      `place=${encodeURIComponent(kyoto)}`,
+      new RegExp(`place=${escape(encodeURIComponent(kyoto))}`),
+    )
+    await expect(
+      page.getByRole('toolbar', { name: tr('Filters') }).getByRole('button', {
+        name: tr('Remove filter: {filter}', {
+          filter: tr('Place: {place}', { place: kyoto }),
+        }),
       }),
-    }),
-  ).toBeVisible()
-  await expectNoHorizontalScroll(page)
+    ).toBeVisible()
+    await expectNoHorizontalScroll(page)
+  },
+}
+
+/** Opens the search, does something, then checks the address and the results it names. */
+async function one(
+  page: Page,
+  tr: Tr,
+  locale: string,
+  action: () => Promise<void>,
+  expected: string,
+  url: RegExp,
+) {
+  await open(page, '/search', 'super-admin')
+  await action()
+  await expect(page).toHaveURL(url)
+  await expectResults(page, tr, locale, expected)
 }

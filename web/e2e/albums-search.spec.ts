@@ -1,5 +1,13 @@
 import { callApi } from './admin-api'
-import { filtersFlow, get, ready, searchFlow, tiles, type Tr } from './albums-flows'
+import {
+  get,
+  ready,
+  searchFlow,
+  singleFilters,
+  stackedFiltersFlow,
+  tiles,
+  type Tr,
+} from './albums-flows'
 import { enT, expect, open, scan, test, zhT } from './fixtures'
 
 const zh: Tr = zhT
@@ -15,11 +23,20 @@ test.describe('search', () => {
     await searchFlow(page, zh, 'zh-TW')
   })
 
-  test('filters by date, media type, account, favourites, location, place, storage, camera, album and source', async ({
+  test('stacks favourites, location, storage, date, media type and account, and clears them', async ({
     page,
   }) => {
-    await filtersFlow(page, zh, 'zh-TW')
+    // Seven filters one after the other, each checked against the API's count:
+    // on a slow runner that takes longer than one page's usual 30 seconds.
+    test.setTimeout(60_000)
+    await stackedFiltersFlow(page, zh, 'zh-TW')
   })
+
+  for (const [name, flow] of Object.entries(singleFilters)) {
+    test(`filters by ${name} alone`, async ({ page }) => {
+      await flow(page, zh, 'zh-TW')
+    })
+  }
 
   test('opens the viewer within the results and comes back to them', async ({ page }) => {
     await open(page, '/search?q=taipei&favorite=true', 'user')
@@ -166,7 +183,14 @@ test.describe('in English', () => {
   test('suggestions, words, results and recent searches', async ({ page }) => {
     await searchFlow(page, enT, 'en-US')
   })
-  test('every filter', async ({ page }) => {
-    await filtersFlow(page, enT, 'en-US')
+  test('filters stacked one after the other', async ({ page }) => {
+    // As above: seven filters, each counted, take longer than 30 seconds on a slow runner.
+    test.setTimeout(60_000)
+    await stackedFiltersFlow(page, enT, 'en-US')
   })
+  for (const [name, flow] of Object.entries(singleFilters)) {
+    test(`filters by ${name} alone`, async ({ page }) => {
+      await flow(page, enT, 'en-US')
+    })
+  }
 })
