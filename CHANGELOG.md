@@ -14,7 +14,8 @@ the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 ## 0.1.3 - Unreleased
 
 Photos taken somewhere are named by their place, in English and in
-Traditional Chinese, and the search finds them by it.
+Traditional Chinese, and the people named in Photos come along with their
+photos; the search finds photos by both.
 
 ### Added
 
@@ -30,6 +31,19 @@ Traditional Chinese, and the search finds them by it.
   one types, and choosing one filters by it. Photos already in the vault
   are named in the background after the upgrade, a few hundred at a time,
   without holding up the website or a sync.
+- People: the people you named in Photos on your Apple devices come from
+  iCloud with the photos showing them (Vault for iCloud does not recognise
+  faces itself, and keeps only the faces you confirmed in Photos). Searching
+  a name, or a part of a Chinese name, finds their photos; the suggestions
+  offer people with their faces from iCloud, and choosing one shows their
+  photos. The viewer's info lists the people in a photo, and "Show their
+  faces on the photo" draws where their faces are, with their names, on the
+  version of the photo they were found on. The albums page lists everyone
+  named, and people merged in Photos are one person here too. People belong
+  to their iCloud account: only those who see the account see its people.
+  Photos already in the vault get their people in the background after
+  the upgrade, from what the vault kept of iCloud's records, without asking
+  iCloud again; the faces shown beside the names come with the next sync.
 
 ### Fixed
 
@@ -38,6 +52,10 @@ Traditional Chinese, and the search finds them by it.
   month scrubber had taken its room, or a day whose height was remembered
   kept its photos at estimated places when they arrived. It now comes back
   to the same place.
+- Earlier versions kept, with the rest of iCloud's record of each person,
+  the contact details iCloud links to a named person. They are removed from
+  the catalog when the new version starts; the copy of the catalog made
+  just before the upgrade, and older backups, still hold them.
 
 ## 0.1.2 - 2026-11-28
 
