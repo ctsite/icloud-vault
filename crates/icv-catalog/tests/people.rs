@@ -700,4 +700,55 @@ fn face_crops_of_named_people_are_fetched_as_avatars() {
     assert_eq!(d.people[0].avatar.as_deref(), Some("0011aabb"));
     let s = r.suggestions(&v, &Narrowing::default(), "alex").unwrap();
     assert_eq!(s.people[0].avatar.as_deref(), Some("0011aabb"));
+    drop(r);
+    // A token reads the people with catalog:read; their faces, as the
+    // photos' renditions, need files:read too.
+    let token = |hash: &[u8], scopes: &[TokenScope]| {
+        w.cat
+            .writer()
+            .unwrap()
+            .create_api_token(
+                &Actor::user(w.root),
+                &NewApiToken {
+                    name: "people reader",
+                    token_hash: hash,
+                    hint: None,
+                    scopes,
+                    accounts: &[w.acc_a],
+                    namespace: None,
+                    expires_at: None,
+                },
+                T0,
+            )
+            .unwrap();
+        w.cat
+            .reader()
+            .unwrap()
+            .viewer_for_api_token(hash)
+            .unwrap()
+            .unwrap()
+    };
+    let catalog_only = token(b"people-catalog-only", &[TokenScope::CatalogRead]);
+    let r = w.cat.reader().unwrap();
+    assert_eq!(
+        r.person(&catalog_only, alex).unwrap().unwrap().name,
+        "Alex Example"
+    );
+    assert!(matches!(
+        r.person_avatar(&catalog_only, alex),
+        Err(Error::Forbidden(_))
+    ));
+    drop(r);
+    let with_files = token(
+        b"people-with-files",
+        &[TokenScope::CatalogRead, TokenScope::FilesRead],
+    );
+    assert!(
+        w.cat
+            .reader()
+            .unwrap()
+            .person_avatar(&with_files, alex)
+            .unwrap()
+            .is_some()
+    );
 }

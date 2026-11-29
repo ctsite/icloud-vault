@@ -601,10 +601,11 @@ impl Reader<'_> {
         })
     }
 
-    /// Where the avatar of a person the viewer sees lies in the cache.
+    /// Where the avatar of a person the viewer sees lies in the cache. An
+    /// image, as a photo's renditions: tokens need `files:read`.
     pub fn person_avatar(&self, viewer: &Viewer, id: PersonId) -> Result<Option<AvatarFile>> {
         self.scoped(viewer, |c, scope| {
-            scope.require_catalog()?;
+            scope.require_files()?;
             match visible_person(c, scope, id)? {
                 Some((library, record)) => avatar_of(c, library, &record),
                 None => Ok(None),
