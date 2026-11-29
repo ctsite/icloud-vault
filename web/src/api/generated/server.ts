@@ -320,6 +320,9 @@ export type AssetDetailView = {
   exif?: null | ExifView
   albums: AlbumRefView[]
   annotations: AnnotationView[]
+  /** The named people in it, from iCloud (the website does not
+   * recognise faces itself), in the order of their faces. */
+  people: PhotoPersonView[]
   renditions: RenditionsView
   downloads: DownloadOption[]
   archive: ArchiveLink
@@ -997,6 +1000,15 @@ export type ExifView = {
   durationMs?: number | null
   videoCodec?: string | null
   frameRate?: number | null
+}
+
+/** Where a face is on the photo as shown, from its top-left corner, in
+ * fractions of its width and height (as the boxes of annotations). */
+export type FaceBoxView = {
+  x: number
+  y: number
+  width: number
+  height: number
 }
 
 export type FailureView = {
@@ -1964,6 +1976,32 @@ export type PausedAccountView = {
   name: string
 }
 
+/** The named people of the caller's libraries. */
+export type PeopleList = {
+  /** Those shown by the most items first. */
+  people: PersonView[]
+}
+
+/** A named person, from iCloud. */
+export type PersonView = {
+  id: string
+  accountId: string
+  /** The full name, else the name shown in iCloud. */
+  name: string
+  /** Items of the library area showing them. */
+  count: number
+  /** Their face from iCloud (a small JPEG); absent until a sync fetched it. */
+  avatar?: string | null
+}
+
+/** A named person in a photo, from iCloud. */
+export type PhotoPersonView = {
+  id: string
+  name: string
+  box?: null | FaceBoxView
+  avatar?: string | null
+}
+
 /** Where an item was taken, by name: found from its location with the
  * program's offline place data (GeoNames). */
 export type PlaceNameView = {
@@ -2408,6 +2446,9 @@ export type SearchSuggestions = {
   places: PlaceSuggestion[]
   cameras: CameraCount[]
   labels: LabelSuggestionView[]
+  /** Named people, from iCloud (any form of their names); choosing one
+   * lists their photos (`person=<id>`). */
+  people: PersonView[]
   /** Files and folders of the drives the caller sees. */
   files: FileSuggestion[]
 }
@@ -3277,6 +3318,9 @@ export const serverOperations = [
   'POST /api/v1/notifications/read-all',
   'GET /api/v1/openapi.json',
   'POST /api/v1/password/strength',
+  'GET /api/v1/people',
+  'GET /api/v1/people/{id}',
+  'GET /api/v1/people/{id}/avatar',
   'GET /api/v1/search/options',
   'GET /api/v1/search/suggestions',
   'GET /api/v1/session',
