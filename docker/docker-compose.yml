@@ -9,7 +9,7 @@
 
 services:
   icloud-vault:
-    image: ghcr.io/ctsite/icloud-vault:0.1.0
+    image: ghcr.io/ctsite/icloud-vault:0.1.3
     container_name: icloud-vault
     restart: unless-stopped
     environment:
