@@ -1,6 +1,16 @@
 # Vault for iCloud
 
-Back up the photos and the iCloud Drive files of one or more iCloud accounts to your own storage, keep everything iCloud knows about them, and browse them in a self-hosted web album.
+**Keep every photo and iCloud Drive file of your family's Apple IDs on your own storage, browse them in a private web album, and free up iCloud storage without losing a thing.**
+
+[![Release](https://img.shields.io/github/v/release/ctsite/icloud-vault)](https://github.com/ctsite/icloud-vault/releases)
+[![Image](https://img.shields.io/badge/image-amd64%20%7C%20arm64-blue)](#quick-start)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green)](#license)
+
+<p align="center">
+  <img src="docs/images/overview.png" alt="The timeline of a family's photos from four iCloud accounts, on a computer and on a phone">
+  <br>
+  <sub>Illustrations of the website, with made-up people and photos.</sub>
+</p>
 
 > **Not affiliated with Apple.** Vault for iCloud is an independent project. It is not affiliated with, endorsed by or sponsored by Apple Inc. iCloud is a trademark of Apple Inc., registered in the U.S. and other countries.
 
@@ -16,6 +26,78 @@ Vault for iCloud (`icloud-vault`) is a single Docker service:
 
 The service is written in Rust and the website in React.
 
+## How it works
+
+```mermaid
+flowchart LR
+    icloud["iCloud<br/>one or more Apple IDs"]
+    vault["Vault for iCloud<br/>one Docker container"]
+    disk[("Your storage<br/>plain files, by date")]
+    web["A private web album<br/>for the whole family"]
+    other["Your own services<br/>webhooks and an API"]
+    icloud -- "photos, videos, albums,<br/>everything about them,<br/>iCloud Drive" --> vault
+    vault --> disk
+    vault --> web
+    vault <--> other
+    vault -. "Free up iCloud storage<br/>only when you ask" .-> icloud
+```
+
+1. **Link an Apple ID** on the website: sign in to Apple and type the code from your iPhone, iPad or Mac. Each person can link their own.
+2. **It downloads everything**, every version of every photo, and then only what is new, on a schedule (once a day by default). The files land in ordinary folders on your disk, laid out by date, so they are yours whatever happens to this program.
+3. **Browse, search and download** on the website, on a computer or a phone. When iCloud is full, move photos that are safely backed up out of iCloud, and keep them here.
+
+Vault for iCloud only reads from iCloud. The one exception is **Free up iCloud storage**, which you start yourself, for your own account, after confirming three times.
+
+## A tour
+
+The screens below are illustrations of the website, with made-up people and photos.
+
+### Everything iCloud knows about each photo
+
+![A photo open in the viewer, with its date, place, camera, keywords, albums, labels from an integration, and the original, edited and Live Photo files, each verified](docs/images/viewer.png)
+
+The original, the edited version and the video of a Live Photo, each checked against iCloud's checksum; the date and time zone, the place's name, the camera, the title and caption, the keywords and albums; the people you named in Photos; and labels other services added through an integration.
+
+### Albums as you know them from iCloud
+
+![The albums page: the family's albums and folders with their covers, and the iCloud Shared Library](docs/images/albums.png)
+
+Albums and folders in iCloud's order, with their covers; the iCloud Shared Library; videos, Live Photos, selfies, screenshots, panoramas and the other media types. Hidden photos stay hidden behind your password.
+
+### iCloud Drive, too
+
+![A folder of iCloud Drive, with the details of a PDF: where it is stored, its checksum and its earlier versions](docs/images/files.png)
+
+Turn it on for an account and its iCloud Drive is backed up folder by folder, to browse, preview and download, a whole folder at once as a ZIP if you like. When a file changes in iCloud, the copy before stays for 30 days.
+
+### A vault, not a mirror
+
+![The vault page: 128 GB freed in iCloud, 9,412 photos and 214 files kept only here, per account, with the places to free up iCloud storage, see what was recently deleted in iCloud and empty the trash](docs/images/vault.png)
+
+Delete a photo in iCloud and it stays here, in its albums, in the timeline and in search, as it was. **Recently deleted in iCloud** lists what went in the last 30 days, in case you want it gone here too; what you remove waits 30 days in the trash. An account in mirror mode follows iCloud's deletions instead.
+
+### Free up iCloud storage, safely
+
+![Choosing the photos to take out of iCloud: 2,148 photos over a year old, 38.3 GB, with the photos that cannot be chosen yet and why](docs/images/free-up-icloud-storage.png)
+
+Pick photos by age and type, see what will happen, then type the number of photos and your password. Only photos that are downloaded and verified can be chosen. They go to Recently Deleted in iCloud, where iCloud clears them after 30 days, and stay in the vault. A dry run lists them without moving anything.
+
+### And also
+
+- **Users and access.** One super administrator sees everything; everyone else sees their own iCloud accounts and those shared with them. Sign in with a password and an authenticator app, or a passkey.
+- **Notifications** on the website and through ntfy, email, Telegram, Discord or a webhook, when an Apple ID needs signing in again or a sync has something to report.
+- **Upgrades** announced on the website, which installs them itself on QNAP or with the Docker socket mounted, and otherwise shows the two commands to run.
+- **English and Traditional Chinese.**
+
+## Before you start
+
+- **Apple offers no public API for iCloud Photos.** Like other tools of its kind, Vault for iCloud uses the same web services as icloud.com, which Apple can change without notice.
+- **Accounts with Advanced Data Protection are not supported.** Their photos cannot be read through iCloud on the web. "Access iCloud Data on the Web" must be on.
+- **The Apple ID needs a trusted device** (an iPhone, iPad or Mac) for its verification codes. Accounts that get codes only by text message, or sign in with a security key, cannot be linked yet.
+- **It needs storage for the whole library**, plus some for thumbnails and previews (`/cache`).
+
+See [iCloud accounts](docs/accounts.md) for details.
+
 ## Quick start
 
 With Docker Compose ([docker/docker-compose.yml](docker/docker-compose.yml)):
@@ -23,7 +105,7 @@ With Docker Compose ([docker/docker-compose.yml](docker/docker-compose.yml)):
 ```yaml
 services:
   icloud-vault:
-    image: ghcr.io/ctsite/icloud-vault:0.1.0
+    image: ghcr.io/ctsite/icloud-vault:0.1.3
     restart: unless-stopped
     environment:
       PUID: "1000"       # the user and group that own the files
@@ -60,15 +142,6 @@ Open `http://<host>:8484`, enter the setup code and create the first administrat
 | [Integrations](docs/integrations.md) | API tokens, webhooks, events and annotations for analysis services |
 | [The container image](docs/container.md) | Reference: every folder, port, environment variable and command an installation may rely on |
 | [Changelog](CHANGELOG.md) | What changed in each release |
-
-## Before you start
-
-- **Apple offers no public API for iCloud Photos.** Like other tools of its kind, Vault for iCloud uses the same web services as icloud.com, which Apple can change without notice.
-- **Accounts with Advanced Data Protection are not supported.** Their photos cannot be read through iCloud on the web. "Access iCloud Data on the Web" must be on.
-- **The Apple ID needs a trusted device** (an iPhone, iPad or Mac) for its verification codes. Accounts that get codes only by text message, or sign in with a security key, cannot be linked yet.
-- **It needs storage for the whole library**, plus some for thumbnails and previews (`/cache`).
-
-See [iCloud accounts](docs/accounts.md) for details.
 
 ## Licences
 
