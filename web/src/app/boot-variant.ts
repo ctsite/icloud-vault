@@ -28,6 +28,13 @@ export function bootVariant(path: string, signedIn: boolean): BootVariant {
   return 'plain'
 }
 
+/**
+ * Whether the user signed in here saw Files last time ('1' or '0'; gone
+ * when signed out): the first bars are drawn with it before the accounts
+ * say, so in the common case nothing changes when they do.
+ */
+export const seesFilesKey = 'icloud-vault.sees-files'
+
 /** Whether this browser was signed in when it last knew. */
 export function wasSignedIn(): boolean {
   try {
@@ -44,10 +51,33 @@ export function wasSignedIn(): boolean {
  */
 export function rememberSignedIn(state: 'authenticated' | 'anonymous' | 'setup_required'): void {
   try {
-    if (state === 'authenticated') window.localStorage.setItem(signedInKey, '1')
-    else window.localStorage.removeItem(signedInKey)
+    if (state === 'authenticated') {
+      window.localStorage.setItem(signedInKey, '1')
+    } else {
+      window.localStorage.removeItem(signedInKey)
+      window.localStorage.removeItem(seesFilesKey)
+    }
   } catch {
     // Without storage the next first paint is the plain one.
+  }
+}
+
+/** Whether the user saw Files last time; null when not known. */
+export function sawFiles(): boolean | null {
+  try {
+    const value = window.localStorage.getItem(seesFilesKey)
+    return value === '1' ? true : value === '0' ? false : null
+  } catch {
+    return null
+  }
+}
+
+/** Remembers whether the user sees Files, once the accounts say. */
+export function rememberSeesFiles(files: boolean): void {
+  try {
+    window.localStorage.setItem(seesFilesKey, files ? '1' : '0')
+  } catch {
+    // Not remembered: the next first bars keep Files' place until the accounts say.
   }
 }
 

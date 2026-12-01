@@ -39,8 +39,11 @@
   // (a unit test runs this file against it).
   var signedIn = false
   var size = 'medium'
+  var files = null
   try {
     signedIn = window.localStorage.getItem('icloud-vault.signed-in') === '1'
+    // Whether the user saw Files last time: the navigation's width (boot-variant.ts).
+    files = window.localStorage.getItem('icloud-vault.sees-files')
     var saved = window.localStorage.getItem('icloud-vault.grid-size')
     if (saved === 'small' || saved === 'large') size = saved
   } catch {
@@ -56,6 +59,7 @@
   }
   root.setAttribute('data-boot', variant)
   root.setAttribute('data-boot-size', size)
+  if (files === '0') root.setAttribute('data-boot-files', '0')
   // The navigation's width depends on its words: Chinese when the site will
   // show Chinese (the saved language, else the browser's first English or
   // Traditional Chinese one, as src/i18n/index.ts chooses).

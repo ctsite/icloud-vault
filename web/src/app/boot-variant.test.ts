@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   applyBootVariant,
   bootVariant,
+  rememberSeesFiles,
   rememberSignedIn,
+  sawFiles,
+  seesFilesKey,
   signedInKey,
   wasSignedIn,
   type BootVariant,
@@ -20,13 +23,16 @@ const themeInit = readFileSync(join(process.cwd(), 'public/theme-init.js'), 'utf
 function runThemeInit(path: string) {
   window.history.replaceState(null, '', path)
   const root = document.documentElement
-  for (const name of ['data-boot', 'data-boot-size', 'data-boot-lang']) root.removeAttribute(name)
+  for (const name of ['data-boot', 'data-boot-size', 'data-boot-lang', 'data-boot-files']) {
+    root.removeAttribute(name)
+  }
   // As the browser runs it: a classic script in the page's global scope.
   window.eval(themeInit)
   return {
     variant: root.getAttribute('data-boot'),
     size: root.getAttribute('data-boot-size'),
     lang: root.getAttribute('data-boot-lang'),
+    files: root.getAttribute('data-boot-files'),
   }
 }
 
@@ -105,6 +111,15 @@ describe('the boot frame’s picture', () => {
     expect(runThemeInit('/').lang).toBeNull()
   })
 
+  it('draws the navigation without Files when the user saw none last time', () => {
+    window.localStorage.setItem(signedInKey, '1')
+    expect(runThemeInit('/').files).toBeNull()
+    rememberSeesFiles(true)
+    expect(runThemeInit('/').files).toBeNull()
+    rememberSeesFiles(false)
+    expect(runThemeInit('/').files).toBe('0')
+  })
+
   it('shows a redirect’s target as it will look', () => {
     applyBootVariant('/albums', true)
     expect(document.documentElement.dataset.boot).toBe('photos')
@@ -119,6 +134,23 @@ describe('the signed-in mark', () => {
     rememberSignedIn('authenticated')
     expect(window.localStorage.getItem(signedInKey)).toBe('1')
     expect(wasSignedIn()).toBe(true)
+  })
+
+  it('remembers whether the user sees Files, as a yes or no only', () => {
+    expect(sawFiles()).toBeNull()
+    rememberSeesFiles(true)
+    expect(window.localStorage.getItem(seesFilesKey)).toBe('1')
+    expect(sawFiles()).toBe(true)
+    rememberSeesFiles(false)
+    expect(window.localStorage.getItem(seesFilesKey)).toBe('0')
+    expect(sawFiles()).toBe(false)
+  })
+
+  it('forgets Files with the sign-out', () => {
+    rememberSignedIn('authenticated')
+    rememberSeesFiles(true)
+    rememberSignedIn('anonymous')
+    expect(window.localStorage.getItem(seesFilesKey)).toBeNull()
   })
 
   it('goes once signed out, or when the site needs setting up', () => {

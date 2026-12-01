@@ -5,7 +5,8 @@
  * script but /theme-init.js has run, then again by React (BootSplash) until
  * the page is drawn. /theme-init.js names its picture on <html>:
  * `data-boot` (photos, bar, black, plain), `data-boot-size` (the grid's tile
- * size) and `data-boot-lang` ("zh" when the navigation will be in Chinese).
+ * size), `data-boot-lang` ("zh" when the navigation will be in Chinese) and
+ * `data-boot-files` ("0" when the user saw no Files tab last time).
  * The glass and the placeholders are where the real top bar, tab bar and
  * photo grid will be, at their sizes, so the page fills in rather than
  * replacing it.
@@ -138,6 +139,21 @@
     }
     :root[data-boot-lang='zh'] .boot-nav {
       width: 332px;
+    }
+  }
+  /* Without Files (as the user saw it last time). */
+  :root[data-boot-files='0'] .boot-nav {
+    width: 405.5px;
+  }
+  :root[data-boot-files='0'][data-boot-lang='zh'] .boot-nav {
+    width: 362px;
+  }
+  @media (max-width: 1099.98px) {
+    :root[data-boot-files='0'] .boot-nav {
+      width: 287.5px;
+    }
+    :root[data-boot-files='0'][data-boot-lang='zh'] .boot-nav {
+      width: 244px;
     }
   }
   .boot-mark {

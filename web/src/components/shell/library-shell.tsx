@@ -24,6 +24,7 @@ import { SyncStatus, useSyncOverview } from './sync-status'
 import { useSeesFiles } from '@/api/files'
 import { useAccounts } from '@/api/queries'
 import { BootHoldContext } from '@/app/boot-hold'
+import { rememberSeesFiles, sawFiles } from '@/app/boot-variant'
 import { paths } from '@/app/paths'
 import { SearchIcon } from '@/components/icons/icons'
 import { NavSearchIcon } from '@/components/icons/nav-icons'
@@ -113,14 +114,17 @@ const capTabClass = cn(
 )
 
 /**
- * The navigation, with the Files tab's place kept while the accounts are not
- * known yet (`reserved`): the bar is drawn before they arrive, and Files
- * then takes its place without moving anything. Without files it goes.
+ * The navigation, drawn before the accounts are known: with Files when
+ * the user saw it last time (or without, when they did not), else with
+ * its place kept (`reserved`) until the accounts say. In the common case
+ * nothing changes when they arrive; only a real change moves anything.
  */
 function useLibraryNav(): { nav: readonly NavEntry[]; reserved: boolean } {
   const files = useSeesFiles()
-  const pending = useAccounts().isPending
-  return { nav: libraryNav(files || pending), reserved: pending && !files }
+  const known = useAccounts().data !== undefined
+  const [saw] = useState(sawFiles)
+  if (known || saw !== null) return { nav: libraryNav(known ? files : !!saw), reserved: false }
+  return { nav: libraryNav(true), reserved: true }
 }
 
 /** The sync status's place while the accounts are not known yet (an icon button's size). */
@@ -434,6 +438,12 @@ export function LibraryShell() {
   const { pathname } = useLocation()
   useIdlePrefetch()
   const page = useBarsFirst()
+  // For the next first bars: whether this user sees Files.
+  const accountsKnown = useAccounts().data !== undefined
+  const files = useSeesFiles()
+  useEffect(() => {
+    if (accountsKnown) rememberSeesFiles(files)
+  }, [accountsKnown, files])
   const [search, setSearch] = useState<HTMLElement | null>(null)
   const [phoneLeft, setPhoneLeft] = useState<HTMLElement | null>(null)
   const [below, setBelow] = useState<HTMLElement | null>(null)

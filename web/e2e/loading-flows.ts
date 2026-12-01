@@ -7,7 +7,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 
-import { expect, open, signOutFromMenu, zhT } from './fixtures'
+import { expect, literal, open, signOutFromMenu, zhT } from './fixtures'
 
 /** Holds the site's main script back until released: what the first paint shows without it. */
 export async function holdMainScript(page: Page): Promise<() => void> {
@@ -99,12 +99,21 @@ export async function restoreApi(page: Page): Promise<void> {
   })
 }
 
-/** This browser was signed in last time (and chose a tile size). */
-export async function signedInBefore(page: Page, size?: 'small' | 'medium' | 'large') {
-  await page.addInitScript((chosen) => {
-    window.localStorage.setItem('icloud-vault.signed-in', '1')
-    if (chosen) window.localStorage.setItem('icloud-vault.grid-size', chosen)
-  }, size ?? null)
+/** This browser was signed in last time (and chose a tile size; and its user saw Files or not). */
+export async function signedInBefore(
+  page: Page,
+  size?: 'small' | 'medium' | 'large',
+  files?: boolean,
+) {
+  await page.addInitScript(
+    ([chosen, sawFiles]) => {
+      window.localStorage.setItem('icloud-vault.signed-in', '1')
+      if (chosen) window.localStorage.setItem('icloud-vault.grid-size', chosen)
+      if (sawFiles !== null)
+        window.localStorage.setItem('icloud-vault.sees-files', sawFiles ? '1' : '0')
+    },
+    [size ?? null, files ?? null] as const,
+  )
 }
 
 /** The sweeps running on the page (none when motion is reduced). */
@@ -413,4 +422,44 @@ export async function barsBeforeData(page: Page, phone: boolean) {
   await expect(grid.locator('.boot-sheet')).toBeVisible()
   await releaseApi(page, '/api/v1/library/buckets')
   await expect(grid.locator('[data-index]').first()).toBeVisible()
+}
+
+/**
+ * For a user who saw Files last time, the first real bars have it already:
+ * nothing in the top bar or the tab bar moves when the accounts arrive.
+ */
+export async function barsStayWhenAccountsArrive(page: Page, phone: boolean) {
+  await signedInBefore(page, undefined, true)
+  await holdApi(page, ['/api/v1/accounts', '/api/v1/library/buckets'])
+  await open(page, '/', 'user')
+  const nav = page.getByRole('navigation', { name: zhT(phone ? 'Tabs' : 'Main') })
+  const files = nav.getByRole('link', { name: zhT('Files'), exact: true })
+  await expect(files).toBeVisible()
+  await expect(page.locator('main section[aria-label] .boot-sheet')).toBeVisible()
+  const parts = phone
+    ? [
+        'nav[aria-label] .glass',
+        'nav[aria-label] a[href="/"]',
+        'nav[aria-label] a[href="/albums"]',
+        'nav[aria-label] a[href="/files"]',
+        'nav[aria-label] > a.glass',
+        'header [data-glass-capsule]',
+      ]
+    : [
+        'header .glass',
+        'header nav a[href="/"]',
+        'header nav a[href="/albums"]',
+        'header nav a[href="/files"]',
+        'header form[role="search"]',
+        'header [data-glass-capsule]',
+      ]
+  const before = await boxes(page, parts)
+  await releaseApi(page, '/api/v1/accounts')
+  // The accounts are in: the sync status takes its kept place.
+  await expect(
+    page.getByRole('button', { name: new RegExp(`^${literal(zhT('Sync status'))}`) }),
+  ).toBeVisible()
+  expect(await boxes(page, parts)).toEqual(before)
+  await releaseApi(page, '/api/v1/library/buckets')
+  await expect(page.locator('main section[aria-label] [data-index]').first()).toBeVisible()
 }

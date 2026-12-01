@@ -1,6 +1,7 @@
 import { test } from './fixtures'
 import {
   barsBeforeData,
+  barsStayWhenAccountsArrive,
   barsMatchTheRealOnes,
   firstPaintIsTheFrame,
   gridPlaceholdersBeforeData,
@@ -51,4 +52,10 @@ test.describe('loading on a phone, with motion reduced', () => {
 
 test('the real bars come first, usable while the grid waits for its data', async ({ page }) => {
   await barsBeforeData(page, true)
+})
+
+test('for a user who saw Files, nothing in the bars moves when the accounts arrive', async ({
+  page,
+}) => {
+  await barsStayWhenAccountsArrive(page, true)
 })
