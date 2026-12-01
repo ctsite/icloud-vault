@@ -24,7 +24,8 @@ export function showThumb(image: HTMLImageElement, instant = false): void {
 }
 
 function onLoad(this: HTMLImageElement): void {
-  showThumb(this)
+  // While the grid scrolls, thumbnails pass by: no fade (the grid's `data-moving`).
+  showThumb(this, this.closest('[data-moving], [data-fast]') !== null)
 }
 
 /**
