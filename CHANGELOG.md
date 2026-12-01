@@ -11,6 +11,22 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
+## 0.1.4 - Unreleased
+
+Videos play on iPhone and iPad.
+
+### Fixed
+
+- In Safari and the other browsers on iPhone and iPad (all built on
+  WebKit), playing a video in the viewer brought up an error page instead.
+  The viewer read the video's time each time it drew its controls, and
+  WebKit gives a later time at every read while a video plays, so the page
+  drew again and again until it gave up. The time is now read only when
+  the video reports a change.
+- The full-screen button, shown on an iPhone held sideways, did nothing:
+  iPhone puts no part of a page full screen. It now opens the video in the
+  iPhone's own player.
+
 ## 0.1.3 - 2026-11-29
 
 Photos taken somewhere are named by their place, in English and in
