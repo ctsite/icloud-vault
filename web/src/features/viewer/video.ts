@@ -36,7 +36,8 @@ const events = [
 ]
 const cache = new WeakMap<HTMLVideoElement, VideoState>()
 
-function snapshot(video: HTMLVideoElement): VideoState {
+/** Reads the element into the cache; the same object while nothing changed. */
+function refresh(video: HTMLVideoElement): VideoState {
   const next: VideoState = {
     paused: video.paused || video.ended,
     current: video.currentTime,
@@ -58,21 +59,34 @@ function snapshot(video: HTMLVideoElement): VideoState {
   return next
 }
 
-/** A video element's state, kept up to date from its events. */
+/**
+ * A video element's state, kept up to date from its events. The element is
+ * read only when one of them fires, never on a render: while a video plays,
+ * WebKit (every browser on iPhone) answers each read of `currentTime` with
+ * a later time, so a state read at each render would never be the same
+ * twice and React would render again until it gave up.
+ */
 export function useVideoState(video: HTMLVideoElement | null): VideoState {
   const subscribe = useCallback(
     (onChange: () => void) => {
       if (!video) return () => undefined
-      for (const name of events) video.addEventListener(name, onChange)
+      const before = cache.get(video)
+      const onEvent = () => {
+        refresh(video)
+        onChange()
+      }
+      for (const name of events) video.addEventListener(name, onEvent)
+      // What happened before the listeners were there.
+      if (refresh(video) !== before) onChange()
       return () => {
-        for (const name of events) video.removeEventListener(name, onChange)
+        for (const name of events) video.removeEventListener(name, onEvent)
       }
     },
     [video],
   )
   return useSyncExternalStore(
     subscribe,
-    () => (video ? snapshot(video) : none),
+    () => (video ? (cache.get(video) ?? refresh(video)) : none),
     () => none,
   )
 }
@@ -98,11 +112,24 @@ export function setSpeed(video: HTMLVideoElement | null, rate: number): void {
   if (video) video.playbackRate = rate
 }
 
-/** The viewer full screen, with its own controls (the video alone would have none). */
+/**
+ * The viewer full screen, with its own controls (the video alone would have
+ * none). iPhone puts no element of a page full screen, only a video in its
+ * own player.
+ */
 export function toggleFullScreen(video: HTMLVideoElement | null): void {
   if (!video) return
-  if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
-  else void (video.closest('main') ?? video).requestFullscreen().catch(() => undefined)
+  if (document.fullscreenElement) {
+    void document.exitFullscreen().catch(() => undefined)
+    return
+  }
+  const target = video.closest('main') ?? video
+  if ('requestFullscreen' in target) {
+    void target.requestFullscreen().catch(() => undefined)
+    return
+  }
+  const own = video as HTMLVideoElement & { webkitEnterFullscreen?: () => void }
+  own.webkitEnterFullscreen?.()
 }
 
 /**
