@@ -11,9 +11,10 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
-## 0.1.4 - Unreleased
+## 0.1.4 - 2026-12-01
 
-Videos play on iPhone and iPad.
+Videos play on iPhone and iPad, and the album pages no longer open on a
+blank page.
 
 ### Fixed
 
