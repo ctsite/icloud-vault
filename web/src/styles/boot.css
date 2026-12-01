@@ -1,0 +1,364 @@
+/*
+ * Loading (src/app/boot-frame.ts, src/lib/sweep.ts).
+ *
+ * The boot frame: the page's first paint, drawn from index.html before any
+ * script but /theme-init.js has run, then again by React (BootSplash) until
+ * the page is drawn. /theme-init.js names its picture on <html>:
+ * `data-boot` (photos, bar, black, plain), `data-boot-size` (the grid's tile
+ * size) and `data-boot-lang` ("zh" when the navigation will be in Chinese).
+ * The glass and the placeholders are where the real top bar, tab bar and
+ * photo grid will be, at their sizes, so the page fills in rather than
+ * replacing it.
+ *
+ * The sweep: one band of light that crosses every placeholder on the
+ * screen, from the top left to the bottom right, then rests. Each
+ * placeholder (`sweep`) draws its part of the band offset by its own place
+ * on the screen (--sweep-x, --sweep-y, in px), and all parts run on one
+ * clock (sweep.ts), so the parts make one band. Only `transform` moves.
+ */
+
+:root {
+  --sweep-light: rgba(255, 255, 255, 0.72);
+  --boot-row: 172px;
+  --boot-cols: 4;
+}
+.dark,
+.viewer {
+  --sweep-light: rgba(255, 255, 255, 0.055);
+}
+:root[data-boot-size='small'] {
+  --boot-row: 120px;
+  --boot-cols: 5;
+}
+:root[data-boot-size='large'] {
+  --boot-row: 240px;
+  --boot-cols: 3;
+}
+
+/* The page scrolls under the photos' top bar: the same scroll bar from the first paint. */
+:root[data-boot='photos']:has(#root > .boot) {
+  overflow-y: scroll;
+}
+
+@keyframes icv-sweep {
+  0% {
+    transform: translateX(-100%) skewX(-20deg);
+    animation-timing-function: ease-in-out;
+  }
+  /* 1.4 s across, then 0.8 s of rest. */
+  63.636%,
+  100% {
+    transform: translateX(calc(100vw + 36.4vh)) skewX(-20deg);
+  }
+}
+
+@layer components {
+  .sweep {
+    position: relative;
+    overflow: hidden;
+  }
+  .sweep::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    /* Back to the screen's left edge, and along the band's slant (tan 20°) to the screen's top. */
+    left: calc(-1px * (var(--sweep-x, 0) + var(--sweep-y, 0) * 0.364));
+    width: 40vw;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--sweep-light) 50%, transparent);
+    transform-origin: 0 0;
+    transform: translateX(-100%) skewX(-20deg);
+    animation: icv-sweep 2.2s infinite;
+  }
+  /* The grid while flinging: the placeholders rush past; the light waits. */
+  [data-fast] .sweep::after {
+    animation: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sweep::after {
+      animation: none;
+    }
+  }
+
+  .boot {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background: var(--background);
+  }
+  :root[data-boot='black'] .boot {
+    background: #000;
+  }
+  .boot-top,
+  .boot-corner,
+  .boot-dock,
+  .boot .boot-sheet,
+  .boot-logo {
+    display: none;
+  }
+
+  /* Glass as the real bars have it (GlassCapsule). */
+  .boot-cap {
+    @apply glass;
+    flex: none;
+    height: 52px;
+    border-radius: 9999px;
+  }
+
+  /* Desktops: the three capsules of the top bar (TopZone), laid out by the same rules. */
+  .boot-top {
+    position: absolute;
+    inset: 0 0 auto;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 20px;
+  }
+  .boot-slot {
+    display: flex;
+    flex: 1 0 auto;
+  }
+  .boot-slot-end {
+    justify-content: flex-end;
+  }
+  /* The navigation's width with its words (the product's name, Photos, Albums, Files). */
+  .boot-nav {
+    display: flex;
+    align-items: center;
+    width: 496px;
+    padding-left: 12px;
+  }
+  :root[data-boot-lang='zh'] .boot-nav {
+    width: 450px;
+  }
+  @media (max-width: 1099.98px) {
+    .boot-nav {
+      width: 378px;
+    }
+    :root[data-boot-lang='zh'] .boot-nav {
+      width: 332px;
+    }
+  }
+  .boot-mark {
+    width: 28px;
+    height: 28px;
+  }
+  .boot-search {
+    flex: 0 1 480px;
+    min-width: 176px;
+  }
+  @media (min-width: 800px) {
+    .boot-search {
+      min-width: 200px;
+    }
+  }
+  .boot-end {
+    width: 144px;
+  }
+  :root[data-boot='photos'] .boot-top,
+  :root[data-boot='bar'] .boot-top {
+    display: flex;
+  }
+
+  /* Phones: the sync status and avatar at the top right, the tab bar and search at the bottom. */
+  @media (max-width: 767.98px) {
+    :root[data-boot='photos'] .boot-top,
+    :root[data-boot='bar'] .boot-top {
+      display: none;
+    }
+    :root[data-boot='photos'] .boot-corner,
+    :root[data-boot='bar'] .boot-corner {
+      display: block;
+    }
+    :root[data-boot='photos'] .boot-dock,
+    :root[data-boot='bar'] .boot-dock {
+      display: flex;
+    }
+  }
+  .boot-corner {
+    position: absolute;
+    top: max(10px, env(safe-area-inset-top));
+    right: 12px;
+    width: 96px;
+    height: 48px;
+  }
+  .boot-dock {
+    position: absolute;
+    right: 12px;
+    bottom: max(22px, env(safe-area-inset-bottom));
+    left: 12px;
+    gap: 10px;
+  }
+  .boot-tabs {
+    flex: 1 1 auto;
+    height: 64px;
+  }
+  .boot-round {
+    width: 64px;
+    height: 64px;
+  }
+
+  /* The plain picture: the background and a faint mark in the middle. */
+  :root:not([data-boot]) .boot-logo,
+  :root[data-boot='plain'] .boot-logo {
+    display: block;
+  }
+  .boot-logo {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 56px;
+    height: 56px;
+    margin: -28px 0 0 -28px;
+    opacity: 0.14;
+  }
+  .dark .boot-logo {
+    opacity: 0.2;
+  }
+  .boot-mark-bg {
+    fill: var(--primary);
+  }
+  .boot-mark-line {
+    stroke: var(--primary-foreground);
+  }
+  .boot-mark-dot {
+    fill: var(--primary-foreground);
+  }
+
+  /*
+   * The sheet: where the photo grid's first month will be (under the top
+   * bar and the row of the grid's controls; beside the date rail).
+   */
+  :root[data-boot='photos'] .boot .boot-sheet {
+    display: flex;
+  }
+  .boot .boot-sheet {
+    position: absolute;
+    top: 124px;
+    right: 108px;
+    bottom: 0;
+    left: 20px;
+  }
+  /* Where each part is on the screen, for its part of the band (React measures them in a page). */
+  .boot .boot-month {
+    --sweep-x: 22;
+    --sweep-y: 163;
+  }
+  .boot .boot-day {
+    --sweep-x: 20;
+    --sweep-y: 212;
+  }
+  .boot .boot-tiles {
+    --sweep-x: 20;
+    --sweep-y: 246;
+  }
+  @media (max-width: 767.98px) {
+    .boot .boot-sheet {
+      top: 72px;
+      right: 0;
+      left: 0;
+    }
+    .boot .boot-month {
+      --sweep-x: 16;
+      --sweep-y: 102;
+    }
+    .boot .boot-day {
+      --sweep-x: 16;
+      --sweep-y: 153;
+    }
+    .boot .boot-tiles {
+      --sweep-x: 0;
+      --sweep-y: 180;
+    }
+  }
+  .boot-sheet {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .boot-bar {
+    display: block;
+    border-radius: 9999px;
+    background: var(--muted);
+  }
+  /* MonthBanner (78 px; 64 on phones) and a day's heading (44 px): bars where their words will be. */
+  .boot-month-row {
+    flex: none;
+    height: 78px;
+  }
+  .boot-month {
+    width: 120px;
+    height: 28px;
+    margin: 39px 0 0 2px;
+  }
+  .boot-day-row {
+    flex: none;
+    height: 44px;
+  }
+  .boot-day {
+    width: 200px;
+    height: 12px;
+    margin-top: 10px;
+  }
+  /* Justified rows at the grid's row height, 3 px apart, of photos in the common shapes. */
+  .boot-tiles {
+    display: flex;
+    flex: 1 1 0;
+    align-self: stretch;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 3px;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .boot-tiles > span {
+    --a: 1.333;
+    flex: var(--a) 1 calc(var(--a) * var(--boot-row));
+    height: var(--boot-row);
+    border-radius: var(--radius-photo);
+    background: var(--muted);
+  }
+  .boot-tiles > :nth-child(12n + 2),
+  .boot-tiles > :nth-child(12n + 7) {
+    --a: 0.75;
+  }
+  .boot-tiles > :nth-child(12n + 3),
+  .boot-tiles > :nth-child(12n + 9) {
+    --a: 1.5;
+  }
+  .boot-tiles > :nth-child(12n + 5),
+  .boot-tiles > :nth-child(12n + 12) {
+    --a: 1;
+  }
+  .boot-tiles > :nth-child(12n + 6) {
+    --a: 1.778;
+  }
+  .boot-tiles > :nth-child(12n + 10) {
+    --a: 0.667;
+  }
+  /* Phones: square cells, edge to edge, 2 px apart, as many columns as the size chosen. */
+  @media (max-width: 767.98px) {
+    .boot-month-row {
+      height: 64px;
+    }
+    .boot-month {
+      width: 96px;
+      height: 24px;
+      margin: 30px 0 0 16px;
+    }
+    .boot-day {
+      width: 150px;
+      margin: 17px 0 0 16px;
+    }
+    .boot-tiles {
+      display: grid;
+      grid-template-columns: repeat(var(--boot-cols), minmax(0, 1fr));
+      gap: 2px;
+    }
+    .boot-tiles > span {
+      height: auto;
+      aspect-ratio: 1;
+      border-radius: 0;
+    }
+  }
+}

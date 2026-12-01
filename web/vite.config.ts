@@ -9,6 +9,7 @@ import { msw } from 'msw/vite'
 import { defineConfig, type Plugin } from 'vite'
 
 import { contentSecurityPolicy } from './csp.ts'
+import { bootFrameHtml } from './src/app/boot-frame.ts'
 
 const src = fileURLToPath(new URL('./src', import.meta.url))
 
@@ -32,6 +33,7 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       mock && msw(),
       languageNames(),
+      bootFrame(),
       preloadLatinFont(),
       fontLicences(),
       bundledLicences(),
@@ -123,6 +125,26 @@ function languageNames(): Plugin {
         names[file.slice(0, -'.json'.length)] = catalog['@language'] ?? file
       }
       return `export default ${JSON.stringify(names)}`
+    },
+  }
+}
+
+/**
+ * Writes the boot frame (src/app/boot-frame.ts) into index.html's #root, in
+ * place of `<!--boot-frame-->`: the first paint shows the site's frame
+ * before any script has run. React draws the same frame (BootSplash) from
+ * the same description.
+ */
+function bootFrame(): Plugin {
+  const mark = '<!--boot-frame-->'
+  return {
+    name: 'icv:boot-frame',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        if (!html.includes(mark)) throw new Error(`index.html has no ${mark} in #root`)
+        return html.replace(mark, bootFrameHtml())
+      },
     },
   }
 }

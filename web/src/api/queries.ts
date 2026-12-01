@@ -21,6 +21,8 @@ import type {
   TotpRequest,
 } from './types'
 
+import { rememberSignedIn } from '@/app/boot-variant'
+
 export const queryKeys = {
   session: ['session'] as const,
   setup: ['setup'] as const,
@@ -93,6 +95,8 @@ export function useSignOut() {
   return useMutation({
     mutationFn: () => api.session.signOut(),
     onSettled: async () => {
+      // The next first paint is the signed-out one.
+      rememberSignedIn('anonymous')
       // Forget everything the signed-in user could see, then learn the new session.
       client.removeQueries({ predicate: (query) => query.queryKey[0] !== 'session' })
       await client.invalidateQueries({ queryKey: queryKeys.session })

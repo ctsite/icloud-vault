@@ -1,11 +1,13 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router'
 
 import { useServerEvents } from '@/api/events'
+import { BootSplash } from '@/components/shell/boot-frame'
 import { useRouteFocus } from '@/components/shell/route-focus'
 import { SkipLink } from '@/components/shell/skip-link'
 
+import { applyBootVariant, rememberSignedIn } from './boot-variant'
 import { useForgetPreviousUser } from './forget-previous-user'
 import { safeNext } from './next'
 import { usePreferenceSync } from './preferences'
@@ -21,13 +23,17 @@ import { ErrorState } from '@/components/ui/states'
 import { errorMessage } from '@/api/errors'
 import { ForbiddenPage } from '@/features/system/status-pages'
 
-/** An empty page with a status for screen readers, while the session or the first page loads. */
-export function BootSplash() {
-  const { t } = useTranslation()
+/**
+ * Goes to another page; until its code has loaded (nothing else is drawn
+ * meanwhile), the boot frame as that page will look.
+ */
+function Redirect({ to, signedIn }: { to: string; signedIn: boolean }) {
+  useLayoutEffect(() => applyBootVariant(to.split('?')[0] ?? to, signedIn), [to, signedIn])
   return (
-    <div role="status" className="grid min-h-dvh place-items-center">
-      <span className="sr-only">{t('Loading…')}</span>
-    </div>
+    <>
+      <Navigate to={to} replace />
+      <BootSplash />
+    </>
   )
 }
 
@@ -38,6 +44,11 @@ export function SessionGate() {
   const client = useQueryClient()
   usePreferenceSync()
   useForgetPreviousUser(session.data?.user?.id ?? null)
+  // For the next first paint (theme-init.js): whether this browser is signed in.
+  const state = session.data?.state
+  useEffect(() => {
+    if (state && state !== 'totp_required') rememberSignedIn(state)
+  }, [state])
   useEffect(
     () =>
       onUnauthenticated(() => {
@@ -94,13 +105,13 @@ export function RequireAuth() {
   if (!data) return null
   const path = `${location.pathname}${location.search}`
   const redirect = where(data, path)
-  if (redirect) return <Navigate to={redirect} replace />
+  if (redirect) return <Redirect to={redirect} signedIn={false} />
   if (data.restriction) {
     // Something is due first (a new password, two-step verification).
     return (
-      <Navigate
+      <Redirect
         to={path === '/' ? '/required' : `/required?next=${encodeURIComponent(path)}`}
-        replace
+        signedIn
       />
     )
   }
@@ -120,9 +131,10 @@ export function RequireAuthFullPage() {
   if (!data) return null
   const path = `${location.pathname}${location.search}`
   const redirect = where(data, path)
-  if (redirect) return <Navigate to={redirect} replace />
-  if (data.restriction)
-    return <Navigate to={`/required?next=${encodeURIComponent(path)}`} replace />
+  if (redirect) return <Redirect to={redirect} signedIn={false} />
+  if (data.restriction) {
+    return <Redirect to={`/required?next=${encodeURIComponent(path)}`} signedIn />
+  }
   return (
     <>
       <SkipLink />
@@ -137,7 +149,7 @@ export function SignedInOnly() {
   const location = useLocation()
   if (!data) return null
   const redirect = where(data, `${location.pathname}${location.search}`)
-  if (redirect) return <Navigate to={redirect} replace />
+  if (redirect) return <Redirect to={redirect} signedIn={false} />
   return <Outlet />
 }
 
@@ -154,13 +166,15 @@ export function SignedOutOnly({ step }: { step: 'password' | 'totp' }) {
   const [params] = useSearchParams()
   if (!data) return null
   const next = safeNext(params.get('next'))
-  if (data.state === 'setup_required') return <Navigate to="/setup" replace />
-  if (data.state === 'authenticated') return <Navigate to={next} replace />
+  if (data.state === 'setup_required') return <Redirect to="/setup" signedIn={false} />
+  if (data.state === 'authenticated') return <Redirect to={next} signedIn />
   if (step === 'password' && data.state === 'totp_required') {
-    return <Navigate to={`/login/totp${params.size ? `?${params.toString()}` : ''}`} replace />
+    return (
+      <Redirect to={`/login/totp${params.size ? `?${params.toString()}` : ''}`} signedIn={false} />
+    )
   }
   if (step === 'totp' && data.state === 'anonymous') {
-    return <Navigate to={`/login${params.size ? `?${params.toString()}` : ''}`} replace />
+    return <Redirect to={`/login${params.size ? `?${params.toString()}` : ''}`} signedIn={false} />
   }
   return <Outlet />
 }
@@ -179,10 +193,11 @@ export function SetupOnly() {
   if (!data) return null
   if (data.state === 'authenticated' && setupContinues()) {
     // The first administrator was just created: on to step 3.
-    return <Navigate to="/setup/totp" replace />
+    return <Redirect to="/setup/totp" signedIn />
   }
   if (data.state !== 'setup_required') {
-    return <Navigate to={data.state === 'authenticated' ? '/' : '/login'} replace />
+    const signedIn = data.state === 'authenticated'
+    return <Redirect to={signedIn ? '/' : '/login'} signedIn={signedIn} />
   }
   return <Outlet />
 }
@@ -191,7 +206,7 @@ export function SetupOnly() {
 export function SetupSignedIn() {
   const { data } = useSession()
   if (!data) return null
-  if (data.state === 'setup_required') return <Navigate to="/setup" replace />
-  if (data.state !== 'authenticated') return <Navigate to="/login" replace />
+  if (data.state === 'setup_required') return <Redirect to="/setup" signedIn={false} />
+  if (data.state !== 'authenticated') return <Redirect to="/login" signedIn={false} />
   return <Outlet />
 }

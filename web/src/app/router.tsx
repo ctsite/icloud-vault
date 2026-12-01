@@ -1,7 +1,6 @@
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router'
 
 import {
-  BootSplash,
   RequireAdmin,
   RequireAuth,
   RequireAuthFullPage,
@@ -13,6 +12,8 @@ import {
 } from './guards'
 
 import { movedRoutes } from './moved'
+
+import { BootSplash } from '@/components/shell/boot-frame'
 
 import { devExtras } from '@/dev/extras'
 

@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import './fonts.css';
 @import './nav-icons.css';
+@import './boot.css';
 
 /* Dark mode is a class on <html>, set before the first paint by /theme-init.js. */
 @custom-variant dark (&:where(.dark, .dark *));
