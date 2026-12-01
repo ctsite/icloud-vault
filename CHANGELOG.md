@@ -26,6 +26,10 @@ Videos play on iPhone and iPad.
 - The full-screen button, shown on an iPhone held sideways, did nothing:
   iPhone puts no part of a page full screen. It now opens the video in the
   iPhone's own player.
+- Opening the album pages no longer starts with a blank page that looked
+  as if the site had stopped: the page's outline is there at once (the top
+  bar, a month and rows of photos where they will be), a soft light passes
+  over what is still on its way, and the photos fade in as they arrive.
 
 ## 0.1.3 - 2026-11-29
 
