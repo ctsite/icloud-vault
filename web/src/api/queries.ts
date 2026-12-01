@@ -49,11 +49,16 @@ export function createQueryClient(): QueryClient {
   })
 }
 
-export function useSession() {
-  return useQuery({
+/** The session's query, also started before React renders (main.tsx). */
+export function sessionQuery() {
+  return {
     queryKey: queryKeys.session,
-    queryFn: ({ signal }) => api.session.get({ signal }),
-  })
+    queryFn: ({ signal }: { signal: AbortSignal }) => api.session.get({ signal }),
+  }
+}
+
+export function useSession() {
+  return useQuery(sessionQuery())
 }
 
 /** The signed-in user; only call below the sign-in gate. */
@@ -272,11 +277,16 @@ export function useMarkAllRead() {
   })
 }
 
-export function useAccounts() {
-  return useQuery({
+/** The iCloud accounts the user sees; started early for the first page (app/first-screen.ts). */
+export function accountsQuery() {
+  return {
     queryKey: queryKeys.accounts,
-    queryFn: ({ signal }) => api.accounts.list({ signal }),
-  })
+    queryFn: ({ signal }: { signal: AbortSignal }) => api.accounts.list({ signal }),
+  }
+}
+
+export function useAccounts() {
+  return useQuery(accountsQuery())
 }
 
 export function useVaultSummary() {

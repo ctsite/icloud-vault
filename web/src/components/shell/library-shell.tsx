@@ -14,6 +14,7 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { AvatarMenu } from './avatar-menu'
 import { ConnectionBanner } from './connection-banner'
+import { useIdlePrefetch } from './idle-prefetch'
 import { isNavCurrent, libraryNav, type NavKey } from './nav-config'
 import { NotificationBell } from './notification-center'
 import { SkipLink } from './skip-link'
@@ -356,6 +357,7 @@ function PhoneCorner() {
 export function LibraryShell() {
   const desktop = useIsDesktop()
   const { pathname } = useLocation()
+  useIdlePrefetch()
   const [search, setSearch] = useState<HTMLElement | null>(null)
   const [phoneLeft, setPhoneLeft] = useState<HTMLElement | null>(null)
   const [below, setBelow] = useState<HTMLElement | null>(null)

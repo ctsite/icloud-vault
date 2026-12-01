@@ -52,11 +52,17 @@ export const libraryApi = {
     ),
 }
 
-export function useBuckets(source: ListSource, granularity: Granularity = 'month') {
-  return useQuery({
+/** A list's buckets; started early for the timeline (app/first-screen.ts). */
+export function bucketsQuery(source: ListSource, granularity: Granularity) {
+  return {
     queryKey: libraryKeys.buckets(source, granularity),
-    queryFn: ({ signal }) => libraryApi.buckets(source, granularity, { signal }),
-  })
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      libraryApi.buckets(source, granularity, { signal }),
+  }
+}
+
+export function useBuckets(source: ListSource, granularity: Granularity = 'month') {
+  return useQuery(bucketsQuery(source, granularity))
 }
 
 /** Reloads every list when the library changes (a removal, a restore, a sync). */

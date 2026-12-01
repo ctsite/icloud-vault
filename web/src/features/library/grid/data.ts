@@ -8,7 +8,7 @@
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 
-import { libraryApi, libraryKeys } from '@/api/library'
+import { bucketsQuery, libraryApi, libraryKeys } from '@/api/library'
 import type { AssetPage, AssetSummary, BucketList } from '@/api/types'
 
 import type { ListSource } from '../list-source'
@@ -92,10 +92,7 @@ export function blockQuery(
 
 /** The list's buckets: by day for a dated list, one bucket for an album in its own order. */
 export function useListBuckets(source: ListSource, dated: boolean) {
-  return useQuery({
-    queryKey: libraryKeys.buckets(source, dated ? 'day' : 'none'),
-    queryFn: ({ signal }) => libraryApi.buckets(source, dated ? 'day' : 'none', { signal }),
-  })
+  return useQuery(bucketsQuery(source, dated ? 'day' : 'none'))
 }
 
 /** The blocks of a list. */

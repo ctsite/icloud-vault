@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router'
 
@@ -7,7 +7,8 @@ import { BootSplash } from '@/components/shell/boot-frame'
 import { useRouteFocus } from '@/components/shell/route-focus'
 import { SkipLink } from '@/components/shell/skip-link'
 
-import { applyBootVariant, rememberSignedIn } from './boot-variant'
+import { applyBootVariant, bootVariant, rememberSignedIn } from './boot-variant'
+import { firstAccountsComing, onFirstAccounts } from './first-screen'
 import { useForgetPreviousUser } from './forget-previous-user'
 import { safeNext } from './next'
 import { usePreferenceSync } from './preferences'
@@ -42,6 +43,8 @@ export function SessionGate() {
   const { t } = useTranslation()
   const session = useSession()
   const client = useQueryClient()
+  const { pathname } = useLocation()
+  const accountsComing = useSyncExternalStore(onFirstAccounts, firstAccountsComing)
   usePreferenceSync()
   useForgetPreviousUser(session.data?.user?.id ?? null)
   // For the next first paint (theme-init.js): whether this browser is signed in.
@@ -81,6 +84,18 @@ export function SessionGate() {
         </div>
       </div>
     )
+  }
+  // The photo pages' top bar shows what the accounts say (the Files tab, the
+  // sync status). While the first screen's accounts are on their way
+  // (app/first-screen.ts), the boot frame, drawn as that bar will be, waits
+  // for them: the bar is then drawn once, complete, not growing a moment later.
+  const variant = bootVariant(pathname, true)
+  if (
+    accountsComing &&
+    session.data.state === 'authenticated' &&
+    (variant === 'photos' || variant === 'bar')
+  ) {
+    return <BootSplash />
   }
   return <Outlet />
 }
