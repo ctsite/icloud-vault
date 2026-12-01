@@ -33,6 +33,13 @@ export function firstScreenQueries(
   return queries
 }
 
+/**
+ * How long the boot frame may wait for the first screen's accounts: a
+ * quick answer lets the top bar be drawn once, complete; a slow one does
+ * not hold the page back (the bar then fills in when they arrive).
+ */
+export const accountsWait = 300
+
 /** Whether the first screen's accounts are still on their way (once false, it stays false). */
 let accountsComing = false
 const listeners = new Set<() => void>()
@@ -60,8 +67,13 @@ export function startFirstScreen(client: QueryClient): void {
       for (const query of firstScreenQueries(session, window.location)) {
         const done = client.query(query).catch(noop)
         if (query.queryKey[0] === 'accounts') {
+          // The boot frame waits for them a moment, never longer (SessionGate).
           setAccountsComing(true)
-          void done.then(() => setAccountsComing(false))
+          const timer = window.setTimeout(() => setAccountsComing(false), accountsWait)
+          void done.then(() => {
+            window.clearTimeout(timer)
+            setAccountsComing(false)
+          })
         }
       }
     })

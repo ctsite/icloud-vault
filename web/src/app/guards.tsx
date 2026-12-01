@@ -87,8 +87,8 @@ export function SessionGate() {
   }
   // The photo pages' top bar shows what the accounts say (the Files tab, the
   // sync status). While the first screen's accounts are on their way
-  // (app/first-screen.ts), the boot frame, drawn as that bar will be, waits
-  // for them: the bar is then drawn once, complete, not growing a moment later.
+  // (app/first-screen.ts), for 300 ms at most, the boot frame, drawn as that
+  // bar will be, waits for them: a quick answer draws the bar once, complete.
   const variant = bootVariant(pathname, true)
   if (
     accountsComing &&
