@@ -386,6 +386,11 @@ function GridView({
       idle = window.setTimeout(() => {
         speed = 0
         setFast(false)
+        // Still again: the placeholders' light goes on, on its common clock.
+        if (element.dataset.moving !== undefined) {
+          delete element.dataset.moving
+          alignSweeps(element)
+        }
       }, 150)
       const top = -element.getBoundingClientRect().top
       const height = window.innerHeight
@@ -413,14 +418,20 @@ function GridView({
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(tick)
     }
-    window.addEventListener('scroll', onScroll, { passive: true })
+    // While the page scrolls, the placeholders' light rests (boot.css): placeholders pass by.
+    const onMove = () => {
+      const element = container.current
+      if (element && element.dataset.moving === undefined) element.dataset.moving = ''
+      onScroll()
+    }
+    window.addEventListener('scroll', onMove, { passive: true })
     window.addEventListener('resize', onScroll)
     onScroll()
     return () => {
       cancelAnimationFrame(frame)
       window.clearTimeout(idle)
       window.clearTimeout(saving)
-      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('scroll', onMove)
       window.removeEventListener('resize', onScroll)
       save()
     }

@@ -71,9 +71,10 @@
     transform: translateX(-100%) skewX(-20deg);
     animation: icv-sweep 2.2s infinite;
   }
-  /* The grid while flinging: the placeholders rush past; the light waits. */
-  [data-fast] .sweep::after {
-    animation: none;
+  /* The grid while it scrolls, and while flinging: the placeholders pass by; the light waits. */
+  [data-fast] .sweep::after,
+  [data-moving] .sweep::after {
+    content: none;
   }
   @media (prefers-reduced-motion: reduce) {
     .sweep::after {
