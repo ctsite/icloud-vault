@@ -3,6 +3,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type ReactNode,
@@ -75,16 +76,19 @@ export function SessionGate() {
   const hold = useCallback(() => {
     holds.current += 1
   }, [])
+  // A release is counted, then looked at after the commit's effects (below):
+  // a layout that holds again in the same commit (a remount) keeps the frame.
+  const [released, countRelease] = useReducer((n: number) => n + 1, 0)
   const release = useCallback(() => {
     holds.current -= 1
-    if (holds.current <= 0) setBoot(false)
+    countRelease()
   }, [])
-  const bootHold = useMemo(() => ({ hold, release }), [hold, release])
+  const bootHold = useMemo(() => ({ shown: boot, hold, release }), [boot, hold, release])
   const settled = !session.isPending && !(session.isError && session.data === undefined)
   useLayoutEffect(() => {
     // After the children's: a layout that holds the frame has done so by now.
-    if (boot && settled && holds.current === 0) setBoot(false)
-  }, [boot, settled])
+    if (boot && settled && holds.current <= 0) setBoot(false)
+  }, [boot, settled, released])
 
   let content: ReactNode = null
   // Only when there is no session yet: a refetch that fails later (the server

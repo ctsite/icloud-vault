@@ -1,5 +1,8 @@
 import { test } from './fixtures'
 import {
+  hiddenTabLoads,
+  noFramesStillLoads,
+  signInDrawsNoBlank,
   barsBeforeData,
   barsStayWhenAccountsArrive,
   barsMatchTheRealOnes,
@@ -74,4 +77,16 @@ test('for a user who saw Files, nothing in the bars moves when the accounts arri
   page,
 }) => {
   await barsStayWhenAccountsArrive(page, false)
+})
+
+test('a tab opened in the background still gets its page', async ({ page }) => {
+  await hiddenTabLoads(page)
+})
+
+test('a tab whose frames do not come still gets its page', async ({ page }) => {
+  await noFramesStillLoads(page)
+})
+
+test('signing in draws the photos with the bars, never an empty page between', async ({ page }) => {
+  await signInDrawsNoBlank(page)
 })

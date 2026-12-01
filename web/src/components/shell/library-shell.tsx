@@ -23,7 +23,7 @@ import { SyncStatus, useSyncOverview } from './sync-status'
 
 import { useSeesFiles } from '@/api/files'
 import { useAccounts } from '@/api/queries'
-import { BootHoldContext } from '@/app/boot-hold'
+import { afterNextFrame, BootHoldContext, pageVisible } from '@/app/boot-hold'
 import { rememberSeesFiles, sawFiles } from '@/app/boot-variant'
 import { paths } from '@/app/paths'
 import { SearchIcon } from '@/components/icons/icons'
@@ -403,24 +403,22 @@ let pageDrawn = false
  * The first page after the boot frame is drawn a frame after the bars: the
  * top bar (or the phone's corner and tab bar) is on screen and usable as
  * soon as the session is known, over the boot frame's sheet, and the page
- * fills in after. Later pages are drawn at once.
+ * fills in after. Only over the boot frame (not after signing in, say, when
+ * there is none to show meanwhile) and only in a visible tab; later pages
+ * are drawn at once.
  */
 function useBarsFirst(): boolean {
-  const { hold, release } = useContext(BootHoldContext)
-  const [page, setPage] = useState(pageDrawn)
+  const { shown, hold, release } = useContext(BootHoldContext)
+  const [page, setPage] = useState(() => pageDrawn || !shown || !pageVisible())
   useLayoutEffect(() => {
-    if (page) return
+    if (page) {
+      pageDrawn = true
+      return
+    }
     hold()
-    let timer = 0
-    const frame = window.requestAnimationFrame(() => {
-      timer = window.setTimeout(() => {
-        pageDrawn = true
-        setPage(true)
-      }, 0)
-    })
+    const cancel = afterNextFrame(() => setPage(true))
     return () => {
-      window.cancelAnimationFrame(frame)
-      window.clearTimeout(timer)
+      cancel()
       release()
     }
   }, [page, hold, release])

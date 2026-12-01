@@ -7,7 +7,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 
-import { expect, literal, open, signOutFromMenu, zhT } from './fixtures'
+import { expect, literal, open, signIn, signOutFromMenu, zhT } from './fixtures'
 
 /** Holds the site's main script back until released: what the first paint shows without it. */
 export async function holdMainScript(page: Page): Promise<() => void> {
@@ -462,4 +462,53 @@ export async function barsStayWhenAccountsArrive(page: Page, phone: boolean) {
   expect(await boxes(page, parts)).toEqual(before)
   await releaseApi(page, '/api/v1/library/buckets')
   await expect(page.locator('main section[aria-label] [data-index]').first()).toBeVisible()
+}
+
+/**
+ * A tab opened in the background draws no frames: its page still comes
+ * (it does not wait for a frame to show the bars first).
+ */
+export async function hiddenTabLoads(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' })
+    window.requestAnimationFrame = () => 0
+  })
+  await open(page, '/', 'user')
+  await expect(page.locator('main section[aria-label] [data-index]').first()).toBeAttached()
+}
+
+/** A visible tab whose frames do not come (a busy device): the page still comes, a moment later. */
+export async function noFramesStillLoads(page: Page) {
+  await signedInBefore(page)
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 0
+  })
+  await open(page, '/', 'user')
+  await expect(page.locator('main section[aria-label] [data-index]').first()).toBeAttached()
+}
+
+/**
+ * After signing in there is no boot frame to show under the bars: the page
+ * is drawn with them, never a frame with an empty page between.
+ */
+export async function signInDrawsNoBlank(page: Page) {
+  await open(page, '/login', 'signed-out')
+  await expect(page.getByRole('heading', { name: zhT('Sign in'), exact: true })).toBeVisible()
+  await page.evaluate(() => {
+    const seen = { blank: 0 }
+    ;(window as unknown as { icvBlank: typeof seen }).icvBlank = seen
+    const look = () => {
+      const main = document.querySelector('main')
+      if (main?.children.length === 0 && !document.querySelector('.boot')) seen.blank += 1
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  })
+  await signIn(page, 'hua')
+  await expect(page.locator('main section[aria-label] [data-index]').first()).toBeVisible()
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { icvBlank: { blank: number } }).icvBlank.blank,
+    ),
+  ).toBe(0)
 }

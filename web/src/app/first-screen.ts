@@ -11,6 +11,8 @@
  */
 import type { QueryClient } from '@tanstack/react-query'
 
+import { afterNextFrame, pageVisible } from './boot-hold'
+
 import { bucketsQuery } from '@/api/library'
 import { accountsQuery, sessionQuery } from '@/api/queries'
 import type { Session } from '@/api/types'
@@ -43,12 +45,13 @@ export function startFirstScreen(client: QueryClient): void {
     .then((session) => {
       const queries = firstScreenQueries(session, window.location)
       if (queries.length === 0) return
-      // Once the frame with the session's answer is drawn (the top bar comes first).
-      window.requestAnimationFrame(() => {
-        window.setTimeout(() => {
-          for (const query of queries) void client.query(query).catch(noop)
-        }, 0)
-      })
+      // Once the frame with the session's answer is drawn (the top bar comes
+      // first), or at once in a hidden tab (it draws no frames).
+      const start = () => {
+        for (const query of queries) void client.query(query).catch(noop)
+      }
+      if (pageVisible()) afterNextFrame(start)
+      else start()
     })
     .catch(noop)
 }
