@@ -69,6 +69,36 @@ export async function releaseApi(page: Page, pattern: string): Promise<void> {
   }, pattern)
 }
 
+/** Makes the page's API requests to `pattern` fail as a lost network would, until `restoreApi`. */
+export async function failApi(page: Page, pattern: string): Promise<void> {
+  await page.addInitScript((failing) => {
+    const state = window as unknown as { icvFailing: string | null }
+    state.icvFailing = failing
+    const wrap = (fn: typeof window.fetch): typeof window.fetch =>
+      async function (this: unknown, input, init) {
+        const url = input instanceof Request ? input.url : String(input)
+        if (state.icvFailing && url.includes(state.icvFailing)) {
+          throw new TypeError('Failed to fetch')
+        }
+        return fn.call(this, input, init)
+      }
+    let current = wrap(window.fetch.bind(window))
+    Object.defineProperty(window, 'fetch', {
+      configurable: true,
+      get: () => current,
+      set: (next: typeof window.fetch) => {
+        current = wrap(next)
+      },
+    })
+  }, pattern)
+}
+
+export async function restoreApi(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    ;(window as unknown as { icvFailing: string | null }).icvFailing = null
+  })
+}
+
 /** This browser was signed in last time (and chose a tile size). */
 export async function signedInBefore(page: Page, size?: 'small' | 'medium' | 'large') {
   await page.addInitScript((chosen) => {
@@ -323,4 +353,22 @@ export async function signingOutForgets(page: Page) {
   await expect(page.locator('html')).toHaveAttribute('data-boot', 'plain')
   await expect(page.locator('.boot .boot-sheet')).toBeHidden()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
+}
+
+/**
+ * Thumbnails show however the grid came to have tiles: here after its
+ * list failed to load and "Try again" brought it (the grid is drawn anew).
+ */
+export async function thumbnailsAfterRetry(page: Page) {
+  await failApi(page, '/api/v1/library/buckets')
+  await open(page, '/', 'user')
+  const failed = page.getByRole('alert').filter({ hasText: zhT("The photos couldn't be loaded") })
+  // The request is tried three times first.
+  await expect(failed).toBeVisible({ timeout: 15_000 })
+  await restoreApi(page)
+  await failed.getByRole('button', { name: zhT('Try again') }).click()
+  const grid = page.locator('main section[aria-label]').first()
+  await expect(grid.locator('[data-index]').first()).toBeVisible()
+  const first = grid.locator('img.thumb').first()
+  await expect.poll(() => first.evaluate((img) => getComputedStyle(img).opacity)).toBe('1')
 }

@@ -7,6 +7,7 @@ import {
   reactKeepsTheFrame,
   signedOutSeesNoGrid,
   signingOutForgets,
+  thumbnailsAfterRetry,
 } from './loading-flows'
 
 for (const scheme of ['light', 'dark'] as const) {
@@ -45,6 +46,10 @@ test('a browser signed out never shows a photo grid', async ({ page }) => {
 
 test('signing out makes the next first paint the plain one', async ({ page }) => {
   await signingOutForgets(page)
+})
+
+test('thumbnails show after the list failed to load and came back', async ({ page }) => {
+  await thumbnailsAfterRetry(page)
 })
 
 test.describe('loading, with motion reduced', () => {

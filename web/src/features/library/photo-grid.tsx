@@ -77,7 +77,6 @@ import {
   type GridSelection,
   type SelectionState,
 } from './grid/selection'
-import { showThumb } from './grid/thumbs'
 import { Tile } from './grid/tile'
 import {
   lastViewed,
@@ -212,6 +211,14 @@ function GridView({
   )
 
   const container = useRef<HTMLElement>(null)
+  // The section itself, as state: it is not drawn while the list failed to
+  // load or is empty, and the effects that measure it and listen on it start
+  // again when it comes (after "Try again", or when the first items arrive).
+  const [sectionNode, setSectionNode] = useState<HTMLElement | null>(null)
+  const sectionRef = useCallback((element: HTMLElement | null) => {
+    container.current = element
+    setSectionNode(element)
+  }, [])
   const [width, setWidth] = useState(0)
   /** The grid's left edge on the screen (the placeholders' light lines up with the screen). */
   const [left, setLeft] = useState(0)
@@ -226,7 +233,7 @@ function GridView({
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [sectionNode])
 
   // Zoomed out, groups are months; a page's own heading always gets its day.
   const heading: Heading = !dated ? 'none' : gridSize === 'small' && !header ? 'month' : 'day'
@@ -848,12 +855,6 @@ function GridView({
       }
     }
 
-    // A thumbnail fades in over its colour once it has loaded (grid/tile.tsx).
-    const onLoad = (event: Event) => {
-      if (event.target instanceof HTMLImageElement) showThumb(event.target)
-    }
-
-    element.addEventListener('load', onLoad, true)
     element.addEventListener('click', onClick)
     element.addEventListener('keydown', onKeyDown)
     element.addEventListener('keyup', onKeyUp)
@@ -869,7 +870,6 @@ function GridView({
     return () => {
       window.clearTimeout(press)
       cancelAnimationFrame(scrolling)
-      element.removeEventListener('load', onLoad, true)
       element.removeEventListener('click', onClick)
       element.removeEventListener('keydown', onKeyDown)
       element.removeEventListener('keyup', onKeyUp)
@@ -883,7 +883,7 @@ function GridView({
       element.removeEventListener('touchstart', onTouchStart)
       element.removeEventListener('touchmove', onTouchMove)
     }
-  }, [engine, moveFocus, neighbour, openItem, selectTo, toggleAt])
+  }, [engine, moveFocus, neighbour, openItem, selectTo, toggleAt, sectionNode])
 
   // Escape leaves selection mode from anywhere on the page (not from a dialog or menu).
   const selecting = !!selection?.active
@@ -928,7 +928,7 @@ function GridView({
       element.removeEventListener('focusin', onIn)
       element.removeEventListener('focusout', onOut)
     }
-  }, [])
+  }, [sectionNode])
 
   const selectGroup = useCallback(
     async (i: number, select: boolean) => {
@@ -990,10 +990,15 @@ function GridView({
     [engine, goTo],
   )
 
-  // New placeholders join the light already sweeping (one clock for every part of the band).
+  // New placeholders join the light already sweeping (one clock for every part of the band):
+  // whenever the placeholders drawn change (`data-sweeps`, set below).
+  const aligned = useRef('')
   useLayoutEffect(() => {
     const element = container.current
-    if (!fast && element?.querySelector('.sweep')) alignSweeps(element)
+    const drawn = element?.dataset.sweeps ?? ''
+    if (drawn === aligned.current) return
+    aligned.current = drawn
+    if (drawn) alignSweeps(element ?? null)
   })
 
   if (buckets.isError && !buckets.data) {
@@ -1029,6 +1034,7 @@ function GridView({
 
   // Placeholders carry their place on the screen, for their part of the light's band.
   const screenTop = Number.isNaN(view.at) ? view.top : view.at
+  const sweeps: string[] = []
   const sweepAt = (x: number, y: number) =>
     ({ '--sweep-x': left + Math.round(x), '--sweep-y': Math.round(y - screenTop) }) as CSSProperties
 
@@ -1053,6 +1059,8 @@ function GridView({
         )
         // A row still waiting for all its items takes the light as one; otherwise each gap does.
         const waiting = cells.every((cell) => !cell)
+        if (waiting) sweeps.push(`${section.key}/${row.start}`)
+        else if (cells.some((cell) => !cell)) sweeps.push(`${section.key}/${row.start}~`)
         const rowY = engine.bodyTop(i) + row.top
         const reach = (row.x.at(-1) ?? 0) + (row.width.at(-1) ?? 0)
         rows.push(
@@ -1114,6 +1122,7 @@ function GridView({
         )
       }
     }
+    if (painted) sweeps.push(section.key)
     const groupItems = items ?? noItems
     return (
       <div
@@ -1188,11 +1197,12 @@ function GridView({
       <div className="min-w-0 flex-1">
         {top}
         <section
-          ref={container}
+          ref={sectionRef}
           aria-label={label}
           aria-busy={!ready || fetching > 0 || inView.some((block) => !engine.block(block))}
           data-keep-scroll={restore ? '' : undefined}
           data-fast={fast ? '' : undefined}
+          data-sweeps={fast ? undefined : sweeps.join(' ') || undefined}
           className="relative touch-pan-y [overflow-anchor:none]"
           style={{ height: ready ? engine.height : view.height }}
         >

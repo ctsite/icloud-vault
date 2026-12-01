@@ -3,7 +3,7 @@
  * tile's colour once loaded; at once when this page has shown that
  * thumbnail before or the browser has it in memory as it is put on the
  * page (scrolling back, back from the viewer, entering selection mode).
- * No state per tile: the grid hears every load and the DOM keeps the mark.
+ * No state per tile: the image's own load event marks it in the DOM.
  */
 
 /** Thumbnails this page has shown (by address). */
@@ -23,7 +23,16 @@ export function showThumb(image: HTMLImageElement, instant = false): void {
   shown.add(src)
 }
 
-/** A thumbnail the browser already has when it is put on the page needs no fade (a ref callback). */
+function onLoad(this: HTMLImageElement): void {
+  showThumb(this)
+}
+
+/**
+ * The thumbnail's ref: one the browser already has when it is put on the
+ * page shows at once; any other fades in when it has loaded.
+ */
 export function whenComplete(image: HTMLImageElement | null): void {
-  if (image?.complete && image.naturalWidth > 0) showThumb(image, true)
+  if (!image) return
+  if (image.complete && image.naturalWidth > 0) showThumb(image, true)
+  else image.addEventListener('load', onLoad, { once: true })
 }
