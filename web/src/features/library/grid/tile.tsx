@@ -4,6 +4,11 @@
  * and favourites. Outside selection mode it is a link to the viewer; in
  * selection mode a toggle button. Items no longer in iCloud look exactly
  * like the others. The grid handles every event for all tiles at once.
+ *
+ * A thumbnail fades in from the colour once it has loaded (the `thumb`
+ * class; the grid hears every load and calls `showThumb`); one this page
+ * has shown before, or one already in the browser's memory, is there at
+ * once (scrolling back, back from the viewer, entering selection mode).
  */
 import { memo } from 'react'
 
@@ -12,6 +17,7 @@ import { BurstIcon, CheckIcon, HeartIcon, LivePhotoIcon, PlayIcon } from '@/comp
 import { cn } from '@/lib/utils'
 
 import { duration } from './format'
+import { thumbShown, whenComplete } from './thumbs'
 
 export interface TileProps {
   item: AssetSummary
@@ -56,17 +62,20 @@ export const Tile = memo(function Tile({
   const live = item.flags.includes('live')
   const burst = item.flags.includes('burst')
   const marker = compact ? 'left-1 top-1 size-5' : 'left-1.5 top-1.5 size-[22px]'
+  const src = item.thumb ? `${item.thumb.url}?w=${item.thumb.widths[0] ?? 320}` : ''
   const inner = (
     <>
       {images && item.thumb ? (
         <img
-          src={`${item.thumb.url}?w=${item.thumb.widths[0] ?? 320}`}
+          ref={whenComplete}
+          src={src}
           srcSet={srcSet(item.thumb)}
           sizes={`${width}px`}
           alt=""
           decoding="async"
           draggable={false}
-          className="pointer-events-none absolute inset-0 size-full object-cover"
+          data-shown={thumbShown(src) ? 'instant' : undefined}
+          className="thumb pointer-events-none absolute inset-0 size-full object-cover"
         />
       ) : null}
       {!selecting && (live || burst) ? (

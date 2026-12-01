@@ -144,7 +144,18 @@ function MyAlbums({ tree }: { tree: AlbumTree | null }) {
       <Section id="albums-mine" title={t('My albums')}>
         <div className={tileGrid} aria-busy="true">
           {Array.from({ length: 6 }, (_, i) => (
-            <Skeleton key={i} className="aspect-square rounded-xl" />
+            // An album as it will be: the cover, its name and its count.
+            <div key={i} className="flex min-w-0 flex-col gap-2.5">
+              <Skeleton className="aspect-square rounded-xl" />
+              <div className="flex flex-col gap-0.5">
+                <div className="flex h-[22px] items-center">
+                  <Skeleton className="h-3.5 w-3/4 rounded-full" />
+                </div>
+                <div className="flex h-5 items-center">
+                  <Skeleton className="h-3 w-1/2 rounded-full" />
+                </div>
+              </div>
+            </div>
           ))}
         </div>
       </Section>

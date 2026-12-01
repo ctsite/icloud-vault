@@ -13,6 +13,10 @@ import type { GridSize } from './memory'
 /** Grid sizes in order, smallest tiles first (pinching out moves along it). */
 export const gridSizes: readonly GridSize[] = ['small', 'medium', 'large']
 
+/** Row heights on desktops and columns on phones, by tile size. */
+export const rowTargets: Record<GridSize, number> = { small: 120, medium: 172, large: 240 }
+export const phoneColumns: Record<GridSize, number> = { small: 5, medium: 4, large: 3 }
+
 /** How groups are headed: by day, by month (zoomed out), or not at all (an album in its order). */
 export type Heading = 'day' | 'month' | 'none'
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { useBuckets } from '@/api/library'
 import { useAccounts, useCurrentUser } from '@/api/queries'
@@ -20,10 +20,11 @@ import { PageHeader } from '@/components/shell/page'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { BootSheet } from '@/components/shell/boot-frame'
 import { SegmentedControl } from '@/components/ui/segmented'
-import { Skeleton } from '@/components/ui/states'
 import { savedSize, saveSize } from '@/features/library/grid/memory'
 import { useGridSelection } from '@/features/library/grid/selection'
+import { phoneColumns, rowTargets } from '@/features/library/grid/model'
 import { PhotoGrid, type GridSize } from '@/features/library/photo-grid'
 import { LibraryActions, SelectionBar } from '@/features/library/selection-bar'
 import { formatNumber } from '@/lib/format'
@@ -45,6 +46,9 @@ export function Component() {
   const accountList = useAccounts()
   const accounts = useMemo(() => filterAccounts(accountList.data?.items ?? []), [accountList.data])
   const [filter] = useAccountFilter()
+  // An address naming an account waits for the accounts to check it; without one, nothing waits.
+  const [params] = useSearchParams()
+  const checking = params.has('account') && accountList.isPending
   // An address naming an account the user doesn't see shows them all.
   const chosen = chosenAccount(accounts, filter)
   const chosenId = chosen?.id
@@ -191,7 +195,23 @@ export function Component() {
     </div>
   )
 
-  const empty = (
+  // The grid's own placeholders, while the accounts it depends on load.
+  const placeholders = (
+    <div className="relative h-dvh">
+      <BootSheet
+        month
+        day
+        row={rowTargets[size]}
+        columns={phoneColumns[size]}
+        className="absolute inset-y-0 left-0 right-0 md:right-[88px]"
+      />
+    </div>
+  )
+
+  // Which empty state is known only once the accounts are.
+  const empty = accountList.isPending ? (
+    placeholders
+  ) : (
     <LibraryEmpty
       noAccounts={accountList.isSuccess && accounts.length === 0}
       className="max-md:mx-3"
@@ -206,8 +226,11 @@ export function Component() {
       <div
         className={desktop ? 'px-5 pt-1 pb-28' : selection.active ? 'pt-0 pb-[132px]' : 'pt-0 pb-4'}
       >
-        {accountList.isPending ? (
-          <Skeleton className="h-64 rounded-xl" />
+        {checking ? (
+          <>
+            {intro}
+            {placeholders}
+          </>
         ) : (
           <PhotoGrid
             source={source}

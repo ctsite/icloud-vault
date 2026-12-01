@@ -35,10 +35,13 @@ import { NavigationType, useLocation, useNavigate, useNavigationType } from 'rea
 import { errorMessage } from '@/api/errors'
 import { libraryApi, useLibraryEvents } from '@/api/library'
 import type { AssetSummary, Language } from '@/api/types'
+import { BootSheet } from '@/components/shell/boot-frame'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/ui/states'
 import { useIsDesktop } from '@/lib/hooks'
 import { placeText } from '@/lib/place'
+import { alignSweeps } from '@/lib/sweep'
+import { cn } from '@/lib/utils'
 
 import { blockQuery, cachedBlock, useBlockData, useListBuckets } from './grid/data'
 import { GridEngine } from './grid/engine'
@@ -55,11 +58,14 @@ import {
 import {
   blocksBetween,
   gridSizes,
+  phoneColumns,
+  rowTargets,
   sectionOf,
   type Heading,
   type Metrics,
   type MonthMark,
 } from './grid/model'
+import { placeholderShape, placeholderStyle } from './grid/placeholder'
 import { Scrubber } from './grid/scrubber'
 import { MonthBanner, SectionHeader } from './grid/section-header'
 import {
@@ -71,6 +77,7 @@ import {
   type GridSelection,
   type SelectionState,
 } from './grid/selection'
+import { showThumb } from './grid/thumbs'
 import { Tile } from './grid/tile'
 import {
   lastViewed,
@@ -121,9 +128,6 @@ export interface PhotoGridProps {
    */
   corner?: (item: AssetSummary) => string | null
 }
-
-const rowTargets: Record<GridSize, number> = { small: 120, medium: 172, large: 240 }
-const phoneColumns: Record<GridSize, number> = { small: 5, medium: 4, large: 3 }
 
 function metricsFor(
   desktop: boolean,
@@ -209,10 +213,15 @@ function GridView({
 
   const container = useRef<HTMLElement>(null)
   const [width, setWidth] = useState(0)
+  /** The grid's left edge on the screen (the placeholders' light lines up with the screen). */
+  const [left, setLeft] = useState(0)
   useLayoutEffect(() => {
     const element = container.current
     if (!element) return
-    const measure = () => setWidth(Math.floor(element.clientWidth))
+    const measure = () => {
+      setWidth(Math.floor(element.clientWidth))
+      setLeft(Math.round(element.getBoundingClientRect().left))
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
@@ -235,8 +244,13 @@ function GridView({
     engine.configure({ buckets: buckets.data.buckets, dated, heading, metrics })
   }
 
-  // The window over the grid, in steps of a quarter window, so scrolling re-renders only now and then.
-  const [view, setView] = useState(() => ({ top: 0, height: window.innerHeight || 800 }))
+  // The window over the grid, in steps of a quarter window, so scrolling re-renders only now and then
+  // (`at`: where it was exactly at the last step, for the placeholders' light).
+  const [view, setView] = useState(() => ({
+    top: 0,
+    height: window.innerHeight || 800,
+    at: Number.NaN,
+  }))
   const [fast, setFast] = useState(false)
   const anchor = useRef<Anchor | null>(null)
   const [, redraw] = useReducer((n: number) => n + 1, 0)
@@ -382,7 +396,9 @@ function GridView({
       const quantum = Math.max(100, Math.round(height / 4))
       const snapped = Math.floor(top / quantum) * quantum
       setView((prev) =>
-        prev.top === snapped && prev.height === height ? prev : { top: snapped, height },
+        prev.top === snapped && prev.height === height && !Number.isNaN(prev.at)
+          ? prev
+          : { top: snapped, height, at: top },
       )
       window.clearTimeout(saving)
       saving = window.setTimeout(save, 200)
@@ -832,6 +848,12 @@ function GridView({
       }
     }
 
+    // A thumbnail fades in over its colour once it has loaded (grid/tile.tsx).
+    const onLoad = (event: Event) => {
+      if (event.target instanceof HTMLImageElement) showThumb(event.target)
+    }
+
+    element.addEventListener('load', onLoad, true)
     element.addEventListener('click', onClick)
     element.addEventListener('keydown', onKeyDown)
     element.addEventListener('keyup', onKeyUp)
@@ -847,6 +869,7 @@ function GridView({
     return () => {
       window.clearTimeout(press)
       cancelAnimationFrame(scrolling)
+      element.removeEventListener('load', onLoad, true)
       element.removeEventListener('click', onClick)
       element.removeEventListener('keydown', onKeyDown)
       element.removeEventListener('keyup', onKeyUp)
@@ -967,6 +990,12 @@ function GridView({
     [engine, goTo],
   )
 
+  // New placeholders join the light already sweeping (one clock for every part of the band).
+  useLayoutEffect(() => {
+    const element = container.current
+    if (!fast && element?.querySelector('.sweep')) alignSweeps(element)
+  })
+
   if (buckets.isError && !buckets.data) {
     return (
       <>
@@ -998,6 +1027,11 @@ function GridView({
   const focusIndex =
     activeSection >= first && activeSection < last ? active : (engine.sections[first]?.first ?? 0)
 
+  // Placeholders carry their place on the screen, for their part of the light's band.
+  const screenTop = Number.isNaN(view.at) ? view.top : view.at
+  const sweepAt = (x: number, y: number) =>
+    ({ '--sweep-x': left + Math.round(x), '--sweep-y': Math.round(y - screenTop) }) as CSSProperties
+
   const groups = (ready ? engine.sections.slice(first, last) : []).map((section, n) => {
     const i = first + n
     const sectionTop = engine.positions.top(i)
@@ -1005,31 +1039,55 @@ function GridView({
     const body = engine.body(i)
     const layout = engine.layoutOf(i)
     const items = engine.itemsOf(i)
+    // Nothing of the group has arrived: painted, not built tile by tile.
+    const painted = !layout || (!items && !engine.anyLoaded(i))
     const rows: ReactNode[] = []
-    if (layout) {
+    if (layout && !painted) {
       const from = renderTop - sectionTop - bodyTop
       const to = renderBottom - sectionTop - bodyTop
       for (const row of layout.rows) {
         if (row.top + row.height < from) continue
         if (row.top > to) break
+        const cells = row.x.map(
+          (_, k) => items?.[row.start + k] ?? engine.itemAt(section.first + row.start + k),
+        )
+        // A row still waiting for all its items takes the light as one; otherwise each gap does.
+        const waiting = cells.every((cell) => !cell)
+        const rowY = engine.bodyTop(i) + row.top
+        const reach = (row.x.at(-1) ?? 0) + (row.width.at(-1) ?? 0)
         rows.push(
           <div
             key={row.start}
-            className="absolute inset-x-0"
-            style={{ top: row.top, height: row.height }}
+            className={cn('absolute inset-x-0', waiting && 'sweep')}
+            style={{
+              top: row.top,
+              height: row.height,
+              ...(waiting
+                ? {
+                    ...sweepAt(0, rowY),
+                    clipPath:
+                      reach < metrics.width ? `inset(0 ${metrics.width - reach}px 0 0)` : undefined,
+                  }
+                : null),
+            }}
           >
             {row.x.map((x, k) => {
               const within = row.start + k
               const index = section.first + within
-              const item = items?.[within] ?? engine.itemAt(index)
+              const item = cells[k]
               const w = row.width[k] ?? 0
               if (!item) {
                 return (
                   <span
                     key={within}
                     aria-hidden="true"
-                    className="absolute top-0 bg-muted"
-                    style={{ left: x, width: w, height: row.height }}
+                    className={cn('absolute top-0 bg-muted', !waiting && 'sweep')}
+                    style={{
+                      left: x,
+                      width: w,
+                      height: row.height,
+                      ...(waiting ? null : sweepAt(x, rowY)),
+                    }}
                   />
                 )
               }
@@ -1093,8 +1151,20 @@ function GridView({
           />
         )}
         <div
-          className="absolute inset-x-0"
-          style={{ top: bodyTop, height: body, ...(layout ? {} : placeholder(metrics)) }}
+          className={cn('absolute inset-x-0', painted && 'sweep')}
+          style={{
+            top: bodyTop,
+            height: body,
+            ...(painted
+              ? {
+                  ...placeholderStyle(
+                    placeholderShape(metrics, section.count, body, engine.averageAspect),
+                    metrics.width,
+                  ),
+                  ...sweepAt(0, engine.bodyTop(i)),
+                }
+              : null),
+          }}
         >
           {rows}
         </div>
@@ -1122,10 +1192,26 @@ function GridView({
           aria-label={label}
           aria-busy={!ready || fetching > 0 || inView.some((block) => !engine.block(block))}
           data-keep-scroll={restore ? '' : undefined}
+          data-fast={fast ? '' : undefined}
           className="relative touch-pan-y [overflow-anchor:none]"
           style={{ height: ready ? engine.height : view.height }}
         >
-          {groups}
+          {ready ? (
+            groups
+          ) : (
+            // Until the list's shape is known: the boot frame's sheet, at this grid's size.
+            <BootSheet
+              month={monthHeadings && !header && heading === 'day'}
+              day={heading !== 'none'}
+              row={rowTargets[gridSize]}
+              columns={phoneColumns[gridSize]}
+              className={cn(
+                'absolute inset-y-0 left-0',
+                // Beside where the date rail will be.
+                desktop && scrubber && dated ? 'right-[88px]' : 'right-0',
+              )}
+            />
+          )}
         </section>
       </div>
       {rail}
@@ -1134,19 +1220,3 @@ function GridView({
 }
 
 const noItems: AssetSummary[] = []
-
-/** Rows of muted blocks where a group's tiles will be, until its items arrive. */
-function placeholder(metrics: Metrics): CSSProperties {
-  const tiles = metrics.tiles
-  if (tiles.kind === 'square') {
-    const cell = (metrics.width - tiles.gap * (tiles.columns - 1)) / tiles.columns
-    const pitch = cell + tiles.gap
-    return {
-      backgroundImage: `repeating-linear-gradient(to right, transparent 0 ${cell}px, var(--background) ${cell}px ${pitch}px), repeating-linear-gradient(to bottom, var(--muted) 0 ${cell}px, transparent ${cell}px ${pitch}px)`,
-    }
-  }
-  const pitch = tiles.target + tiles.gap
-  return {
-    backgroundImage: `repeating-linear-gradient(to bottom, var(--muted) 0 ${tiles.target}px, transparent ${tiles.target}px ${pitch}px)`,
-  }
-}

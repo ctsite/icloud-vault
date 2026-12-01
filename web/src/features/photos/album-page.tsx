@@ -16,13 +16,15 @@ import {
   FolderIcon,
 } from '@/components/icons/icons'
 import { AccountFilterButton, AccountFilterMenu } from '@/components/shell/account-filter'
-import { PhoneTopRight } from '@/components/shell/library-shell'
+import { BootSheet } from '@/components/shell/boot-frame'
+import { BelowTopBar, PhoneTopRight } from '@/components/shell/library-shell'
 import { PageBody } from '@/components/shell/page'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
 import { savedSize, saveSize } from '@/features/library/grid/memory'
+import { phoneColumns, rowTargets } from '@/features/library/grid/model'
 import { useGridSelection } from '@/features/library/grid/selection'
 import { PhotoGrid, type GridSize } from '@/features/library/photo-grid'
 import { listSource, type ListSource } from '@/features/library/list-source'
@@ -104,14 +106,39 @@ function useTileSize(): [GridSize, (size: GridSize) => void] {
   ]
 }
 
+/** While the albums load: an album's page in placeholders (its bar, title, line and photos). */
 function Loading() {
+  const desktop = useIsDesktop()
+  const [size] = useTileSize()
+  // Phones show an album in three columns.
+  const shown = desktop ? size : 'large'
   return (
-    <PageBody className="md:pt-6">
-      <div aria-busy="true" className="flex flex-col gap-6">
-        <Skeleton className="h-6 w-48" />
-        <Skeleton className="h-40 w-full rounded-xl" />
+    <>
+      {desktop ? (
+        <BelowTopBar>
+          <div aria-hidden="true" className="glass min-h-[52px] rounded-[26px]" />
+        </BelowTopBar>
+      ) : null}
+      <div aria-busy="true" className={desktop ? 'px-5 pt-2 pb-28' : 'pt-3 pb-4'}>
+        <div className="flex flex-col gap-2 pb-6 max-md:px-4 max-md:pb-3">
+          <div className="flex h-9 items-center md:h-[42px]">
+            <Skeleton className="h-6 w-48 rounded-full md:h-7 md:w-64" />
+          </div>
+          <div className="flex h-5 items-center">
+            <Skeleton className="h-3 w-72 max-w-full rounded-full" />
+          </div>
+        </div>
+        <div className="relative h-dvh">
+          <BootSheet
+            month={false}
+            day={false}
+            row={rowTargets[shown]}
+            columns={phoneColumns[shown]}
+            className="absolute inset-0"
+          />
+        </div>
       </div>
-    </PageBody>
+    </>
   )
 }
 

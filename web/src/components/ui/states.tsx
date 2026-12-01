@@ -1,7 +1,8 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AlertCircleIcon } from '@/components/icons/icons'
+import { alignSweeps, placeSweep } from '@/lib/sweep'
 import { cn } from '@/lib/utils'
 
 export interface StateProps {
@@ -83,7 +84,24 @@ export function ErrorState({
   )
 }
 
-/** A static placeholder block while content loads (no shimmer: motion only answers people). */
+/**
+ * A placeholder block while content loads, shaped like what will come. The
+ * light that sweeps across every placeholder on the screen crosses it too
+ * (one band for them all, src/lib/sweep.ts): something is still on its
+ * way. Still when motion is reduced.
+ */
 export function Skeleton({ className, ...props }: ComponentProps<'div'>) {
-  return <div aria-hidden="true" className={cn('rounded-md bg-muted', className)} {...props} />
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    placeSweep(ref.current)
+    alignSweeps(ref.current)
+  }, [])
+  return (
+    <div
+      ref={ref}
+      aria-hidden="true"
+      className={cn('sweep rounded-md bg-muted', className)}
+      {...props}
+    />
+  )
 }

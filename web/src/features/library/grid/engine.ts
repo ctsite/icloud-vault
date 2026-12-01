@@ -187,6 +187,20 @@ export class GridEngine {
     return this.lookup(block)?.items[index - block.first]
   }
 
+  /** Whether any of group `i`'s items has arrived (a group can span blocks). */
+  anyLoaded(i: number): boolean {
+    const section = this.sections[i]
+    if (!section) return false
+    return blocksBetween(this.blocks, section.first, section.first + section.count - 1).some(
+      (block) => this.lookup(block) !== undefined,
+    )
+  }
+
+  /** The average shape of the list's items, as estimates use it. */
+  get averageAspect(): number {
+    return this.memory.average ?? defaultAspect
+  }
+
   /** A group's items, when every one of them has arrived. */
   itemsOf(i: number): AssetSummary[] | null {
     const section = this.sections[i]
