@@ -32,6 +32,11 @@ export function useIdlePrefetch(): void {
         started = true
         unsubscribe()
         const load = () => {
+          // Offline, the requests would only fail: once back online.
+          if (!navigator.onLine) {
+            window.addEventListener('online', load, { once: true })
+            return
+          }
           for (const page of nextPages) void page().catch(() => undefined)
         }
         // Safari before 18.4 has no requestIdleCallback.
