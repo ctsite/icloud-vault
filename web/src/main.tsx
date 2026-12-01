@@ -17,11 +17,16 @@ async function main() {
   const root = document.getElementById('root')
   if (!root) throw new Error('missing #root')
   const client = createQueryClient()
-  // The translations, the session and the first page's code load side by side.
-  const language = switchLanguage(initialLanguage())
+  // The session first; the translations and the first page's code load
+  // beside it (in development and test builds, once the mock API answers:
+  // before it, a request would reach no one, and the router would see the
+  // mock's address). The session's request goes out before the downloads
+  // are parsed.
   await devExtras.startMockApi()
-  const router = createRouter()
   startFirstScreen(client)
+  await new Promise((resolve) => window.setTimeout(resolve, 0))
+  const language = switchLanguage(initialLanguage())
+  const router = createRouter()
   await language
   createRoot(root).render(
     <StrictMode>

@@ -362,6 +362,17 @@
     }
   }
 
+  /* Under a layout's real bars, while its page comes (SessionGate): only the sheet. */
+  :root .boot[data-under] {
+    pointer-events: none;
+  }
+  :root .boot[data-under] .boot-top,
+  :root .boot[data-under] .boot-corner,
+  :root .boot[data-under] .boot-dock,
+  :root .boot[data-under] .boot-logo {
+    display: none;
+  }
+
   /* A thumbnail fades in over its tile's colour (grid/tile.tsx), 200 ms, opacity only. */
   .thumb {
     opacity: 0;

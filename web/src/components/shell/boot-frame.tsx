@@ -1,5 +1,6 @@
 import {
   createElement,
+  useEffect,
   useLayoutEffect,
   useRef,
   type CSSProperties,
@@ -26,9 +27,19 @@ function render(node: BootNode, key?: number, extra?: Record<string, unknown>): 
   return createElement(node.tag, props, ...(children ?? []))
 }
 
-/** The boot frame (src/app/boot-frame.ts) as React elements: the same markup index.html starts with. */
-export function BootFrame({ frameRef }: { frameRef?: Ref<HTMLDivElement> }) {
-  return render(bootFrame, undefined, { ref: frameRef })
+/**
+ * The boot frame (src/app/boot-frame.ts) as React elements: the same markup
+ * index.html starts with. `under`: a layout's bars are drawn over it while
+ * its page comes; only the sheet shows, under them.
+ */
+export function BootFrame({
+  frameRef,
+  under,
+}: {
+  frameRef?: Ref<HTMLDivElement>
+  under?: boolean
+}) {
+  return render(bootFrame, undefined, { ref: frameRef, 'data-under': under ? '' : undefined })
 }
 
 /**
@@ -36,13 +47,13 @@ export function BootFrame({ frameRef }: { frameRef?: Ref<HTMLDivElement> }) {
  * (nothing changes on screen when React takes over from index.html), its
  * light in step with the one before, and a status for screen readers.
  */
-export function BootSplash() {
+export function BootSplash({ under = false }: { under?: boolean }) {
   const { t } = useTranslation()
   const frame = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => alignSweeps(frame.current), [])
   return (
     <>
-      <BootFrame frameRef={frame} />
+      <BootFrame frameRef={frame} under={under} />
       <div role="status" className="sr-only">
         {t('Loading…')}
       </div>
@@ -65,7 +76,9 @@ export interface BootSheetProps extends BootSheetOptions {
  */
 export function BootSheet({ month, day, row, columns, className }: BootSheetProps) {
   const sheet = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
+  // After the first paint (a new sweep starts off-screen, so nothing shows meanwhile):
+  // the page's first frame is not held back by measuring.
+  useEffect(() => {
     sheet.current?.querySelectorAll<HTMLElement>('.sweep').forEach(placeSweep)
     alignSweeps(sheet.current)
   }, [])

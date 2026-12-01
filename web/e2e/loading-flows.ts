@@ -372,3 +372,45 @@ export async function thumbnailsAfterRetry(page: Page) {
   const first = grid.locator('img.thumb').first()
   await expect.poll(() => first.evaluate((img) => getComputedStyle(img).opacity)).toBe('1')
 }
+
+/**
+ * The real bars come first: with the accounts and the buckets held back,
+ * the navigation is there and usable while the grid shows its
+ * placeholders; the Files tab and the sync status fill in their kept
+ * places when the accounts arrive, moving nothing.
+ */
+export async function barsBeforeData(page: Page, phone: boolean) {
+  await signedInBefore(page)
+  await holdApi(page, ['/api/v1/accounts', '/api/v1/library/buckets'])
+  await open(page, '/', 'user')
+  const nav = page.getByRole('navigation', { name: zhT(phone ? 'Tabs' : 'Main') })
+  for (const name of ['Photos', 'Albums']) {
+    const link = nav.getByRole('link', { name: zhT(name), exact: true })
+    await expect(link).toBeVisible()
+    await expect(link).toBeEnabled()
+  }
+  // Files' place is kept, not offered, until the accounts say it is there.
+  await expect(nav.getByRole('link', { name: zhT('Files'), exact: true })).toHaveCount(0)
+  const grid = page.locator('main section[aria-label]').first()
+  await expect(grid.locator('.boot-sheet')).toBeVisible()
+  await expect(page.locator('#root > .boot')).toHaveCount(0)
+  if (phone) {
+    await expect(nav.getByRole('link', { name: zhT('Search') })).toBeEnabled()
+  } else {
+    const search = page.getByRole('searchbox', { name: zhT('Search') })
+    await search.click()
+    await expect(search).toBeFocused()
+    await page.keyboard.press('Escape')
+  }
+  // The capsules: the navigation, the search and the corner (desktops); the corner and the tab bar (phones).
+  const parts = phone
+    ? ['header [data-glass-capsule]', 'nav[aria-label] .glass', 'nav[aria-label] > a.glass']
+    : ['header nav[aria-label]', 'header form[role="search"]', 'header [data-glass-capsule]']
+  const before = await boxes(page, parts)
+  await releaseApi(page, '/api/v1/accounts')
+  await expect(nav.getByRole('link', { name: zhT('Files'), exact: true })).toBeVisible()
+  expect(await boxes(page, parts)).toEqual(before)
+  await expect(grid.locator('.boot-sheet')).toBeVisible()
+  await releaseApi(page, '/api/v1/library/buckets')
+  await expect(grid.locator('[data-index]').first()).toBeVisible()
+}

@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router'
 
@@ -7,8 +15,8 @@ import { BootSplash } from '@/components/shell/boot-frame'
 import { useRouteFocus } from '@/components/shell/route-focus'
 import { SkipLink } from '@/components/shell/skip-link'
 
-import { applyBootVariant, bootVariant, rememberSignedIn } from './boot-variant'
-import { firstAccountsComing, onFirstAccounts } from './first-screen'
+import { BootHoldContext } from './boot-hold'
+import { applyBootVariant, rememberSignedIn } from './boot-variant'
 import { useForgetPreviousUser } from './forget-previous-user'
 import { safeNext } from './next'
 import { usePreferenceSync } from './preferences'
@@ -43,8 +51,6 @@ export function SessionGate() {
   const { t } = useTranslation()
   const session = useSession()
   const client = useQueryClient()
-  const { pathname } = useLocation()
-  const accountsComing = useSyncExternalStore(onFirstAccounts, firstAccountsComing)
   usePreferenceSync()
   useForgetPreviousUser(session.data?.user?.id ?? null)
   // For the next first paint (theme-init.js): whether this browser is signed in.
@@ -59,11 +65,32 @@ export function SessionGate() {
       }),
     [client],
   )
-  if (session.isPending) return <BootSplash />
+
+  // The boot frame, kept (the same elements, nothing redrawn) until the
+  // first page is drawn: under a layout that draws its bars first
+  // (BootHoldContext), until its page comes; otherwise it goes before the
+  // session's answer is painted.
+  const [boot, setBoot] = useState(true)
+  const holds = useRef(0)
+  const hold = useCallback(() => {
+    holds.current += 1
+  }, [])
+  const release = useCallback(() => {
+    holds.current -= 1
+    if (holds.current <= 0) setBoot(false)
+  }, [])
+  const bootHold = useMemo(() => ({ hold, release }), [hold, release])
+  const settled = !session.isPending && !(session.isError && session.data === undefined)
+  useLayoutEffect(() => {
+    // After the children's: a layout that holds the frame has done so by now.
+    if (boot && settled && holds.current === 0) setBoot(false)
+  }, [boot, settled])
+
+  let content: ReactNode = null
   // Only when there is no session yet: a refetch that fails later (the server
   // restarting during an upgrade) leaves the page that is open in place.
   if (session.isError && session.data === undefined) {
-    return (
+    content = (
       <div className="grid min-h-dvh place-items-center px-4">
         <div className="flex w-full max-w-[460px] flex-col items-center gap-6">
           <ProductMark size={48} />
@@ -84,20 +111,17 @@ export function SessionGate() {
         </div>
       </div>
     )
+  } else if (!session.isPending) {
+    content = <Outlet />
   }
-  // The photo pages' top bar shows what the accounts say (the Files tab, the
-  // sync status). While the first screen's accounts are on their way
-  // (app/first-screen.ts), for 300 ms at most, the boot frame, drawn as that
-  // bar will be, waits for them: a quick answer draws the bar once, complete.
-  const variant = bootVariant(pathname, true)
-  if (
-    accountsComing &&
-    session.data.state === 'authenticated' &&
-    (variant === 'photos' || variant === 'bar')
-  ) {
-    return <BootSplash />
-  }
-  return <Outlet />
+  return (
+    <BootHoldContext.Provider value={bootHold}>
+      {boot && !(session.isError && session.data === undefined) ? (
+        <BootSplash under={settled} />
+      ) : null}
+      {content}
+    </BootHoldContext.Provider>
+  )
 }
 
 function where(session: Session, path: string): string | null {

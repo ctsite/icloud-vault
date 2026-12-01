@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type AnimationEvent,
@@ -15,12 +16,14 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { AvatarMenu } from './avatar-menu'
 import { ConnectionBanner } from './connection-banner'
 import { useIdlePrefetch } from './idle-prefetch'
-import { isNavCurrent, libraryNav, type NavKey } from './nav-config'
+import { isNavCurrent, libraryNav, type NavEntry, type NavKey } from './nav-config'
 import { NotificationBell } from './notification-center'
 import { SkipLink } from './skip-link'
 import { SyncStatus, useSyncOverview } from './sync-status'
 
 import { useSeesFiles } from '@/api/files'
+import { useAccounts } from '@/api/queries'
+import { BootHoldContext } from '@/app/boot-hold'
 import { paths } from '@/app/paths'
 import { SearchIcon } from '@/components/icons/icons'
 import { NavSearchIcon } from '@/components/icons/nav-icons'
@@ -109,6 +112,22 @@ const capTabClass = cn(
   'aria-[current=page]:bg-glass-selected aria-[current=page]:text-glass-selected-foreground aria-[current=page]:shadow-e1',
 )
 
+/**
+ * The navigation, with the Files tab's place kept while the accounts are not
+ * known yet (`reserved`): the bar is drawn before they arrive, and Files
+ * then takes its place without moving anything. Without files it goes.
+ */
+function useLibraryNav(): { nav: readonly NavEntry[]; reserved: boolean } {
+  const files = useSeesFiles()
+  const pending = useAccounts().isPending
+  return { nav: libraryNav(files || pending), reserved: pending && !files }
+}
+
+/** The sync status's place while the accounts are not known yet (an icon button's size). */
+function SyncPlace() {
+  return <span aria-hidden="true" className="size-11 shrink-0" />
+}
+
 /** The plain search field of the top bar: searching opens the search page with the words. */
 /** From the files pages, a search starts on files (docs/api/library.md, "Search scope"). */
 function fromFiles(pathname: string): boolean {
@@ -188,7 +207,8 @@ function TopZone({
   const { t } = useTranslation()
   const { pathname } = useLocation()
   const narrow = useMediaQuery('(max-width: 1099.98px)')
-  const nav = libraryNav(useSeesFiles())
+  const { nav, reserved } = useLibraryNav()
+  const accountsPending = useAccounts().isPending
   const onSearchPage = pathname === paths.search
   return (
     <header className="pointer-events-none sticky top-0 z-30 flex flex-col gap-2.5 px-5 py-3">
@@ -211,6 +231,18 @@ function TopZone({
             <nav aria-label={t('Main')} className="flex gap-0.5">
               {nav.map((entry) => {
                 const Icon = entry.icon
+                if (reserved && entry.key === 'files') {
+                  return (
+                    <span
+                      key={entry.key}
+                      aria-hidden="true"
+                      className={cn(capTabClass, 'invisible')}
+                    >
+                      <Icon />
+                      {navLabel(t, entry.key)}
+                    </span>
+                  )
+                }
                 return (
                   <Link
                     key={entry.key}
@@ -235,7 +267,7 @@ function TopZone({
         </GlassCapsule>
         <div className="pointer-events-none flex flex-[1_0_auto] justify-end">
           <GlassCapsule className="pointer-events-auto" data-glass-capsule="">
-            <SyncStatus />
+            {accountsPending ? <SyncPlace /> : <SyncStatus />}
             <NotificationBell />
             <AvatarMenu />
           </GlassCapsule>
@@ -258,7 +290,7 @@ function Dock() {
   const reduced = usePrefersReducedMotion()
   const [tapped, setTapped] = useState<NavKey | null>(null)
   const fallback = useRef<number | undefined>(undefined)
-  const nav = libraryNav(useSeesFiles())
+  const { nav, reserved } = useLibraryNav()
 
   function tap(key: NavKey) {
     if (reduced) return
@@ -294,6 +326,16 @@ function Dock() {
           <GlassCapsule className="flex h-16 w-full p-1">
             {nav.map((entry) => {
               const Icon = entry.icon
+              const tabClass =
+                'ni-host flex h-14 min-w-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-full text-[12px] leading-4 font-semibold text-glass-foreground'
+              if (reserved && entry.key === 'files') {
+                return (
+                  <span key={entry.key} aria-hidden="true" className={cn(tabClass, 'invisible')}>
+                    <Icon size={24} />
+                    {navLabel(t, entry.key)}
+                  </span>
+                )
+              }
               return (
                 <Link
                   key={entry.key}
@@ -302,7 +344,7 @@ function Dock() {
                   onClick={() => tap(entry.key)}
                   onAnimationEnd={finished}
                   className={cn(
-                    'ni-host flex h-14 min-w-14 flex-1 flex-col items-center justify-center gap-0.5 rounded-full text-[12px] leading-4 font-semibold text-glass-foreground',
+                    tabClass,
                     'aria-[current=page]:bg-glass-selected aria-[current=page]:text-glass-selected-foreground aria-[current=page]:shadow-e1',
                     tapped === entry.key && 'is-tapped',
                   )}
@@ -339,13 +381,46 @@ function Dock() {
  */
 function PhoneCorner() {
   const sync = useSyncOverview()
-  if (!sync?.visible) return <AvatarMenu className="pointer-events-auto size-12" />
+  // Until the accounts are known, the sync status's place is kept.
+  const pending = useAccounts().isPending
+  if (!pending && !sync?.visible) return <AvatarMenu className="pointer-events-auto size-12" />
   return (
     <GlassCapsule className="pointer-events-auto h-12 p-0.5" data-glass-capsule="">
-      <SyncStatus />
+      {pending ? <SyncPlace /> : <SyncStatus />}
       <AvatarMenu bare />
     </GlassCapsule>
   )
+}
+
+/** Whether a page has been drawn since the site started (see useBarsFirst). */
+let pageDrawn = false
+
+/**
+ * The first page after the boot frame is drawn a frame after the bars: the
+ * top bar (or the phone's corner and tab bar) is on screen and usable as
+ * soon as the session is known, over the boot frame's sheet, and the page
+ * fills in after. Later pages are drawn at once.
+ */
+function useBarsFirst(): boolean {
+  const { hold, release } = useContext(BootHoldContext)
+  const [page, setPage] = useState(pageDrawn)
+  useLayoutEffect(() => {
+    if (page) return
+    hold()
+    let timer = 0
+    const frame = window.requestAnimationFrame(() => {
+      timer = window.setTimeout(() => {
+        pageDrawn = true
+        setPage(true)
+      }, 0)
+    })
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+      release()
+    }
+  }, [page, hold, release])
+  return page
 }
 
 /**
@@ -358,6 +433,7 @@ export function LibraryShell() {
   const desktop = useIsDesktop()
   const { pathname } = useLocation()
   useIdlePrefetch()
+  const page = useBarsFirst()
   const [search, setSearch] = useState<HTMLElement | null>(null)
   const [phoneLeft, setPhoneLeft] = useState<HTMLElement | null>(null)
   const [below, setBelow] = useState<HTMLElement | null>(null)
@@ -398,7 +474,7 @@ export function LibraryShell() {
           className="flex min-w-0 flex-1 flex-col pb-[calc(108px+env(safe-area-inset-bottom))] md:pb-0"
         >
           <ConnectionBanner />
-          <Outlet />
+          {page ? <Outlet /> : null}
         </main>
         {desktop ? null : <Dock />}
       </div>

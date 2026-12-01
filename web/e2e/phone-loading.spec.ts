@@ -1,5 +1,6 @@
 import { test } from './fixtures'
 import {
+  barsBeforeData,
   barsMatchTheRealOnes,
   firstPaintIsTheFrame,
   gridPlaceholdersBeforeData,
@@ -46,4 +47,8 @@ test.describe('loading on a phone, with motion reduced', () => {
   test('the grid’s placeholders stand still', async ({ page }) => {
     await gridPlaceholdersBeforeData(page, true)
   })
+})
+
+test('the real bars come first, usable while the grid waits for its data', async ({ page }) => {
+  await barsBeforeData(page, true)
 })
