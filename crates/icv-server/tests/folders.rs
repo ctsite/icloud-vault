@@ -322,6 +322,41 @@ async fn a_new_account_gets_its_account_folder() {
         r.text
     );
     assert!(!inside.exists());
+    // Linked: beside the global one, no collision.
+    let r = ann
+        .post(
+            "/api/v1/accounts",
+            json!({"session": china, "name": "Ann (China)", "ownerId": ann_id.to_string(),
+                   "firstRun": "none"}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    let ann_china = t.photos().join("ann").join("ann@example.invalid-china");
+    assert_eq!(r.body["folder"]["path"], path(&ann_china));
+    assert_eq!(r.body["folder"]["custom"], false);
+    assert!(ann_china.join("photos").is_dir());
+    // The China realm first, alone: "-china" all the same; the global one
+    // linked later gets the plain name.
+    let cat_china = verified_session(
+        &fake,
+        &ann,
+        "cat@example.invalid",
+        PW,
+        json!({"realm": "china"}),
+    )
+    .await;
+    let r = ann
+        .post(
+            "/api/v1/accounts",
+            json!({"session": cat_china, "name": "Cat (China)", "ownerId": ann_id.to_string(),
+                   "firstRun": "none"}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    assert_eq!(
+        r.body["folder"]["path"],
+        path(&t.photos().join("ann").join("cat@example.invalid-china"))
+    );
     // A second account of the same user: beside the first, in her folder.
     let second = link(
         &fake,

@@ -38,8 +38,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use icv_catalog::{
-    Account, AccountId, FILES_SUBFOLDER, FolderMove, FolderMoveId, Folders, MoveCause, MoveState,
-    MoveStep, PHOTOS_SUBFOLDER, Realm, SHARED_ALBUMS_SUBFOLDER, StepOp, StepState,
+    AccountId, FILES_SUBFOLDER, FolderMove, FolderMoveId, Folders, MoveCause, MoveState, MoveStep,
+    PHOTOS_SUBFOLDER, Realm, SHARED_ALBUMS_SUBFOLDER, StepOp, StepState,
 };
 use serde_json::{Value, json};
 
@@ -90,10 +90,11 @@ pub enum MoveOutcome {
 
 /// The name of an account's folder: the Apple ID, lower-cased and cleaned
 /// as far as file names require; `-china` after it for an account of the
-/// China realm whose Apple ID is linked in the other realm too.
-pub fn account_folder_name(apple_id: &str, realm: Realm, twin: bool) -> String {
+/// China realm (always, so the same Apple ID in both realms never meets in
+/// one folder, whichever was linked first).
+pub fn account_folder_name(apple_id: &str, realm: Realm) -> String {
     let name = sanitize_component(&apple_id.trim().to_lowercase());
-    if realm == Realm::China && twin {
+    if realm == Realm::China {
         sanitize_component(&format!("{name}-china"))
     } else {
         name
@@ -112,21 +113,9 @@ pub fn default_account_folder(
     user_name: &str,
     apple_id: &str,
     realm: Realm,
-    twin: bool,
 ) -> PathBuf {
     root.join(user_folder_name(user_name))
-        .join(account_folder_name(apple_id, realm, twin))
-}
-
-/// Whether another account has the same Apple ID in the other realm.
-pub fn has_twin(account: &Account, all: &[Account]) -> bool {
-    all.iter().any(|a| {
-        a.id != account.id
-            && a.realm != account.realm
-            && a.apple_id
-                .trim()
-                .eq_ignore_ascii_case(account.apple_id.trim())
-    })
+        .join(account_folder_name(apple_id, realm))
 }
 
 /// The root a folder lies in: the deepest of `roots` holding it, else the
@@ -428,6 +417,27 @@ fn within(path: &Path, dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Whether two paths name the same entry on disk: the same path, or
+/// another spelling of it on a file system that ignores case.
+fn same_entry(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |p: &Path| {
+            std::fs::symlink_metadata(p)
+                .ok()
+                .map(|m| (m.dev(), m.ino()))
+        };
+        let x = id(a);
+        x.is_some() && x == id(b)
+    }
+    #[cfg(not(unix))]
+    false
+}
+
 fn taken(names: &[String], name: &str) -> bool {
     let f = fold(name);
     names.iter().any(|n| fold(n) == f)
@@ -443,8 +453,11 @@ fn to_account_folder(
 ) -> Result<(), Refusal> {
     check_source(photos)?;
     let files = files_source(files)?;
+    // A files folder inside the photos folder (an earlier version allowed
+    // it) moves out of it first; one that holds the account folder, or
+    // lies in it otherwise, is in the way.
     if let Some(f) = files
-        && overlaps(f, base)
+        && (within(base, f).is_some() || (overlaps(f, base) && within(f, photos).is_none()))
     {
         return Err(Refusal::at("target_exists", f));
     }
@@ -453,11 +466,19 @@ fn to_account_folder(
     let shared = base.join(SHARED_ALBUMS_SUBFOLDER);
     if let Some(rel) = within(base, photos) {
         // In place: the old photos folder is the account folder or holds
-        // it. Its entries now go into photos/.
-        let names = entries(photos)?;
+        // it. Its entries now go into photos/, but for the files folder
+        // when it is one of them: that goes to files/.
+        let all = entries(photos)?;
+        let names: Vec<String> = all
+            .iter()
+            .filter(|n| !files.is_some_and(|f| same_entry(&photos.join(n), f)))
+            .cloned()
+            .collect();
         if rel.as_os_str().is_empty() {
             for n in [PHOTOS_SUBFOLDER, FILES_SUBFOLDER, SHARED_ALBUMS_SUBFOLDER] {
-                if taken(&names, n) {
+                // The files folder may be called files/ already.
+                let list = if n == FILES_SUBFOLDER { &names } else { &all };
+                if taken(list, n) {
                     return Err(Refusal::new(
                         "name_taken",
                         json!({ "name": n, "path": text(&photos.join(n)) }),
@@ -470,7 +491,7 @@ fn to_account_folder(
                 .next()
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if taken(&names, &first) {
+            if taken(&all, &first) {
                 return Err(Refusal::new(
                     "name_taken",
                     json!({ "name": first, "path": text(&photos.join(&first)) }),
@@ -480,6 +501,7 @@ fn to_account_folder(
         }
         steps.push(MoveStep::mkdir(text(&new_photos)));
         match files {
+            Some(f) if same_entry(f, &new_files) => {}
             Some(f) => steps.push(MoveStep::rename(text(f), text(&new_files))),
             None => steps.push(MoveStep::mkdir(text(&new_files))),
         }
@@ -555,9 +577,17 @@ fn back_to_older_layout(
     let files = files_source(files)?;
     let names = entries(photos)?;
     let mut left: HashSet<String> = entries(base)?.into_iter().collect();
-    // The files first, as when moving there.
-    if let (Some(f), Some(t)) = (files, files_to)
-        && f != t
+    let in_place = base.starts_with(photos_to);
+    let files_move = match (files, files_to) {
+        (Some(f), Some(t)) if f != t => Some((f, t)),
+        _ => None,
+    };
+    // A files folder that goes back inside the photos folder goes after
+    // the photos (its folders on the way come back with them); any other
+    // first, as when moving there.
+    let files_inside = files_move.and_then(|(_, t)| within(t, photos_to));
+    if let Some((f, t)) = files_move
+        && files_inside.is_none()
     {
         if overlaps(t, base) {
             return Err(Refusal::at("target_exists", t));
@@ -570,7 +600,7 @@ fn back_to_older_layout(
         steps.push(MoveStep::rename(text(f), text(t)));
         left.remove(FILES_SUBFOLDER);
     }
-    if base.starts_with(photos_to) {
+    if in_place {
         // Back in place: the entries of photos/ go back up.
         let existing = entries(photos_to)?;
         for n in &names {
@@ -608,6 +638,52 @@ fn back_to_older_layout(
         steps.push(MoveStep::rename(text(photos), text(photos_to)));
     }
     left.remove(PHOTOS_SUBFOLDER);
+    if let (Some((f, t)), Some(rel)) = (files_move, files_inside) {
+        if overlaps(t, base) && photos_to != base {
+            return Err(Refusal::at("target_exists", t));
+        }
+        // Where what will be at `photos_to/r` is now: in photos/ when it
+        // comes back with the photos, else where it is.
+        let now = |r: &Path| -> PathBuf {
+            let first = r
+                .components()
+                .next()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if in_place && !taken(&names, &first) {
+                photos_to.join(r)
+            } else {
+                photos.join(r)
+            }
+        };
+        let here = now(&rel);
+        match kind(&here).map_err(|e| io_refusal(&here, &e))? {
+            Kind::Missing => {}
+            Kind::Dir if entries(&here)?.is_empty() => steps.push(MoveStep::rmdir(text(t))),
+            Kind::Link => return Err(Refusal::at("symlink", t)),
+            _ => return Err(Refusal::at("target_exists", t)),
+        }
+        // Its folders on the way that will not be there.
+        let mut missing = Vec::new();
+        let mut p = rel.parent().map(Path::to_path_buf).unwrap_or_default();
+        while !p.as_os_str().is_empty() {
+            let here = now(&p);
+            match kind(&here).map_err(|e| io_refusal(&here, &e))? {
+                Kind::Missing => missing.push(photos_to.join(&p)),
+                Kind::Dir => break,
+                Kind::Link => return Err(Refusal::at("symlink", &photos_to.join(&p))),
+                Kind::Other => return Err(Refusal::at("target_exists", &photos_to.join(&p))),
+            }
+            if !p.pop() {
+                break;
+            }
+        }
+        for m in missing.iter().rev() {
+            steps.push(MoveStep::mkdir(text(m)));
+        }
+        steps.push(MoveStep::rename(text(f), text(t)));
+        left.remove(FILES_SUBFOLDER);
+    }
     let shared = base.join(SHARED_ALBUMS_SUBFOLDER);
     if kind(&shared).ok() == Some(Kind::Dir) && entries(&shared)?.is_empty() {
         steps.push(MoveStep::rmdir(text(&shared)));
@@ -939,10 +1015,17 @@ impl Engine {
                 done: false,
             };
             block_on_hook(hooks, point);
-            if let Some(e) = injected(self, point)? {
+            // A step that fails changes nothing (a rename, a new or a
+            // removed folder happens whole or not at all): back to pending,
+            // so undoing does not look for it.
+            let failed = match injected(self, point)? {
+                Some(e) => Some(e),
+                None => run_step(s).err(),
+            };
+            if let Some(e) = failed {
+                self.mark(id, s.seq, StepState::Pending)?;
                 return Err(step_refusal(s, &e).into());
             }
-            run_step(s).map_err(|e| step_refusal(s, &e))?;
             let after = HookPoint::FolderMoveStep {
                 seq: s.seq,
                 done: true,
@@ -1019,13 +1102,8 @@ impl Engine {
                     };
                     let photos = PathBuf::from(&a.backup_dir);
                     let root = root_of(&photos, &roots);
-                    let to_base = default_account_folder(
-                        &root,
-                        &owner.username,
-                        &a.apple_id,
-                        a.realm,
-                        has_twin(a, &all),
-                    );
+                    let to_base =
+                        default_account_folder(&root, &owner.username, &a.apple_id, a.realm);
                     inputs.push(PlanInput {
                         account: a.id,
                         photos,
@@ -1103,27 +1181,27 @@ mod tests {
     #[test]
     fn names_follow_the_apple_id() {
         assert_eq!(
-            account_folder_name(" Ann.Lee@Example.com ", Realm::Global, false),
+            account_folder_name(" Ann.Lee@Example.com ", Realm::Global),
             "ann.lee@example.com"
         );
+        // The China realm: always "-china", linked in the other realm or not.
         assert_eq!(
-            account_folder_name("ann@example.com", Realm::China, true),
+            account_folder_name("ann@example.com", Realm::China),
             "ann@example.com-china"
         );
-        assert_eq!(
-            account_folder_name("ann@example.com", Realm::China, false),
-            "ann@example.com"
-        );
-        assert_eq!(account_folder_name("a/b:c", Realm::Global, false), "a_b_c");
+        assert_eq!(account_folder_name("a/b:c", Realm::Global), "a_b_c");
         assert_eq!(
             default_account_folder(
                 Path::new("/icloud"),
                 "ann",
                 "Ann@example.com",
-                Realm::Global,
-                false
+                Realm::Global
             ),
             PathBuf::from("/icloud/ann/ann@example.com")
+        );
+        assert_eq!(
+            default_account_folder(Path::new("/icloud"), "ann", "Ann@example.com", Realm::China),
+            PathBuf::from("/icloud/ann/ann@example.com-china")
         );
     }
 

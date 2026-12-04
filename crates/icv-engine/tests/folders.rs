@@ -460,6 +460,22 @@ fn the_same_apple_id_in_both_realms() {
 }
 
 #[test]
+fn a_china_account_alone_gets_china_after_its_apple_id() {
+    let mut v = Vault::new();
+    let china = v.legacy("ann", "Ann@example.com", Realm::China, "ann", None);
+    let moves = v.upgrade();
+    assert!(moves.iter().all(|m| m.1 == MoveOutcome::Done), "{moves:?}");
+    assert_eq!(
+        v.folders(china),
+        Folders::of_base(&s(&v.path("ann/ann@example.com-china")))
+    );
+    assert!(
+        v.path("ann/ann@example.com-china/photos/2024/01/02/a.jpg")
+            .is_file()
+    );
+}
+
+#[test]
 fn an_entry_with_the_new_folders_name_stops_the_move() {
     let mut v = Vault::new();
     let a = v.legacy("ann", "ann@example.com", Realm::Global, "ann", None);
@@ -571,6 +587,60 @@ impl Hooks for At {
         let i = f.iter().position(|(p, _)| *p == point)?;
         Some(f.remove(i).1)
     }
+}
+
+/// A hook that takes a folder away at a point (someone else deleted it
+/// while the move ran).
+struct Vanish {
+    point: HookPoint,
+    path: PathBuf,
+}
+
+impl Hooks for Vanish {
+    fn at(&self, point: HookPoint) -> Option<HookFuture> {
+        if point == self.point {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+        None
+    }
+
+    fn fail(&self, _: HookPoint) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn a_source_gone_while_moving_is_undone_not_stuck() {
+    let mut v = Vault::new();
+    let a = v.legacy("ann", "ann@example.com", Realm::Global, "ann", None);
+    let m = plan_one(&v);
+    // Steps: the account folder, photos/, files/, then the photos' entries
+    // (.icloud-vault, 2024, 2025); 2025 goes before its turn.
+    let rt = runtime();
+    let engine = v.engine(
+        Some(Arc::new(Vanish {
+            point: HookPoint::FolderMoveStep {
+                seq: 5,
+                done: false,
+            },
+            path: v.path("ann/2025"),
+        })),
+        &rt,
+    );
+    let out = rt.block_on(engine.run_folder_move(m)).unwrap();
+    let MoveOutcome::Failed(r) = &out else {
+        panic!("{out:?}")
+    };
+    assert!(r.args["path"].as_str().unwrap().ends_with("2025"), "{r:?}");
+    let steps = v.catalog().reader().unwrap().folder_move_steps(m).unwrap();
+    assert_eq!(
+        steps[5].src.as_deref().map(|p| p.ends_with("2025")),
+        Some(true)
+    );
+    assert!(v.path("ann/2024/01/02/a.jpg").is_file());
+    assert!(v.path("ann/.icloud-vault/partial/7.part").is_file());
+    assert!(!v.path("ann/ann@example.com").exists());
+    assert_eq!(v.folders(a).base, None);
 }
 
 fn plan_one(v: &Vault) -> FolderMoveId {
@@ -883,6 +953,92 @@ fn back_to_the_older_layout() {
         assert_eq!(f.base, None);
         assert_eq!(f.photos, s(&v.path(photos)));
         assert!(!v.path("ann/ann@example.com").exists() || photos == "ann");
+    }
+}
+
+/// An earlier version let the files folder lie inside the photos folder:
+/// it moves to files/ on its own (not into photos/ with the photos), and
+/// goes back there.
+#[test]
+fn a_files_folder_inside_the_photos_folder_moves_and_goes_back() {
+    for (photos, files) in [
+        // In place, one of the photos folder's entries.
+        ("ann", "ann/drive"),
+        // In place, deeper.
+        ("ann", "ann/x/drive"),
+        // The old photos folder already is the account folder.
+        ("ann/ann@example.com", "ann/ann@example.com/drive"),
+        // Elsewhere, an entry and deeper.
+        ("family", "family/drive"),
+        ("family", "family/x/drive"),
+    ] {
+        let mut v = Vault::new();
+        // Linked with the files elsewhere, then pointed inside, as the
+        // catalog of an earlier version may hold it.
+        let a = v.legacy(
+            "ann",
+            "ann@example.com",
+            Realm::Global,
+            photos,
+            Some("elsewhere"),
+        );
+        std::fs::create_dir_all(v.path(files).parent().unwrap()).unwrap();
+        std::fs::rename(v.path("elsewhere"), v.path(files)).unwrap();
+        rusqlite::Connection::open(v.dir.path().join("catalog.sqlite3"))
+            .unwrap()
+            .execute(
+                "UPDATE accounts SET files_dir = ?2 WHERE id = ?1",
+                rusqlite::params![a.get(), s(&v.path(files))],
+            )
+            .unwrap();
+        let before = v.tree();
+        let moves = v.upgrade();
+        assert_eq!(moves[0].1, MoveOutcome::Done, "{files}: {moves:?}");
+        let base = v.path("ann/ann@example.com");
+        assert_eq!(v.folders(a), Folders::of_base(&s(&base)), "{files}");
+        assert!(base.join("photos/2024/01/02/a.jpg").is_file(), "{files}");
+        assert!(base.join("files/Documents/c.pdf").is_file(), "{files}");
+        assert!(
+            base.join("files/.icloud-vault/versions/1/2-c.pdf")
+                .is_file(),
+            "{files}"
+        );
+        // Not also among the photos.
+        let rel = Path::new(files).strip_prefix(photos).unwrap();
+        assert!(!base.join("photos").join(rel).exists(), "{files}");
+        assert!(!v.path(files).exists(), "{files}");
+        // Back: both where they were, with what synced since.
+        let m = v.state(moves[0].0);
+        put(&base.join("photos/2026/01/01/new.jpg"), "new");
+        put(&base.join("files/Documents/new.txt"), "new");
+        let out = move_to(
+            &v,
+            a,
+            MoveCause::Restore,
+            Folders {
+                base: None,
+                photos: m.from.photos.clone(),
+                files: m.from.files.clone(),
+            },
+        );
+        assert_eq!(out, MoveOutcome::Done, "{files}");
+        let mut after = v.tree();
+        after.retain(|p| !p.ends_with("new.jpg") && !p.ends_with("new.txt"));
+        assert_eq!(after, before, "{files}");
+        assert!(
+            v.path(&format!("{photos}/2026/01/01/new.jpg")).is_file(),
+            "{files}"
+        );
+        assert!(
+            v.path(&format!("{files}/Documents/new.txt")).is_file(),
+            "{files}"
+        );
+        let f = v.folders(a);
+        assert_eq!(f.base, None, "{files}");
+        assert_eq!(f.photos, s(&v.path(photos)), "{files}");
+        assert_eq!(f.files, Some(s(&v.path(files))), "{files}");
+        assert!(!base.join("photos").exists(), "{files}");
+        assert!(!base.join("files").exists(), "{files}");
     }
 }
 

@@ -280,20 +280,16 @@ pub(crate) fn unmake_account_folder(base: &Path, existed: bool) {
 
 /// The default account folder of a new account: in the first backup root,
 /// `<root>/<owner's user name>/<Apple ID>` (`-china` after the Apple ID
-/// in the China realm when it is linked in the other realm too).
+/// in the China realm, always).
 pub(crate) fn link_default(
     roots: &[PathBuf],
     owner: &str,
     apple_id: &str,
     realm: Realm,
-    all: &[Account],
 ) -> Option<PathBuf> {
     let root = roots.first()?;
-    let twin = all
-        .iter()
-        .any(|a| a.realm != realm && a.apple_id.trim().eq_ignore_ascii_case(apple_id.trim()));
     Some(icv_engine::folders::default_account_folder(
-        root, owner, apple_id, realm, twin,
+        root, owner, apple_id, realm,
     ))
 }
 
@@ -354,23 +350,12 @@ pub async fn link_folder(
     if owner != s.user.id && !s.user.role.is_admin() {
         return Err(ApiError::forbidden());
     }
-    let (user, all) = state
-        .db(move |c| {
-            let r = c.reader()?;
-            Ok((r.user(owner)?, r.accounts()?))
-        })
-        .await?;
+    let user = state.db(move |c| c.reader()?.user(owner)).await?;
     let user = user
         .filter(|u| !u.disabled)
         .ok_or_else(|| ApiError::validation("ownerId", "owner.required"))?;
     let roots = crate::routes::vault::roots(&state).await?;
-    let default = link_default(
-        &roots,
-        &user.username,
-        &verified.apple_id,
-        verified.realm,
-        &all,
-    );
+    let default = link_default(&roots, &user.username, &verified.apple_id, verified.realm);
     let wanted = q
         .folder
         .clone()
@@ -481,8 +466,7 @@ pub async fn retry_folder_move(
         && let Some(owner) = l.account.owner.and_then(|o| l.users.get(&o))
     {
         let roots = crate::routes::vault::roots(&state).await?;
-        let all = state.db(|c| c.reader()?.accounts()).await?;
-        let d = crate::folders::default_folder(&l.account, &owner.username, &all, &roots);
+        let d = crate::folders::default_folder(&l.account, &owner.username, &roots);
         to = Folders::of_base(&d.display().to_string());
     }
     let (actor, now) = (s.actor(), state.now_ms());
@@ -546,12 +530,11 @@ pub async fn choose_folder(
             .await??
     };
     let text = p.display().to_string();
-    let all = state.db(|c| c.reader()?.accounts()).await?;
     let default = l
         .account
         .owner
         .and_then(|o| l.users.get(&o))
-        .map(|o| crate::folders::default_folder(&l.account, &o.username, &all, &roots));
+        .map(|o| crate::folders::default_folder(&l.account, &o.username, &roots));
     let (actor, now) = (s.actor(), state.now_ms());
     let m = NewFolderMove {
         account,
@@ -646,9 +629,8 @@ pub async fn owner_preview(
         .filter(|u| !u.disabled)
         .ok_or_else(|| ApiError::validation("userId", "owner.required"))?;
     let roots = crate::routes::vault::roots(&state).await?;
-    let all = state.db(|c| c.reader()?.accounts()).await?;
     let a = &l.account;
-    let to = crate::folders::default_folder(a, &user.username, &all, &roots)
+    let to = crate::folders::default_folder(a, &user.username, &roots)
         .display()
         .to_string();
     // A planned move to a folder a person chose goes there all the same.

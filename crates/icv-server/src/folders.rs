@@ -136,7 +136,6 @@ pub(crate) fn wake(state: &AppState) {
 pub(crate) fn default_folder(
     acc: &icv_catalog::Account,
     user_name: &str,
-    all: &[icv_catalog::Account],
     roots: &[PathBuf],
 ) -> PathBuf {
     let here = acc.base_dir.as_deref().unwrap_or(&acc.backup_dir);
@@ -148,13 +147,7 @@ pub(crate) fn default_folder(
         ),
         _ => icv_engine::folders::root_of(Path::new(here), roots),
     };
-    icv_engine::folders::default_account_folder(
-        &root,
-        user_name,
-        &acc.apple_id,
-        acc.realm,
-        icv_engine::folders::has_twin(acc, all),
-    )
+    icv_engine::folders::default_account_folder(&root, user_name, &acc.apple_id, acc.realm)
 }
 
 /// After an owner change: plans the account folder's move to the new
@@ -180,9 +173,8 @@ pub(crate) async fn owner_changed(
             let Some(user) = r.user(after)? else {
                 return Ok(false);
             };
-            let all = r.accounts()?;
             let open = r.latest_folder_move(account)?.filter(|m| m.state.is_open());
-            let to = default_folder(&acc, &user.username, &all, &roots);
+            let to = default_folder(&acc, &user.username, &roots);
             let to = Folders::of_base(&to.display().to_string());
             match open {
                 // A planned move to the default place goes to the new

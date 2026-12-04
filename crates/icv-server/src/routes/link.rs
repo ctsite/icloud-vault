@@ -514,15 +514,8 @@ pub async fn create_account(
         err = err.field("backupFolder", "folder.field_replaced");
     }
     let roots = crate::routes::vault::roots(&state).await?;
-    let all = state.db(|c| c.reader()?.accounts()).await?;
     let default = owner_user.as_ref().and_then(|o| {
-        folders::link_default(
-            &roots,
-            &o.username,
-            &verified.apple_id,
-            verified.realm,
-            &all,
-        )
+        folders::link_default(&roots, &o.username, &verified.apple_id, verified.realm)
     });
     let wanted = req
         .account_folder
