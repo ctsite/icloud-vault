@@ -20,6 +20,13 @@
 //!   is in `resOriginalFileSize`; no wrapping key); the download URLs carry
 //!   their expiry (`e`), three hours on.
 //!
+//! Seen on a real account with no shared album: `webgetalbumslist` (body
+//! `{}`, answered as `application/json`) gives `{albums: [], callerId,
+//! rootctag}`, `callerId` being 64 lower case hex digits (not the account's
+//! dsid) and `rootctag` `XX=-@XX=<uuid>@X=<n>`; the answers renew the
+//! `X-APPLE-WEBAUTH-TOKEN` cookie. The photo container then has no
+//! `SharedCollection-` zone.
+//!
 //! Guessed: the error answers (throttling as 429 or 503 with a retry time,
 //! a wrong partition as 330 naming the right host), the requests needing
 //! the session's cookie, an expired URL answering 410, the field types,
@@ -130,6 +137,14 @@ impl Default for SharedAlbumsState {
 
 /// The account id the fake's sign-in hands out when nothing else does.
 pub const OWN_DSID: &str = "1234567";
+
+/// What `callerId` holds for the account: 64 hex digits, not its dsid.
+pub const CALLER_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// A change tag shaped like the real ones.
+fn ctag(n: u64) -> String {
+    format!("FT=-@RU={}@S={n}", uuid(750_000).to_ascii_lowercase())
+}
 
 fn t(kind: &str, v: Value) -> Value {
     json!({"type": kind, "value": v})
@@ -343,7 +358,7 @@ pub(crate) fn handle(
                 .collect();
             json_response(
                 200,
-                json!({"rootctag": format!("FT{}", s.shared.root_ctag), "callerId": OWN_DSID,
+                json!({"rootctag": ctag(s.shared.root_ctag), "callerId": CALLER_ID,
                        "albums": albums}),
             )
         }

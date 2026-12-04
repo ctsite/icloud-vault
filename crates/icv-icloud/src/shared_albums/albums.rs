@@ -121,7 +121,8 @@ impl SharedAlbum {
 pub struct AlbumList {
     /// `rootctag`: a change tag of the whole list.
     pub root_ctag: Option<String>,
-    /// `callerId`: the account's own id.
+    /// `callerId`: an id of the account (64 hex digits on the accounts
+    /// seen; not the dsid).
     pub caller_id: Option<String>,
     pub albums: Vec<SharedAlbum>,
     /// Entries left out because they had no id or base URL.

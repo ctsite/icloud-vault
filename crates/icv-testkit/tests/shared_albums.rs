@@ -9,7 +9,7 @@ use icv_icloud::shared_albums::{
     AssetCursor, SharedAlbum, SharedAlbumsClient, SharedAlbumsError, SharedItem, Sharing,
 };
 use icv_icloud::{AuthClient, SessionState};
-use icv_testkit::shared_albums::{OTHER_HOST_PATH, SampleSharedAlbums};
+use icv_testkit::shared_albums::{CALLER_ID, OTHER_HOST_PATH, SampleSharedAlbums};
 use icv_testkit::{Endpoint, Fake, Fault};
 
 async fn client(fake: &Fake) -> (AuthClient, SharedAlbumsClient) {
@@ -68,6 +68,8 @@ async fn lists_owned_and_subscribed_albums() {
     let empty = c.albums().await.unwrap();
     assert!(empty.albums.is_empty());
     assert!(empty.root_ctag.is_some());
+    // Not the account's dsid.
+    assert_eq!(empty.caller_id.as_deref(), Some(CALLER_ID));
 
     let (sample, owned, subscribed) = albums(&fake, &c).await;
     fake.shared_album_public(&sample.owned, true);
