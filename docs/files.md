@@ -17,10 +17,12 @@ the account) and its **Files** tab, then **Turn on the backup of files**.
 Four steps follow, and nothing is downloaded before the last one:
 
 1. **Before you start**: what is backed up and who will see it.
-2. **Where it backs up**: the **files folder**. It is a folder of its own,
-   by default beside the account's photos folder with `-files` added
-   (`/icloud/anna` and `/icloud/anna-files`), inside the allowed backup
-   roots like every backup folder. It cannot change once set.
+2. **Where it backs up**: the **files folder**, `files/` in the account's
+   folder (`/icloud/anna/anna@example.com/files`,
+   [configuration.md](configuration.md#backup-folders)); there is nothing to
+   choose. An account linked with an earlier version whose folders have not
+   moved yet uses a folder beside its photos folder with `-files` added
+   (`/icloud/anna-files`), until they move. It cannot change once set.
 3. **Which folders**: the top-level folders of the drive as iCloud has them
    now, with their sizes (asking iCloud takes a few seconds). Every folder
    is chosen at first, and **Folders added later are backed up too**. Files
@@ -116,7 +118,7 @@ the files folders up with the photos
 ([backup-and-restore.md](backup-and-restore.md)).
 
 When an account is removed, its files folder is kept or deleted together
-with its photos folder, as chosen in the removal.
+with its photos, as chosen in the removal.
 
 ## Integrations
 

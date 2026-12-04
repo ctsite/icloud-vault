@@ -510,6 +510,8 @@ in English):
 | `upgrade.rolled_back`     | The upgrade to {version} didn't finish    | {from} was put back and nothing changed. See why in About and updates.                             | `version`, `from`                  |
 | `tls.expiring`            | HTTPS certificate expires in {days} days  | The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.   | `days`, `domain`, `expiresAt`      |
 | `update.available`        | Version {version} is available            | See what's new in About and updates.                                                               | `version`                          |
+| `account.folder_moved`    | The folders of {account} moved            | They are now in {folder}. Update backup jobs or other programs that used the old place. | `account`, `folder`                |
+| `account.folder_move_failed` | The folders of {account} did not move  | By reason ([api/accounts.md](api/accounts.md), "Messages")                                         | `account`, `path`, `name`, `reason` |
 
 `POST /notifications/{id}/read` → `204`. `POST /notifications/read-all` → `204`.
 
@@ -538,7 +540,8 @@ that is `403 auth.forbidden`.
   sync: SyncProgress | null,         // the run in progress (docs/api/accounts.md)
   heldCount: number | null,          // mirror mode: deletions waiting for a decision
   files: AccountFiles | null,        // the backup of iCloud Drive; null for those who do not see its files (docs/api/accounts.md)
-  fileViewers: string[]              // ids of the viewers who see the files too
+  fileViewers: string[],             // ids of the viewers who see the files too
+  folderMove: { cause, state, reason: string | null } | null   // (addition 2026-12-04) a move of its folders (docs/api/accounts.md, "The account folder")
 }
 ```
 
@@ -559,7 +562,9 @@ the figures follow the trash).
 {
   accounts: { id, name, status: 'needs_reauth' | 'error' }[],  // administrators: every account; users: their own
   systemWarnings: number,                // administrators only, else 0
-  update: { version } | null             // administrators only
+  update: { version } | null,            // administrators only
+  held: { id, name }[],                  // mirror mode: deletions waiting for a decision (accounts the user may act on)
+  folders: { id, name, state: 'failed' | 'stuck', reason: string | null }[]   // (addition 2026-12-04) folders that did not move (until put away) or stopped half way (docs/api/accounts.md)
 }
 ```
 

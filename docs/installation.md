@@ -25,7 +25,7 @@ Every folder, port and variable mentioned here is described in full in
 | --- | --- | --- |
 | `./data` | `/data` | The database, the master key, logs, the setup code. Back it up. |
 | `./cache` | `/cache` | Thumbnails, previews, web videos. Can be made again; no backup needed. |
-| `/path/to/icloud` | `/icloud` | The backup folders: one per iCloud account, with the original files, and one beside it for the account's iCloud Drive files when that is turned on. |
+| `/path/to/icloud` | `/icloud` | The backup folders: one account folder per iCloud account (`<owner>/<Apple ID>`), holding its original photos, its iCloud Drive files when that is turned on, and its shared albums. |
 
 Create them before the first start and give `icloud` to the user that
 will run the service (`/data` and `/cache` are handed over by the image
@@ -37,7 +37,7 @@ sudo chown 1000:1000 /path/to/icloud
 ```
 
 Several disks or shares can go under `/icloud` (`/icloud/anna`,
-`/icloud/ben`); each account's backup folder must be inside one of the
+`/icloud/ben`); each account's folder must be inside one of the
 folders allowed in **System › Allowed backup roots** on the website.
 
 ## Docker Compose

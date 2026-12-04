@@ -48,8 +48,9 @@ first-run setup.
 2. **The code.** Apple shows a six-digit code on the trusted devices; tap
    **Allow** there and enter the code. If it does not come, ask for another
    one (after half a minute).
-3. **Sync settings.** Choose the backup folder (inside an allowed backup
-   root), the sync mode (vault or mirror, [below](#when-photos-are-deleted-in-icloud)),
+3. **Sync settings.** The account folder (by default
+   `<root>/<owner's user name>/<Apple ID>`, inside an allowed backup root;
+   [configuration.md](configuration.md#backup-folders)), the sync mode (vault or mirror, [below](#when-photos-are-deleted-in-icloud)),
    the schedule, the versions to download (originals, edited versions,
    Live Photo videos, RAW + JPEG), optional filters and the file layout.
    The defaults are a good start: vault mode, every version, once a day

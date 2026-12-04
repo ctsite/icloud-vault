@@ -434,8 +434,9 @@ read it, others get `404 not_found`.
 FilesSettings = {
   enabled: boolean,
   state: DriveState,
-  folder: string | null,          // the files folder; null while never turned on
-  defaultFolder: string,          // `<photos folder>-files` beside the photos folder
+  folder: string | null,          // the files folder: the account folder's files/ (also while off); null: the older layout, never turned on
+  defaultFolder: string,          // the account folder's files/; the older layout: `<photos folder>-files` beside the photos folder
+  folderFixed: boolean,           // (addition 2026-12-04) the account folder's: nothing to choose
   selection: FilesSelection,
   figures: {
     files: number, bytes: number,          // in the vault, not in the trash
@@ -461,7 +462,7 @@ FilesSelection = {
 ```ts
 FilesUpdate = {
   enabled: boolean,
-  folder?: string,                // required the first time it is turned on (the website sends defaultFolder)
+  folder?: string,                // left out: defaultFolder (changed 2026-12-04: no longer required); another than `folder` is refused
   selection?: FilesSelectionUpdate,
   startSync?: boolean             // with enabled: start a sync now (the last step's "Start the first sync")
 }
@@ -473,10 +474,17 @@ FilesSelectionUpdate = FilesSelection, except `folders?: string[] | null`   // l
   with `startSync: true` starts a sync of the account (`sync.progress` as
   usual), which reads the drive after the photos; otherwise the next
   scheduled sync does. Later syncs follow the account's schedule.
-- The folder: an absolute path inside an allowed backup root, not
-  overlapping the photos folder of any account or another files folder.
-  It is created at the first sync. It cannot change once set (`422`
-  `fields.folder.code` `files.folder_fixed`).
+- The folder (**changed** 2026-12-04): an account with an account folder
+  ([accounts.md](accounts.md), "The account folder") keeps its files in the
+  account folder's `files/`; there is nothing to choose, and turning the
+  backup on needs no `folder` (the first-time flow has no folder step). An
+  account of the older layout, until its folders move, gets `<photos
+  folder>-files` when none is sent, or the folder sent: an absolute path
+  inside an allowed backup root, not overlapping another account's folders.
+  Either way it cannot change once set (`422` `fields.folder.code`
+  `files.folder_fixed`); moving it means moving the account folder (`PUT
+  /accounts/{id}/folder`). While the account's folders move, the answer is
+  `409 account.folder_moving`.
 - Turning it off stops reading the drive; what the vault holds stays,
   browsable, and is still cleared from the trash on time.
 - Changing the folders (`selection.folders` other than they are) is for

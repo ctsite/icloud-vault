@@ -90,13 +90,33 @@ prefer a VPN or a proxy with its own sign-in in front. See
 
 ## Backup folders
 
-Each iCloud account's photos go to its own backup folder, and its iCloud
-Drive files, when backed up, to a files folder of their own (by default
-beside the photos folder, with `-files` added; [files.md](files.md)). Both
-must be inside one of the **allowed backup roots** (**System › Allowed
-backup roots**). The roots themselves must be inside the folders named by
+Each iCloud account keeps what it backs up in its own **account folder**,
+by default `<root>/<owner's user name>/<Apple ID>` (for example
+`/icloud/anna/anna@example.com`; an Apple ID linked in both of Apple's
+regions gets `-china` after it for the China one). Inside are three folders
+with fixed names: `photos/` (the photos, laid out as below), `files/`
+(iCloud Drive, when backed up; [files.md](files.md)) and `shared-albums/`.
+A folder chosen by hand when linking stays where it is; one in the default
+place moves along when the account is given to another owner (renamed, not
+copied; the account does not sync meanwhile). Account folders must be
+inside one of the **allowed backup roots** (**System › Allowed backup
+roots**). The roots themselves must be inside the folders named by
 `ICV_BACKUP_ROOTS` (default `/icloud`), that is inside what you mounted. The
 service writes nowhere else.
+
+Accounts linked with an earlier version had a photos folder and, for
+iCloud Drive, a folder beside it with `-files` added. After an upgrade the
+service moves each of them into its account folder, once: only by renaming
+on the same volume, never copying, and only once the upgrade can no longer
+be rolled back (ten minutes after the new version starts, at the earliest).
+When the old photos folder is the owner's folder (`/icloud/anna`), its
+contents move into `/icloud/anna/anna@example.com/photos` and `/icloud/anna`
+stays as the owner's folder. If something is in the way (a folder that
+already exists, another volume, a symbolic link on the path), that account
+stays where it is and keeps syncing, and its page says why and what to do.
+The account's page shows each move; update backup jobs or other programs on
+the host that used the old paths. Going back to an earlier version after
+the move: [upgrades.md](upgrades.md#going-back-to-an-earlier-version).
 
 The files are laid out by a template, by default
 `{yyyy}/{mm}/{dd}/{filename}` (the date the photo was taken); another one

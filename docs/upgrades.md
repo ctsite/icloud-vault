@@ -136,13 +136,31 @@ An upgrade from the website that fails goes back by itself (above). To go
 back by hand after a successful upgrade:
 
 1. Stop the container.
-2. If the newer version changed the database's structure, an older version
+2. If the newer version moved accounts into account folders
+   ([configuration.md](configuration.md#backup-folders)) and the earlier one
+   predates them, move them back first, with the newer image and the
+   stopped container's volumes:
+
+   ```sh
+   docker run --rm --volumes-from <container> --user 1000:1000 \
+     ghcr.io/ctsite/icloud-vault:<newer version> account folders restore-old-layout
+   ```
+
+   (`--user`: the container's `PUID:PGID`. Without the old container, give
+   the same `-v` options as it had, `/data` and `/icloud` at least.)
+
+   `--dry-run` shows what would move. Each account goes back to the folders
+   recorded before its move, by renaming as before; accounts linked with the
+   newer version are left alone (the earlier version does not know them),
+   and files backed up from iCloud Drive since stay in the account folder's
+   `files/` when the account had none before.
+3. If the newer version changed the database's structure, an older version
    refuses to start with it (the log says the schema is newer than it
    knows). Put back the copy made before the upgrade: in `/data`, move
    `icloud-vault.db`, `icloud-vault.db-wal` and `icloud-vault.db-shm` aside,
    and copy `icloud-vault-<previous version>.db` to `icloud-vault.db`.
    After an upgrade by hand, use your own backup of `/data` instead.
-3. Start the previous image version (`image: ghcr.io/ctsite/icloud-vault:<previous version>`).
+4. Start the previous image version (`image: ghcr.io/ctsite/icloud-vault:<previous version>`).
 
 What the newer version recorded after the copy was made (photos synced
 since, changed settings) is not in it.

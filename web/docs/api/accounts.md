@@ -85,6 +85,9 @@ AccountDetail = AccountSummary & {
   backupFolder: { path, usedBytes, freeBytes: number | null, template },
   // freeBytes: free on its disk. The server sends 0 when it cannot read the
   // disk; the website takes null as unknown (server addition: send null).
+  // path: the photos folder (`folder.photos`).
+  folder: AccountFolder,               // (addition 2026-12-04) see "The account folder"
+  folderMove: FolderMove | null,       // (addition 2026-12-04) see "The account folder"
   vault: { freedBytes, onlyInVaultCount, trashCount },       // this account's share
   freeSpace: { allowed: boolean, reason: Message | null },
   sync: SyncProgress | null,
@@ -337,6 +340,136 @@ fileViewers: string[],         // the user ids of viewers who see the files too 
 
 The overview's figure "Files" is `files.fileCount`.
 
+## The account folder
+
+(Addition 2026-12-04.) Each account keeps everything it backs up in one
+**account folder**, by default `<root>/<owner's user name>/<Apple ID>`
+(lower-cased; `-china` after it for the China realm when the same Apple ID is
+linked in the other realm too), with three fixed subfolders: `photos/`,
+`files/` and `shared-albums/`. New accounts get it when linked
+([link.md](link.md)). Accounts linked before this version have the **older
+layout** (a photos folder and, once files were turned on, a files folder of
+their own) until the service moves them, once, after the upgrade (below).
+
+```ts
+AccountFolder = {
+  path: string | null,           // the account folder; null: the older layout
+  layout: 'account' | 'older',
+  custom: boolean,               // a person chose it (not the default): it stays when the owner changes
+  photos: string,                // <path>/photos, or the older layout's photos folder
+  files: string | null,          // <path>/files (also while files are off); the older layout's files folder, null before files were turned on
+  sharedAlbums: string | null    // <path>/shared-albums; null with the older layout
+}
+
+FolderMove = {
+  id: string,
+  cause: 'upgrade' | 'owner' | 'choose' | 'restore',
+  state: 'waiting' | 'moving' | 'done' | 'failed' | 'stuck',
+  notBefore: string | null,      // waiting: not before this time
+  waitsForUpgrade: boolean,      // waiting: an upgrade could still be rolled back, or one runs
+  startedAt: string | null,
+  finishedAt: string | null,
+  durationMs: number | null,     // done
+  rows: { what: 'photos' | 'files' | 'folder', from: string | null, to: string, entries: boolean }[],
+  stays: string | null,          // in place: the old photos folder that stays (as the owner's folder)
+  to: string | null,             // the new account folder (null: back to the older layout)
+  reason: { code: string, args: Record<string, unknown> } | null,   // failed, stuck
+  ownerBefore: UserSummary | null,   // cause owner
+  ownerAfter: UserSummary | null
+}
+```
+
+The summary (so the list) carries `folderMove: { cause, state, reason } |
+null` in brief. `folderMove` is the account's last move while it is not
+finished, and a finished one until someone puts its notice away; null
+otherwise.
+
+- `rows`: an account of the older layout lists `photos` (and `files` when it
+  has a files folder); `entries: true` when the old photos folder becomes the
+  owner's folder or the account folder itself ("in place"): its entries move
+  into `photos/` and the folder stays (`stays`). An account folder moving
+  whole (owner, choose) is one `folder` row.
+- `waiting`: the account syncs as before. `moving`: it does not sync (a sync
+  that runs ends first; `POST …/sync`, `PUT …/files` and `PUT …/folder`
+  answer `409 account.folder_moving`, "This account's folders are moving. It
+  syncs again when they are in their new place."). `done`: it syncs in the
+  new place. `failed`: nothing changed, it syncs in the old place. `stuck`:
+  undoing a move that failed half way failed too; it does not sync until a
+  person puts the folders right (the command line's `account folders list`
+  shows the paths).
+- `reason.code`: `target_exists` (the new folder exists and is not this
+  account's; `path`), `cross_device` (another volume: renaming cannot move
+  it; `path`), `symlink` (a symbolic link on the way; `path`), `name_taken`
+  (in place: the old folder already holds an entry with the name the move
+  needs, `photos` or the Apple ID; `name`, `path`), `source_missing` (the old
+  folder is not there, e.g. its volume is not mounted; `path`),
+  `target_in_use` (another account's folders are there; `path`), `io` (the
+  file system refused a step; `path`, `error`), `undo_failed` (stuck).
+
+**How the folders move.** Only by renaming on the same volume, never by
+copying; never into something that exists and is not this account's, never
+through a symbolic link. The steps are written down before the first runs,
+each is marked before and after, and a move that stops (the service stopped)
+goes on where it was when the service starts again; a step that fails undoes
+the ones done, so an account is in its old place or its new one, never
+between. In place, the entries of the old folder taken when the move starts
+go into `photos/`; anything that arrives later is not swept in. The
+service's `.icloud-vault/` folder (partial downloads, file versions) moves
+with the folder it belongs to.
+
+**After an upgrade** the service plans every account of the older layout
+once (an account without an owner when it has one), in an order that lets
+each new folder be free: first the accounts whose old folder lies where
+another account's new folder goes, then the in-place moves, then the rest.
+A move after an upgrade starts only when the service has run for ten minutes
+and the upgrade can no longer be rolled back: no upgrade is being prepared or
+runs, and an upgrade to this version recorded by the website's upgrade has
+finished. Moves people ask for (an owner change, another folder) wait only
+for the same upgrade check (and the first minutes after a start). An upgrade
+does not start while a move runs (`409 upgrade.folders_moving`, "An iCloud
+account's folders are moving. Try again in a minute."). The website shows a
+waiting move with `notBefore` and offers no "Move now".
+
+Each move that ends is audited (`account.folder_move`, "{actor} moved the
+folders of {target} to {folder}.", actor the system; or
+`account.folder_move_failed`, "The folders of {target} did not move to
+{folder}.", with the reason in `detail`) and notifies the owner and the
+administrators: `account.folder_moved` (success; "The folders of {account}
+moved", "They are now in {folder}. Update backup jobs or other programs
+that used the old place.") or `account.folder_move_failed` (warning,
+error when stuck; needs action; "The folders of {account} did not move" and
+a sentence by reason, see Messages). `GET /attention` lists the accounts the
+user may act on whose move failed (until put away) or is stuck under
+`folders: { id, name, state, reason }[]`.
+
+| Method and path                                       | Body                 | Answer              | Who                           |
+| ----------------------------------------------------- | -------------------- | ------------------- | ----------------------------- |
+| `PUT /accounts/{id}/folder`                           | `{ folder }`         | `200 AccountDetail` | administrators and the owner  |
+| `POST /accounts/{id}/folder/retry`                    |                      | `200 AccountDetail` | administrators and the owner  |
+| `POST /accounts/{id}/folder/dismiss`                  |                      | `204`               | administrators and the owner  |
+| `GET /accounts/{id}/owner/preview?userId=`            |                      | `200 OwnerPreview`  | administrators                |
+
+- **Another folder** (`PUT …/folder`): the whole account folder moves there
+  (an account of the older layout moves into it). Checked as when linking:
+  inside an allowed root (`422` `fields.folder` `folder.outside_roots`),
+  `folder.name_invalid`, new or empty (`folder.not_empty`), not another
+  account's (`folder.in_use`); the same folder is `folder.unchanged` ("The
+  account already uses this folder."). It answers at once with `folderMove`
+  waiting or moving; the move runs in the background. It is `custom` unless
+  it is the owner's default.
+- **Try again** (`POST …/folder/retry`) after a failed move: the same
+  target; a default target (after an upgrade or an owner change) is worked
+  out again for the owner now. `409 folder.nothing_to_retry` when the last
+  move did not fail.
+- **Put away** (`POST …/folder/dismiss`): the notice of the last finished
+  move (`done`, `failed`) goes; `folderMove` reads null. A stuck move stays.
+- **Owner preview**: `OwnerPreview = { moves: boolean, custom: boolean,
+  older: boolean, from: string | null, to: string | null }`, what giving the
+  account to `userId` would do to its folder (`to`: the new owner's default;
+  null when `custom`, also when a planned move goes to a folder a person
+  chose). `422` `fields.userId` `owner.required` for no such or
+  a disabled user.
+
 ## Changing an account
 
 `PATCH /accounts/{id}` → `200 AccountDetail`. Fields left out stay as they
@@ -421,9 +554,11 @@ sending `enabled`), `404`.
 
 ## Removing an account
 
-`GET /accounts/{id}/removal` → `200 { name, backupFolder, items, files,
-backupBytes, filesFolder, driveFiles, driveBytes }`: what removing would
-take away (`files`: the files this service wrote into the backup folder;
+`GET /accounts/{id}/removal` → `200 { name, accountFolder, backupFolder,
+items, files, backupBytes, filesFolder, driveFiles, driveBytes }`: what
+removing would take away (`accountFolder`: the account folder, null with the
+older layout, addition; `backupFolder`: the photos folder; `files`: the files
+this service wrote into the photos folder;
 `filesFolder`, `driveFiles`, `driveBytes`: the same for the backup of
 iCloud Drive, `filesFolder` null when it was never turned on).
 Administrators only.
@@ -462,7 +597,7 @@ file count and size for erasing, and always asks for the name (it sends
 | ---------------------------------------- | --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------- |
 | `PUT /accounts/{id}/viewers/{userId}`    | `{ files?: boolean }` | `200 AccountDetail` | `404` (also a disabled user), `409 account.owner_is_not_viewer`, `403 access.self_grant_forbidden`, `403` |
 | `DELETE /accounts/{id}/viewers/{userId}` |                       | `200 AccountDetail` | `404`, `403`                                                                                              |
-| `PUT /accounts/{id}/owner`               | `{ userId }`          | `200 AccountDetail` | `422` `fields.userId` `owner.required`, `403 access.self_grant_forbidden`, `403`, `404`                   |
+| `PUT /accounts/{id}/owner`               | `{ userId }`          | `200 AccountDetail` | `422` `fields.userId` `owner.required`, `403 access.self_grant_forbidden`, `409 account.folder_moving`, `403`, `404` |
 
 Adding is idempotent. **Photos, or photos and files** (addition): a
 viewer sees the account's photos, and its files only with `files: true`
@@ -492,6 +627,16 @@ the audit log words "{actor} made {target} the owner of an iCloud account."
 owner…", or "Choose an owner…" for an account without one), picks from `GET
 /users` (enabled users but the owner) and says before it is done that the
 owner before stays as a viewer.
+
+The account folder follows the new owner (**changed** 2026-12-04): an account
+folder in the default place moves to `<root>/<new owner's user name>/<Apple
+ID>` (a move with `cause: 'owner'`, see "The account folder"); one a person
+chose (`folder.custom`) stays. An account of the older layout whose move
+after the upgrade still waits will move to the new owner's folder instead,
+and so does a waiting move to the previous owner's folder. While the
+account's folders move (`moving`, `undoing`, `stuck`) the owner stays:
+`409 account.folder_moving`. The dialog asks `GET …/owner/preview` first to
+say which.
 
 **Nobody gives themself access** (**changed** 2026-12-04, replacing the
 administrators' self-grant): adding yourself as a viewer (`PUT
@@ -574,8 +719,34 @@ starts; `notified` lists who was told.
 | `account.mirror_unconfirmed`  | Confirm turning on mirror mode: photos deleted in iCloud will then be deleted here too.                                                             |
 | `account.freeing_space`       | This account is freeing up iCloud storage. Turn on mirror mode once that has finished.                                                              |
 | `account.nothing_held`        | Nothing is waiting for a decision on this account.                                                                                                  |
+| `account.folder_moving`       | This account's folders are moving. It syncs again when they are in their new place.                                                                |
+| `folder.not_empty`            | This folder already exists and is not empty. Choose a new or empty folder.                                                                          |
+| `folder.unchanged`            | The account already uses this folder.                                                                                                               |
+| `folder.nothing_to_retry`     | No move of this account's folders failed, so there is nothing to try again.                                                                         |
+| `upgrade.folders_moving`      | An iCloud account's folders are moving. Try again in a minute.                                                                                      |
 
 Every one is the server's.
+
+The bodies of the notification `account.folder_move_failed`, by
+`reason.code` (args `path`, `name`): `target_exists` "{path} already exists
+and is not this account's folder, so nothing moved. The account syncs in its
+old place. Rename or move that folder, or choose another account folder.";
+`cross_device` "The folders are not on the same volume, so they cannot just
+be renamed. Nothing moved; the account syncs in its old place. Choose an
+account folder on the same volume as the photos."; `symlink` "There is a
+symbolic link on the path ({path}), so the real place is not certain. Nothing
+moved; the account syncs in its old place. Use the real path for the account
+folder."; `name_taken` "The old folder already holds {name}, the name the
+move needs, so nothing moved. The account syncs in its old place. Rename that
+entry, or choose another account folder."; `source_missing` "{path} is not
+there, so nothing moved. Check that its volume is mounted, then try again.";
+`target_in_use` "{path} overlaps another account's folders, so nothing moved.
+The account syncs in its old place. Choose another account folder."; `io`
+(and any other) "The file system refused a step of the move, so nothing moved. The
+account syncs in its old place. Try again, or choose another account
+folder."; stuck "Moving the folders stopped half way and could not be undone.
+The account does not sync until its folders are put right; see the account's
+page."
 
 `429 sync.too_soon` carries the time left as `retryAfterSeconds` (also in
 `Retry-After`) and `minutes`, and the end of the wait as `retryAt` (RFC 3339,
@@ -613,6 +784,8 @@ for the account, also its removal.
 | `access.revoke` (`detail.reason: 'self_grant'`)       | taken back by the update                                                     | The update removed the access {target} had given themself to an iCloud account.                     |
 | `access.files_revoke` (`detail.reason: 'self_grant'`) | taken back by the update                                                     | The update stopped {target} seeing the files of an iCloud account, which they had let themself see. |
 | `files.enable`, `files.disable`, `files.update`       | the backup of files ([files.md](files.md))                                   | see [files.md](files.md)                                                                            |
+| `account.folder_move`                                 | the account's folders moved (actor: the system)                              | {actor} moved the folders of {target} to {folder}.                                                  |
+| `account.folder_move_failed`                          | they did not move, or stopped half way (`detail.reason`, `detail.stuck`)     | The folders of {target} did not move to {folder}.                                                   |
 
 Starting, pausing and cancelling a sync and retrying failures are not
 audited (the sync history records runs).

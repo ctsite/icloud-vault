@@ -34,16 +34,17 @@ StorageSummary = {
     path: string,            // an allowed backup root
     totalBytes: number,      // its disk
     freeBytes: number,
-    accounts: { id, name, usedBytes, photosBytes, filesBytes, disabled: boolean }[]   // backup folders under it
+    accounts: { id, name, usedBytes, photosBytes, filesBytes, disabled: boolean }[]   // accounts with folders under it
   }[],
   cache: { path: string, usedBytes: number },  // thumbnails and previews
   totals: { photosBytes: number, filesBytes: number, cacheBytes: number }   // addition
 }
 ```
 
-An account's `usedBytes` under a root is `photosBytes` (its photos folder)
-plus `filesBytes` (its files folder, [files.md](files.md)), each counted
-under the root it lies in. `totals` (addition) splits everything in three
+An account's `usedBytes` under a root is `photosBytes` (its photos folder:
+the account folder's `photos/`, [accounts.md](accounts.md), "The account
+folder") plus `filesBytes` (its files folder, `files/`,
+[files.md](files.md)), each counted under the root it lies in. `totals` (addition) splits everything in three
 for the overview's bar: photos, files, and the cache's thumbnails and
 previews.
 

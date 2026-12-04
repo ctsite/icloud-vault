@@ -162,7 +162,7 @@ LinkContext = {
 }
 
 LinkRoot = { path, totalBytes, freeBytes, folders: LinkFolder[] }  // the engine's allowed roots
-LinkFolder = { path, name, inUse: boolean }  // direct subfolders; inUse: equals, contains or lies inside an account's backup folder
+LinkFolder = { path, name, inUse: boolean }  // direct subfolders; inUse: equals, contains or lies inside an account's folders
 ```
 
 A root's disk sizes are 0 when the disk cannot be read. Only real folders are
@@ -261,6 +261,43 @@ still works) for `POST /accounts/{id}/sign-in`:
 - the stream sends `account.updated` (and `notification` to the users whose
   notifications changed).
 
+## The account folder
+
+**Changed** 2026-12-04: an account no longer gets a backup folder of its own
+choosing for its photos and another beside it for its files. Each account has
+one **account folder**, by default `<root>/<owner's user name>/<Apple ID>`
+(the first allowed root; the Apple ID in full, lower-cased, with `-china`
+after it for the China realm when the same Apple ID is linked in the other
+realm too), with three fixed subfolders: `photos/` (the photos, by the
+layout template), `files/` (iCloud Drive, once turned on) and
+`shared-albums/` (shared albums, one folder each). The flow's folder step
+comes after the owner, since the default depends on them.
+
+`GET /link/folder?session=&ownerId=&folder=` → `200 LinkFolderCheck`
+(addition): the default for the owner and the Apple ID signed in, and the
+check of `folder` (the default when left out), as the website shows it
+while the person types.
+
+```ts
+LinkFolderCheck = {
+  default: string | null,    // <first root>/<owner's user name>/<Apple ID>; null without roots
+  path: string | null,       // the folder checked
+  custom: boolean,           // not the default: it stays where it is when the owner changes
+  new: boolean,              // not there yet (made when the account is linked)
+  photos: string | null,     // <path>/photos
+  files: string | null,      // <path>/files
+  sharedAlbums: string | null, // <path>/shared-albums
+  freeBytes: number,         // on its disk (or its nearest existing parent's); 0 if unreadable
+  error: FieldError | null   // why it cannot be used: a `fields.accountFolder` code below
+}
+```
+
+`session` must be a verified `link` session of the caller (`410
+link.session_expired`, `409 link.session_not_verified`, as for
+`POST /accounts`); `ownerId` is the caller for users (`403 auth.forbidden`
+for another), any enabled user for administrators (`422` `fields.ownerId`
+`owner.required`). A folder that exists may be used only empty.
+
 ## Creating the account
 
 `POST /accounts` → `201 AccountDetail` ([accounts.md](accounts.md))
@@ -271,7 +308,8 @@ NewAccountRequest = {
   name: string,              // the account's display name
   ownerId: string,           // users: themselves
   viewerIds?: string[],      // default []
-  backupFolder: string,      // absolute, strictly inside a root; made when missing
+  accountFolder?: string,    // absolute, strictly inside a root, new or empty; default <first root>/<owner's user name>/<Apple ID>
+  backupFolder?: never,      // replaced by accountFolder: refused (`folder.field_replaced`)
   template?: string,         // the engine's layout template; default "{yyyy}/{mm}/{dd}/{filename}"
   policy?: { mode: 'vault' | 'mirror', mirrorAfterDays: number },   // default vault, 7
   schedule?: Schedule,       // default once a day, starting between 02:00 and 06:00
@@ -285,6 +323,9 @@ The website sends every field, as the person chose them.
 
 - The server first checks the session (`410`, `409 link.session_not_verified`),
   then every field at once, then that the Apple ID is still not linked.
+- The account folder and its `photos/`, `files/` and `shared-albums/` are
+  made before the account (an account never lacks them). The account's
+  `folder.custom` is true when it is not the default.
 - The account is created with its owner and viewers (each grant as the
   catalog writes it), the password sealed or forgotten, the trust from the
   session, and the instance's trash period (`policy.trashDays`, 30).
@@ -311,10 +352,12 @@ The website sends every field, as the person chose them.
 | 422    | `validation.failed`         | `fields.ownerId`: `owner.required` (no such user, or a disabled one)                                                                                                | Choose who owns this iCloud account.                                                  |
 | 422    | `validation.failed`         | `fields.viewerIds`, `fields.firstRun`, `fields['policy.mode']`: `value.invalid`                                                                                     | This value is not valid.                                                              |
 | 422    | `validation.failed`         | `fields['policy.mirrorAfterDays']`: `policy.days_invalid`; `fields['schedule.*']`, `fields['filters.*']` as for `PATCH /accounts/{id}` ([accounts.md](accounts.md)) | (there)                                                                               |
-| 422    | `validation.failed`         | `fields.backupFolder`: `folder.outside_roots`                                                                                                                       | Choose a folder inside one of the allowed folders.                                    |
-| 422    | `validation.failed`         | `fields.backupFolder`: `folder.name_invalid` (a part that is only dots, a backslash)                                                                                | Use a folder name without slashes, and not only dots.                                 |
-| 422    | `validation.failed`         | `fields.backupFolder`: `folder.in_use` (equals, contains or lies inside another's; found as the account is made, after the other checks)                            | This folder overlaps another iCloud account's backup folder. Choose another.          |
-| 422    | `validation.failed`         | `fields.backupFolder`: a `backup.*` code of the folder check (a link on the way, a file)                                                                            | ([accounts.md](accounts.md))                                                          |
+| 422    | `validation.failed`         | `fields.accountFolder`: `folder.outside_roots` (also: no root at all for the default)                                                                               | Choose a folder inside one of the allowed folders.                                    |
+| 422    | `validation.failed`         | `fields.accountFolder`: `folder.name_invalid` (a part that is only dots, a backslash)                                                                               | Use a folder name without slashes, and not only dots.                                 |
+| 422    | `validation.failed`         | `fields.accountFolder`: `folder.not_empty` (it exists and holds something, or is a file)                                                                            | This folder already exists and is not empty. Choose a new or empty folder.            |
+| 422    | `validation.failed`         | `fields.accountFolder`: `folder.in_use` (equals, contains or lies inside another account's folders; found as the account is made, after the other checks)            | This folder overlaps another iCloud account's backup folder. Choose another.          |
+| 422    | `validation.failed`         | `fields.accountFolder`: a `backup.*` code of the folder check (a link on the way)                                                                                   | ([accounts.md](accounts.md))                                                          |
+| 422    | `validation.failed`         | `fields.backupFolder`: `folder.field_replaced` (the field of earlier versions)                                                                                      | The backup folder is now the account folder. Send it as accountFolder.                |
 | 422    | `validation.failed`         | `fields.template`: `template.invalid`                                                                                                                               | This file layout template can't be used. Check it against the fields listed under it. |
 | 409    | `link.session_not_verified` | The code was not entered yet                                                                                                                                        | Enter the code from the trusted device first.                                         |
 | 409    | `apple.already_linked`      | Linked meanwhile                                                                                                                                                    | This Apple ID is already linked to Vault for iCloud. Ask an administrator about it.   |
@@ -324,11 +367,11 @@ The website sends every field, as the person chose them.
 
 ### Previewing the file layout
 
-`POST /accounts/layout-preview` `{ template, backupFolder? }` → `200 {
-template, examples: string[] }`: where three made-up files would go (a HEIC
-photo taken 2026-11-23 10:12, a JPEG of 2025-08-10 18:40 in the album
-"Summer", a video of 2025-01-01 12:00), with `backupFolder` in front when
-given; `{account}` is filled with "iCloud" and `{id}` from made-up item
+`POST /accounts/layout-preview` `{ template, accountFolder?, backupFolder? }` →
+`200 { template, examples: string[] }`: where three made-up files would go (a
+HEIC photo taken 2026-11-23 10:12, a JPEG of 2025-08-10 18:40 in the album
+"Summer", a video of 2025-01-01 12:00), with `<accountFolder>/photos` in front
+when given (addition), else `backupFolder` (a photos folder) when given; `{account}` is filled with "iCloud" and `{id}` from made-up item
 names. `422` with `fields.template.code` `template.invalid` for a template
 that cannot be used (also over 300 characters). Any signed-in user. The
 link flow's sync settings show these examples as they are, so they match
