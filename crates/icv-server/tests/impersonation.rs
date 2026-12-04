@@ -172,14 +172,28 @@ async fn the_session_becomes_theirs_and_back_and_the_log_names_both() {
             0,
         )
         .unwrap();
-    assert_eq!(
-        w.ann.get("/api/v1/notifications").await.body["unreadCount"],
-        1
-    );
-    let notified = w.ann.get("/api/v1/notifications").await.body["items"]
-        .as_array()
-        .unwrap()
-        .len();
+    // (Syncs the scheduler tries meanwhile may add their own; this one is
+    // followed by its id.)
+    let notes = |c: &Client| {
+        let c = c.clone();
+        async move {
+            let r = c.get("/api/v1/notifications").await;
+            assert_eq!(r.status, 200, "{}", r.text);
+            r.body["items"].as_array().unwrap().clone()
+        }
+    };
+    let reauth = notes(&w.ann)
+        .await
+        .into_iter()
+        .find(|n| n["code"] == "account.needs_reauth")
+        .unwrap();
+    assert!(reauth["readAt"].is_null());
+    let unread = |items: &[Value]| {
+        items
+            .iter()
+            .find(|n| n["id"] == reauth["id"])
+            .is_some_and(|n| n["readAt"].is_null())
+    };
 
     let r = w
         .root
@@ -200,8 +214,7 @@ async fn the_session_becomes_theirs_and_back_and_the_log_names_both() {
     let whoami = w.root.get("/api/v1/whoami").await.body;
     assert_eq!(whoami["accounts"], json!([w.a.to_string()]));
     // The notifications are hers, read only when marked.
-    let r = w.root.get("/api/v1/notifications").await;
-    assert_eq!(r.body["unreadCount"], 1);
+    assert!(unread(&notes(&w.root).await));
     // An audited change as ann.
     let r = w
         .root
@@ -264,9 +277,15 @@ async fn the_session_becomes_theirs_and_back_and_the_log_names_both() {
 
     // Ann sees no trace: no notification, the same read state, the same
     // last sign-in.
-    let r = w.ann.get("/api/v1/notifications").await.body;
-    assert_eq!(r["unreadCount"], 1);
-    assert_eq!(r["items"].as_array().unwrap().len(), notified);
+    let mine = notes(&w.ann).await;
+    assert!(unread(&mine));
+    assert!(
+        mine.iter().all(|n| {
+            let code = n["code"].as_str().unwrap();
+            code.starts_with("account.") || code.starts_with("sync.")
+        }),
+        "{mine:?}"
+    );
     let after = w.ada.get(&format!("/api/v1/users/{}", w.ann_id)).await.body;
     assert_eq!(after["lastLoginAt"], before["lastLoginAt"]);
     let creds =
