@@ -22,16 +22,14 @@ mode) took out of the vault.
 ## Who may do what
 
 Removing, restoring and clearing (now, or emptying the trash) are for the
-owner of the item's account and the super administrator (the catalog's
-`require_owner_or_super`), also when the super administrator is a viewer of
-the account. Viewers of a shared account see the trash of that account (who
+owner of the item's account only (the catalog's `require_owner`; **changed**
+2026-12-04, the super administrator no longer may, also not as a viewer). Viewers of a shared account see the trash of that account (who
 removed what, and when) but cannot change it; the website shows the
 actions disabled with the reason. A request naming any item the user may
 not change is refused as a whole, and nothing changes.
 
-Everyone sees the trash of the accounts whose photos they see (owned,
-shared with them, every account for the super administrator), as every
-list: [library.md](library.md), "Who sees what". Hidden items stay hidden in
+Everyone sees the trash of the accounts whose photos they see (owned or
+shared with them), as every list: [library.md](library.md), "Who sees what". Hidden items stay hidden in
 the trash: they are listed, counted (`trashCount`) and shown only with the
 password confirmed in the last 15 minutes; otherwise they answer `404
 not_found` like any hidden item.
@@ -75,8 +73,8 @@ until the day of `purgeAt` ("17 days left"; "Last day" on that day).
 - `200 { removed, vaultOnly }`: how many went to the trash, and how many of
   those were kept only in the vault. Items already in the trash are left as
   they are.
-- `403 library.remove_forbidden` "Only the account's owner or the super
-  administrator can remove its photos from the vault." when any item's
+- `403 library.remove_forbidden` "Only the account's owner can remove its
+  photos from the vault." when any item's
   account is one the user may not change (nothing is removed).
 - `404 not_found` when any id is unknown or not visible to the user (a
   hidden item without the password confirmed, an item already purged).
@@ -91,8 +89,8 @@ Event: `library.changed` `{ reason: 'removed' }`. Audit: `assets.trash`.
 - `200 { restored }`: how many came back to where they were (the library,
   or the hidden photos for hidden items). Items not in the trash are left as
   they are (not counted).
-- `403 library.trash_forbidden` "Only the account's owner or the super
-  administrator can restore or clear its photos in the trash." when any
+- `403 library.trash_forbidden` "Only the account's owner can restore or
+  clear its photos in the trash." when any
   item's account is one the user may not change (nothing changes).
 - `404 not_found`, `422 validation.failed` as for removing.
 
@@ -115,9 +113,8 @@ Event: `library.changed` `{ reason: 'purged' }`. Audit: `assets.purge` with
 
 `POST /library/empty-trash` body `{ accounts?: string[] }`
 
-- Without `accounts`: the trash of every account the user may clear (owned;
-  every account for the super administrator). Items of accounts the user
-  only views stay.
+- Without `accounts`: the trash of every account the user may clear (those
+  they own). Items of accounts the user only views stay.
 - With `accounts`: only those accounts' trash.
 - `200 { purged }`.
 - `403 library.trash_forbidden` when a named account is one the user may

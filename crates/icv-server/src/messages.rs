@@ -68,10 +68,10 @@ messages! {
     PASSWORD_INCORRECT = "That password is not right.";
     REAUTH_REQUIRED = "Enter your password again to continue.";
     ELEVATION_REQUIRED = "Enter your password again to see hidden photos.";
-    LIBRARY_REMOVE_FORBIDDEN = "Only the account's owner or the super administrator can remove its photos from the vault.";
-    LIBRARY_TRASH_FORBIDDEN = "Only the account's owner or the super administrator can restore or clear its photos in the trash.";
-    FILES_REMOVE_FORBIDDEN = "Only the account's owner or the super administrator can remove its files from the vault.";
-    FILES_TRASH_FORBIDDEN = "Only the account's owner or the super administrator can restore or clear its files in the trash.";
+    LIBRARY_REMOVE_FORBIDDEN = "Only the account's owner can remove its photos from the vault.";
+    LIBRARY_TRASH_FORBIDDEN = "Only the account's owner can restore or clear its photos in the trash.";
+    FILES_REMOVE_FORBIDDEN = "Only the account's owner can remove its files from the vault.";
+    FILES_TRASH_FORBIDDEN = "Only the account's owner can restore or clear its files in the trash.";
     FILES_ZIP_LARGE = "This archive holds {count} files, {sizeBytes} in all. Confirm to download it.";
     FILES_NO_PREVIEW = "This kind of file can't be previewed on the website.";
     FILES_UNAVAILABLE = "iCloud Drive can't be read on the web for this account. Advanced Data Protection may be on.";
@@ -164,6 +164,7 @@ messages! {
     APPLE_CODE_TOO_SOON_ONE = "Wait {seconds} second before asking for another code.";
     ACCOUNT_NAME_REQUIRED = "Enter a name for this iCloud account.";
     OWNER_REQUIRED = "Choose who owns this iCloud account.";
+    SELF_GRANT_FORBIDDEN = "You can't give yourself access to an iCloud account. Its owner can share it with you.";
     FOLDER_OUTSIDE_ROOTS = "Choose a folder inside one of the allowed folders.";
     FOLDER_NAME_INVALID = "Use a folder name without slashes, and not only dots.";
     FOLDER_IN_USE = "This folder overlaps another iCloud account's backup folder. Choose another.";
@@ -257,7 +258,7 @@ messages! {
     CHANNEL_SEND_FAILED = "The test message could not be sent. See the details.";
 
     // API tokens, webhooks and annotations.
-    INTEGRATION_ACCOUNT_NOT_VISIBLE = "You can only choose iCloud accounts you can see. Add yourself as a viewer first.";
+    INTEGRATION_ACCOUNT_NOT_VISIBLE = "You can only choose iCloud accounts you can see.";
     TOKEN_SCOPES_REQUIRED = "Choose at least one permission.";
     INTEGRATION_ACCOUNTS_REQUIRED = "Choose at least one iCloud account.";
     TOKEN_NAMESPACE_REQUIRED = "Writing annotations needs a namespace.";
@@ -406,6 +407,8 @@ messages! {
     AUDIT_ACCESS_REVOKE = "{actor} removed the access of {target} to an iCloud account.";
     AUDIT_ACCESS_FILES_GRANT = "{actor} let {target} see the files of an iCloud account.";
     AUDIT_ACCESS_FILES_REVOKE = "{actor} stopped {target} seeing the files of an iCloud account.";
+    AUDIT_ACCESS_SELF_GRANT_REMOVED = "The update removed the access {target} had given themself to an iCloud account.";
+    AUDIT_ACCESS_SELF_FILES_REMOVED = "The update stopped {target} seeing the files of an iCloud account, which they had let themself see.";
     AUDIT_FILES_ENABLE = "{actor} turned on the backup of files for an iCloud account.";
     AUDIT_FILES_DISABLE = "{actor} turned off the backup of files for an iCloud account.";
     AUDIT_FILES_UPDATE = "{actor} changed the files settings of an iCloud account.";

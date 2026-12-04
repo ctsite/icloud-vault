@@ -32,7 +32,8 @@ pub async fn roots(state: &AppState) -> ApiResult<Vec<PathBuf>> {
 pub struct AccountVault {
     pub id: String,
     pub name: String,
-    /// `owner`, `viewer` or `all`.
+    /// `owner` or `viewer` (`all` is no longer sent: nobody sees an
+    /// account without a grant).
     pub access: String,
     pub freed_bytes: i64,
     pub only_in_vault_count: i64,
@@ -154,8 +155,7 @@ pub async fn vault_summary(
     for (id, name, role, bytes, items, trash, _) in rows {
         let access = match role {
             Some(icv_catalog::AccessRole::Owner) => "owner",
-            Some(icv_catalog::AccessRole::Viewer) => "viewer",
-            None => "all",
+            Some(icv_catalog::AccessRole::Viewer) | None => "viewer",
         };
         if access == "owner" {
             sum.freed_bytes += bytes;

@@ -182,6 +182,7 @@ pub fn key_of(code: &str) -> Key {
         "root.last" => m::ROOT_LAST,
         "account.name_required" => m::ACCOUNT_NAME_REQUIRED,
         "owner.required" => m::OWNER_REQUIRED,
+        "access.self_grant_forbidden" => m::SELF_GRANT_FORBIDDEN,
         "folder.outside_roots" => m::FOLDER_OUTSIDE_ROOTS,
         "folder.name_invalid" => m::FOLDER_NAME_INVALID,
         "folder.in_use" => m::FOLDER_IN_USE,

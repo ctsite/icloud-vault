@@ -5,8 +5,8 @@
 //! account's files settings.
 //!
 //! Every read goes through the catalog with the caller's `Viewer`, which
-//! narrows it to the accounts whose files the caller sees (the owner, the
-//! super administrator, viewers with files; API tokens with `drive:read`).
+//! narrows it to the accounts whose files the caller sees (the owner,
+//! viewers with files; API tokens with `drive:read`).
 //! Anything else answers `404 not_found`, the same as what does not exist.
 //! Contents are served from the paths the catalog recorded, opened below
 //! the account's files folder without following links; `view` sends only
@@ -660,15 +660,12 @@ pub struct FileDetailView {
     pub can_remove: bool,
 }
 
-/// Whether the caller may change the files of an account: its owner, or
-/// the super administrator.
+/// Whether the caller may change the files of an account: its owner only,
+/// whatever their role.
 fn may_change(r: &icv_catalog::Reader<'_>, caller: &Caller, account: AccountId) -> bool {
     let Caller::User(s) = caller else {
         return false;
     };
-    if s.user.role == icv_catalog::Role::SuperAdmin {
-        return true;
-    }
     r.account_grants(account).is_ok_and(|g| {
         g.iter()
             .any(|g| g.user == s.user.id && g.role == icv_catalog::AccessRole::Owner)

@@ -98,8 +98,7 @@ pub struct VisibleAccount {
     pub display_name: String,
     pub status: AccountStatus,
     pub last_success_at: Option<i64>,
-    /// The viewing user's relation; `None` for an API token, and for an
-    /// account the super administrator sees without a grant.
+    /// The viewing user's relation; `None` for an API token.
     pub role: Option<AccessRole>,
 }
 
@@ -201,6 +200,15 @@ pub(crate) fn check_backup_dir(
         }
     }
     Ok(())
+}
+
+/// Why nobody may give themself access to an account.
+pub(crate) const SELF_GRANT: &str = "nobody may give themself access to an account";
+
+/// Whether `user` is the actor themself: the user acting, or the super
+/// administrator signed in as someone. The service is nobody.
+pub(crate) fn is_self(actor: &Actor, user: UserId) -> bool {
+    !actor.is_system() && (actor.user == Some(user) || actor.impersonator == Some(user))
 }
 
 pub(crate) fn owner_of(conn: &Connection, account: AccountId) -> Result<Option<UserId>> {
@@ -377,7 +385,8 @@ impl Writer<'_> {
     /// Adds an iCloud account without an owner. Only the service itself
     /// (its command line, before any user exists) may; an administrator
     /// assigns an owner later with [`Writer::grant_access`]. Until then
-    /// only the super administrator sees its photos.
+    /// nobody sees its photos (the server hands it to the super
+    /// administrator as soon as there is one).
     pub fn create_unowned_account(
         &mut self,
         actor: &Actor,
@@ -712,10 +721,13 @@ impl Writer<'_> {
     /// Gives `user` access to an account's photos, or changes it.
     ///
     /// Administrators may grant any role. The owner may add viewers. Making
-    /// someone owner turns the previous owner into a viewer. Every grant is
-    /// written to the audit log: a new owner as `account.owner_change`
-    /// (with the owner before, now a viewer), an administrator granting
-    /// themselves as `access.self_grant`, others as `access.grant`.
+    /// someone owner turns the previous owner into a viewer. Nobody gives
+    /// themself access, administrators included (nor the super
+    /// administrator signed in as someone, to either of the two); only the
+    /// service does, handing ownerless accounts to the super administrator.
+    /// Every grant is written to the audit log: a new owner as
+    /// `account.owner_change` (with the owner before, now a viewer), others
+    /// as `access.grant`. (Older logs also hold `access.self_grant`.)
     pub fn grant_access(
         &mut self,
         actor: &Actor,
@@ -724,6 +736,9 @@ impl Writer<'_> {
         role: AccessRole,
         now: i64,
     ) -> Result<()> {
+        if is_self(actor, user) {
+            return Err(Error::Forbidden(SELF_GRANT));
+        }
         let tx = self.tx()?;
         account_exists(&tx, account)?;
         if role == AccessRole::Owner {
@@ -782,7 +797,6 @@ impl Writer<'_> {
                 role == AccessRole::Owner
             ],
         )?;
-        let self_grant = actor.user == Some(user);
         let entry = if role == AccessRole::Owner {
             AuditEntry::new("account.owner_change").detail(json!({
                 "role": role,
@@ -792,12 +806,7 @@ impl Writer<'_> {
                 "previousOwnerIsViewer": before.is_some(),
             }))
         } else {
-            AuditEntry::new(if self_grant {
-                "access.self_grant"
-            } else {
-                "access.grant"
-            })
-            .detail(json!({ "role": role, "previous": previous }))
+            AuditEntry::new("access.grant").detail(json!({ "role": role, "previous": previous }))
         };
         audit::record(
             &tx,

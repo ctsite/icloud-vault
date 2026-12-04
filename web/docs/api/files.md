@@ -38,14 +38,14 @@ its account.
 Files are shared per iCloud account, like photos, but on their own: a
 user sees an account's files when they
 
-- own the account,
-- are the super administrator, or
+- own the account, or
 - are a viewer of the account **with files** (`files: true`, see
   [accounts.md](accounts.md), "Who can see it").
 
 A viewer who sees only the photos does not see the files, also once the
-owner turns the backup of files on. Other administrators see no files
-without a grant of their own (with files), which is audited.
+owner turns the backup of files on. Administrators, the super administrator
+included (**changed** 2026-12-04), see no files of accounts they were not
+given, and cannot give themselves access.
 
 Everything below answers as if the item did not exist (`404 not_found`)
 for an account whose files the user does not see: folders, items, their
@@ -220,7 +220,7 @@ FileDetail = FileItem & {
   contentUrl: string | null,        // GET it to download (null while not on the NAS)
   viewUrl: string | null,           // for `preview` image, pdf, video, audio
   textUrl: string | null,           // for `preview` text
-  canRemove: boolean                // the account's owner or the super administrator
+  canRemove: boolean                // the account's owner (only)
 }
 
 FileVersion = {
@@ -328,7 +328,7 @@ removed, nested, vaultOnly }`
   stay as they are. Nothing changes in iCloud; the files stay on the NAS
   until they are cleared.
 - `403 files.remove_forbidden` when any item's account is one the user may
-  not change (only its owner and the super administrator may); nothing is
+  not change (only its owner may); nothing is
   removed. `404 not_found` and `422 validation.failed` as for archives.
 
 Event: `files.changed` `{ reason: 'removed' }`. Audit: `files.trash`.
@@ -562,15 +562,15 @@ trashCount }` over the user's own accounts ([../api.md](../api.md)).
 
 ## Errors
 
-| Code                     | Status | Message                                                                                          | `args`               |
-| ------------------------ | ------ | ------------------------------------------------------------------------------------------------ | -------------------- |
-| `files.remove_forbidden` | 403    | Only the account's owner or the super administrator can remove its files from the vault.         |                      |
-| `files.trash_forbidden`  | 403    | Only the account's owner or the super administrator can restore or clear its files in the trash. |                      |
-| `files.zip_large`        | 409    | This archive holds {count} files, {sizeBytes} in all. Confirm to download it.                    | `count`, `sizeBytes` |
-| `files.no_preview`       | 409    | This kind of file can't be previewed on the website.                                             |                      |
-| `files.unavailable`      | 409    | iCloud Drive can't be read on the web for this account. Advanced Data Protection may be on.      |                      |
-| `files.icloud_busy`      | 503    | iCloud is busy. Try again in a few minutes.                                                      | `retryAfterSeconds`  |
-| `files.folder_fixed`     | field  | The files folder can't be changed once it is set.                                                |                      |
+| Code                     | Status | Message                                                                                     | `args`               |
+| ------------------------ | ------ | ------------------------------------------------------------------------------------------- | -------------------- |
+| `files.remove_forbidden` | 403    | Only the account's owner can remove its files from the vault.                               |                      |
+| `files.trash_forbidden`  | 403    | Only the account's owner can restore or clear its files in the trash.                       |                      |
+| `files.zip_large`        | 409    | This archive holds {count} files, {sizeBytes} in all. Confirm to download it.               | `count`, `sizeBytes` |
+| `files.no_preview`       | 409    | This kind of file can't be previewed on the website.                                        |                      |
+| `files.unavailable`      | 409    | iCloud Drive can't be read on the web for this account. Advanced Data Protection may be on. |                      |
+| `files.icloud_busy`      | 503    | iCloud is busy. Try again in a few minutes.                                                 | `retryAfterSeconds`  |
+| `files.folder_fixed`     | field  | The files folder can't be changed once it is set.                                           |                      |
 
 ## Events
 

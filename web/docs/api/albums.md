@@ -14,9 +14,9 @@ The shapes follow the catalog's read API (`crates/icv-catalog/src/query.rs`:
 ## Who sees what
 
 Everything here is narrowed to the iCloud accounts whose photos the user
-sees: the accounts they own, those shared with them (viewer), and every
-account for the super administrator. Other administrators see only the
-accounts they were given (`access: 'none'` on the account list means none
+sees: the accounts they own and those shared with them (viewer).
+Administrators, the super administrator included, see only the accounts
+they were given (`access: 'none'` on the account list means none
 of its photos, albums, names or counts).
 
 - `accounts` (comma-separated ids; `account`, one id, is accepted too)

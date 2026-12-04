@@ -447,19 +447,19 @@
   },
   {
     "args": [],
-    "message": "Only the account's owner or the super administrator can remove its files from the vault."
+    "message": "Only the account's owner can remove its files from the vault."
   },
   {
     "args": [],
-    "message": "Only the account's owner or the super administrator can remove its photos from the vault."
+    "message": "Only the account's owner can remove its photos from the vault."
   },
   {
     "args": [],
-    "message": "Only the account's owner or the super administrator can restore or clear its files in the trash."
+    "message": "Only the account's owner can restore or clear its files in the trash."
   },
   {
     "args": [],
-    "message": "Only the account's owner or the super administrator can restore or clear its photos in the trash."
+    "message": "Only the account's owner can restore or clear its photos in the trash."
   },
   {
     "args": [
@@ -907,6 +907,18 @@
     "message": "The test message could not be sent. See the details."
   },
   {
+    "args": [
+      "target"
+    ],
+    "message": "The update removed the access {target} had given themself to an iCloud account."
+  },
+  {
+    "args": [
+      "target"
+    ],
+    "message": "The update stopped {target} seeing the files of an iCloud account, which they had let themself see."
+  },
+  {
     "args": [],
     "message": "The upgrade stopped before the service was restarted, so nothing changed."
   },
@@ -1293,7 +1305,11 @@
   },
   {
     "args": [],
-    "message": "You can only choose iCloud accounts you can see. Add yourself as a viewer first."
+    "message": "You can only choose iCloud accounts you can see."
+  },
+  {
+    "args": [],
+    "message": "You can't give yourself access to an iCloud account. Its owner can share it with you."
   },
   {
     "args": [],

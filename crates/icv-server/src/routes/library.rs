@@ -17,8 +17,8 @@ use http::StatusCode;
 use icv_catalog::time::Day;
 use icv_catalog::{
     AccountId, AlbumId, Area, AssetId, Cursor, LibraryId, ListGranularity, ListItem, ListOrder,
-    ListQuery, MediaFlags, MediaKind, MediaTypes, Narrowing, PageAt, PersonId, Role, SmartAlbum,
-    User, UserId, Viewer,
+    ListQuery, MediaFlags, MediaKind, MediaTypes, Narrowing, PageAt, PersonId, SmartAlbum, User,
+    UserId, Viewer,
 };
 use icv_engine::{EngineError, PurgeSelection};
 use serde::{Deserialize, Serialize};
@@ -832,16 +832,13 @@ fn parse_ids(ids: &[String], max: usize) -> ApiResult<Vec<AssetId>> {
     Ok(out)
 }
 
-/// Whether the user may change the vault of an account: its owner, or the
-/// super administrator.
+/// Whether the user may change the vault of an account: its owner only,
+/// whatever their role.
 fn may_change(
     r: &icv_catalog::Reader<'_>,
     user: &User,
     account: AccountId,
 ) -> icv_catalog::Result<bool> {
-    if user.role == Role::SuperAdmin {
-        return Ok(true);
-    }
     Ok(r.account_grants(account)?
         .iter()
         .any(|g| g.user == user.id && g.role == icv_catalog::AccessRole::Owner))
@@ -1041,7 +1038,7 @@ pub async fn purge_items(
 #[serde(deny_unknown_fields)]
 pub struct EmptyTrash {
     /// Only these accounts' trash; without it, every account the user may
-    /// clear (owned; every account for the super administrator).
+    /// clear (those they own).
     pub accounts: Option<Vec<String>>,
 }
 

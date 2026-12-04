@@ -118,6 +118,20 @@ pub fn world() -> World {
     }
 }
 
+/// Alice and Bob share their accounts (photos and files) with the super
+/// administrator, who otherwise sees neither: tests that read everything
+/// through one viewer use root after this.
+#[allow(dead_code)]
+pub fn share_with_root(w: &World) {
+    let mut wr = w.cat.writer().unwrap();
+    for (owner, account) in [(w.alice, w.acc_a), (w.bob, w.acc_b)] {
+        wr.grant_access(&Actor::user(owner), account, w.root, AccessRole::Viewer, T0)
+            .unwrap();
+        wr.set_viewer_files(&Actor::user(owner), account, w.root, true, T0)
+            .unwrap();
+    }
+}
+
 pub fn file(kind: FileKind, destination: Destination, checksum: &str) -> RemoteFile {
     RemoteFile {
         kind,

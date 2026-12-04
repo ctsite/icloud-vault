@@ -176,7 +176,7 @@ async fn removing_restoring_and_clearing_follow_the_contract() {
     assert_eq!((r.status, r.code()), (403, "library.trash_forbidden"));
     assert_eq!(
         r.body["message"],
-        "Only the account's owner or the super administrator can restore or clear its photos in the trash."
+        "Only the account's owner can restore or clear its photos in the trash."
     );
     let r = l
         .bob

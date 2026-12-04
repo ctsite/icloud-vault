@@ -265,6 +265,7 @@ fn new_coordinates_are_named_again_and_the_same_ones_not() {
 #[test]
 fn the_backfill_names_items_in_batches_without_events() {
     let w = world();
+    share_with_root(&w);
     let v = viewer(&w.cat, w.alice);
     // Written by a version without places: hidden, trashed and in another
     // account too.

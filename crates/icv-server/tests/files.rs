@@ -222,6 +222,16 @@ async fn world() -> World {
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
     settled(&dee, &d, "ok").await;
+    // Ann shares her photos and files with the super administrator, who
+    // makes the tokens below (only for what they see).
+    let root_user = my_id(&root).await;
+    let r = ann
+        .put(
+            &format!("/api/v1/accounts/{a}/viewers/{root_user}"),
+            json!({"files": true}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
     World {
         fake,
         sample,

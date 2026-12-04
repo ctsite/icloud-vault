@@ -536,6 +536,23 @@ async fn sessions_expire_one_per_apple_id_and_users_may_be_kept_from_linking() {
     let r = start(&ann, link_body()).await;
     assert_eq!((r.status, r.code()), (403, "link.not_allowed"));
     let session = verified_session(&fake, &root, APPLE_ID, APPLE_PASSWORD, json!({})).await;
+    // Not with themself among the viewers of someone else's account.
+    let root_id = my_id(&root).await;
+    let r = root
+        .post(
+            "/api/v1/accounts",
+            json!({
+                "session": session, "name": "Meiling", "ownerId": bob_id.to_string(),
+                "backupFolder": t.photos().join("meiling").display().to_string(),
+                "viewerIds": [root_id],
+            }),
+        )
+        .await;
+    assert_eq!(
+        r.body["fields"]["viewerIds"]["code"], "access.self_grant_forbidden",
+        "{}",
+        r.text
+    );
     let r = root
         .post(
             "/api/v1/accounts",

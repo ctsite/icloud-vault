@@ -12,6 +12,7 @@ use serde_json::json;
 /// and annotations that differ.
 fn world_with_metadata() -> (World, Vec<AssetId>, Vec<AssetId>) {
     let w = world();
+    share_with_root(&w);
     name_places(&w.cat, &["alpaca bay", "albatross bay"]);
     for (place, lib, prefix, word, camera) in [
         (0, w.lib_a, "a", "alpaca", "Alpha Cam"),

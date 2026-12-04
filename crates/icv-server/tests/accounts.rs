@@ -103,14 +103,15 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
     );
     assert!(ids(&w.cat.get("/api/v1/accounts").await).is_empty());
     assert!(ids(&w.ada.get("/api/v1/accounts").await).is_empty());
-    assert_eq!(
-        ids(&w.root.get("/api/v1/accounts").await),
-        vec![(a.clone(), "all".into())]
-    );
-    assert_eq!(
-        ids(&w.ada.get("/api/v1/accounts?scope=manage").await),
-        vec![(a.clone(), "none".into())]
-    );
+    // The super administrator, like any administrator, sees only what is
+    // theirs or shared with them, and manages the rest.
+    assert!(ids(&w.root.get("/api/v1/accounts").await).is_empty());
+    for c in [&w.ada, &w.root] {
+        assert_eq!(
+            ids(&c.get("/api/v1/accounts?scope=manage").await),
+            vec![(a.clone(), "none".into())]
+        );
+    }
     assert_eq!(w.cat.get("/api/v1/accounts?scope=manage").await.status, 403);
     // One account.
     let r = w.ann.get(&path).await;
@@ -133,6 +134,18 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
     let r = w.ada.get(&path).await;
     assert_eq!((r.status, r.body["access"].clone()), (200, json!("none")));
     assert_eq!(r.body["canManage"], true);
+    // The super administrator gets an administrator's answer, word for word.
+    let mut as_root = w.root.get(&path).await.body;
+    let mut as_ada = r.body.clone();
+    for v in [&mut as_root, &mut as_ada] {
+        v.as_object_mut().unwrap().remove("nextRunAt");
+        // The disk's free space moves between two reads.
+        v["backupFolder"]
+            .as_object_mut()
+            .unwrap()
+            .remove("freeBytes");
+    }
+    assert_eq!(as_root, as_ada);
     // Changing it: the owner and administrators; a viewer is refused, a
     // stranger does not even find it.
     let change = json!({"name": "Ann's photos"});
@@ -143,6 +156,39 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
         (r.status, r.body["name"].clone()),
         (200, json!("Ann's photos"))
     );
+    // Album names in the filters are the library's: those who only manage
+    // the account see none, and leave them as they are.
+    let r = w
+        .ann
+        .patch(
+            &path,
+            json!({"filters": {"albums": ["Family"], "from": null, "to": null, "media": []}}),
+        )
+        .await;
+    assert_eq!(r.body["filters"]["albums"], json!(["Family"]), "{}", r.text);
+    for c in [&w.ada, &w.root] {
+        assert_eq!(c.get(&path).await.body["filters"]["albums"], json!([]));
+    }
+    let r = w
+        .ada
+        .patch(
+            &path,
+            json!({"filters": {"albums": [], "from": null, "to": null, "media": ["photo"]}}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["filters"]["albums"], json!([]));
+    let mine = w.ann.get(&path).await.body["filters"].clone();
+    assert_eq!(
+        (mine["albums"].clone(), mine["media"].clone()),
+        (json!(["Family"]), json!(["photo"]))
+    );
+    w.ann
+        .patch(
+            &path,
+            json!({"filters": {"albums": [], "from": null, "to": null, "media": []}}),
+        )
+        .await;
     for p in [
         "sync",
         "sync/pause",
@@ -173,11 +219,22 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
         "{names:?}"
     );
     assert!(
-        !names.contains(&"root"),
-        "the super administrator sees it anyway"
+        names.contains(&"root"),
+        "the super administrator is shared with like anyone"
     );
-    // Viewers: the owner adds and removes; an administrator adding
-    // themself is audited as such.
+    // ...but not the caller.
+    let r = w.ada.get(&cand).await;
+    let names: Vec<&str> = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["username"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"root") && !names.contains(&"ada"),
+        "{names:?}"
+    );
+    // Viewers: the owner adds and removes; nobody adds themself.
     let cat_path = format!("{path}/viewers/{}", w.cat_id);
     assert_eq!(w.bob.put(&cat_path, json!({})).await.status, 403);
     let r = w.ann.send(reqwest::Method::PUT, &cat_path, None).await;
@@ -198,27 +255,85 @@ async fn each_kind_of_user_sees_and_manages_what_they_may() {
         )
         .await;
     assert_eq!((r.status, r.code()), (409, "account.owner_is_not_viewer"));
+    let root_id = w.root.get("/api/v1/me").await.body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (c, id) in [(&w.ada, w.ada_id.to_string()), (&w.root, root_id.clone())] {
+        for body in [None, Some(json!({"files": true}))] {
+            let r = c
+                .send(reqwest::Method::PUT, &format!("{path}/viewers/{id}"), body)
+                .await;
+            assert_eq!(
+                (r.status, r.code()),
+                (403, "access.self_grant_forbidden"),
+                "{}",
+                r.text
+            );
+        }
+        let r = c.put(&format!("{path}/owner"), json!({"userId": id})).await;
+        assert_eq!(
+            (r.status, r.code()),
+            (403, "access.self_grant_forbidden"),
+            "{}",
+            r.text
+        );
+        assert!(ids(&c.get("/api/v1/accounts").await).is_empty());
+    }
+    // Nor files for themself once the owner shared the photos.
+    let ada_path = format!("{path}/viewers/{}", w.ada_id);
+    assert_eq!(
+        w.ann
+            .send(reqwest::Method::PUT, &ada_path, None)
+            .await
+            .status,
+        200
+    );
+    let r = w.ada.put(&ada_path, json!({"files": true})).await;
+    assert_eq!(r.code(), "access.self_grant_forbidden", "{}", r.text);
+    // Removing themself is fine.
+    assert_eq!(w.ada.delete(&ada_path).await.status, 200);
+    assert!(ids(&w.ada.get("/api/v1/accounts").await).is_empty());
+    // Others they still add.
+    let r = w.ada.send(reqwest::Method::PUT, &cat_path, None).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(w.ada.delete(&cat_path).await.status, 200);
+    // Signed in as Ada, the super administrator adds neither of the two,
+    // and the picker offers neither.
     let r = w
-        .ada
-        .send(
-            reqwest::Method::PUT,
-            &format!("{path}/viewers/{}", w.ada_id),
-            None,
-        )
+        .root
+        .post_empty(&format!("/api/v1/users/{}/impersonate", w.ada_id))
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
+    for id in [w.ada_id.to_string(), root_id.clone()] {
+        let r = w
+            .root
+            .send(reqwest::Method::PUT, &format!("{path}/viewers/{id}"), None)
+            .await;
+        assert_eq!(r.code(), "access.self_grant_forbidden", "{}", r.text);
+        let r = w
+            .root
+            .put(&format!("{path}/owner"), json!({"userId": id}))
+            .await;
+        assert_eq!(r.code(), "access.self_grant_forbidden", "{}", r.text);
+    }
+    let r = w.root.get(&cand).await;
+    let names: Vec<&str> = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["username"].as_str().unwrap())
+        .collect();
+    assert!(
+        !names.contains(&"root") && !names.contains(&"ada") && names.contains(&"cat"),
+        "{names:?}"
+    );
+    assert_eq!(
+        w.root.delete("/api/v1/session/impersonation").await.status,
+        200
+    );
     let audit = w.root.get("/api/v1/audit?action=access.self_grant").await;
-    assert_eq!(
-        audit.body["items"].as_array().unwrap().len(),
-        1,
-        "{}",
-        audit.text
-    );
-    assert_eq!(
-        ids(&w.ada.get("/api/v1/accounts").await),
-        vec![(a.clone(), "viewer".into())]
-    );
-    w.ada.delete(&format!("{path}/viewers/{}", w.ada_id)).await;
+    assert!(audit.body["items"].as_array().unwrap().is_empty());
     // Removing: administrators only; erasing the files needs the name
     // typed, keeping them (no body) does not.
     let r = w.ann.delete(&path).await;
@@ -868,17 +983,16 @@ async fn the_vault_in_numbers_follows_who_sees_what() {
         "{}",
         bob.text
     );
-    // Nothing for others; the super administrator sees it as "all".
-    let cat = w.cat.get("/api/v1/vault/summary").await;
-    assert!(cat.body["accounts"].as_array().unwrap().is_empty());
-    assert!(
-        w.ada.get("/api/v1/vault/summary").await.body["accounts"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-    let root = w.root.get("/api/v1/vault/summary").await;
-    assert_eq!(root.body["accounts"][0]["access"], "all");
+    // Nothing for others, the super administrator included.
+    for c in [&w.cat, &w.ada, &w.root] {
+        let r = c.get("/api/v1/vault/summary").await;
+        assert!(
+            r.body["accounts"].as_array().unwrap().is_empty(),
+            "{}",
+            r.text
+        );
+        assert_eq!(r.body["onlyInVaultCount"], 0);
+    }
     // The account's page says the same.
     let d = w.ann.get(&format!("/api/v1/accounts/{}", w.account)).await;
     assert_eq!(d.body["vault"]["onlyInVaultCount"], 2);

@@ -262,7 +262,7 @@ impl Engine {
     }
 
     /// Removes photos from the vault: they go to its trash (restorable for
-    /// the account's trash period). The owner or the super administrator.
+    /// the account's trash period). The owner.
     pub async fn trash(
         &self,
         actor: &Actor,

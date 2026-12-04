@@ -84,7 +84,29 @@ async fn api_tokens_are_shown_once_bounded_and_revoked() {
         (403, "integration.account_not_visible")
     );
 
-    // The super administrator sees every account and may give one.
+    // So is the super administrator, until Ann shares it with them.
+    let r = root
+        .post(
+            "/api/v1/tokens",
+            json!({"name": "x", "scopes": ["catalog:read"], "accounts": [acc.to_string()]}),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code()),
+        (403, "integration.account_not_visible")
+    );
+    let root_id: i64 = my_id(&root).await.parse().unwrap();
+    t.catalog
+        .writer()
+        .unwrap()
+        .grant_access(
+            &icv_catalog::Actor::user(icv_catalog::UserId::new(ann_id)),
+            icv_catalog::AccountId::new(acc),
+            icv_catalog::UserId::new(root_id),
+            icv_catalog::AccessRole::Viewer,
+            0,
+        )
+        .unwrap();
     let r = root
         .post(
             "/api/v1/tokens",
@@ -205,6 +227,21 @@ async fn sync_both(s: &Synced) {
     }
 }
 
+/// Ann and Bob share their accounts with the super administrator, who sets
+/// up the integrations (only for what they see, like anyone).
+async fn share_with_root(s: &Synced) {
+    let root_id = my_id(&s.root).await;
+    for (c, acc) in [(&s.ann, &s.a), (&s.bob, &s.b)] {
+        let r = c
+            .put(
+                &format!("/api/v1/accounts/{acc}/viewers/{root_id}"),
+                json!({}),
+            )
+            .await;
+        assert!(r.status < 300, "{}", r.text);
+    }
+}
+
 /// [`synced`] before the first sync.
 async fn linked(n: usize, f: impl FnOnce(&mut icv_server::ServerOptions)) -> Synced {
     let fake = icv_testkit::Fake::start();
@@ -279,6 +316,7 @@ async fn token(
 #[tokio::test]
 async fn annotations_are_written_back_found_and_kept_to_their_token() {
     let s = synced(12, |_| {}).await;
+    share_with_root(&s).await;
     let (root, ann, bob) = (&s.root, &s.ann, &s.bob);
     let tagger = token(
         root,
@@ -455,6 +493,43 @@ async fn annotations_are_written_back_found_and_kept_to_their_token() {
     )
     .await;
     assert_eq!((r.status, r.code()), (404, "not_found"));
+    // The super administrator's alike: made while Ann shared the account,
+    // it reaches nothing once she stops.
+    let root_id = my_id(root).await;
+    let viewer = format!("/api/v1/accounts/{}/viewers/{root_id}", s.a);
+    let r = ann.put(&viewer, json!({})).await;
+    assert!(r.status < 300, "{}", r.text);
+    let root_token = token(
+        root,
+        "Root's",
+        &["catalog:read", "annotations:write"],
+        &[&s.a],
+        Some("root"),
+    )
+    .await;
+    let root_path = format!("/api/v1/assets/{item}/annotations/root");
+    let r = bearer(
+        &c,
+        Method::PUT,
+        &root_path,
+        &root_token,
+        Some(json!({"labels": ["x"]})),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    ann.delete(&viewer).await;
+    let r = bearer(
+        &c,
+        Method::PUT,
+        &root_path,
+        &root_token,
+        Some(json!({"labels": ["y"]})),
+    )
+    .await;
+    assert_eq!((r.status, r.code()), (404, "not_found"));
+    // Shared again: the tagger, root's too, reaches it again.
+    let r = ann.put(&viewer, json!({})).await;
+    assert!(r.status < 300, "{}", r.text);
 
     // Deleted: gone from search; not deleted twice.
     let r = bearer(&c, Method::DELETE, &path, &tagger, None).await;
@@ -538,6 +613,21 @@ async fn webhooks_are_signed_scoped_retried_and_logged() {
     let receiver = Capture::start();
     let batch_receiver = Capture::start();
     let url = format!("{}/hook", receiver.base());
+    // The super administrator, like anyone, chooses only accounts shared
+    // with them: Ann and Bob share theirs.
+    let r = root
+        .post(
+            "/api/v1/webhooks",
+            json!({"name": "x", "url": url, "accounts": [s.a], "events": ["asset.added"]}),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code()),
+        (403, "integration.account_not_visible"),
+        "{}",
+        r.text
+    );
+    share_with_root(&s).await;
 
     // What a request must hold.
     let r = root
@@ -846,6 +936,7 @@ async fn webhooks_are_signed_scoped_retried_and_logged() {
 #[tokio::test]
 async fn events_are_pulled_after_a_cursor_within_the_callers_reach() {
     let s = linked(10, |_| {}).await;
+    share_with_root(&s).await;
     let root = &s.root;
     let reader = token(root, "Puller", &["catalog:read"], &[&s.a], None).await;
     let files_only = token(root, "Files", &["files:read"], &[&s.a], None).await;
@@ -951,6 +1042,7 @@ async fn events_are_pulled_after_a_cursor_within_the_callers_reach() {
 #[tokio::test]
 async fn new_photos_reach_the_example_tagger_and_its_labels_are_searchable() {
     let s = linked(8, |_| {}).await;
+    share_with_root(&s).await;
     let root = &s.root;
     let secret_token = token(
         root,

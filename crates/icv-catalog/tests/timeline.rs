@@ -379,7 +379,7 @@ fn search_by_annotation_namespace() {
         .writer()
         .unwrap()
         .grant_access(
-            &Actor::user(w.admin),
+            &Actor::user(w.alice),
             w.acc_a,
             w.admin,
             AccessRole::Viewer,

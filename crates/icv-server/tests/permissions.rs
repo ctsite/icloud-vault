@@ -17,7 +17,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::*;
-use icv_catalog::{AccountId, AccountStatus, Actor, NewApiToken, TokenScope, UserId};
+use icv_catalog::{AccessRole, AccountId, AccountStatus, Actor, NewApiToken, TokenScope, UserId};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -980,6 +980,21 @@ async fn every_route_against_every_kind_of_caller() {
         .unwrap()
         .parse()
         .unwrap();
+    // Shared with the super administrator, who makes the token (only for
+    // what they see, like anyone).
+    let mut w = t.catalog.writer().unwrap();
+    let owner = Actor::user(UserId::new(user_id));
+    w.grant_access(
+        &owner,
+        AccountId::new(acc),
+        UserId::new(root_id),
+        AccessRole::Viewer,
+        0,
+    )
+    .unwrap();
+    w.set_viewer_files(&owner, AccountId::new(acc), UserId::new(root_id), true, 0)
+        .unwrap();
+    drop(w);
     let (token, hash, hint) = icv_server::auth::new_api_token();
     t.catalog
         .writer()
@@ -1232,8 +1247,8 @@ async fn principals_see_only_their_own_accounts_and_notifications() {
     assert_eq!(accounts(&bob).await, vec![b]);
     // An administrator sees no photos without a grant of their own.
     assert_eq!(accounts(&admin).await, Vec::<i64>::new());
-    // The super administrator sees all.
-    assert_eq!(accounts(&root).await, vec![a, b]);
+    // Nor the super administrator: only what is shared with them.
+    assert_eq!(accounts(&root).await, Vec::<i64>::new());
     // A token reaches no further than its creator: an administrator
     // without a grant cannot make one for ann's account at all.
     let (_, hash, _) = icv_server::auth::new_api_token();
@@ -1251,6 +1266,34 @@ async fn principals_see_only_their_own_accounts_and_notifications() {
         0,
     );
     assert!(refused.is_err());
+    // Nor the super administrator, until ann shares it.
+    let (_, hash, _) = icv_server::auth::new_api_token();
+    let refused = t.catalog.writer().unwrap().create_api_token(
+        &Actor::user(UserId::new(root_id)),
+        &NewApiToken {
+            name: "x",
+            token_hash: &hash,
+            hint: None,
+            scopes: &[TokenScope::CatalogRead],
+            accounts: &[AccountId::new(a)],
+            namespace: None,
+            expires_at: None,
+        },
+        0,
+    );
+    assert!(refused.is_err());
+    t.catalog
+        .writer()
+        .unwrap()
+        .grant_access(
+            &Actor::user(UserId::new(ann_id)),
+            AccountId::new(a),
+            UserId::new(root_id),
+            AccessRole::Viewer,
+            0,
+        )
+        .unwrap();
+    assert_eq!(accounts(&root).await, vec![a]);
     let (token, hash, _) = icv_server::auth::new_api_token();
     t.catalog
         .writer()

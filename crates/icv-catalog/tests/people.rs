@@ -294,6 +294,7 @@ fn renames_merges_and_late_people_change_what_is_found() {
 #[test]
 fn people_are_seen_only_by_those_who_see_their_library() {
     let w = world();
+    share_with_root(&w);
     let (x, _, _) = family(&w);
     let alex = person_id(&w, ALEX);
     // Bob does not see account A: no suggestion, no photos by the filter
@@ -619,6 +620,7 @@ fn an_upgrade_reads_the_kept_records_again_for_their_faces() {
 #[test]
 fn face_crops_of_named_people_are_fetched_as_avatars() {
     let w = world();
+    share_with_root(&w);
     let crop = |record: &str, person: &str, fp: &str, rejected: Option<&str>| {
         RecordChange::FaceCrop(FaceCropRecord {
             record_name: record.into(),

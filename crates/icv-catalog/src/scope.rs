@@ -9,12 +9,12 @@
 //! `Viewer` kept across a long export.
 //!
 //! The scope of a user is the set of accounts in `account_access` for that
-//! user; administrators get nothing more. The one exception is the super
-//! administrator, whose scope is every account, for as long as they hold
-//! the role. The scope of a token is the token's accounts that its creator
-//! may still see, with the token's own permissions. Hidden photos are in
-//! scope only for a web session whose password was confirmed again
-//! recently, also for the super administrator; API tokens never see them.
+//! user, whatever their role: administrators, the super administrator
+//! included, get nothing more (the super administrator sees someone else's
+//! photos only by signing in as them). The scope of a token is the token's
+//! accounts that its creator may still see, with the token's own
+//! permissions. Hidden photos are in scope only for a web session whose
+//! password was confirmed again recently; API tokens never see them.
 
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 
@@ -126,7 +126,7 @@ pub(crate) struct Scope {
     pub annotations_write: bool,
     pub namespace: Option<String>,
     /// Sorted: the accounts whose iCloud Drive backup the viewer sees
-    /// (owner, super administrator, viewer with files; for a token, those
+    /// (owner, viewer with files; for a token, those
     /// of its accounts its creator sees the files of, with `drive:read`).
     pub drive_accounts: Vec<AccountId>,
     /// Users always; tokens with `drive:read`.
@@ -220,7 +220,7 @@ impl Scope {
 pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Scope> {
     let (accounts, hidden, perms, namespace, drive_accounts) = match viewer.principal {
         Principal::User(user) => {
-            let Some(role) = active_role(conn, user)? else {
+            if active_role(conn, user)?.is_none() {
                 return Err(Error::Unauthenticated);
             };
             let hidden = match viewer.session {
@@ -236,8 +236,8 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
                     s.elevated_until.is_some_and(|t| t > now)
                 }
             };
-            let accounts = accounts_of(conn, user, role)?;
-            let drive = drive_accounts_of(conn, user, role)?;
+            let accounts = accounts_of(conn, user)?;
+            let drive = drive_accounts_of(conn, user)?;
             (accounts, hidden, (true, true, false, true), None, drive)
         }
         Principal::ApiToken(token) => {
@@ -251,12 +251,11 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
                 return Err(Error::Unauthenticated);
             };
             let creator = UserId::new(creator);
-            let creator_role = match active_role(conn, creator)? {
-                Some(role) if expires_at.is_none_or(|t| t > now) => role,
-                _ => return Err(Error::Unauthenticated),
-            };
+            if active_role(conn, creator)?.is_none() || expires_at.is_some_and(|t| t <= now) {
+                return Err(Error::Unauthenticated);
+            }
             // The token's accounts, as far as its creator may see them now.
-            let visible = accounts_of(conn, creator, creator_role)?;
+            let visible = accounts_of(conn, creator)?;
             let accounts = {
                 let mut stmt = conn.prepare_cached(
                     "SELECT account_id FROM api_token_accounts WHERE token_id = ?1
@@ -272,7 +271,7 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
                 .collect::<rusqlite::Result<_>>()?;
             let has = |s: TokenScope| scopes.iter().any(|x| x == s.as_str());
             let drive = if has(TokenScope::DriveRead) {
-                let seen = drive_accounts_of(conn, creator, creator_role)?;
+                let seen = drive_accounts_of(conn, creator)?;
                 accounts
                     .iter()
                     .filter(|a| seen.binary_search(a).is_ok())
@@ -356,43 +355,26 @@ fn user_active(conn: &Connection, user: UserId) -> Result<bool> {
     Ok(active_role(conn, user)?.is_some())
 }
 
-/// The accounts a user may see photos of, sorted: every account for the
-/// super administrator, otherwise those granted in `account_access`.
-pub(crate) fn accounts_of(conn: &Connection, user: UserId, role: Role) -> Result<Vec<AccountId>> {
-    let (sql, args): (&str, Vec<i64>) = if role == Role::SuperAdmin {
-        ("SELECT id FROM accounts ORDER BY id", vec![])
-    } else {
-        (
-            "SELECT account_id FROM account_access WHERE user_id = ?1 ORDER BY account_id",
-            vec![user.get()],
-        )
-    };
+/// The accounts a user may see photos of, sorted: those granted to them in
+/// `account_access` (owned or shared with them), whatever their role.
+pub(crate) fn accounts_of(conn: &Connection, user: UserId) -> Result<Vec<AccountId>> {
     Ok(conn
-        .prepare_cached(sql)?
-        .query_map(params_from_iter(args), |r| r.get(0))?
+        .prepare_cached(
+            "SELECT account_id FROM account_access WHERE user_id = ?1 ORDER BY account_id",
+        )?
+        .query_map([user], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The accounts a user sees the files of, sorted: every account for the
-/// super administrator, otherwise those they own and those they view with
-/// files.
-pub(crate) fn drive_accounts_of(
-    conn: &Connection,
-    user: UserId,
-    role: Role,
-) -> Result<Vec<AccountId>> {
-    let (sql, args): (&str, Vec<i64>) = if role == Role::SuperAdmin {
-        ("SELECT id FROM accounts ORDER BY id", vec![])
-    } else {
-        (
+/// The accounts a user sees the files of, sorted: those they own and those
+/// they view with files.
+pub(crate) fn drive_accounts_of(conn: &Connection, user: UserId) -> Result<Vec<AccountId>> {
+    Ok(conn
+        .prepare_cached(
             "SELECT account_id FROM account_access
              WHERE user_id = ?1 AND (role = 'owner' OR files = 1) ORDER BY account_id",
-            vec![user.get()],
-        )
-    };
-    Ok(conn
-        .prepare_cached(sql)?
-        .query_map(params_from_iter(args), |r| r.get(0))?
+        )?
+        .query_map([user], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -536,7 +518,7 @@ mod tests {
 
     /// The catalog refuses to disable the super administrator, but if the
     /// column says so anyway (a restored backup, a manual edit), the
-    /// blanket access ends with it.
+    /// access to their own accounts ends with it.
     #[test]
     fn a_disabled_super_administrator_sees_nothing() {
         let catalog = Catalog::open_in_memory().unwrap();
@@ -562,7 +544,9 @@ mod tests {
                 .execute_batch(
                     "INSERT INTO accounts (id, display_name, apple_id, backup_dir, layout_template,
                                            created_at, updated_at)
-                     VALUES (1, 'a', 'a@example.invalid', '/p/a', 'x', 0, 0)",
+                     VALUES (1, 'a', 'a@example.invalid', '/p/a', 'x', 0, 0);
+                     INSERT INTO account_access (account_id, user_id, role, granted_at)
+                     VALUES (1, 1, 'owner', 0)",
                 )
                 .unwrap();
         }

@@ -32,7 +32,7 @@ use crate::link::{self, AppleSessionView, Purpose};
 use crate::messages::{self as m, Message};
 use crate::routes::accounts::{
     AccountDetail, FiltersView, ScheduleView, VersionsView, WindowView, check_filters,
-    check_schedule, detail, load,
+    check_schedule, detail, is_self, load,
 };
 use crate::routes::views::{UserSummary, display_name};
 use crate::state::AppState;
@@ -579,6 +579,12 @@ pub async fn create_account(
             .await?;
         if !known {
             err = err.field("viewerIds", "value.invalid");
+        } else if viewers
+            .iter()
+            .any(|v| Some(*v) != owner_user.as_ref().map(|o| o.id) && is_self(&s, *v))
+        {
+            // Nobody adds themself as a viewer of an account they do not own.
+            err = err.field("viewerIds", "access.self_grant_forbidden");
         }
     }
     let (Some(name), Some(owner_user), Some(folder), Some(schedule), Some(filters), Some(mode)) =

@@ -367,12 +367,19 @@ fn the_vault_trash() {
         state_of(&w.cat, w.lib_a, "x"),
         Some((IcloudState::Present, Area::Trash))
     );
-    // Restored by the super administrator; trashed again.
+    // Not by the super administrator, only by the owner; trashed again.
+    assert!(matches!(
+        w.cat
+            .writer()
+            .unwrap()
+            .restore_assets(&Actor::user(w.root), w.acc_a, &[x], T0),
+        Err(Error::Forbidden(_))
+    ));
     assert_eq!(
         w.cat
             .writer()
             .unwrap()
-            .restore_assets(&Actor::user(w.root), w.acc_a, &[x], T0)
+            .restore_assets(&Actor::user(w.alice), w.acc_a, &[x], T0)
             .unwrap(),
         1
     );
@@ -430,6 +437,7 @@ fn the_vault_trash() {
         })
         .unwrap();
     assert_eq!(audit.len(), 2);
+    share_with_root(&w);
     let root = viewer(&w.cat, w.root);
     let kinds: Vec<String> = w
         .cat

@@ -1,7 +1,7 @@
 //! The backup of iCloud Drive for the website: every read takes a
 //! [`Viewer`] and is narrowed to the accounts whose files it sees (owner,
-//! super administrator, viewer with files; tokens with `drive:read`), an
-//! item outside them reading as absent. Also the files' trash (removing,
+//! viewer with files; tokens with `drive:read`), an item outside them
+//! reading as absent. Also the files' trash (removing,
 //! restoring, clearing), the account's files settings and who sees the
 //! files.
 
@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::accounts::require_admin_or_owner;
+use crate::accounts::{SELF_GRANT, require_admin_or_owner};
 use crate::audit::{self, Actor, AuditEntry};
 use crate::db::{Reader, Writer};
 use crate::drive::{
@@ -24,7 +24,7 @@ use crate::ids::{AccountId, DriveFileId, DriveItemId, DriveZoneId, UserId};
 use crate::model::{Area, DriveKind, FileState, IcloudState, TrashReason, parse_word};
 use crate::scope::{Scope, Viewer};
 use crate::sql::placeholders;
-use crate::vault::require_owner_or_super;
+use crate::vault::require_owner;
 
 /// The content of a file on the NAS.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1179,8 +1179,8 @@ impl Writer<'_> {
     }
 
     /// Lets a viewer see the account's files too, or not. Administrators or
-    /// the owner (an administrator for themself is `access.self_grant`);
-    /// audited. The user must be a viewer.
+    /// the owner; audited. The user must be a viewer, and nobody lets
+    /// themself see them (taking them away from themself is allowed).
     pub fn set_viewer_files(
         &mut self,
         actor: &Actor,
@@ -1189,6 +1189,9 @@ impl Writer<'_> {
         files: bool,
         now: i64,
     ) -> Result<bool> {
+        if files && crate::accounts::is_self(actor, user) {
+            return Err(Error::Forbidden(SELF_GRANT));
+        }
         let tx = self.tx()?;
         require_admin_or_owner(&tx, actor, account)?;
         let row: Option<(String, bool)> = tx
@@ -1208,9 +1211,7 @@ impl Writer<'_> {
             "UPDATE account_access SET files = ?3 WHERE account_id = ?1 AND user_id = ?2",
             params![account, user, files],
         )?;
-        let action = if actor.user == Some(user) && files {
-            "access.self_grant"
-        } else if files {
+        let action = if files {
             "access.files_grant"
         } else {
             "access.files_revoke"
@@ -1230,9 +1231,8 @@ impl Writer<'_> {
 
     /// Moves items of an account (and everything in the folders among
     /// them) to the files' trash: each chosen one is a row of the trash.
-    /// The owner or the super administrator (the service for mirror mode);
-    /// audited, with events. Items already there, or of another account,
-    /// are skipped. Returns how many chosen items moved.
+    /// The owner (the service for mirror mode); audited, with events.
+    /// Items already there, or of another account, are skipped. Returns how many chosen items moved.
     pub fn trash_drive_items(
         &mut self,
         actor: &Actor,
@@ -1242,7 +1242,7 @@ impl Writer<'_> {
         now: i64,
     ) -> Result<usize> {
         let tx = self.tx()?;
-        require_owner_or_super(&tx, actor, account)?;
+        require_owner(&tx, actor, account)?;
         let mut moved = Vec::new();
         for &id in items {
             let Some(e) = entry(&tx, id)? else { continue };
@@ -1290,7 +1290,7 @@ impl Writer<'_> {
     /// Brings rows of the files' trash back where they were, a folder with
     /// everything it took along. A folder above that is in the trash comes
     /// back too (itself; what else it holds stays, each a row of its own).
-    /// The owner or the super administrator; audited, with events.
+    /// The owner; audited, with events.
     pub fn restore_drive_items(
         &mut self,
         actor: &Actor,
@@ -1299,7 +1299,7 @@ impl Writer<'_> {
         now: i64,
     ) -> Result<usize> {
         let tx = self.tx()?;
-        require_owner_or_super(&tx, actor, account)?;
+        require_owner(&tx, actor, account)?;
         let mut restored = Vec::new();
         for &root in roots {
             let Some(e) = entry(&tx, root)? else { continue };
@@ -1463,7 +1463,7 @@ impl Writer<'_> {
         now: i64,
     ) -> Result<usize> {
         let tx = self.tx()?;
-        require_owner_or_super(&tx, actor, account)?;
+        require_owner(&tx, actor, account)?;
         let mut purged = Vec::new();
         for &root in roots {
             let Some(e) = entry(&tx, root)? else { continue };

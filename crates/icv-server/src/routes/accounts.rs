@@ -3,10 +3,11 @@
 //! held deletions in mirror mode, turning it off and removing it.
 //!
 //! Who may do what:
-//! * see an account (list, detail, history): its owner and viewers, the
-//!   super administrator (who sees every account's photos), and the other
-//!   administrators, who manage every account without seeing its photos
-//!   (`access: none`; the names of its files are left out for them);
+//! * see an account (list, detail, history): its owner and viewers, and
+//!   the administrators (the super administrator included), who manage
+//!   every account without seeing the photos of those not shared with them
+//!   (`access: none`; the names of its files and albums are left out for
+//!   them);
 //!   anyone else gets `404`, as if it did not exist;
 //! * manage it (settings, syncs, viewers, turning it off): administrators
 //!   and the owner; a viewer gets `403`;
@@ -302,7 +303,6 @@ pub struct AccountList {
 pub(crate) struct Standing {
     pub grant: Option<AccessRole>,
     pub admin: bool,
-    pub super_admin: bool,
     /// A viewer who sees the files too (the owner always does).
     pub files: bool,
 }
@@ -312,19 +312,20 @@ impl Standing {
         Self {
             grant: grants.iter().find(|g| g.user == user.id).map(|g| g.role),
             admin: user.role.is_admin(),
-            super_admin: user.role == icv_catalog::Role::SuperAdmin,
             files: grants.iter().any(|g| g.user == user.id && g.files),
         }
     }
 
     /// Whether the user sees the account's files (the backup of iCloud
-    /// Drive): its owner, a viewer with files, the super administrator.
+    /// Drive): its owner, a viewer with files. Administrators, the super
+    /// administrator included, only manage what they do not see.
     pub fn sees_files(self) -> bool {
-        self.super_admin || self.grant == Some(AccessRole::Owner) || self.files
+        self.grant == Some(AccessRole::Owner) || self.files
     }
 
+    /// Whether the user sees the account's photos: its owner and viewers.
     pub fn sees_photos(self) -> bool {
-        self.grant.is_some() || self.super_admin
+        self.grant.is_some()
     }
 
     pub fn may_open(self) -> bool {
@@ -336,13 +337,23 @@ impl Standing {
     }
 
     fn word(self) -> &'static str {
-        match (self.grant, self.super_admin) {
-            (Some(AccessRole::Owner), _) => "owner",
-            (Some(AccessRole::Viewer), _) => "viewer",
-            (None, true) => "all",
-            (None, false) => "none",
+        match self.grant {
+            Some(AccessRole::Owner) => "owner",
+            Some(AccessRole::Viewer) => "viewer",
+            None => "none",
         }
     }
+}
+
+/// Whether `user` is the caller: the user the session is, or the super
+/// administrator signed in as them. Nobody gives either access.
+pub(crate) fn is_self(s: &SessionAuth, user: UserId) -> bool {
+    s.user.id == user || s.real().id == user
+}
+
+/// Nobody gives themself access to an account, administrators included.
+pub(crate) fn self_grant_forbidden() -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "access.self_grant_forbidden")
 }
 
 /// An account with what is needed to show it.
@@ -714,7 +725,15 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
         },
         schedule: schedule_view(&a.schedule),
         versions: versions_view(&options),
-        filters: filters_view(&a.filters),
+        filters: {
+            // Album names are the library's: not for those who only manage
+            // the account.
+            let mut f = filters_view(&a.filters);
+            if !l.standing.sees_photos() {
+                f.albums.clear();
+            }
+            f
+        },
         concurrency: options.concurrency.and_then(|c| u32::try_from(c).ok()),
         sign_in: SignInView {
             state: if a.status == AccountStatus::NeedsReauth {
@@ -1038,10 +1057,20 @@ pub async fn update_account(
         .schedule
         .as_ref()
         .and_then(|x| check_schedule(x, &mut err));
-    let filters = req
+    let mut filters = req
         .filters
         .as_ref()
         .and_then(|x| check_filters(x, &mut err));
+    // Those who do not see the photos do not see the album names either,
+    // so the albums stay as they are when they change the filters.
+    if !l.standing.sees_photos()
+        && let Some(Value::Object(f)) = &mut filters
+    {
+        f.insert(
+            "albums".into(),
+            serde_json::json!(filters_view(&l.account.filters).albums),
+        );
+    }
     if let Some(t) = &req.template
         && (t.len() > 300 || icv_engine::Template::parse(t).is_err())
     {
@@ -1177,8 +1206,9 @@ pub async fn update_account(
     Ok(Json(detail(&state, &l, s.user.id).await?))
 }
 
-/// Puts a user among an account's viewers (again). An administrator
-/// adding themself is written to the audit log as such.
+/// Puts a user among an account's viewers (again). Nobody adds themself or
+/// changes their own access here (`403 access.self_grant_forbidden`);
+/// removing themself is allowed.
 #[utoipa::path(put, path = "/api/v1/accounts/{id}/viewers/{userId}", tag = "accounts",
     params(("id" = String, Path), ("userId" = String, Path)),
     responses((status = 200, body = AccountDetail), (status = 403, body = Problem),
@@ -1200,6 +1230,9 @@ pub async fn add_viewer(
             StatusCode::CONFLICT,
             "account.owner_is_not_viewer",
         ));
+    }
+    if is_self(&s, user) {
+        return Err(self_grant_forbidden());
     }
     let files = req.and_then(|r| r.files);
     let (actor, account, now) = (s.actor(), l.account.id, state.now_ms());
@@ -1267,6 +1300,9 @@ pub async fn change_owner(
         .filter(|u| l.users.get(u).is_some_and(|x| !x.disabled))
         .ok_or_else(|| ApiError::validation("userId", "owner.required"))?;
     if l.account.owner != Some(user) {
+        if is_self(&s, user) {
+            return Err(self_grant_forbidden());
+        }
         let (actor, account, now) = (s.actor(), l.account.id, state.now_ms());
         state
             .db(move |c| {
@@ -1856,9 +1892,9 @@ pub struct ViewerCandidateList {
     pub items: Vec<UserSummary>,
 }
 
-/// The users who could be added as viewers: everyone but the owner, the
-/// viewers and the super administrator (who sees every account anyway).
-/// Administrators and the owner.
+/// The users who could be added as viewers: everyone enabled but the
+/// owner, the viewers and the caller (nobody adds themself; while signed in
+/// as someone, neither of the two). Administrators and the owner.
 #[utoipa::path(get, path = "/api/v1/accounts/{id}/viewer-candidates", tag = "accounts",
     params(("id" = String, Path)),
     responses((status = 200, body = ViewerCandidateList), (status = 403, body = Problem), (status = 404, body = Problem)),
@@ -1872,7 +1908,7 @@ pub async fn viewer_candidates(
     let mut items: Vec<&User> = l
         .users
         .values()
-        .filter(|u| !u.disabled && u.role != icv_catalog::Role::SuperAdmin)
+        .filter(|u| !u.disabled && !is_self(&s, u.id))
         .filter(|u| !l.grants.iter().any(|g| g.user == u.id))
         .collect();
     items.sort_by(|a, b| a.display_name.cmp(&b.display_name));

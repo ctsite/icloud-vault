@@ -1,8 +1,9 @@
 //! Users and roles, for administrators; who the super administrator is,
 //! for everyone; handing that role on.
 //!
-//! The super administrator sees every account's photos, so nobody else may
-//! do to that user what would let them take it over: reset the password,
+//! The super administrator may sign in as anyone (and so see their photos),
+//! so nobody else may do to that user what would let them take it over:
+//! reset the password,
 //! remove the second factor, sign it out, change its role, disable or
 //! delete it (`user.super_admin_protected`). The role moves only by a
 //! transfer from its holder (or `icloud-vault super-admin transfer` on the

@@ -241,6 +241,16 @@ fn audit_message(r: &AuditRecord, names: &Names) -> Message {
             }
             "free_space.run" => pick(m::AUDIT_FREE_SPACE_RUN, m::AUDIT_FREE_SPACE_RUN_ONE),
             "free_space.cancel" => m::AUDIT_FREE_SPACE_CANCEL,
+            // Taken back when nobody could give themself access any more.
+            "access.revoke" | "access.files_revoke"
+                if r.detail.get("reason").and_then(Value::as_str) == Some("self_grant") =>
+            {
+                if r.action == "access.revoke" {
+                    m::AUDIT_ACCESS_SELF_GRANT_REMOVED
+                } else {
+                    m::AUDIT_ACCESS_SELF_FILES_REMOVED
+                }
+            }
             "auth.elevate" if r.detail.get("method").and_then(Value::as_str) == Some("passkey") => {
                 m::AUDIT_ELEVATE_PASSKEY
             }

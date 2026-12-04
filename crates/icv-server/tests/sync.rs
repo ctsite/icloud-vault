@@ -378,9 +378,20 @@ async fn after_apple_stopped_a_run_manual_syncs_wait_as_long_as_it_asked() {
     let raw = ann.get(&format!("/api/v1/accounts/{account}")).await.text;
     assert_eq!(raw.matches("\"statusDetail\"").count(), 1, "{raw}");
 
-    // The list says why and until when, to the owner and the viewer alike.
-    for c in [&ann, &bob, &root] {
-        let a = listed(c, &account).await;
+    // The list says why and until when, to the owner and the viewer alike,
+    // and to the administrators managing it.
+    let mut rows = vec![listed(&ann, &account).await, listed(&bob, &account).await];
+    let r = root.get("/api/v1/accounts?scope=manage").await;
+    rows.extend(
+        r.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["id"] == account.as_str())
+            .cloned(),
+    );
+    assert_eq!(rows.len(), 3, "{}", r.text);
+    for a in rows {
         assert_eq!(a["status"], "error");
         assert_eq!(a["statusDetail"]["code"], "sync.throttled");
         assert_eq!(a["statusDetail"]["args"]["retryAfterSeconds"], 600);

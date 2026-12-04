@@ -474,16 +474,19 @@ in English):
 ### Accounts, vault, attention
 
 `GET /accounts` → `200 { items: AccountSummary[] }`, the iCloud accounts the
-user may see (owned, shared with them, or every account for the super
-administrator). Administrators pass `?scope=manage` for every account, also
-those whose photos they cannot see (`access: 'none'`); for anyone else that is
-`403 auth.forbidden`.
+user may see (owned or shared with them; the same for administrators and the
+super administrator, **changed** 2026-12-04: the super administrator no longer
+sees every account, and sees someone else's only by signing in as them).
+Administrators pass `?scope=manage` for every account, also those whose photos
+they cannot see (`access: 'none'`): its settings, status, counts and sync,
+without photos, file names or album names of its library; for anyone else
+that is `403 auth.forbidden`.
 
 ```ts
 {
   id, name, appleId,
   owner: UserSummary, viewers: UserSummary[],
-  access: 'owner' | 'viewer' | 'all' | 'none',
+  access: 'owner' | 'viewer' | 'none',   // 'all' is no longer sent (2026-12-04)
   status, statusSince: string | null,
   statusDetail: Message | null,      // why: needs_reauth, error (docs/api/accounts.md)
   syncWait: SyncWait | null,         // Apple asked to slow down: manual syncs wait until then (docs/api/accounts.md)

@@ -56,7 +56,7 @@ pub(crate) use word_enum;
 word_enum! {
     /// A user's role on the website.
     Role {
-        /// The one administrator who also sees every account's photos.
+        /// The one administrator who may sign in as anyone else.
         SuperAdmin = "super_admin",
         Admin = "admin",
         User = "user",

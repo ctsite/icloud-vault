@@ -105,6 +105,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "last_active",
         sql: include_str!("../migrations/0015_last_active.sql"),
     },
+    Migration {
+        version: 16,
+        name: "no_self_grants",
+        sql: include_str!("../migrations/0016_no_self_grants.sql"),
+    },
 ];
 
 /// The schema version this build writes.
@@ -522,6 +527,139 @@ mod tests {
             !raw.contains("contactDescriptor") && raw.contains("verifiedType"),
             "{raw}"
         );
+    }
+
+    #[test]
+    fn access_administrators_gave_themselves_is_taken_back() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..15], None).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, display_name, role, created_at, updated_at)
+             VALUES (1, 'root', 'Root', 'super_admin', 0, 0), (2, 'ada', 'Ada', 'admin', 0, 0),
+                    (3, 'ann', 'Ann', 'user', 0, 0), (4, 'bea', 'Bea', 'admin', 0, 0),
+                    (5, 'cid', 'Cid', 'admin', 0, 0);
+             INSERT INTO accounts (id, display_name, apple_id, backup_dir, layout_template,
+                 created_by, created_at, updated_at)
+             VALUES (1, 'A', 'a@example.invalid', '/a', '{yyyy}/{filename}', 3, 10, 10);
+             -- ann linked it herself; then ada was made the owner, and ann
+             -- stayed a viewer with the files.
+             INSERT INTO account_access (account_id, user_id, role, granted_by, granted_at, files)
+             VALUES (1, 3, 'viewer', 3, 10, 1), (1, 2, 'owner', 1, 20, 1),
+             -- root gave themself access.
+                    (1, 1, 'viewer', 1, 30, 0),
+             -- ada added bea; bea let herself see the files.
+                    (1, 4, 'viewer', 2, 40, 1),
+             -- ada added cid; cid let himself see the files, ada took them
+             -- away and gave them again.
+                    (1, 5, 'viewer', 2, 40, 1);
+             INSERT INTO audit_log (at, actor_user_id, actor_name, action, target_type,
+                 target_id, account_id, detail)
+             VALUES (10, 3, 'ann', 'account.create', 'account', 1, 1, '{\"owner\":3}'),
+                    (20, 1, 'root', 'account.owner_change', 'user', 2, 1,
+                     '{\"role\":\"owner\",\"previousOwnerId\":3}'),
+                    (30, 1, 'root', 'access.self_grant', 'user', 1, 1, '{\"role\":\"viewer\"}'),
+                    (40, 2, 'ada', 'access.grant', 'user', 4, 1, '{\"role\":\"viewer\"}'),
+                    (40, 2, 'ada', 'access.grant', 'user', 5, 1, '{\"role\":\"viewer\"}'),
+                    (50, 4, 'bea', 'access.self_grant', 'user', 4, 1,
+                     '{\"role\":\"viewer\",\"files\":true}'),
+                    (50, 5, 'cid', 'access.self_grant', 'user', 5, 1,
+                     '{\"role\":\"viewer\",\"files\":true}'),
+                    (60, 2, 'ada', 'access.files_revoke', 'user', 5, 1,
+                     '{\"role\":\"viewer\",\"files\":false}'),
+                    (70, 2, 'ada', 'access.files_grant', 'user', 5, 1,
+                     '{\"role\":\"viewer\",\"files\":true}');",
+        )
+        .unwrap();
+        migrate(&mut conn, MIGRATIONS, None).unwrap();
+        let access: Vec<(i64, String, bool)> = conn
+            .prepare("SELECT user_id, role, files FROM account_access ORDER BY user_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            access,
+            vec![
+                (2, "owner".to_owned(), true),
+                (3, "viewer".to_owned(), true),
+                (4, "viewer".to_owned(), false),
+                (5, "viewer".to_owned(), true),
+            ]
+        );
+        let entries: Vec<(Option<i64>, String, String, i64, i64, String)> = conn
+            .prepare(
+                "SELECT actor_user_id, actor_name, action, target_id, account_id, detail
+                 FROM audit_log WHERE id > 9 ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(entries.len(), 2, "{entries:?}");
+        assert_eq!(
+            (
+                &entries[0].0,
+                entries[0].1.as_str(),
+                entries[0].2.as_str(),
+                entries[0].3
+            ),
+            (&None, "system", "access.revoke", 1)
+        );
+        assert_eq!(
+            (
+                &entries[1].0,
+                entries[1].1.as_str(),
+                entries[1].2.as_str(),
+                entries[1].3
+            ),
+            (&None, "system", "access.files_revoke", 4)
+        );
+        let detail: serde_json::Value = serde_json::from_str(&entries[0].5).unwrap();
+        assert_eq!(detail["reason"], "self_grant");
+        assert_eq!(detail["targetName"], "root");
+        let detail: serde_json::Value = serde_json::from_str(&entries[1].5).unwrap();
+        assert_eq!(detail["files"], false);
+        assert_eq!(detail["targetName"], "bea");
+    }
+
+    #[test]
+    fn the_last_activity_starts_from_the_sessions() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..14], None).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, display_name, role, last_login_at, created_at,
+                 updated_at)
+             VALUES (1, 'root', 'Root', 'super_admin', 100, 0, 0),
+                    (2, 'ann', 'Ann', 'user', 100, 0, 0), (3, 'bob', 'Bob', 'user', NULL, 0, 0);
+             INSERT INTO user_sessions (id, user_id, token_hash, mfa_pending, created_at,
+                 last_seen_at, expires_at)
+             VALUES (1, 1, X'01', 0, 100, 500, 9000), (2, 1, X'02', 0, 100, 300, 9000),
+                    (3, 2, X'03', 1, 100, 700, 9000);",
+        )
+        .unwrap();
+        migrate(&mut conn, MIGRATIONS, None).unwrap();
+        let got: Vec<Option<i64>> = conn
+            .prepare("SELECT last_active_at FROM users ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        // Half signed in does not count.
+        assert_eq!(got, vec![Some(500), None, None]);
     }
 
     #[test]

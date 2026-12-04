@@ -61,8 +61,9 @@ version for the overview. As the server lists it:
 - each account's recent runs that succeeded or failed (not dry runs, not
   cancelled or interrupted ones);
 - "started its first sync" only while that first sync runs;
-- viewers added by someone (`access.grant` with the viewer role: not an
-  administrator adding themself, not another owner).
+- viewers added by someone (`access.grant` with the viewer role, not
+  another owner; older logs also hold administrators adding themselves,
+  `access.self_grant`, which are left out).
 
 People are named by their **user names** (`ming`, not "Ming Wang"), as the
 server writes them; accounts by their names.

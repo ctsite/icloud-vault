@@ -296,8 +296,10 @@ The website sends every field, as the person chose them.
   not offer it) starts nothing: the schedule runs the first sync.
 - The audit log gets `account.create`, "{actor} added an iCloud account."
   (args `actor`), `account.vault_policy` ("{actor} changed an iCloud
-  account.") for the sync mode, and a grant per viewer (`access.grant`, or
-  `access.self_grant` when an administrator adds themself).
+  account.") for the sync mode, and a grant per viewer (`access.grant`).
+  The caller cannot be among `viewerIds` of an account someone else owns
+  (`422` `fields.viewerIds` `access.self_grant_forbidden`, **changed**
+  2026-12-04; earlier this was allowed and audited as `access.self_grant`).
 - A first sync (`sync` only) notifies with `sync.started` ("{account}
   started its first sync") the administrators who did not link it and chose
   sync reports (`preferences.notifications.syncReports`); not the owner.

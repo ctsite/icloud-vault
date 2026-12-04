@@ -14,13 +14,15 @@ analysis service is in the repository: `examples/webhook-tagger`.
 
 - Tokens and webhooks are set up by administrators only (the catalog's
   `require_admin`): others get `403 auth.forbidden`.
-- A token or webhook reaches only iCloud accounts its creator can see (owner,
-  viewer, or every account for the super administrator): another account is
-  `403 integration.account_not_visible`, an unknown one `404 not_found`. An
-  administrator who needs one adds themself as its viewer first (audited, see
-  [users.md](users.md)). At use, the catalog narrows the accounts again to
-  what the creator can see then: a creator who loses an account, is disabled
-  or deleted takes it from their tokens and webhooks at once.
+- A token or webhook reaches only iCloud accounts its creator can see (owner
+  or viewer; the super administrator too, **changed** 2026-12-04): another
+  account is `403 integration.account_not_visible`, an unknown one `404
+not_found`. Nobody can give themself access, so an administrator who needs
+  one asks its owner to share it. At use, the catalog narrows the accounts
+  again to what the creator can see then: a creator who loses an account, is
+  disabled or deleted takes it from their tokens and webhooks at once. (So
+  tokens and webhooks the super administrator made earlier for accounts they
+  neither own nor view stopped reaching those accounts with that change.)
 - Changing a webhook's `url` or `accounts` needs every one of its accounts
   to be visible to the administrator who changes it (else `403
 integration.account_not_visible`), who then becomes its `createdBy`: its
@@ -66,8 +68,7 @@ ApiToken = {
   in the token's namespace). `files:read` is about the photos' files and
   reaches nothing of iCloud Drive; `drive:read` reaches no photo. A token
   with `drive:read` reaches the files of its accounts only while its
-  creator sees those accounts' files (as owner, super administrator or
-  viewer with files). A `namespace` sent without `annotations:write`
+  creator sees those accounts' files (as owner or viewer with files). A `namespace` sent without `annotations:write`
   is ignored. Several tokens may share a namespace (a new token for the same
   service).
 - Errors: `422 validation.failed` with `name.required` (1 to 100 characters),
@@ -361,23 +362,23 @@ annotation.namespace_forbidden` (another namespace; `args.namespace` is the
 
 ## Errors
 
-| Code                              | Status | Message                                                                          |
-| --------------------------------- | ------ | -------------------------------------------------------------------------------- |
-| `integration.account_not_visible` | 403    | You can only choose iCloud accounts you can see. Add yourself as a viewer first. |
-| `token.scope_missing`             | 403    | This API token lacks the permission {scope}.                                     |
-| `annotation.token_required`       | 403    | Annotations are written by integrations, with an API token.                      |
-| `annotation.namespace_forbidden`  | 403    | This API token writes annotations only in its own namespace, {namespace}.        |
-| `name.required`                   | field  | Enter a name.                                                                    |
-| `token.scopes_required`           | field  | Choose at least one permission.                                                  |
-| `integration.accounts_required`   | field  | Choose at least one iCloud account.                                              |
-| `token.namespace_required`        | field  | Writing annotations needs a namespace.                                           |
-| `token.namespace_invalid`         | field  | Use 1 to 64 letters, digits, dots, dashes or underscores.                        |
-| `token.expiry_past`               | field  | Choose a date in the future.                                                     |
-| `webhook.url_invalid`             | field  | Enter a web address that starts with https:// or http://.                        |
-| `webhook.events_required`         | field  | Choose at least one event.                                                       |
-| `annotation.not_object`           | field  | An annotation must be a JSON object.                                             |
-| `annotation.too_large`            | field  | An annotation can be at most {max} bytes of JSON.                                |
-| `annotation.shape_invalid`        | field  | {key} does not have the agreed shape; see the details.                           |
+| Code                              | Status | Message                                                                   |
+| --------------------------------- | ------ | ------------------------------------------------------------------------- |
+| `integration.account_not_visible` | 403    | You can only choose iCloud accounts you can see.                          |
+| `token.scope_missing`             | 403    | This API token lacks the permission {scope}.                              |
+| `annotation.token_required`       | 403    | Annotations are written by integrations, with an API token.               |
+| `annotation.namespace_forbidden`  | 403    | This API token writes annotations only in its own namespace, {namespace}. |
+| `name.required`                   | field  | Enter a name.                                                             |
+| `token.scopes_required`           | field  | Choose at least one permission.                                           |
+| `integration.accounts_required`   | field  | Choose at least one iCloud account.                                       |
+| `token.namespace_required`        | field  | Writing annotations needs a namespace.                                    |
+| `token.namespace_invalid`         | field  | Use 1 to 64 letters, digits, dots, dashes or underscores.                 |
+| `token.expiry_past`               | field  | Choose a date in the future.                                              |
+| `webhook.url_invalid`             | field  | Enter a web address that starts with https:// or http://.                 |
+| `webhook.events_required`         | field  | Choose at least one event.                                                |
+| `annotation.not_object`           | field  | An annotation must be a JSON object.                                      |
+| `annotation.too_large`            | field  | An annotation can be at most {max} bytes of JSON.                         |
+| `annotation.shape_invalid`        | field  | {key} does not have the agreed shape; see the details.                    |
 
 ## Events of the website's stream
 

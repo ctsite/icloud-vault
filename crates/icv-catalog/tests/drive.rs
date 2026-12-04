@@ -252,9 +252,10 @@ fn owners_and_viewers_with_files_see_them_others_do_not() {
     let admin = viewer(&w.cat, w.admin);
     assert!(r.drive_locations(&admin).unwrap().is_empty());
     assert!(r.drive_detail(&admin, docs).unwrap().is_none());
-    // The super administrator sees every drive.
+    // Nor the super administrator.
     let root_user = viewer(&w.cat, w.root);
-    assert!(r.drive_detail(&root_user, docs).unwrap().is_some());
+    assert!(r.drive_locations(&root_user).unwrap().is_empty());
+    assert!(r.drive_detail(&root_user, docs).unwrap().is_none());
 
     // Files for Bob, then taken away again.
     w.cat
@@ -305,6 +306,19 @@ fn tokens_need_drive_read_and_their_creators_sight() {
             )
             .unwrap()
     };
+    // Alice shares her photos and files with the super administrator.
+    let mut wr = w.cat.writer().unwrap();
+    wr.grant_access(
+        &Actor::user(w.alice),
+        w.acc_a,
+        w.root,
+        AccessRole::Viewer,
+        T0,
+    )
+    .unwrap();
+    wr.set_viewer_files(&Actor::user(w.alice), w.acc_a, w.root, true, T0)
+        .unwrap();
+    drop(wr);
     make(&[TokenScope::CatalogRead, TokenScope::FilesRead], b"h1");
     make(&[TokenScope::DriveRead], b"h2");
     let r = w.cat.reader().unwrap();

@@ -37,10 +37,12 @@ The mock does all of it, so the grids work today; the details are below.
 
 ## Who sees what
 
-A user sees the items of the iCloud accounts they own, of those shared with
-them (viewer), and of every account if they are the super administrator.
-Other administrators see no photos of accounts they were not given (the
-account list says `access: 'none'`). A list naming an account the user
+A user sees the items of the iCloud accounts they own and of those shared
+with them (viewer). Administrators, the super administrator included, see no
+photos of accounts they were not given (the account list says `access:
+'none'`), and cannot give themselves access (**changed** 2026-12-04; the
+super administrator sees someone else's photos only by signing in as them,
+[users.md](users.md)). A list naming an account the user
 cannot see leaves it out; an item of such an account answers
 `404 not_found`, as does an item that does not exist.
 

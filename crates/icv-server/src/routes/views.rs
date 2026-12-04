@@ -14,7 +14,7 @@ use crate::util::{rfc3339, rfc3339_opt};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RoleView {
-    /// The one administrator who also sees every account's photos.
+    /// The one administrator who may sign in as anyone else.
     SuperAdmin,
     Admin,
     User,
@@ -211,7 +211,7 @@ pub async fn current_user(state: &AppState, user: UserId) -> ApiResult<CurrentUs
 }
 
 /// Who the super administrator is. Everyone signed in may know: this user
-/// sees every account's photos.
+/// may sign in as them.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SuperAdminView {

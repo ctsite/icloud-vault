@@ -12,10 +12,10 @@
 //! such read resolves the viewer's scope again inside its own read
 //! transaction and narrows its SQL to the viewer's libraries. An object
 //! outside the scope reads as absent, the same as one that does not exist.
-//! The one super administrator sees every account; other administrators
-//! see no photos without a grant of their own, which is audited. API
-//! tokens and webhooks never reach further than the administrator who made
-//! them can see at the time they are used.
+//! Administrators, the super administrator included, see no photos of an
+//! account that is not shared with them, and nobody shares one with
+//! themself. API tokens and webhooks never reach further than the
+//! administrator who made them can see at the time they are used.
 //!
 //! Methods without a viewer that return photo data ([`Writer::claim_downloads`],
 //! [`Writer::raw_records`], ...) are for the sync engine, not for answering

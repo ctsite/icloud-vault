@@ -29,7 +29,7 @@ use crate::files;
 use crate::ids::{AccountId, AssetId, FileId, LibraryId, SyncRunId, UserId};
 use crate::ingest::{area_word, tombstone};
 use crate::model::{
-    Area, Destination, IcloudState, Role, TrashReason, VaultMode, VaultPolicy, parse_word,
+    Area, Destination, IcloudState, TrashReason, VaultMode, VaultPolicy, parse_word,
 };
 use crate::notifications;
 use crate::query::{AssetSummary, Page, SUMMARY_COLUMNS, summary_from_row};
@@ -123,26 +123,14 @@ fn vault_only_figures(c: &Connection, account: AccountId, extra: &str) -> Result
     Ok((items, bytes))
 }
 
-/// The account's owner or the super administrator (or the service).
-pub(crate) fn require_owner_or_super(
-    conn: &Connection,
-    actor: &Actor,
-    account: AccountId,
-) -> Result<()> {
+/// The account's owner (or the service); nobody else, whatever their role.
+pub(crate) fn require_owner(conn: &Connection, actor: &Actor, account: AccountId) -> Result<()> {
     if actor.is_system() {
         return Ok(());
     }
     match actor.user {
-        Some(u) => match role_of(conn, u)? {
-            Some(Role::SuperAdmin) => Ok(()),
-            Some(_) if owner_of(conn, account)? == Some(u) => Ok(()),
-            _ => Err(Error::Forbidden(
-                "only the owner or the super administrator may do this",
-            )),
-        },
-        None => Err(Error::Forbidden(
-            "only the owner or the super administrator may do this",
-        )),
+        Some(u) if role_of(conn, u)?.is_some() && owner_of(conn, account)? == Some(u) => Ok(()),
+        _ => Err(Error::Forbidden("only the owner may do this")),
     }
 }
 
@@ -240,7 +228,7 @@ impl Writer<'_> {
     }
 
     /// Moves assets of an account to the vault's trash ("remove from the
-    /// vault", or the mirror mode). The owner or the super administrator;
+    /// vault", or the mirror mode). The owner;
     /// audited, with events. Assets already there, or of another account,
     /// are skipped. Returns how many moved.
     pub fn trash_assets(
@@ -252,7 +240,7 @@ impl Writer<'_> {
         now: i64,
     ) -> Result<usize> {
         let tx = self.tx()?;
-        require_owner_or_super(&tx, actor, account)?;
+        require_owner(&tx, actor, account)?;
         let mut moved = Vec::new();
         for &asset in assets {
             let row: Option<bool> = tx
@@ -293,7 +281,7 @@ impl Writer<'_> {
     }
 
     /// Brings assets back from the vault's trash to where they were. The
-    /// owner or the super administrator; audited, with events.
+    /// owner; audited, with events.
     pub fn restore_assets(
         &mut self,
         actor: &Actor,
@@ -302,7 +290,7 @@ impl Writer<'_> {
         now: i64,
     ) -> Result<usize> {
         let tx = self.tx()?;
-        require_owner_or_super(&tx, actor, account)?;
+        require_owner(&tx, actor, account)?;
         let mut restored = Vec::new();
         for &asset in assets {
             let row: Option<bool> = tx
@@ -605,7 +593,7 @@ impl Writer<'_> {
         now: i64,
     ) -> Result<usize> {
         let tx = self.tx()?;
-        require_owner_or_super(&tx, actor, account)?;
+        require_owner(&tx, actor, account)?;
         let mut purged = Vec::new();
         let mut libraries = BTreeSet::new();
         for &asset in assets {

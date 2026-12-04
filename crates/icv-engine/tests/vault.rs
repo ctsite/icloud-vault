@@ -7,9 +7,9 @@ mod common;
 
 use common::*;
 use icv_catalog::{
-    ACCOUNT_DELETIONS_HELD, ASSET_PURGED, ASSET_RESTORED, ASSET_TRASHED, Actor, Area, AssetFilter,
-    AssetId, AuditAction, AuditFilter, IcloudState, Narrowing, NewUser, Role, RunStatus,
-    TrashReason, VaultMode, VaultPolicy, Viewer,
+    ACCOUNT_DELETIONS_HELD, ASSET_PURGED, ASSET_RESTORED, ASSET_TRASHED, AccessRole, Actor, Area,
+    AssetFilter, AssetId, AuditAction, AuditFilter, IcloudState, Narrowing, NewUser, Role,
+    RunStatus, TrashReason, VaultMode, VaultPolicy, Viewer,
 };
 use icv_engine::{PurgeSelection, SyncMode};
 
@@ -30,27 +30,35 @@ fn set_policy(h: &Harness, mode: VaultMode, mirror_after_days: i64, trash_days: 
         .unwrap();
 }
 
-/// The super administrator, who sees every account.
+/// The super administrator, who owns the harness's account (added without
+/// an owner, it is handed to them as the server does).
 fn root(h: &Harness) -> Viewer {
     let cat = h.catalog();
     let id = match cat.reader().unwrap().super_admin().unwrap() {
         Some(s) => s.id,
-        None => cat
-            .writer()
-            .unwrap()
-            .create_user(
-                &Actor::system(),
-                &NewUser {
-                    username: "root",
-                    display_name: "root",
-                    password_hash: None,
-                    role: Role::SuperAdmin,
-                    locale: None,
-                    must_change_password: false,
-                },
-                0,
-            )
-            .unwrap(),
+        None => {
+            let id = cat
+                .writer()
+                .unwrap()
+                .create_user(
+                    &Actor::system(),
+                    &NewUser {
+                        username: "root",
+                        display_name: "root",
+                        password_hash: None,
+                        role: Role::SuperAdmin,
+                        locale: None,
+                        must_change_password: false,
+                    },
+                    0,
+                )
+                .unwrap();
+            cat.writer()
+                .unwrap()
+                .grant_access(&Actor::system(), h.account, id, AccessRole::Owner, 0)
+                .unwrap();
+            id
+        }
     };
     cat.reader().unwrap().viewer_for_user(id).unwrap().unwrap()
 }

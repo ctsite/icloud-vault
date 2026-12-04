@@ -737,10 +737,34 @@ async fn nobody_reaches_another_accounts_photos() {
     let nobody = l.t.client();
     let r = nobody.get(&thumb).await;
     assert_eq!((r.status, r.code()), (401, "auth.unauthenticated"));
-    // The super administrator sees every account.
+    // The super administrator sees no one else's photos either: every way
+    // in answers as to Ann, and the lists are empty...
+    for u in &urls {
+        let r = l.root.get(u).await;
+        assert_eq!((r.status, r.code()), (404, "not_found"), "{u}");
+    }
+    assert!(walk(&l.root, "", 100).await.is_empty());
+    assert_eq!(
+        l.root.get("/api/v1/library/counts").await.body["library"],
+        0
+    );
+    // ...until signed in as Bob, and no longer once back.
+    let bob_id = my_id(&l.bob).await;
+    let r = l
+        .root
+        .post_empty(&format!("/api/v1/users/{bob_id}/impersonate"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(
         l.root.get(&format!("/api/v1/assets/{any}")).await.status,
         200
+    );
+    assert_eq!(l.root.get(&thumb).await.status, 200);
+    let r = l.root.delete("/api/v1/session/impersonation").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(
+        l.root.get(&format!("/api/v1/assets/{any}")).await.status,
+        404
     );
     // Once Bob makes Ann a viewer, she sees his photos but cannot remove
     // them.
@@ -761,8 +785,24 @@ async fn nobody_reaches_another_accounts_photos() {
     assert_eq!((r.status, r.code()), (403, "library.remove_forbidden"));
     assert_eq!(
         r.body["message"],
-        "Only the account's owner or the super administrator can remove its photos from the vault."
+        "Only the account's owner can remove its photos from the vault."
     );
+    // The super administrator, made a viewer too, no more than her.
+    let root_id = my_id(&l.root).await;
+    let r = l
+        .bob
+        .put(
+            &format!("/api/v1/accounts/{}/viewers/{root_id}", l.b),
+            json!({}),
+        )
+        .await;
+    assert!(r.status < 300, "{}", r.text);
+    assert_eq!(l.root.get(&thumb).await.status, 200);
+    let r = l
+        .root
+        .post("/api/v1/library/remove", json!({"ids": [any]}))
+        .await;
+    assert_eq!((r.status, r.code()), (403, "library.remove_forbidden"));
 }
 
 #[tokio::test]
@@ -770,6 +810,17 @@ async fn api_tokens_follow_their_scopes_and_never_see_hidden_photos() {
     use icv_catalog::{AccountId, Actor, NewApiToken, TokenScope, UserId};
     let l = library_of(20, |_| {}).await;
     let root_id: i64 = my_id(&l.root).await.parse().unwrap();
+    // Ann and Bob share their accounts with the super administrator, who
+    // makes the tokens (only for what they see, like anyone).
+    for (c, acc) in [(&l.ann, &l.a), (&l.bob, &l.b)] {
+        let r = c
+            .put(
+                &format!("/api/v1/accounts/{acc}/viewers/{root_id}"),
+                json!({}),
+            )
+            .await;
+        assert!(r.status < 300, "{}", r.text);
+    }
     let names = by_name(&l.ann, &l.a).await;
     let any = &names[&name_of(Kind::Jpeg, 1)];
     let make = |scopes: &'static [TokenScope], account: &str| {

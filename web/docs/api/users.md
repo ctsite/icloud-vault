@@ -159,8 +159,9 @@ Only the holder (`403 auth.forbidden` for anyone else), with their password.
 The checks, in the server's order: `userId` is the caller → `422` with
 `fields.userId` `user.same`; a wrong password → `422` with `fields.password`
 `auth.password_incorrect`; no such enabled user → `404 not_found`. The new
-holder sees every account's photos at once; the caller becomes an
-administrator. The answer is the caller's renewed `Session` (new cookie and
+holder may sign in as anyone from then on (and the role sees no photos by
+itself: like everyone, they see their own accounts and those shared with
+them); the caller becomes an administrator. The answer is the caller's renewed `Session` (new cookie and
 CSRF token), which the website applies at once.
 
 ### Signing in as someone else
@@ -171,7 +172,10 @@ in as another user, an administrator or not: the answer is the browser's
 `impersonator` (the cookie and the CSRF token do not change). What the session
 then may do and see, what is not available meanwhile, how it ends and what the
 audit log says are in [../api.md](../api.md) (Session, "Signing in as someone
-else"). The user is not told.
+else"). The user is not told. It is the only way the super administrator
+sees someone else's photos: like everyone, they see only their own accounts
+and those shared with them (**changed** 2026-12-04, see
+[accounts.md](accounts.md), "Who can see it").
 
 Only the super administrator (`403 auth.forbidden` for anyone else, `403
 auth.token_not_accepted` with an API token). The checks, in the server's

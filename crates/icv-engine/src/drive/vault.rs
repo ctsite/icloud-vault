@@ -224,8 +224,7 @@ pub(crate) async fn after_sync(engine: &Engine, acct: &Account) -> Result<FilesV
 
 impl Engine {
     /// Removes files and folders from the vault: they go to the files'
-    /// trash (restorable for the account's trash period). The owner or the
-    /// super administrator.
+    /// trash (restorable for the account's trash period). The owner.
     pub async fn trash_files(
         &self,
         actor: &Actor,

@@ -64,6 +64,7 @@ const PLACES: [&str; 4] = ["Lisbon", "Porto", "50% Bay_side", "\u{53f0}\u{5317}"
 
 fn build(seed: u64, n: usize) -> Fixture {
     let w = world();
+    share_with_root(&w);
     name_places(&w.cat, &PLACES);
     let shared = library(&w.cat, w.acc_a, "SharedSync-0001", LibraryKind::Shared);
     let mut g = Lcg(seed);
