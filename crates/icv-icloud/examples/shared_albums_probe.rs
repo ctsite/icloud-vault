@@ -37,7 +37,9 @@
 //! private (the probe creates them with mode 0700 and the files with 0600).
 //!
 //! `--stand-in URL` points the probe at `icv-stand-in --any-session
-//! --shared-albums` instead of Apple, to try it out.
+//! --shared-albums` instead of Apple, to try it out; it then neither reads
+//! nor writes the saved session. Give it directories of its own: the
+//! indexes and logs are kept in the capture directory as for Apple.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -86,7 +88,8 @@ struct Args {
     #[arg(long)]
     china: bool,
     /// Talk to a stand-in on this loopback address (`icv-stand-in
-    /// --any-session --shared-albums`) instead of Apple, to try the probe.
+    /// --any-session --shared-albums`) instead of Apple, to try the probe,
+    /// with a made-up session (the saved one is not read or written).
     #[arg(long, value_name = "URL")]
     stand_in: Option<String>,
     /// Requests of all runs (as `requests.log` counts them), at most.
@@ -243,7 +246,9 @@ async fn main() -> Result<()> {
         None if args.china => Realm::china(),
         None => Realm::global(),
     };
-    let state = if args.stand_in.is_some() && !session_path.exists() {
+    // A stand-in takes any session: a made-up one, never the saved one,
+    // which is left as it is.
+    let state = if args.stand_in.is_some() {
         SessionState::new()
     } else {
         load_state(&session_path)?
@@ -257,7 +262,9 @@ async fn main() -> Result<()> {
 
     let mut auth = AuthClient::new(realm, state)?.with_observer(capture.observer());
     let result = run_command(&args, &mut auth, &capture, &run).await;
-    save_state(&session_path, &auth.state())?;
+    if args.stand_in.is_none() {
+        save_state(&session_path, &auth.state())?;
+    }
     let requests = capture.count.load(Ordering::SeqCst);
     println!("requests: {requests}");
     append_line(
