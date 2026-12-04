@@ -3,7 +3,8 @@
 //! CloudKit's `zones/list`, `changes/database`, `changes/zone`,
 //! `records/lookup`, `records/modify` and two `records/query` indexes (the
 //! library and Recently Deleted, one page) for the photo container, and a
-//! download host. iCloud Drive's services are in [`crate::drive`].
+//! download host. iCloud Drive's services are in [`crate::drive`], shared
+//! albums in [`crate::shared_albums`].
 //!
 //! Seen on a real account and copied here:
 //! * records are `{"type", "value"}` field maps; masters are named after
@@ -244,6 +245,8 @@ pub enum Fault {
     Truncate(usize),
     /// Downloads: answer 410 (the URL expired).
     Gone,
+    /// Shared albums: HTTP 330, naming another partition's host.
+    WrongPartition,
     /// Downloads: flip bytes (the checksum will not match).
     Corrupt,
     /// `records/modify`: HTTP 200 naming every record with this code.
@@ -278,6 +281,14 @@ pub enum Endpoint {
     DriveDbChanges,
     DriveZoneChanges,
     DriveLookup,
+    /// `sharedstreams` `webgetalbumslist`.
+    SharedAlbums,
+    /// `sharedstreams` `webgetassetcount`.
+    SharedAssetCount,
+    /// `sharedstreams` `webgetassets`.
+    SharedAssets,
+    /// The download host, for shared albums' files.
+    SharedDownload,
 }
 
 #[derive(Default)]
@@ -291,6 +302,8 @@ pub struct Counters {
     pub moved: AtomicU64,
     /// `records/modify` requests that asked for anything else (refused).
     pub forbidden_writes: AtomicU64,
+    /// Requests that named a `SharedCollection-` zone.
+    pub collection_requests: AtomicU64,
 }
 
 impl Counters {
@@ -333,6 +346,8 @@ pub struct State {
     pub modify_requests: Vec<Value>,
     /// iCloud Drive.
     pub drive: crate::drive::DriveState,
+    /// Shared albums.
+    pub shared: crate::shared_albums::SharedAlbumsState,
 }
 
 #[derive(Clone)]
@@ -377,6 +392,13 @@ impl State {
         self.seq += 1;
         self.db_seq += 1;
         self.seq
+    }
+
+    /// A change of the private database that is not a record of the
+    /// library (a new zone, say).
+    pub(crate) fn bump_db(&mut self) -> u64 {
+        self.db_seq += 1;
+        self.db_seq
     }
 
     fn zone(&mut self) -> &mut Zone {
@@ -724,6 +746,7 @@ impl Fake {
             refuse_records: HashMap::new(),
             modify_requests: Vec::new(),
             drive: crate::drive::DriveState::new(),
+            shared: crate::shared_albums::SharedAlbumsState::new(),
         }));
         {
             let mut s = state.lock().unwrap();
@@ -1296,8 +1319,11 @@ async fn handle(
         || path.starts_with("/docws/")
         || path.starts_with("/ddl/")
         || path.contains("/com.apple.clouddocs/");
+    let shared_albums = path.contains("/sharedstreams/") || path.starts_with("/ssdl/");
     let mut res = if drive {
         crate::drive::handle(state, counters, &path, &query, &base, range, body).await
+    } else if shared_albums {
+        crate::shared_albums::handle(state, counters, &path, &base, &headers, range, body)
     } else {
         handle_icloud(state, counters, path, base, range, body).await
     };
@@ -1394,6 +1420,13 @@ async fn handle_icloud(
         _ => {}
     }
     let shared = path.contains("/shared/");
+    if matches!(
+        endpoint,
+        Endpoint::ZoneChanges | Endpoint::Query | Endpoint::Lookup
+    ) && let Some(zone) = crate::shared_albums::names_collection(&body)
+    {
+        return crate::shared_albums::collection_answer(&s, &counters, endpoint, &zone);
+    }
     match endpoint {
         Endpoint::Validate => {
             if !s.session_valid {
@@ -1409,6 +1442,7 @@ async fn handle_icloud(
                         "ckdatabasews": {"url": base, "status": "active", "pcsRequired": true},
                         "drivews": {"url": format!("{base}/drivews"), "status": "active", "pcsRequired": true},
                         "docws": {"url": format!("{base}/docws"), "status": "active", "pcsRequired": true},
+                        "sharedstreams": {"url": format!("{base}{}", crate::shared_albums::SERVICE_PATH), "status": "active"},
                     },
                 }),
             )
@@ -1417,10 +1451,15 @@ async fn handle_icloud(
             let zones: Vec<Value> = if shared {
                 vec![]
             } else {
-                vec![json!({
+                let mut z = vec![json!({
                     "zoneID": {"zoneName": "PrimarySync", "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"},
                     "syncToken": token(s.token_generation, s.seq), "atomic": true,
-                })]
+                })];
+                z.extend(s.shared.collection_zones.iter().map(|(name, _)| json!({
+                    "zoneID": {"zoneName": name, "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"},
+                    "syncToken": "tok:collection", "atomic": true,
+                })));
+                z
             };
             json_response(200, json!({"zones": zones}))
         }
@@ -1446,13 +1485,22 @@ async fn handle_icloud(
             let Some(since) = since else {
                 return ck_error(400, "BAD_REQUEST", None);
             };
-            let zones: Vec<Value> = if !shared && s.db_seq > since {
+            let mut zones: Vec<Value> = if !shared && s.db_seq > since {
                 vec![
                     json!({"zoneID": {"zoneName": "PrimarySync", "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"}}),
                 ]
             } else {
                 vec![]
             };
+            if !shared {
+                zones.extend(
+                    s.shared
+                        .collection_zones
+                        .iter()
+                        .filter(|(_, at)| *at > since)
+                        .map(|(name, _)| json!({"zoneID": {"zoneName": name, "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"}})),
+                );
+            }
             json_response(
                 200,
                 json!({"syncToken": format!("db:{}:{}:{}", s.token_generation, s.db_seq, NONCE.fetch_add(1, Ordering::Relaxed)),
@@ -1623,6 +1671,10 @@ async fn handle_icloud(
         | Endpoint::DriveDbChanges
         | Endpoint::DriveZoneChanges
         | Endpoint::DriveLookup => unreachable!("routed to the drive"),
+        Endpoint::SharedAlbums
+        | Endpoint::SharedAssetCount
+        | Endpoint::SharedAssets
+        | Endpoint::SharedDownload => unreachable!("routed to the shared albums"),
     }
 }
 

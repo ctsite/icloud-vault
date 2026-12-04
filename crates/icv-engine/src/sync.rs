@@ -923,6 +923,10 @@ impl Engine {
                 let kind = match z.zone_id.kind() {
                     ZoneKind::PrimaryLibrary => LibraryKind::Primary,
                     ZoneKind::SharedLibrary => LibraryKind::Shared,
+                    // Comes with shared albums; it is not a photo library
+                    // (library queries fail in it) and shared albums are
+                    // not synced from it.
+                    ZoneKind::SharedCollection => continue,
                     ZoneKind::Other => continue,
                 };
                 if z.deleted {

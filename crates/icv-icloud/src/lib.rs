@@ -7,6 +7,7 @@ pub mod cookies;
 pub mod drive;
 pub mod photos;
 pub mod session;
+pub mod shared_albums;
 pub mod srp;
 
 pub use auth::{

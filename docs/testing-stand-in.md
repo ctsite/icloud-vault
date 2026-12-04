@@ -61,6 +61,7 @@ of the Apple IDs and the password the JSON line names. The code to type:
 | `--release VERSION` | none | GitHub lists release `VERSION` of the service and of the QNAP package |
 | `--github MODE` | `normal` | `failing` (500) or `rate-limited` (403 with the rate-limit headers) |
 | `--drive` | off | iCloud Drive holds a small sample (below) |
+| `--shared-albums` | off | Two shared albums (below) |
 
 Failure scenarios:
 
@@ -121,6 +122,18 @@ video, a ZIP archive and a file without an extension; and the app
 libraries Pages and Numbers with one document each. The folder service,
 the download tokens and the drive's CloudKit zones all show the same
 tree; Recently Deleted is empty and nothing is shared.
+
+## The sample shared albums
+
+With `--shared-albums`, the shared albums service
+(`icv_testkit::shared_albums`, `Fake::shared_albums_sample`) lists two
+albums: "Garden party", which the account shares (four JPEG photos added
+by two people and an MPEG-4 video), and "Mountain trip", which someone
+else shares with it (three photos), served from another host of the
+service. The files are the reduced copies shared albums hold (photos
+2048 px on the long edge, the video 1280×720), with Apple's thumbnails
+and the video's medium rendition. The photo container also has a
+`SharedCollection-` zone, which is not a library and is left alone.
 
 ## Every test override
 

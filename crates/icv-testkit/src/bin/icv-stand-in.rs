@@ -8,7 +8,7 @@
 //! icv-stand-in [--items N] [--apple-id ID]... [--password PW] [--code CODE]
 //!              [--gone N] [--failure KIND]... [--release VERSION]
 //!              [--github normal|failing|rate-limited] [--png N] [--any-session]
-//!              [--drive]
+//!              [--drive] [--shared-albums]
 //! ```
 //!
 //! It prints the environment for `icloud-vault serve` (a debug build),
@@ -38,7 +38,7 @@ const USAGE: &str =
     "usage: icv-stand-in [--items N] [--apple-id ID]... [--password PW] [--code CODE]
                     [--gone N] [--failure KIND]... [--release VERSION]
                     [--github normal|failing|rate-limited] [--png N] [--any-session]
-                    [--drive]
+                    [--drive] [--shared-albums]
 
   --items N         items of the synthetic library (default 60)
   --apple-id ID     an Apple ID that signs in (default ann@example.invalid; repeat for more,
@@ -54,7 +54,8 @@ const USAGE: &str =
   --github MODE     how GitHub answers: normal (default), failing, rate-limited
   --png N           N more items: PNG screenshots
   --any-session     /validate takes any session (for probes run with a made-up one)
-  --drive           iCloud Drive holds a small sample (folders, files, two app libraries)";
+  --drive           iCloud Drive holds a small sample (folders, files, two app libraries)
+  --shared-albums   two shared albums (one the account shares, one shared with it)";
 
 struct Options {
     items: usize,
@@ -68,6 +69,7 @@ struct Options {
     png: usize,
     any_session: bool,
     drive: bool,
+    shared_albums: bool,
 }
 
 fn parse() -> Result<Options, String> {
@@ -83,6 +85,7 @@ fn parse() -> Result<Options, String> {
         png: 0,
         any_session: false,
         drive: false,
+        shared_albums: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -104,6 +107,7 @@ fn parse() -> Result<Options, String> {
             "--png" => o.png = value()?.parse().map_err(|_| "--png is a number")?,
             "--any-session" => o.any_session = true,
             "--drive" => o.drive = true,
+            "--shared-albums" => o.shared_albums = true,
             "--github" => {
                 o.github = match value()?.as_str() {
                     "normal" => GithubMode::Normal,
@@ -183,6 +187,9 @@ fn main() -> ExitCode {
     }
     if o.drive {
         fake.drive_sample();
+    }
+    if o.shared_albums {
+        fake.shared_albums_sample();
     }
     fake.apple(|i| {
         // A session must come from a sign-in, as with Apple.

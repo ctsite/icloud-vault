@@ -803,6 +803,7 @@ impl Identity {
                 "ckdatabasews": {"url": base, "status": "active", "pcsRequired": true},
                 "drivews": {"url": format!("{base}/drivews"), "status": "active", "pcsRequired": true},
                 "docws": {"url": format!("{base}/docws"), "status": "active", "pcsRequired": true},
+                "sharedstreams": {"url": format!("{base}{}", crate::shared_albums::SERVICE_PATH), "status": "active"},
             },
         });
         if account.other_realm {

@@ -15,6 +15,10 @@ use serde_json::{Map, Value};
 pub const PRIMARY_ZONE: &str = "PrimarySync";
 /// Prefix of the zone of an iCloud Shared Photo Library.
 pub const SHARED_LIBRARY_ZONE_PREFIX: &str = "SharedSync-";
+/// Prefix of the zones that accounts which own shared albums have (other
+/// clients have seen them since late 2026). Library queries fail in them:
+/// they hold no album index.
+pub const SHARED_COLLECTION_ZONE_PREFIX: &str = "SharedCollection-";
 
 /// Identifies a CloudKit zone. Requests need only `zoneName`; the web client
 /// sends back the whole id it received.
@@ -38,8 +42,10 @@ pub enum ZoneKind {
     PrimaryLibrary,
     /// `SharedSync-<UUID>`: an iCloud Shared Photo Library.
     SharedLibrary,
-    /// Anything else, for example the zones of shared albums or of other
-    /// Apple apps.
+    /// `SharedCollection-<UUID>`: a zone that comes with shared albums. Not
+    /// a photo library.
+    SharedCollection,
+    /// Anything else, for example the zones of other Apple apps.
     Other,
 }
 
@@ -61,6 +67,8 @@ impl ZoneId {
             ZoneKind::PrimaryLibrary
         } else if self.zone_name.starts_with(SHARED_LIBRARY_ZONE_PREFIX) {
             ZoneKind::SharedLibrary
+        } else if self.zone_name.starts_with(SHARED_COLLECTION_ZONE_PREFIX) {
+            ZoneKind::SharedCollection
         } else {
             ZoneKind::Other
         }
@@ -68,7 +76,10 @@ impl ZoneId {
 
     /// Whether the zone is a photo library (primary or shared).
     pub fn is_library(&self) -> bool {
-        self.kind() != ZoneKind::Other
+        match self.kind() {
+            ZoneKind::PrimaryLibrary | ZoneKind::SharedLibrary => true,
+            ZoneKind::SharedCollection | ZoneKind::Other => false,
+        }
     }
 }
 
@@ -499,4 +510,33 @@ where
     T: Default + Deserialize<'de>,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_zones_apart_by_name() {
+        let kind = |name: &str| ZoneId::named(name).kind();
+        assert_eq!(kind("PrimarySync"), ZoneKind::PrimaryLibrary);
+        assert_eq!(
+            kind("SharedSync-0A1B2C3D-0000-4000-8000-000000000001"),
+            ZoneKind::SharedLibrary
+        );
+        assert_eq!(
+            kind("SharedCollection-0A1B2C3D-0000-4000-8000-000000000002"),
+            ZoneKind::SharedCollection
+        );
+        assert_eq!(kind("AppLibrarySync-com.example.app-0000"), ZoneKind::Other);
+        assert_eq!(
+            kind("CMM-0A1B2C3D-0000-4000-8000-000000000003"),
+            ZoneKind::Other
+        );
+        // Only the two kinds of photo library are libraries.
+        assert!(ZoneId::primary().is_library());
+        assert!(ZoneId::named("SharedSync-x").is_library());
+        assert!(!ZoneId::named("SharedCollection-x").is_library());
+        assert!(!ZoneId::named("CMM-x").is_library());
+    }
 }

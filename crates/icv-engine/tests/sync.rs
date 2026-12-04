@@ -54,6 +54,30 @@ fn full_sync_then_nothing_then_changes() {
     h.check_invariants();
 }
 
+#[test]
+fn zones_that_come_with_shared_albums_are_left_alone() {
+    let h = Harness::new();
+    h.fake.add_photos(0, 5);
+    let zone = h.fake.shared_collection_zone();
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    // Only the photo library is a library; nothing asks about the other zone.
+    assert_eq!(r.libraries.len(), 1);
+    assert_eq!(r.totals().assets_new, 5);
+    assert_eq!(h.fake.collection_requests(), 0);
+    let libs = h.catalog().reader().unwrap().libraries(h.account).unwrap();
+    assert_eq!(libs.len(), 1);
+    assert_ne!(libs[0].zone_name, zone);
+    h.check_invariants();
+
+    // The next run, from the tokens, still leaves it alone.
+    h.fake.add_photos(100, 1);
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(r.totals().assets_new, 1);
+    assert_eq!(h.fake.collection_requests(), 0);
+}
+
 fn area_of(h: &Harness, asset: &str) -> Option<(icv_catalog::IcloudState, icv_catalog::Area)> {
     let cat = h.catalog();
     let libs = cat.reader().unwrap().libraries(h.account).unwrap();
