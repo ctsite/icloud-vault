@@ -1106,7 +1106,7 @@ async fn files_are_never_read_through_links_or_from_outside_their_folder() {
         .as_str()
         .unwrap()
         .to_owned();
-    let folder = l.t.photos().join("ann");
+    let folder = l.t.photos().join("ann").join("photos");
     let file = folder.join(&path);
     assert!(file.exists());
     // Replaced by a link to a file outside the backup folder.

@@ -195,6 +195,8 @@ pub struct ServerOptions {
     pub sync: Option<SyncParts>,
     /// The scheduler's longest sleep between looks at the accounts.
     pub scheduler_recheck: Duration,
+    /// When accounts' folders move.
+    pub folder_moves: crate::folders::FolderMoveOptions,
     /// Apple's services somewhere else: a stand-in for tests and
     /// development. Set it with [`ServerOptions::use_stand_in`].
     pub apple_realm: Option<icv_icloud::Realm>,
@@ -274,6 +276,7 @@ impl ServerOptions {
             certificate_warning_days: 30,
             sync: None,
             scheduler_recheck: Duration::from_secs(60),
+            folder_moves: crate::folders::FolderMoveOptions::default(),
             apple_realm: None,
             apple_limits: AppleLimits::default(),
             backup_roots: Vec::new(),
@@ -442,6 +445,8 @@ pub(crate) struct Shared {
     pub media_changed: Mutex<HashSet<icv_catalog::AccountId>>,
     /// Wakes the webhook worker (a test or a resend was queued).
     pub webhook_wake: tokio::sync::Notify,
+    /// Moving accounts' folders.
+    pub folders: crate::folders::Mover,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

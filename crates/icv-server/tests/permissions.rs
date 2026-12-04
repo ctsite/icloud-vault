@@ -359,7 +359,7 @@ fn table() -> Vec<Route> {
             Method::POST,
             "/api/v1/accounts",
             User,
-            Some(json!({"session": "x", "name": "x", "ownerId": "1", "backupFolder": "/x"})),
+            Some(json!({"session": "x", "name": "x", "ownerId": "1", "accountFolder": "/x"})),
         ),
         route(
             Method::POST,
@@ -384,6 +384,33 @@ fn table() -> Vec<Route> {
             Admin,
             Some(json!({"userId": "999"})),
         ),
+        route(
+            Method::GET,
+            "/api/v1/accounts/{id}/owner/preview",
+            Admin,
+            None,
+        ),
+        // The account folder (the owner or administrators; the account is
+        // found first).
+        route(
+            Method::PUT,
+            "/api/v1/accounts/{id}/folder",
+            User,
+            Some(json!({"folder": "/x"})),
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/folder/retry",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/folder/dismiss",
+            User,
+            None,
+        ),
+        route(Method::GET, "/api/v1/link/folder", User, None),
         // External notification channels.
         route(
             Method::GET,

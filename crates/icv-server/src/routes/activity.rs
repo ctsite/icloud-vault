@@ -158,6 +158,8 @@ fn audit_key(action: &str) -> Key {
         "account.enable" => m::AUDIT_ACCOUNT_ENABLE,
         "account.disable" => m::AUDIT_ACCOUNT_DISABLE,
         "account.sign_in" => m::AUDIT_ACCOUNT_SIGN_IN,
+        "account.folder_move" => m::AUDIT_FOLDER_MOVE,
+        "account.folder_move_failed" => m::AUDIT_FOLDER_MOVE_FAILED,
         "deletions.confirm" => m::AUDIT_DELETIONS_CONFIRM,
         "deletions.dismiss" => m::AUDIT_DELETIONS_DISMISS,
         "channel.create" => m::AUDIT_CHANNEL_CREATE,
@@ -290,11 +292,23 @@ fn audit_message(r: &AuditRecord, names: &Names) -> Message {
             "days" => r.detail.get("days").cloned().unwrap_or(Value::from(30)),
             "minutes" => r.detail.get("minutes").cloned().unwrap_or(Value::from(60)),
             "previous" => previous_owner.clone().unwrap_or_else(|| "?".into()).into(),
+            "folder" => moved_to(&r.detail),
             _ => Value::from("?"),
         };
         msg = msg.arg(p, v);
     }
     msg
+}
+
+/// Where a move of an account's folders went: the account folder, or the
+/// photos folder when it went back to the older layout.
+fn moved_to(detail: &Value) -> Value {
+    let to = detail.get("to");
+    to.and_then(|t| t.get("base"))
+        .filter(|b| !b.is_null())
+        .or_else(|| to.and_then(|t| t.get("photos")))
+        .cloned()
+        .unwrap_or(Value::from("?"))
 }
 
 /// The audit log: administrative actions and sign-ins, newest first.
@@ -454,6 +468,7 @@ fn needs_action(code: &str) -> bool {
         code,
         "account.needs_reauth"
             | "account.deletions_held"
+            | "account.folder_move_failed"
             | "files.deletions_held"
             | "sync.failed"
             | "tls.expiring"
@@ -548,6 +563,37 @@ fn notice(code: &str, payload: &Value, account: Option<&Named>) -> Notice {
                 "count",
                 payload.get("due").cloned().unwrap_or(Value::from(0)),
             ),
+        "account.folder_moved" => {
+            Notice::new(m::NOTE_FOLDER_MOVED_TITLE, Some(m::NOTE_FOLDER_MOVED_BODY))
+                .arg("folder", moved_to(payload))
+        }
+        "account.folder_move_failed" => {
+            let reason = payload.get("reason").and_then(Value::as_str).unwrap_or("");
+            let stuck = payload
+                .get("stuck")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let body = match reason {
+                _ if stuck => m::NOTE_FOLDER_STUCK,
+                "target_exists" => m::NOTE_FOLDER_TARGET_EXISTS,
+                "cross_device" => m::NOTE_FOLDER_CROSS_DEVICE,
+                "symlink" => m::NOTE_FOLDER_SYMLINK,
+                "name_taken" => m::NOTE_FOLDER_NAME_TAKEN,
+                "source_missing" => m::NOTE_FOLDER_SOURCE_MISSING,
+                "target_in_use" => m::NOTE_FOLDER_TARGET_IN_USE,
+                _ => m::NOTE_FOLDER_IO,
+            };
+            let args = payload.get("args");
+            let get = |k: &str| {
+                args.and_then(|a| a.get(k))
+                    .cloned()
+                    .unwrap_or(Value::from("?"))
+            };
+            Notice::new(m::NOTE_FOLDER_NOT_MOVED_TITLE, Some(body))
+                .arg("path", get("path"))
+                .arg("name", get("name"))
+                .arg("reason", reason)
+        }
         _ => Notice::new(m::NOTE_OTHER_TITLE, None),
     });
     if let Some(a) = account {
@@ -674,6 +720,19 @@ pub struct HeldAccount {
     pub name: String,
 }
 
+/// An account whose folders did not move (or stopped half way).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct FolderAttention {
+    pub id: String,
+    pub name: String,
+    /// `failed` (it syncs in its old place) or `stuck` (it does not sync
+    /// until a person looks).
+    pub state: String,
+    /// Why: `target_exists`, `cross_device`, `symlink`, `name_taken`,
+    /// `source_missing`, `target_in_use`, `io` or `undo_failed`.
+    pub reason: Option<String>,
+}
+
 /// A newer release to remind administrators of.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AvailableUpdate {
@@ -696,6 +755,9 @@ pub struct Attention {
     /// Accounts the user may act on whose deletions are held in mirror
     /// mode.
     pub held: Vec<HeldAccount>,
+    /// Accounts the user may act on whose folders did not move (until the
+    /// notice is put away) or stopped half way.
+    pub folders: Vec<FolderAttention>,
 }
 
 /// What needs attention, for the navigation's badges.
@@ -724,14 +786,27 @@ pub async fn get_attention(
             };
             // Mirror mode's holds of files count as holds too.
             let mut held = std::collections::HashSet::new();
+            let mut moves = Vec::new();
             for a in &list {
                 if r.files_config(a.id)?.is_some_and(|f| f.held_at.is_some()) {
                     held.insert(a.id);
                 }
+                if let Some(m) = r.latest_folder_move(a.id)?.filter(|m| {
+                    m.state == icv_catalog::MoveState::Stuck
+                        || (m.state == icv_catalog::MoveState::Failed && m.dismissed_at.is_none())
+                }) {
+                    moves.push(FolderAttention {
+                        id: a.id.to_string(),
+                        name: a.display_name.clone(),
+                        state: m.state.as_str().into(),
+                        reason: m.reason,
+                    });
+                }
             }
-            Ok((list, held))
+            Ok((list, (held, moves)))
         })
         .await?;
+    let (files_held, folders) = files_held;
     let system_warnings = if admin {
         let snap = state.network().snapshot();
         let cert = snap
@@ -773,6 +848,7 @@ pub async fn get_attention(
         system_warnings,
         update,
         held,
+        folders,
     }))
 }
 

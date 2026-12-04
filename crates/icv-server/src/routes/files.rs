@@ -2007,8 +2007,15 @@ pub struct FilesFiguresView {
 pub struct FilesSettingsView {
     pub enabled: bool,
     pub state: String,
+    /// The files folder: the account folder's `files/` (null: an account
+    /// of the older layout before files were turned on).
     pub folder: Option<String>,
+    /// Where the files go when turned on: the account folder's `files/`
+    /// (an account of the older layout: `<photos folder>-files`, until its
+    /// folders move to an account folder).
     pub default_folder: String,
+    /// The folder is the account folder's and cannot be chosen.
+    pub folder_fixed: bool,
     pub selection: FilesSelectionView,
     pub figures: FilesFiguresView,
     pub last_sync_at: Option<String>,
@@ -2036,8 +2043,16 @@ fn figures_view(f: &DriveFigures) -> FilesFiguresView {
     }
 }
 
-/// The default files folder: beside the photos folder, `<name>-files`.
-pub fn default_folder(photos: &str) -> String {
+/// The default files folder: the account folder's `files/`; for an
+/// account of the older layout, beside the photos folder, `<name>-files`.
+pub fn default_folder(a: &icv_catalog::Account) -> String {
+    match &a.base_dir {
+        Some(b) => icv_catalog::subfolders(b).1,
+        None => beside(&a.backup_dir),
+    }
+}
+
+fn beside(photos: &str) -> String {
     format!("{}-files", photos.trim_end_matches('/'))
 }
 
@@ -2070,7 +2085,8 @@ async fn settings_view(
         enabled: config.enabled,
         state: drive_state(&config, a.status).into(),
         folder: config.dir.clone(),
-        default_folder: default_folder(&a.backup_dir),
+        default_folder: default_folder(&a),
+        folder_fixed: a.base_dir.is_some(),
         selection: FilesSelectionView {
             folders: o.folders,
             new_folders: o.new_folders,
@@ -2170,8 +2186,21 @@ pub async fn put_files_settings(
         }
         None => None,
     };
-    if req.enabled && current.dir.is_none() && folder.is_none() {
-        return Err(ApiError::validation("folder", "backup.path_invalid"));
+    // Turned on without a folder: the default.
+    let folder = match folder {
+        None if req.enabled && current.dir.is_none() => {
+            let roots = crate::routes::vault::roots(&state).await?;
+            let d = default_folder(&l.account);
+            let p = crate::backup::check_folder(&d, &roots).map_err(|r| r.on("folder"))?;
+            Some(p.display().to_string())
+        }
+        f => f,
+    };
+    if l.folder_move
+        .as_ref()
+        .is_some_and(|m| m.state.blocks_sync())
+    {
+        return Err(ApiError::new(StatusCode::CONFLICT, "account.folder_moving"));
     }
     let options = match &req.selection {
         Some(sel) => {
@@ -2316,7 +2345,7 @@ pub async fn files_estimate(
     let config = state.db(move |c| c.reader()?.files_config(account)).await?;
     let folder = config
         .and_then(|c| c.dir)
-        .unwrap_or_else(|| default_folder(&l.account.backup_dir));
+        .unwrap_or_else(|| default_folder(&l.account));
     let free = tokio::task::spawn_blocking(move || {
         crate::backup::disk_bytes(std::path::Path::new(&folder)).map(|(_, free)| free)
     })
@@ -2373,7 +2402,7 @@ mod tests {
         assert!(confirm_required(1001, 0));
         assert!(confirm_required(1, 3 << 30));
         assert!(!confirm_required(1000, 2 << 30));
-        assert_eq!(default_folder("/icloud/ming/"), "/icloud/ming-files");
+        assert_eq!(beside("/icloud/ming/"), "/icloud/ming-files");
     }
 }
 

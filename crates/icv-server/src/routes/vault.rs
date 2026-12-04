@@ -568,8 +568,11 @@ pub async fn list_folders(
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct LayoutPreviewRequest {
     pub template: String,
-    /// Shown in front of the examples when given.
+    /// The photos folder: shown in front of the examples when given.
     pub backup_folder: Option<String>,
+    /// An account folder: its `photos/` is shown in front of the examples
+    /// (instead of `backupFolder`; addition).
+    pub account_folder: Option<String>,
     /// The account's name as typed (linking, or changing it): fills
     /// `{account}` (addition).
     pub account_name: Option<String>,
@@ -645,11 +648,14 @@ pub async fn layout_preview(
         }
         (None, None) => "iCloud".to_owned(),
     };
-    let prefix = req
-        .backup_folder
-        .as_deref()
-        .and_then(|b| backup::lexical(b).ok())
-        .map(|p| p.display().to_string());
+    let prefix = match (&req.account_folder, &req.backup_folder) {
+        (Some(a), _) => backup::lexical(a)
+            .ok()
+            .map(|p| p.join(icv_catalog::PHOTOS_SUBFOLDER)),
+        (None, Some(b)) => backup::lexical(b).ok(),
+        (None, None) => None,
+    }
+    .map(|p| p.display().to_string());
     let examples = samples
         .iter()
         .enumerate()

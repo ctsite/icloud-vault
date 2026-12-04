@@ -55,10 +55,11 @@ impl Cli {
             "Family",
             "--apple-id",
             "someone@example.invalid",
-            "--backup-dir",
+            "--folder",
             backup.to_str().unwrap(),
         ]);
         assert_eq!(code(&out), 0, "{}", text(&out));
+        assert!(backup.join("photos").is_dir() && backup.join("shared-albums").is_dir());
         let session = cli.h.dir.path().join("start.json");
         std::fs::write(
             &session,
@@ -311,6 +312,131 @@ fn commands_and_exit_codes() {
     cli.h.fake.add_photos(500, 1);
     let out = cli.run(&["sync", "Family"]);
     assert_eq!(code(&out), 3, "{}", text(&out));
+}
+
+#[test]
+fn accounts_get_an_account_folder_and_go_back_to_the_older_layout() {
+    let cli = Cli::new(Fake::start());
+    let r = cli.json(&["account", "folders", "list"]);
+    assert_eq!(r[0]["layout"], "account");
+    assert_eq!(r[0]["custom"], true);
+    // The flag of earlier versions is refused, clearly.
+    let out = cli.run(&[
+        "account",
+        "add",
+        "--name",
+        "Old",
+        "--apple-id",
+        "old@example.invalid",
+        "--backup-dir",
+        "/tmp/x",
+    ]);
+    assert_eq!(code(&out), 1, "{}", text(&out));
+    assert!(text(&out).contains("--folder"), "{}", text(&out));
+    // An account of the older layout, moved into its account folder after
+    // an upgrade (in place: its photos folder becomes the user's folder).
+    let root = cli.h.dir.path().join("photos");
+    let old = root.join("ann");
+    let put = |p: PathBuf, text: &str| {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    put(old.join("2026/05/01/IMG_0001.JPG"), "photo");
+    put(old.join(".icloud-vault/partial/9.part"), "part");
+    let cat = cli.catalog();
+    let a = cat
+        .writer()
+        .unwrap()
+        .create_unowned_account(
+            &icv_catalog::Actor::system(),
+            &icv_catalog::NewAccount {
+                display_name: "Ann",
+                apple_id: "Ann@example.invalid",
+                realm: icv_catalog::Realm::Global,
+                folder: icv_catalog::AccountFolder::Photos(old.to_str().unwrap()),
+                layout_template: "{yyyy}/{mm}/{dd}/{filename}",
+                schedule: serde_json::json!({}),
+                filters: serde_json::json!({}),
+                options: serde_json::json!({}),
+                save_password: false,
+            },
+            0,
+        )
+        .unwrap();
+    let base = old.join("ann@example.invalid");
+    let m = cat
+        .writer()
+        .unwrap()
+        .request_folder_move(
+            &icv_catalog::Actor::system(),
+            &icv_catalog::NewFolderMove {
+                account: a,
+                cause: icv_catalog::MoveCause::Upgrade,
+                to: icv_catalog::Folders::of_base(base.to_str().unwrap()),
+                to_custom: false,
+                plan_seq: 1,
+                plan_group: icv_engine::folders::GROUP_IN_PLACE,
+                not_before: 0,
+                owner_before: None,
+                owner_after: None,
+            },
+            0,
+        )
+        .unwrap();
+    let rt = runtime();
+    let engine = cli.h.engine_with(cli.h.config(), &rt);
+    assert_eq!(
+        rt.block_on(engine.run_folder_move(m)).unwrap(),
+        icv_engine::MoveOutcome::Done
+    );
+    drop(engine);
+    assert!(base.join("photos/2026/05/01/IMG_0001.JPG").is_file());
+    // Something synced since goes back too.
+    put(base.join("photos/2026/06/01/IMG_0002.JPG"), "new");
+    let listed = cli.json(&["account", "folders", "list"]);
+    let ann = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "Ann")
+        .cloned()
+        .unwrap();
+    assert_eq!(ann["folder"], base.to_str().unwrap());
+    assert_eq!(ann["lastMove"]["state"], "done");
+    // A dry run moves nothing and says what would.
+    let out = cli.run(&["account", "folders", "restore-old-layout", "--dry-run"]);
+    assert_eq!(code(&out), 0, "{}", text(&out));
+    assert!(
+        text(&out).contains("linked with this version"),
+        "{}",
+        text(&out)
+    );
+    assert!(text(&out).contains(old.to_str().unwrap()), "{}", text(&out));
+    assert!(base.is_dir());
+    let out = cli.run(&["account", "folders", "restore-old-layout"]);
+    assert_eq!(code(&out), 0, "{}", text(&out));
+    assert!(old.join("2026/05/01/IMG_0001.JPG").is_file());
+    assert!(old.join("2026/06/01/IMG_0002.JPG").is_file());
+    assert!(old.join(".icloud-vault/partial/9.part").is_file());
+    assert!(!base.exists());
+    let listed = cli.json(&["account", "folders", "list"]);
+    let ann = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "Ann")
+        .cloned()
+        .unwrap();
+    assert_eq!(ann["layout"], "older");
+    assert_eq!(ann["photos"], old.to_str().unwrap());
+    // Twice: nothing more to do.
+    let out = cli.run(&["account", "folders", "restore-old-layout"]);
+    assert_eq!(code(&out), 0, "{}", text(&out));
+    assert!(
+        text(&out).contains("already in the older layout"),
+        "{}",
+        text(&out)
+    );
 }
 
 #[test]

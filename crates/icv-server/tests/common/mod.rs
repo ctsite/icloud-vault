@@ -52,6 +52,9 @@ pub fn options(dir: &std::path::Path) -> ServerOptions {
     // Nor GitHub, nor a Docker of the machine running the tests.
     o.updates.use_github_stand_in("http://127.0.0.1:9").unwrap();
     o.updates.docker_socket = dir.join("no-docker.sock");
+    // Accounts made through the catalog keep the older layout; their
+    // folders move only in the tests that ask for it.
+    o.folder_moves.after_start = Duration::from_secs(400 * 86_400);
     o
 }
 
@@ -674,7 +677,7 @@ pub async fn link_account(
         "session": session,
         "name": format!("{folder}'s iCloud"),
         "ownerId": my_id(c).await,
-        "backupFolder": t.photos().join(&folder).display().to_string(),
+        "accountFolder": t.photos().join(&folder).display().to_string(),
     });
     if let (Value::Object(b), Value::Object(e)) = (&mut body, extra) {
         for (k, v) in e {

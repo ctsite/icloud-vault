@@ -419,18 +419,21 @@ impl Writer<'_> {
     }
 
     /// Points a planned move (not started) elsewhere, e.g. after the owner
-    /// changed.
+    /// changed (`owner_after`: the new owner, for a move to the owner's
+    /// folder).
     pub fn retarget_folder_move(
         &mut self,
         id: FolderMoveId,
         to: &Folders,
         custom: bool,
+        owner_after: Option<UserId>,
     ) -> Result<()> {
         let tx = self.tx()?;
         let n = tx.execute(
-            "UPDATE folder_moves SET to_base = ?2, to_photos = ?3, to_files = ?4, to_custom = ?5
+            "UPDATE folder_moves SET to_base = ?2, to_photos = ?3, to_files = ?4, to_custom = ?5,
+                 owner_after = COALESCE(?6, owner_after)
              WHERE id = ?1 AND state = 'waiting'",
-            params![id, to.base, to.photos, to.files, custom],
+            params![id, to.base, to.photos, to.files, custom, owner_after],
         )?;
         if n == 0 {
             return Err(Error::Conflict("the move has started".into()));

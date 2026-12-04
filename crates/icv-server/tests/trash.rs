@@ -231,7 +231,7 @@ async fn removing_restoring_and_clearing_follow_the_contract() {
         .as_str()
         .unwrap()
         .to_owned();
-    let file = l.t.photos().join("ann").join(&path);
+    let file = l.t.photos().join("ann").join("photos").join(&path);
     assert!(file.exists());
     let r = l
         .ann

@@ -148,7 +148,10 @@ async fn world() -> World {
     assert_eq!(r.body["enabled"], false);
     assert_eq!(r.body["state"], "off");
     let default_folder = r.body["defaultFolder"].as_str().unwrap().to_owned();
-    assert!(default_folder.ends_with("/ann-files"), "{default_folder}");
+    // The account folder's files/, fixed.
+    assert!(default_folder.ends_with("/ann/files"), "{default_folder}");
+    assert_eq!(r.body["folder"], default_folder.as_str());
+    assert_eq!(r.body["folderFixed"], true);
     let r = ann
         .get(&format!("/api/v1/accounts/{a}/files/estimate"))
         .await;
@@ -183,7 +186,8 @@ async fn world() -> World {
         404
     );
 
-    // Turn it on (a folder outside the roots is refused) and sync.
+    // Turn it on (another folder is refused: the account folder's is
+    // fixed) and sync.
     let r = ann
         .put(
             &format!("/api/v1/accounts/{a}/files"),
@@ -191,6 +195,7 @@ async fn world() -> World {
         )
         .await;
     assert_eq!(r.status, 422, "{}", r.text);
+    assert_eq!(r.body["fields"]["folder"]["code"], "files.folder_fixed");
     let r = ann
         .put(
             &format!("/api/v1/accounts/{a}/files"),
@@ -213,11 +218,10 @@ async fn world() -> World {
         r.text
     );
     // Dee backs up her drive too (the fake has one drive for both).
-    let dee_folder = t.photos().join("dee-files");
     let r = dee
         .put(
             &format!("/api/v1/accounts/{d}/files"),
-            json!({"enabled": true, "folder": dee_folder.display().to_string(), "startSync": true}),
+            json!({"enabled": true, "startSync": true}),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
@@ -314,7 +318,7 @@ async fn the_drive_is_backed_up_browsed_and_downloaded() {
         d.body["backupPath"]
             .as_str()
             .unwrap()
-            .ends_with("/ann-files/Documents/Report.pdf")
+            .ends_with("/ann/files/Documents/Report.pdf")
     );
     assert_eq!(d.body["canRemove"], true);
 

@@ -168,6 +168,11 @@ messages! {
     FOLDER_OUTSIDE_ROOTS = "Choose a folder inside one of the allowed folders.";
     FOLDER_NAME_INVALID = "Use a folder name without slashes, and not only dots.";
     FOLDER_IN_USE = "This folder overlaps another iCloud account's backup folder. Choose another.";
+    FOLDER_NOT_EMPTY = "This folder already exists and is not empty. Choose a new or empty folder.";
+    FOLDER_UNCHANGED = "The account already uses this folder.";
+    FOLDER_FIELD_REPLACED = "The backup folder is now the account folder. Send it as accountFolder.";
+    FOLDER_NOTHING_TO_RETRY = "No move of this account's folders failed, so there is nothing to try again.";
+    ACCOUNT_FOLDER_MOVING = "This account's folders are moving. It syncs again when they are in their new place.";
     TEMPLATE_INVALID = "This file layout template can't be used. Check it against the fields listed under it.";
 
     // iCloud accounts and their syncs.
@@ -331,6 +336,17 @@ messages! {
     NOTE_SYNC_FAILED_BODY = "Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry.";
     NOTE_SYNC_DISK_FULL_BODY = "Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.";
     NOTE_SYNC_STOPPED_TITLE = "{account} could not sync";
+    NOTE_FOLDER_MOVED_TITLE = "The folders of {account} moved";
+    NOTE_FOLDER_MOVED_BODY = "They are now in {folder}. Update backup jobs or other programs that used the old place.";
+    NOTE_FOLDER_NOT_MOVED_TITLE = "The folders of {account} did not move";
+    NOTE_FOLDER_TARGET_EXISTS = "{path} already exists and is not this account's folder, so nothing moved. The account syncs in its old place. Rename or move that folder, or choose another account folder.";
+    NOTE_FOLDER_CROSS_DEVICE = "The folders are not on the same volume, so they cannot just be renamed. Nothing moved; the account syncs in its old place. Choose an account folder on the same volume as the photos.";
+    NOTE_FOLDER_SYMLINK = "There is a symbolic link on the path ({path}), so the real place is not certain. Nothing moved; the account syncs in its old place. Use the real path for the account folder.";
+    NOTE_FOLDER_NAME_TAKEN = "The old folder already holds {name}, the name the move needs, so nothing moved. The account syncs in its old place. Rename that entry, or choose another account folder.";
+    NOTE_FOLDER_SOURCE_MISSING = "{path} is not there, so nothing moved. Check that its volume is mounted, then try again.";
+    NOTE_FOLDER_TARGET_IN_USE = "{path} overlaps another account's folders, so nothing moved. The account syncs in its old place. Choose another account folder.";
+    NOTE_FOLDER_IO = "The file system refused a step of the move, so nothing moved. The account syncs in its old place. Try again, or choose another account folder.";
+    NOTE_FOLDER_STUCK = "Moving the folders stopped half way and could not be undone. The account does not sync until its folders are put right; see the account's page.";
     NOTE_SYNC_DONE_TITLE = "{account} finished syncing";
     NOTE_SYNC_DONE_BODY = "{added} added, {updated} updated.";
     NOTE_SYNC_STARTED_TITLE = "{account} started its first sync";
@@ -496,12 +512,17 @@ messages! {
     AUDIT_PORTS_CHANGE = "{actor} asked the QNAP package to change the ports.";
     AUDIT_PORTS_CHANGED = "The QNAP package changed the ports.";
     AUDIT_PORTS_ROLLED_BACK = "The QNAP package switched back to the previous ports.";
+    AUDIT_FOLDER_MOVE = "{actor} moved the folders of {target} to {folder}.";
+    AUDIT_FOLDER_MOVE_FAILED = "The folders of {target} did not move to {folder}.";
+    UPGRADE_FOLDERS_MOVING = "An iCloud account's folders are moving. Try again in a minute.";
 }
 
 /// The keys used as notification titles and activity lines (short,
 /// without a full stop).
 pub const ALL_TITLES: &[Key] = &[
     NOTE_REAUTH_TITLE,
+    NOTE_FOLDER_MOVED_TITLE,
+    NOTE_FOLDER_NOT_MOVED_TITLE,
     NOTE_HELD_TITLE,
     NOTE_TLS_EXPIRING_TITLE,
     NOTE_TLS_EXPIRING_ONE_TITLE,

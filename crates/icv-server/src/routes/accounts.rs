@@ -185,6 +185,21 @@ pub struct AccountSummary {
     pub files: Option<AccountFilesView>,
     /// The ids of the viewers who see the files too.
     pub file_viewers: Vec<String>,
+    /// A move of the account's folders not finished, or finished and not
+    /// yet put away (details in the account's `folderMove`).
+    pub folder_move: Option<FolderMoveBrief>,
+}
+
+/// A move of an account's folders, in brief.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderMoveBrief {
+    /// `upgrade`, `owner`, `choose` or `restore`.
+    pub cause: String,
+    /// `waiting`, `moving`, `done`, `failed` or `stuck`.
+    pub state: String,
+    /// Why it did not move (`failed`, `stuck`).
+    pub reason: Option<String>,
 }
 
 /// How long manual syncs of an account wait after a run stopped because
@@ -284,7 +299,13 @@ pub struct AccountDetail {
     /// Requests to iCloud at a time for this account (null: the default).
     pub concurrency: Option<u32>,
     pub sign_in: SignInView,
+    /// The photos folder (`folder.photos`), its use and template.
     pub backup_folder: BackupFolderView,
+    /// Where the account keeps what it backs up.
+    pub folder: crate::routes::folders::AccountFolderView,
+    /// A move of its folders not finished, or finished and not yet put
+    /// away; null otherwise.
+    pub folder_move: Option<crate::routes::folders::FolderMoveView>,
     pub vault: VaultFigures,
     pub free_space: FreeSpaceView,
     pub held: Option<HeldView>,
@@ -364,6 +385,8 @@ pub(crate) struct Loaded {
     pub standing: Standing,
     /// The backup of iCloud Drive: its settings and figures.
     pub files: Option<(icv_catalog::FilesConfig, icv_catalog::DriveFigures)>,
+    /// The move of its folders to show (see [`crate::routes::folders::shown`]).
+    pub folder_move: Option<icv_catalog::FolderMove>,
 }
 
 pub(crate) fn account_id(id: &str) -> Result<AccountId, ApiError> {
@@ -390,10 +413,11 @@ pub(crate) async fn load(state: &AppState, s: &SessionAuth, id: &str) -> ApiResu
                 Some((_, Err(e))) => return Err(e),
                 None => None,
             };
-            Ok(Some((account, grants, users, files)))
+            let moved = crate::routes::folders::shown(r.latest_folder_move(id)?);
+            Ok(Some((account, grants, users, files, moved)))
         })
         .await?;
-    let Some((account, grants, users, files)) = found else {
+    let Some((account, grants, users, files, folder_move)) = found else {
         return Err(ApiError::not_found());
     };
     let user = users.get(&me).ok_or_else(ApiError::unauthenticated)?;
@@ -407,6 +431,7 @@ pub(crate) async fn load(state: &AppState, s: &SessionAuth, id: &str) -> ApiResu
         users,
         standing,
         files,
+        folder_move,
     })
 }
 
@@ -497,6 +522,18 @@ fn summary_of(
             .filter(|g| g.role == AccessRole::Viewer && g.files)
             .map(|g| g.user.to_string())
             .collect(),
+        folder_move: l.folder_move.as_ref().map(|m| FolderMoveBrief {
+            cause: m.cause.as_str().into(),
+            state: match m.state {
+                icv_catalog::MoveState::Undoing => "moving",
+                s => s.as_str(),
+            }
+            .into(),
+            reason: m
+                .reason
+                .clone()
+                .filter(|_| !m.state.is_open() || m.state == icv_catalog::MoveState::Stuck),
+        }),
     }
 }
 
@@ -754,6 +791,11 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
             free_bytes: crate::backup::free_bytes(Path::new(&a.backup_dir)).unwrap_or(0),
             template: a.layout_template.clone(),
         },
+        folder: crate::routes::folders::folder_view(a),
+        folder_move: l
+            .folder_move
+            .as_ref()
+            .map(|m| crate::routes::folders::move_view(state, m, &l.users)),
         vault: VaultFigures {
             freed_bytes: only.bytes,
             only_in_vault_count: only.items,
@@ -826,7 +868,8 @@ pub async fn list_accounts(
                 } else {
                     None
                 };
-                out.push((a, grants, figures.items, held, files));
+                let moved = crate::routes::folders::shown(r.latest_folder_move(a.id)?);
+                out.push((a, grants, figures.items, held, files, moved));
             }
             Ok((out, users))
         })
@@ -838,7 +881,7 @@ pub async fn list_accounts(
         .ok_or_else(ApiError::unauthenticated)?;
     let due = state.scheduler().due().await.unwrap_or_default();
     let mut items = Vec::new();
-    for (account, grants, count, held, files) in rows {
+    for (account, grants, count, held, files, folder_move) in rows {
         let standing = Standing::of(&me_user, &grants);
         let shown = if manage { true } else { standing.sees_photos() };
         if !shown {
@@ -851,6 +894,7 @@ pub async fn list_accounts(
             users: users.clone(),
             standing,
             files,
+            folder_move,
         };
         items.push(summary_of(&state, &l, count, next, held));
     }
@@ -1281,11 +1325,14 @@ pub struct OwnerChange {
 
 /// Gives an account another owner (administrators; audited). The owner
 /// before stays a viewer, so nobody loses sight of the photos unasked;
-/// remove them as a viewer if they should not see it any longer.
+/// remove them as a viewer if they should not see it any longer. The
+/// account folder moves to the new owner's folder unless a person chose
+/// it; while the account's folders move, `409 account.folder_moving`.
 #[utoipa::path(put, path = "/api/v1/accounts/{id}/owner", tag = "accounts",
     params(("id" = String, Path)), request_body = OwnerChange,
     responses((status = 200, body = AccountDetail), (status = 403, body = Problem),
-              (status = 404, body = Problem), (status = 422, body = Problem)),
+              (status = 404, body = Problem), (status = 409, body = Problem),
+              (status = 422, body = Problem)),
     security(("session" = []), ("csrf" = [])))]
 pub async fn change_owner(
     State(state): State<AppState>,
@@ -1303,6 +1350,12 @@ pub async fn change_owner(
         if is_self(&s, user) {
             return Err(self_grant_forbidden());
         }
+        if l.folder_move
+            .as_ref()
+            .is_some_and(|m| m.state.blocks_sync())
+        {
+            return Err(ApiError::new(StatusCode::CONFLICT, "account.folder_moving"));
+        }
         let (actor, account, now) = (s.actor(), l.account.id, state.now_ms());
         state
             .db(move |c| {
@@ -1310,6 +1363,9 @@ pub async fn change_owner(
                     .grant_access(&actor, account, user, AccessRole::Owner, now)
             })
             .await?;
+        // The account folder goes to the new owner's folder (one a person
+        // chose stays).
+        crate::folders::owner_changed(&state, account, l.account.owner, user).await;
         state.access_changed();
         state.account_updated(account);
     }
@@ -1359,6 +1415,7 @@ fn refused(r: StartRefused) -> ApiError {
     match r {
         StartRefused::AlreadyRunning => ApiError::new(StatusCode::CONFLICT, "sync.already_running"),
         StartRefused::NoSession => ApiError::new(StatusCode::CONFLICT, "account.no_session"),
+        StartRefused::FolderMoving => ApiError::new(StatusCode::CONFLICT, "account.folder_moving"),
         StartRefused::Other(why) => ApiError::new(StatusCode::CONFLICT, "conflict").detail(why),
     }
 }
@@ -2042,6 +2099,9 @@ pub async fn held_items(
 #[serde(rename_all = "camelCase")]
 pub struct RemovalPreview {
     pub name: String,
+    /// The account folder (null: the older layout).
+    pub account_folder: Option<String>,
+    /// The photos folder.
     pub backup_folder: String,
     pub items: i64,
     pub files: usize,
@@ -2079,6 +2139,7 @@ pub async fn removal_preview(
         .await?;
     Ok(Json(RemovalPreview {
         name: l.account.display_name.clone(),
+        account_folder: l.account.base_dir.clone(),
         backup_folder: l.account.backup_dir.clone(),
         items: figures.items,
         files,

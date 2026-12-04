@@ -34,6 +34,7 @@ use crate::routes::accounts::{
     AccountDetail, FiltersView, ScheduleView, VersionsView, WindowView, check_filters,
     check_schedule, detail, is_self, load,
 };
+use crate::routes::folders;
 use crate::routes::views::{UserSummary, display_name};
 use crate::state::AppState;
 
@@ -454,8 +455,13 @@ pub struct NewAccountRequest {
     pub owner_id: String,
     #[serde(default)]
     pub viewer_ids: Vec<String>,
-    /// Absolute, strictly inside an allowed root; made when missing.
-    pub backup_folder: String,
+    /// The account folder: absolute, strictly inside a backup root, not
+    /// overlapping another account's folders; it may exist only empty.
+    /// Made when missing, with its `photos`, `files` and `shared-albums`
+    /// subfolders. Without it: the default (`GET /api/v1/link/folder`).
+    pub account_folder: Option<String>,
+    /// Replaced by `accountFolder`; refused (`folder.field_replaced`).
+    pub backup_folder: Option<String>,
     pub template: Option<String>,
     pub policy: Option<NewPolicy>,
     pub schedule: Option<ScheduleView>,
@@ -463,18 +469,6 @@ pub struct NewAccountRequest {
     pub filters: Option<FiltersView>,
     /// `sync` (default) or `dry_run`; `none` (addition): no run now.
     pub first_run: Option<String>,
-}
-
-/// Checks a backup folder of a new account, as the website words it.
-fn check_new_folder(path: &str, roots: &[PathBuf]) -> ApiResult<PathBuf> {
-    backup::check_folder(path, roots).map_err(|r| {
-        let code = match r.code {
-            "backup.outside_roots" | "backup.no_roots" => "folder.outside_roots",
-            "backup.path_invalid" => "folder.name_invalid",
-            _ => return r.on("backupFolder"),
-        };
-        ApiError::validation("backupFolder", code)
-    })
 }
 
 /// Makes the account of a verified sign-in: owner and viewers, settings,
@@ -516,14 +510,46 @@ pub async fn create_account(
     {
         return Err(ApiError::forbidden());
     }
+    if req.backup_folder.is_some() {
+        err = err.field("backupFolder", "folder.field_replaced");
+    }
     let roots = crate::routes::vault::roots(&state).await?;
-    let folder = match check_new_folder(&req.backup_folder, &roots) {
-        Ok(p) => Some(p),
-        Err(e) => {
+    let all = state.db(|c| c.reader()?.accounts()).await?;
+    let default = owner_user.as_ref().and_then(|o| {
+        folders::link_default(
+            &roots,
+            &o.username,
+            &verified.apple_id,
+            verified.realm,
+            &all,
+        )
+    });
+    let wanted = req
+        .account_folder
+        .clone()
+        .filter(|f| !f.trim().is_empty())
+        .or_else(|| default.as_ref().map(|d| d.display().to_string()));
+    let folder = match wanted.map(|w| folders::check_account_folder("accountFolder", &w, &roots)) {
+        Some(Ok(p)) => Some(p),
+        Some(Err(e)) => {
             err.fields.extend(e.fields);
             None
         }
+        None => {
+            err = err.field("accountFolder", "folder.outside_roots");
+            None
+        }
     };
+    // Not another account's (checked again as the account is made).
+    if let Some(p) = &folder {
+        let text = p.display().to_string();
+        if !state
+            .db(move |c| c.reader()?.account_folder_free(&text, None))
+            .await?
+        {
+            err = err.field("accountFolder", "folder.in_use");
+        }
+    }
     let template = req
         .template
         .clone()
@@ -598,10 +624,26 @@ pub async fn create_account(
     not_linked_yet(&state, &s, &verified.apple_id, verified.realm).await?;
     // The folder first (inside its root, checked above): an account is
     // never left without it.
+    let custom = default.as_deref() != Some(folder.as_path());
+    let existed = folder.exists();
     let dir = folder.clone();
-    tokio::task::spawn_blocking(move || std::fs::create_dir_all(dir))
+    tokio::task::spawn_blocking(move || folders::make_account_folder(&dir))
         .await?
-        .map_err(|_| ApiError::validation("backupFolder", "backup.unreadable"))?;
+        .map_err(|_| ApiError::validation("accountFolder", "backup.unreadable"))?;
+    // Taken back when the account is not made, so linking again finds the
+    // folder as it was.
+    let unmake = {
+        let folder = folder.clone();
+        move || {
+            let folder = folder.clone();
+            async move {
+                let _ = tokio::task::spawn_blocking(move || {
+                    folders::unmake_account_folder(&folder, existed);
+                })
+                .await;
+            }
+        }
+    };
     let mut options = icv_engine::AccountOptions::default();
     if let Some(v) = &req.versions {
         options.versions = icv_engine::Versions {
@@ -629,7 +671,10 @@ pub async fn create_account(
                     display_name: &name,
                     apple_id: &apple_id,
                     realm,
-                    folder: icv_catalog::AccountFolder::Photos(&folder_text),
+                    folder: icv_catalog::AccountFolder::Account {
+                        dir: &folder_text,
+                        custom,
+                    },
                     layout_template: &template,
                     schedule,
                     filters,
@@ -655,14 +700,18 @@ pub async fn create_account(
             }
             Ok(id)
         })
-        .await
-        .map_err(|e| {
-            if e.code == "conflict" {
-                ApiError::validation("backupFolder", "folder.in_use")
+        .await;
+    let created = match created {
+        Ok(id) => id,
+        Err(e) => {
+            unmake().await;
+            return Err(if e.code == "conflict" {
+                ApiError::validation("accountFolder", "folder.in_use")
             } else {
                 e
-            }
-        })?;
+            });
+        }
+    };
     if let Err(e) = link::save_signed_in(
         &state,
         created,
@@ -685,6 +734,7 @@ pub async fn create_account(
                     .delete_account(&icv_catalog::Actor::system(), created, now)
             })
             .await;
+        unmake().await;
         return Err(e);
     }
     link::finish_link(&state, &f).await;

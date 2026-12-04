@@ -55,7 +55,11 @@ struct AccountView<'a> {
     id: i64,
     name: &'a str,
     apple_id: String,
+    /// The account folder (null: the older layout).
+    folder: Option<&'a str>,
+    /// The photos folder.
     backup_dir: &'a str,
+    files_dir: Option<&'a str>,
     layout: &'a str,
     enabled: bool,
     status: &'a str,
@@ -78,7 +82,9 @@ fn view(a: &Account, reveal: bool) -> AccountView<'_> {
         } else {
             mask_apple_id(&a.apple_id)
         },
+        folder: a.base_dir.as_deref(),
         backup_dir: &a.backup_dir,
+        files_dir: a.files_dir.as_deref(),
         layout: &a.layout_template,
         enabled: a.enabled,
         status: a.status.as_str(),
@@ -113,6 +119,66 @@ pub fn accounts(ctx: &Ctx, reveal: bool) -> Result<u8> {
                     },
                     a.status.as_str(),
                     when(a.last_success_at)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    Ok(0)
+}
+
+/// Each account's folders and the last move of them.
+pub fn folders(ctx: &Ctx) -> Result<u8> {
+    let r = ctx.catalog.reader()?;
+    let mut rows = Vec::new();
+    for a in r.accounts()? {
+        let last = r.latest_folder_move(a.id)?;
+        rows.push(serde_json::json!({
+            "account": a.id.get(),
+            "name": a.display_name,
+            "layout": if a.base_dir.is_some() { "account" } else { "older" },
+            "folder": a.base_dir,
+            "custom": a.base_custom,
+            "photos": a.backup_dir,
+            "files": a.files_dir,
+            "lastMove": last.map(|m| serde_json::json!({
+                "cause": m.cause.as_str(),
+                "state": m.state.as_str(),
+                "reason": m.reason,
+                "args": m.reason_args,
+            })),
+        }));
+    }
+    print(ctx, &rows, || {
+        if rows.is_empty() {
+            return "no accounts".into();
+        }
+        rows.iter()
+            .map(|v| {
+                let last = &v["lastMove"];
+                let moved = if last.is_null() {
+                    String::new()
+                } else {
+                    format!(
+                        "  last move: {} {}{}",
+                        last["cause"].as_str().unwrap_or_default(),
+                        last["state"].as_str().unwrap_or_default(),
+                        last["reason"]
+                            .as_str()
+                            .map(|r| format!(" ({r})"))
+                            .unwrap_or_default()
+                    )
+                };
+                format!(
+                    "{:>4}  {:<16} {:<7} {}{}",
+                    v["account"],
+                    v["name"].as_str().unwrap_or_default(),
+                    v["layout"].as_str().unwrap_or_default(),
+                    v["folder"]
+                        .as_str()
+                        .or(v["photos"].as_str())
+                        .unwrap_or_default(),
+                    moved
                 )
             })
             .collect::<Vec<_>>()

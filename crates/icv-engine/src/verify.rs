@@ -38,6 +38,12 @@ impl Engine {
         let mut report = VerifyReport::default();
         let mut roots: HashMap<AccountId, PathBuf> = HashMap::new();
         let mut after: Option<FileId> = None;
+        // An account whose folders are moving (or stopped half way) is left
+        // alone: its files are not where the catalog says yet.
+        let moving = inner.db(|c| c.reader()?.accounts_moving_folders()).await?;
+        for a in &moving {
+            tracing::warn!(account = a.get(), "not verified: its folders are moving");
+        }
         loop {
             let files = inner
                 .db(move |c| c.writer()?.local_files(account, None, after, 500))
@@ -47,6 +53,9 @@ impl Engine {
             };
             after = Some(last.file);
             for f in files {
+                if moving.contains(&f.account) {
+                    continue;
+                }
                 let root = self.root_of(&f, &mut roots).await?;
                 self.check_file(&f, &root, quick, &mut report).await?;
             }

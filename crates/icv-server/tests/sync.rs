@@ -509,11 +509,10 @@ async fn without_a_time_from_apple_manual_syncs_wait_fifteen_minutes() {
     );
     // Turning the files on asks for a run now: it is left to the schedule.
     let validated = fake.apple_stats("ann@example.invalid").validations;
-    let folder = t.photos().join("ann-files");
     let r = ann
         .put(
             &format!("{path}/files"),
-            json!({"enabled": true, "folder": folder.display().to_string(), "startSync": true}),
+            json!({"enabled": true, "startSync": true}),
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text);

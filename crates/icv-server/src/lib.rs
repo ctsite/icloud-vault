@@ -37,6 +37,7 @@ pub mod channels;
 pub mod error;
 pub mod extract;
 pub mod files;
+pub mod folders;
 pub mod free_space;
 pub mod headers;
 pub mod i18n;
@@ -330,6 +331,7 @@ pub async fn start(
             media_wake: tokio::sync::Notify::new(),
             media_changed: Mutex::new(Default::default()),
             webhook_wake: tokio::sync::Notify::new(),
+            folders: folders::Mover::new(options.clock.now_ms()),
             options,
         }),
     };
@@ -358,6 +360,9 @@ pub async fn start(
     let media = tokio::spawn(media::run(state.clone()));
     // Webhooks: new events out, failed ones again later.
     let webhooks = tokio::spawn(webhooks::delivery_loop(state.clone()));
+    // Accounts' folders: the moves after an upgrade, and those people ask
+    // for.
+    let folder_moves = tokio::spawn(folders::run(state.clone()));
     // Places of items no sync named (after an upgrade, with new place data).
     let places = tokio::spawn(places::run(state.clone()));
     // Who is in each photo, from the kept records (after an upgrade).
@@ -384,6 +389,7 @@ pub async fn start(
             webhooks,
             places,
             reread,
+            folder_moves,
         ],
         scheduler: Some(sched),
     })

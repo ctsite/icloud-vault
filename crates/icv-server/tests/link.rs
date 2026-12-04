@@ -57,7 +57,7 @@ async fn new_account(t: &TestServer, c: &Client, session: &str, extra: Value) ->
         "session": session,
         "name": "Meiling's iCloud",
         "ownerId": my_id(c).await,
-        "backupFolder": t.photos().join("meiling").display().to_string(),
+        "accountFolder": t.photos().join("meiling").display().to_string(),
     });
     if let (Value::Object(b), Value::Object(e)) = (&mut body, extra) {
         b.extend(e);
@@ -174,7 +174,7 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
         json!({
             "name": " ",
             "ownerId": "999",
-            "backupFolder": "/etc/x",
+            "accountFolder": "/etc/x",
             "schedule": {"enabled": true, "everyMinutes": 1, "cron": null, "windows": []},
             "template": "{yyyy}",
             "policy": {"mode": "vault", "mirrorAfterDays": 900},
@@ -185,7 +185,7 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
     let f = &r.body["fields"];
     assert_eq!(f["name"]["code"], "account.name_required");
     assert_eq!(f["ownerId"]["code"], "owner.required");
-    assert_eq!(f["backupFolder"]["code"], "folder.outside_roots");
+    assert_eq!(f["accountFolder"]["code"], "folder.outside_roots");
     assert_eq!(
         f["schedule.everyMinutes"]["code"],
         "schedule.interval_invalid"
@@ -196,11 +196,11 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
         &t,
         &ann,
         &id,
-        json!({"backupFolder": format!("{}/../x", t.photos().display())}),
+        json!({"accountFolder": format!("{}/../x", t.photos().display())}),
     )
     .await;
     assert_eq!(
-        r.body["fields"]["backupFolder"]["code"], "folder.name_invalid",
+        r.body["fields"]["accountFolder"]["code"], "folder.name_invalid",
         "{}",
         r.text
     );
@@ -308,11 +308,11 @@ async fn linking_signs_in_with_the_code_and_makes_the_account() {
         &t,
         &root,
         &two,
-        json!({"backupFolder": inner.display().to_string()}),
+        json!({"accountFolder": inner.display().to_string()}),
     )
     .await;
     assert_eq!(
-        r.body["fields"]["backupFolder"]["code"], "folder.in_use",
+        r.body["fields"]["accountFolder"]["code"], "folder.in_use",
         "{}",
         r.text
     );
@@ -519,7 +519,7 @@ async fn sessions_expire_one_per_apple_id_and_users_may_be_kept_from_linking() {
             "/api/v1/accounts",
             json!({
                 "session": session, "name": "X", "ownerId": bob_id.to_string(),
-                "backupFolder": t.photos().join("x").display().to_string(),
+                "accountFolder": t.photos().join("x").display().to_string(),
             }),
         )
         .await;
@@ -543,7 +543,7 @@ async fn sessions_expire_one_per_apple_id_and_users_may_be_kept_from_linking() {
             "/api/v1/accounts",
             json!({
                 "session": session, "name": "Meiling", "ownerId": bob_id.to_string(),
-                "backupFolder": t.photos().join("meiling").display().to_string(),
+                "accountFolder": t.photos().join("meiling").display().to_string(),
                 "viewerIds": [root_id],
             }),
         )
@@ -558,7 +558,7 @@ async fn sessions_expire_one_per_apple_id_and_users_may_be_kept_from_linking() {
             "/api/v1/accounts",
             json!({
                 "session": session, "name": "Meiling", "ownerId": bob_id.to_string(),
-                "backupFolder": t.photos().join("meiling").display().to_string(),
+                "accountFolder": t.photos().join("meiling").display().to_string(),
                 "firstRun": "dry_run",
             }),
         )

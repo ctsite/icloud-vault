@@ -343,6 +343,84 @@ fn two_accounts_of_one_user_move_in_order() {
 }
 
 #[test]
+fn an_old_folder_that_is_already_the_account_folder_gets_its_subfolders() {
+    let mut v = Vault::new();
+    let a = v.legacy(
+        "ann",
+        "ann@example.com",
+        Realm::Global,
+        "ann/ann@example.com",
+        Some("ann-files"),
+    );
+    let moves = v.upgrade();
+    assert_eq!(moves[0].1, MoveOutcome::Done, "{moves:?}");
+    let base = v.path("ann/ann@example.com");
+    assert_eq!(v.folders(a), Folders::of_base(&s(&base)));
+    assert!(base.join("photos/2024/01/02/a.jpg").is_file());
+    assert!(base.join("photos/.icloud-vault/partial/7.part").is_file());
+    assert!(base.join("files/Documents/c.pdf").is_file());
+    assert!(
+        base.join("files/.icloud-vault/versions/1/2-c.pdf")
+            .is_file()
+    );
+    assert!(base.join("shared-albums").is_dir());
+    assert!(!base.join("2024").exists());
+    assert!(!v.path("ann-files").exists());
+    assert_eq!(
+        v.state(moves[0].0).plan_group,
+        icv_engine::folders::GROUP_IN_PLACE
+    );
+}
+
+#[test]
+fn an_old_folder_where_another_account_goes_moves_away_first() {
+    let mut v = Vault::new();
+    // The second account's old folder sits inside the user folder, right
+    // where the first account's new folder goes; the first comes first in
+    // the catalog.
+    let first = v.legacy("ming", "first@example.com", Realm::Global, "ming-1", None);
+    let second = v.legacy(
+        "ming",
+        "second@example.com",
+        Realm::Global,
+        "ming/first@example.com",
+        None,
+    );
+    let moves = v.upgrade();
+    assert!(moves.iter().all(|m| m.1 == MoveOutcome::Done), "{moves:?}");
+    let latest = |a| {
+        v.catalog()
+            .reader()
+            .unwrap()
+            .latest_folder_move(a)
+            .unwrap()
+            .unwrap()
+            .id
+    };
+    assert_eq!(moves[0].0, latest(second));
+    assert_eq!(moves[1].0, latest(first));
+    assert_eq!(
+        v.folders(second),
+        Folders::of_base(&s(&v.path("ming/second@example.com")))
+    );
+    assert_eq!(
+        v.folders(first),
+        Folders::of_base(&s(&v.path("ming/first@example.com")))
+    );
+    for who in ["first", "second"] {
+        assert!(
+            v.path(&format!("ming/{who}@example.com/photos/2024/01/02/a.jpg"))
+                .is_file()
+        );
+    }
+    assert!(
+        !v.path("ming/first@example.com/photos/2024/01/02/a.jpg/x")
+            .exists()
+    );
+    assert!(!v.path("ming/first@example.com/photos/photos").exists());
+}
+
+#[test]
 fn an_account_in_another_users_folder_leaves_first() {
     let mut v = Vault::new();
     // Alice's account sits where Bob's user folder goes.

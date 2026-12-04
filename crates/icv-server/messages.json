@@ -41,6 +41,10 @@
   },
   {
     "args": [],
+    "message": "An iCloud account's folders are moving. Try again in a minute."
+  },
+  {
+    "args": [],
     "message": "An upgrade is already running."
   },
   {
@@ -379,6 +383,10 @@
   },
   {
     "args": [],
+    "message": "Moving the folders stopped half way and could not be undone. The account does not sync until its folders are put right; see the account's page."
+  },
+  {
+    "args": [],
     "message": "Network settings changed outside the website could not be applied. The previous settings are still in use."
   },
   {
@@ -414,6 +422,10 @@
   {
     "args": [],
     "message": "No more codes can be sent for this sign-in. Cancel it and start again later."
+  },
+  {
+    "args": [],
+    "message": "No move of this account's folders failed, so there is nothing to try again."
   },
   {
     "args": [
@@ -637,7 +649,15 @@
   },
   {
     "args": [],
+    "message": "The account already uses this folder."
+  },
+  {
+    "args": [],
     "message": "The answer from iCloud was unexpected. The next sync tries again."
+  },
+  {
+    "args": [],
+    "message": "The backup folder is now the account folder. Send it as accountFolder."
   },
   {
     "args": [],
@@ -703,6 +723,10 @@
     "message": "The end date is before the start date."
   },
   {
+    "args": [],
+    "message": "The file system refused a step of the move, so nothing moved. The account syncs in its old place. Try again, or choose another account folder."
+  },
+  {
     "args": [
       "path"
     ],
@@ -721,6 +745,29 @@
   {
     "args": [],
     "message": "The first day must come before the last day."
+  },
+  {
+    "args": [],
+    "message": "The folders are not on the same volume, so they cannot just be renamed. Nothing moved; the account syncs in its old place. Choose an account folder on the same volume as the photos."
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "The folders of {account} did not move"
+  },
+  {
+    "args": [
+      "account"
+    ],
+    "message": "The folders of {account} moved"
+  },
+  {
+    "args": [
+      "target",
+      "folder"
+    ],
+    "message": "The folders of {target} did not move to {folder}."
   },
   {
     "args": [],
@@ -775,6 +822,12 @@
       "exitCode"
     ],
     "message": "The new version stopped with exit code {exitCode}. The log has the details."
+  },
+  {
+    "args": [
+      "name"
+    ],
+    "message": "The old folder already holds {name}, the name the move needs, so nothing moved. The account syncs in its old place. Rename that entry, or choose another account folder."
   },
   {
     "args": [],
@@ -966,7 +1019,19 @@
     "args": [
       "path"
     ],
+    "message": "There is a symbolic link on the path ({path}), so the real place is not certain. Nothing moved; the account syncs in its old place. Use the real path for the account folder."
+  },
+  {
+    "args": [
+      "path"
+    ],
     "message": "There is no folder {path} in the container. Mount it first."
+  },
+  {
+    "args": [
+      "folder"
+    ],
+    "message": "They are now in {folder}. Update backup jobs or other programs that used the old place."
   },
   {
     "args": [
@@ -1024,6 +1089,10 @@
   },
   {
     "args": [],
+    "message": "This account's folders are moving. It syncs again when they are in their new place."
+  },
+  {
+    "args": [],
     "message": "This account's settings cannot be used. Check the backup folder and the options."
   },
   {
@@ -1042,6 +1111,10 @@
   {
     "args": [],
     "message": "This file layout template can't be used. Check it against the fields listed under it."
+  },
+  {
+    "args": [],
+    "message": "This folder already exists and is not empty. Choose a new or empty folder."
   },
   {
     "args": [],
@@ -1713,6 +1786,14 @@
   },
   {
     "args": [
+      "actor",
+      "target",
+      "folder"
+    ],
+    "message": "{actor} moved the folders of {target} to {folder}."
+  },
+  {
+    "args": [
       "actor"
     ],
     "message": "{actor} removed a passkey."
@@ -2145,6 +2226,12 @@
     "args": [
       "path"
     ],
+    "message": "{path} already exists and is not this account's folder, so nothing moved. The account syncs in its old place. Rename or move that folder, or choose another account folder."
+  },
+  {
+    "args": [
+      "path"
+    ],
     "message": "{path} cannot be read."
   },
   {
@@ -2181,7 +2268,19 @@
     "args": [
       "path"
     ],
+    "message": "{path} is not there, so nothing moved. Check that its volume is mounted, then try again."
+  },
+  {
+    "args": [
+      "path"
+    ],
     "message": "{path} is too large to be a certificate or a key."
+  },
+  {
+    "args": [
+      "path"
+    ],
+    "message": "{path} overlaps another account's folders, so nothing moved. The account syncs in its old place. Choose another account folder."
   },
   {
     "args": [

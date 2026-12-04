@@ -247,7 +247,7 @@ fn serve_links_syncs_and_shows_the_synthetic_library() {
         "/api/v1/accounts",
         Some(
             json!({"session": id, "name": "Ann's iCloud", "ownerId": me["id"],
-                    "backupFolder": photos.join("ann").display().to_string()}),
+                    "accountFolder": photos.join("ann").display().to_string()}),
         ),
     );
     assert_eq!(s, 201, "{account}");

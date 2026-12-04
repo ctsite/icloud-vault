@@ -7,6 +7,7 @@ pub mod albums;
 pub mod channels;
 pub mod downloads;
 pub mod files;
+pub mod folders;
 pub mod free_space;
 pub mod integrations;
 pub mod library;
@@ -253,6 +254,11 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(accounts::get_schedule))
         .routes(routes!(accounts::viewer_candidates))
         .routes(routes!(accounts::change_owner))
+        .routes(routes!(folders::owner_preview))
+        .routes(routes!(folders::retry_folder_move))
+        .routes(routes!(folders::choose_folder))
+        .routes(routes!(folders::dismiss_folder_move))
+        .routes(routes!(folders::link_folder))
         .routes(routes!(free_space::free_space_limits))
         .routes(routes!(free_space::free_space_candidates))
         .routes(routes!(free_space::free_space_dry_run))

@@ -673,6 +673,13 @@ pub(crate) async fn start_upgrade(
     if upgrade_running(state) || updates(state).preparing_unfailed() || crate::ports::busy(state) {
         return Err(ApiError::new(StatusCode::CONFLICT, "upgrade.in_progress"));
     }
+    // A move of accounts' folders finishes first (it takes seconds).
+    if crate::folders::moving(state).await {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "upgrade.folders_moving",
+        ));
+    }
     let inst = install(state, true).await;
     if inst.mode == InstallMode::Manual {
         return Err(ApiError::new(StatusCode::CONFLICT, "upgrade.manual_only"));

@@ -107,6 +107,8 @@ pub struct SyncHub {
 pub enum StartRefused {
     AlreadyRunning,
     NoSession,
+    /// The account's folders are moving.
+    FolderMoving,
     Other(String),
 }
 
@@ -160,6 +162,13 @@ impl AppState {
         cause: RunCause,
         started_by: Option<UserId>,
     ) -> Result<SyncRunId, StartRefused> {
+        if self
+            .db(|c| c.reader()?.accounts_moving_folders())
+            .await
+            .is_ok_and(|m| m.contains(&account))
+        {
+            return Err(StartRefused::FolderMoving);
+        }
         if self.engine().is_running(account) {
             return Err(StartRefused::AlreadyRunning);
         }
@@ -213,6 +222,7 @@ impl AppState {
                     return Err(match r {
                         Ok(Err(EngineError::Busy)) => StartRefused::AlreadyRunning,
                         Ok(Err(EngineError::NoSession)) => StartRefused::NoSession,
+                        Ok(Err(EngineError::FolderMoving)) => StartRefused::FolderMoving,
                         Ok(Err(e)) => StartRefused::Other(e.to_string()),
                         // Finished before its start was seen: look it up.
                         Ok(Ok(())) | Err(_) => match self.latest_run(account).await {

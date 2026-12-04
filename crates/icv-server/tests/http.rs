@@ -761,7 +761,7 @@ async fn apple_and_channel_secrets_never_appear_in_logs_or_answers() {
             "/api/v1/accounts",
             json!({
                 "session": flow, "name": "Leak", "ownerId": my_id(&root).await,
-                "backupFolder": t.photos().join("leak").display().to_string(),
+                "accountFolder": t.photos().join("leak").display().to_string(),
             }),
         )
         .await;

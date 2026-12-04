@@ -205,9 +205,14 @@ enum AccountCommand {
         name: String,
         #[arg(long)]
         apple_id: String,
-        /// Where its files go (inside a backup root, if any are set).
+        /// The account folder (inside a backup root, if any are set; new or
+        /// empty): photos go in its `photos/`, iCloud Drive in `files/`,
+        /// shared albums in `shared-albums/`.
         #[arg(long)]
-        backup_dir: PathBuf,
+        folder: Option<PathBuf>,
+        /// Replaced by `--folder`.
+        #[arg(long, hide = true)]
+        backup_dir: Option<PathBuf>,
         #[arg(long, default_value = icv_engine::DEFAULT_TEMPLATE)]
         layout: String,
         /// An account of the mainland China realm.
@@ -244,6 +249,27 @@ enum AccountCommand {
         #[arg(long)]
         yes: bool,
     },
+    /// Where accounts keep their files, and the way back to the folders of
+    /// earlier versions.
+    #[command(subcommand)]
+    Folders(FoldersCommand),
+}
+
+#[derive(Subcommand)]
+enum FoldersCommand {
+    /// Each account's folders and the last move of them.
+    List,
+    /// Move accounts back to the folders they had before this version
+    /// moved them into account folders. Run it, with the service stopped,
+    /// before going back to an earlier version.
+    RestoreOldLayout {
+        /// Only this account.
+        #[arg(long)]
+        account: Option<String>,
+        /// Show what would move; move nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Args)]
@@ -251,6 +277,11 @@ struct ConfigureArgs {
     account: String,
     #[arg(long)]
     name: Option<String>,
+    /// The account folder is now here (moved by hand; nothing moves).
+    #[arg(long, conflicts_with = "backup_dir")]
+    folder: Option<PathBuf>,
+    /// The photos folder of an account of the older layout is now here
+    /// (moved by hand; nothing moves).
     #[arg(long)]
     backup_dir: Option<PathBuf>,
     #[arg(long)]
@@ -621,7 +652,11 @@ async fn run(cli: Cli) -> Result<u8> {
     let read_only = matches!(
         cli.command,
         Command::Status { .. }
-            | Command::Account(AccountCommand::List { .. } | AccountCommand::Show { .. })
+            | Command::Account(
+                AccountCommand::List { .. }
+                    | AccountCommand::Show { .. }
+                    | AccountCommand::Folders(FoldersCommand::List)
+            )
             | Command::Trash(TrashCommand::List { .. })
             | Command::LeftIcloud { .. }
             | Command::Mirror(MirrorCommand::Held { .. })
@@ -806,6 +841,143 @@ fn healthcheck(settings: &Settings, server_only: bool) -> u8 {
     }
 }
 
+/// Moves accounts back to the folders they had before this version moved
+/// them into account folders (the move after the upgrade recorded them):
+/// the accounts moved last go back first.
+async fn restore_old_layout(ctx: &Ctx, account: Option<&str>, dry_run: bool) -> Result<u8> {
+    use icv_catalog::{Folders, MoveCause, MoveState, NewFolderMove};
+    let r = ctx.catalog.reader()?;
+    let accounts = match account {
+        Some(a) => vec![ctx.account(a)?],
+        None => r.accounts()?,
+    };
+    let mut plans = Vec::new();
+    let mut skipped = Vec::new();
+    for a in accounts {
+        let moves = r.folder_moves(a.id)?;
+        let upgrade = moves
+            .iter()
+            .filter(|m| m.cause == MoveCause::Upgrade && m.state == MoveState::Done)
+            .max_by_key(|m| m.id.get());
+        let open = moves.iter().find(|m| m.state.is_open());
+        let why = match (&a.base_dir, upgrade, open) {
+            (None, _, _) => Some("already in the older layout"),
+            (_, _, Some(m)) if m.state == MoveState::Stuck => {
+                Some("its last move stopped half way; put its folders right first")
+            }
+            (Some(_), None, _) => Some("linked with this version: earlier versions do not know it"),
+            _ => None,
+        };
+        if let Some(why) = why {
+            skipped.push((a, why));
+            continue;
+        }
+        let up = upgrade.cloned().expect("checked above");
+        let mut to = Folders {
+            base: None,
+            photos: up.from.photos.clone(),
+            files: up.from.files.clone(),
+        };
+        // Files turned on since: they stay in the account folder (an earlier
+        // version knows no files folder for this account).
+        if to.files.is_none()
+            && let Some(f) = &a.files_dir
+            && std::fs::read_dir(f).is_ok_and(|mut d| d.next().is_some())
+        {
+            to.files = Some(f.clone());
+        }
+        plans.push((a, up, to, open.cloned()));
+    }
+    plans.sort_by_key(|(_, up, _, _)| std::cmp::Reverse((up.plan_seq, up.id.get())));
+    for (a, why) in &skipped {
+        println!("{:>4}  {:<16} skipped: {why}", a.id.get(), a.display_name);
+    }
+    for (a, _, to, _) in &plans {
+        println!(
+            "{:>4}  {:<16} {} -> photos {}{}",
+            a.id.get(),
+            a.display_name,
+            a.base_dir.as_deref().unwrap_or_default(),
+            to.photos,
+            to.files
+                .as_deref()
+                .map(|f| format!(", files {f}"))
+                .unwrap_or_default()
+        );
+    }
+    if dry_run || plans.is_empty() {
+        return Ok(0);
+    }
+    let engine = ctx.engine(false)?;
+    let mut failed = 0;
+    for (a, up, to, open) in plans {
+        // A move that was under way when the service stopped ends first.
+        if let Some(m) = open
+            && m.state != MoveState::Waiting
+        {
+            engine.run_folder_move(m.id).await?;
+        }
+        let now = icv_catalog::time::now_ms();
+        let id = match ctx.catalog.writer()?.request_folder_move(
+            &Actor::system(),
+            &NewFolderMove {
+                account: a.id,
+                cause: MoveCause::Restore,
+                to,
+                to_custom: false,
+                plan_seq: up.plan_seq,
+                plan_group: up.plan_group,
+                not_before: 0,
+                owner_before: None,
+                owner_after: None,
+            },
+            now,
+        ) {
+            Ok(id) => id,
+            Err(e) => {
+                println!("{:>4}  {:<16} not moved: {e}", a.id.get(), a.display_name);
+                failed += 1;
+                continue;
+            }
+        };
+        match engine.run_folder_move(id).await? {
+            icv_engine::MoveOutcome::Done => {
+                println!("{:>4}  {:<16} moved back", a.id.get(), a.display_name);
+            }
+            icv_engine::MoveOutcome::Failed(r) => {
+                println!(
+                    "{:>4}  {:<16} not moved ({}: {}); nothing changed",
+                    a.id.get(),
+                    a.display_name,
+                    r.code,
+                    r.args
+                );
+                failed += 1;
+            }
+            icv_engine::MoveOutcome::Stuck(r) => {
+                println!(
+                    "{:>4}  {:<16} stopped half way and could not be undone ({}: {})",
+                    a.id.get(),
+                    a.display_name,
+                    r.code,
+                    r.args
+                );
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        println!(
+            "{failed} accounts did not move back; earlier versions cannot use them as they are"
+        );
+        return Ok(1);
+    }
+    println!(
+        "done; now put back the database copied before the upgrade and start the earlier version"
+    );
+    Ok(0)
+}
+
 fn parse_mode(text: &str) -> Result<VaultMode> {
     VaultMode::parse(text).map_err(|_| anyhow!("the mode is `vault` or `mirror`"))
 }
@@ -816,23 +988,63 @@ async fn account_command(ctx: &Ctx, c: AccountCommand) -> Result<u8> {
         AccountCommand::Add {
             name,
             apple_id,
+            folder,
             backup_dir,
             layout,
             china,
         } => {
+            if backup_dir.is_some() {
+                bail!(
+                    "--backup-dir is replaced by --folder: the account folder, which holds \
+                     photos/, files/ and shared-albums/"
+                );
+            }
+            let folder =
+                folder.ok_or_else(|| anyhow!("--folder is required: the account folder"))?;
             Template::parse(&layout)?;
             let engine = ctx.engine(false)?;
-            engine.config().check_backup_dir(&backup_dir)?;
-            let dir = backup_dir
+            engine.config().check_backup_dir(&folder)?;
+            let dir = folder
                 .to_str()
-                .ok_or_else(|| anyhow!("the backup folder must be UTF-8"))?;
-            let id = ctx.catalog.writer()?.create_unowned_account(
+                .ok_or_else(|| anyhow!("the account folder must be UTF-8"))?;
+            if std::fs::read_dir(&folder).is_ok_and(|mut d| d.next().is_some()) || folder.is_file()
+            {
+                bail!("{} exists and is not empty", folder.display());
+            }
+            if !ctx.catalog.reader()?.account_folder_free(dir, None)? {
+                bail!("{} overlaps another account's folders", folder.display());
+            }
+            let existed = folder.exists();
+            let subs = [
+                icv_catalog::PHOTOS_SUBFOLDER,
+                icv_catalog::FILES_SUBFOLDER,
+                icv_catalog::SHARED_ALBUMS_SUBFOLDER,
+            ];
+            // Taken back when the account is not made.
+            let unmake = || {
+                for sub in subs {
+                    let _ = std::fs::remove_dir(folder.join(sub));
+                }
+                if !existed {
+                    let _ = std::fs::remove_dir(&folder);
+                }
+            };
+            for sub in subs {
+                if let Err(e) = std::fs::create_dir_all(folder.join(sub)) {
+                    unmake();
+                    return Err(e)
+                        .with_context(|| format!("cannot make {}", folder.join(sub).display()));
+                }
+            }
+            let made = ctx.catalog.writer()?.create_unowned_account(
                 &Actor::system(),
                 &NewAccount {
                     display_name: &name,
                     apple_id: &apple_id,
                     realm: if china { Realm::China } else { Realm::Global },
-                    folder: icv_catalog::AccountFolder::Photos(dir),
+                    // Chosen here, not the default of an owner: it stays
+                    // where it is when an owner is set.
+                    folder: icv_catalog::AccountFolder::Account { dir, custom: true },
                     layout_template: &layout,
                     schedule: serde_json::to_value(Schedule::default())?,
                     filters: serde_json::json!({}),
@@ -840,7 +1052,14 @@ async fn account_command(ctx: &Ctx, c: AccountCommand) -> Result<u8> {
                     save_password: false,
                 },
                 now,
-            )?;
+            );
+            let id = match made {
+                Ok(id) => id,
+                Err(e) => {
+                    unmake();
+                    return Err(e.into());
+                }
+            };
             output::print(ctx, &serde_json::json!({"account": id}), || {
                 format!(
                     "added account {id}; give it a session with `icloud-vault account session {id} --import <file>`"
@@ -854,6 +1073,10 @@ async fn account_command(ctx: &Ctx, c: AccountCommand) -> Result<u8> {
             output::account(ctx, &a, reveal)
         }
         AccountCommand::Configure(args) => configure(ctx, *args),
+        AccountCommand::Folders(FoldersCommand::List) => output::folders(ctx),
+        AccountCommand::Folders(FoldersCommand::RestoreOldLayout { account, dry_run }) => {
+            restore_old_layout(ctx, account.as_deref(), dry_run).await
+        }
         AccountCommand::Session {
             account,
             import,
@@ -994,15 +1217,22 @@ fn configure(ctx: &Ctx, a: ConfigureArgs) -> Result<u8> {
     if let Some(l) = &a.layout {
         Template::parse(l)?;
     }
-    let backup = a
-        .backup_dir
-        .as_ref()
-        .map(|d| -> Result<String> {
-            let engine = ctx.engine(false)?;
-            engine.config().check_backup_dir(d)?;
-            Ok(d.to_str().ok_or_else(|| anyhow!("not UTF-8"))?.to_owned())
-        })
-        .transpose()?;
+    let checked = |d: &PathBuf| -> Result<String> {
+        let engine = ctx.engine(false)?;
+        engine.config().check_backup_dir(d)?;
+        Ok(d.to_str().ok_or_else(|| anyhow!("not UTF-8"))?.to_owned())
+    };
+    let backup = a.backup_dir.as_ref().map(checked).transpose()?;
+    let base = a.folder.as_ref().map(checked).transpose()?;
+    if (backup.is_some() || base.is_some())
+        && ctx
+            .catalog
+            .reader()?
+            .latest_folder_move(acct.id)?
+            .is_some_and(|m| m.state.is_open())
+    {
+        bail!("this account's folders are moving (see `account folders list`)");
+    }
     let policy = VaultPolicy {
         mode: a
             .mode
@@ -1030,7 +1260,7 @@ fn configure(ctx: &Ctx, a: ConfigureArgs) -> Result<u8> {
         &AccountUpdate {
             display_name: a.name.as_deref(),
             backup_dir: backup.as_deref(),
-            base_dir: None,
+            base_dir: base.as_deref(),
             layout_template: a.layout.as_deref(),
             schedule: Some(serde_json::to_value(&schedule)?),
             filters: Some(serde_json::to_value(&filters)?),
