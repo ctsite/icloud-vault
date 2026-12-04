@@ -568,6 +568,25 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// Notes that the session's own user confirmed it was them at `now`,
+    /// `with` (`password` or `passkey`), whether or not the hidden area
+    /// opens too.
+    pub fn note_session_confirmed(
+        &mut self,
+        session: SessionId,
+        with: &str,
+        now: i64,
+    ) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute(
+            "UPDATE user_sessions SET confirmed_at = ?2, confirmed_with = ?3
+             WHERE id = ?1 AND (confirmed_at IS NULL OR confirmed_at <= ?2)",
+            params![session, now, with],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Signs out one of `user`'s own sessions. Returns false when the
     /// session does not exist or belongs to someone else.
     pub fn delete_user_session(&mut self, user: UserId, session: SessionId) -> Result<bool> {

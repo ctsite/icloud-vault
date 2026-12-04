@@ -22,7 +22,8 @@ use zeroize::Zeroizing;
 
 use crate::auth::{Admin, AnyUser, SessionAuth, SuperAdmin};
 use crate::error::{ApiError, ApiResult, Problem};
-use crate::extract::{ApiJson, ApiPath, parse_id};
+use crate::extract::{ApiJson, ApiPath, OptionalJson, parse_id};
+use crate::passkeys::Confirmation;
 use crate::routes::session::{SessionView, answer_with_session, audit, resolve_new, rotate, view};
 use crate::routes::views::{
     Count, RoleView, SuperAdminView, UserView, check_language, display_name, username,
@@ -566,14 +567,21 @@ pub async fn revoke_user_sessions(
 /// back (`DELETE /session/impersonation`) or after an hour without
 /// activity. The cookie does not change. The user is not told; the audit
 /// log is, and names the super administrator in all that is done meanwhile.
-/// Not while already signed in as someone (go back first).
+/// Not while already signed in as someone (go back first). Needs the super
+/// administrator to have confirmed it's them within the last 15 minutes (a
+/// sign-in, `POST /session/elevate`, or an earlier start with a
+/// confirmation), or the password or a passkey in the body; otherwise
+/// `auth.reauth_required`.
 #[utoipa::path(post, path = "/api/v1/users/{id}/impersonate", tag = "users", params(("id" = String, Path)),
+    request_body(content = Option<Confirmation>, description = "Optional: the super administrator's password or a passkey, when they have not confirmed it's them within the last 15 minutes"),
     responses(
         (status = 200, body = SessionView, description = "The session is now the user's (`impersonator` is set)"),
-        (status = 401, body = Problem),
-        (status = 403, body = Problem, description = "`forbidden` (not the super administrator), `auth.token_not_accepted`, `auth.impersonating` (signed in as someone already)"),
+        (status = 401, body = Problem, description = "`auth.unauthenticated`, `passkey.not_registered`, `passkey.invalid`"),
+        (status = 403, body = Problem, description = "`forbidden` (not the super administrator), `auth.token_not_accepted`, `auth.impersonating` (signed in as someone already), `auth.reauth_required` (no recent confirmation)"),
         (status = 404, body = Problem),
-        (status = 409, body = Problem, description = "`user.impersonate_self`, `user.impersonate_disabled`"),
+        (status = 409, body = Problem, description = "`user.impersonate_self`, `user.impersonate_disabled`, `passkey.challenge_expired`"),
+        (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
+        (status = 429, body = Problem, description = "`auth.locked`"),
     ),
     extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
@@ -581,6 +589,7 @@ pub async fn impersonate_user(
     State(state): State<AppState>,
     SuperAdmin(s): SuperAdmin,
     ApiPath(id): ApiPath<String>,
+    OptionalJson(req): OptionalJson<Confirmation>,
 ) -> ApiResult<Json<SessionView>> {
     let (target, _) = load(&state, &id).await?;
     if target.id == s.user.id {
@@ -595,7 +604,7 @@ pub async fn impersonate_user(
     if s.acting.is_some() {
         return Err(crate::auth::impersonating(&s.user.display_name));
     }
-    confirm_start(&state, &s).await?;
+    confirm_start(&state, &s, req).await?;
     let (actor, session, now) = (s.real_actor(), s.session.id, state.now_ms());
     state
         .db(move |c| c.writer()?.start_acting(&actor, session, target.id, now))
@@ -608,12 +617,34 @@ pub async fn impersonate_user(
 }
 
 /// What signing in as someone asks of the super administrator before it
-/// begins, besides being signed in as themself: nothing more for now. A
-/// confirmation with their own password or passkey, if it is wanted, goes
-/// here (with `crate::passkeys::confirm`, as handing the role on does, and
-/// a request body for it).
-async fn confirm_start(_state: &AppState, _s: &crate::auth::SessionAuth) -> ApiResult<()> {
-    Ok(())
+/// begins: that they confirmed it's them within the window (15 minutes):
+/// signed in, `POST /session/elevate`, or a confirmation given here before
+/// (`Session.confirmedAt`). Or the password or a passkey now (`req`), which
+/// is noted for the next start; a wrong password counts towards the lock.
+/// It does not open the hidden area. Beginning and going back close the
+/// hidden area but leave this window as it is.
+async fn confirm_start(
+    state: &AppState,
+    s: &SessionAuth,
+    req: Option<Confirmation>,
+) -> ApiResult<()> {
+    let Some(c) = req else {
+        return if crate::routes::session::last_confirmation(state, s).is_some() {
+            Ok(())
+        } else {
+            Err(ApiError::new(StatusCode::FORBIDDEN, "auth.reauth_required"))
+        };
+    };
+    let how = crate::passkeys::confirm(state, s, "password", c).await?;
+    if how == crate::passkeys::Confirmed::Password {
+        audit(
+            state,
+            s.actor(),
+            AuditEntry::new("auth.elevate").target("user", s.real().id.get()),
+        )
+        .await;
+    }
+    crate::routes::session::note_confirmed(state, s, how).await
 }
 
 /// Who the super administrator is; null before first-run setup.

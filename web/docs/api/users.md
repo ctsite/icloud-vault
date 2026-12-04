@@ -186,6 +186,36 @@ already signed in as someone → `403 auth.impersonating` (go back first with
 another directly). The page offers it on each user but the super
 administrator's own, and not for a disabled one.
 
+**Confirming it's them first** (**changed** 2026-12-04, the user's
+decision). Beginning needs the super administrator to have confirmed it's
+them within the last 15 minutes: a sign-in, `POST /session/elevate` (the
+password, or a passkey answering `POST /session/elevate/options`), or an
+earlier start that carried a confirmation. Otherwise the request carries
+one: `{ password }` or `{ passkey }` (the `Confirmation` of
+[passkeys.md](passkeys.md)), checked and then noted, so beginning again
+within those 15 minutes asks for nothing new (as the same person or someone
+else, also after going back). Without either → `403 auth.reauth_required`
+("Enter your password again to continue."). A wrong password → `422`
+`fields.password.code` `auth.password_incorrect`, counted towards the super
+administrator's sign-in lock (`429 auth.locked`) and written to the audit
+log as `auth.password_confirm_failed`, as for every confirmation; a passkey
+that does not pass → `401 passkey.not_registered` or `passkey.invalid`, `409
+passkey.challenge_expired`. A confirmation given here is written to the
+audit log as `auth.elevate`; it does not open the hidden area. These checks
+come after those above.
+
+The window is kept apart from the hidden area: beginning and going back
+close the hidden area (`elevatedUntil` null) but leave the window as it is,
+and while signed in as someone the hidden area still takes the super
+administrator's own password or passkey: the confirmation given to begin
+does not open it. Going back never asks. `GET /session` says when and how
+the last confirmation that still counts was given (`confirmedAt`,
+`confirmedWith`; null when none counts any more), so the website's dialog
+asks for the password or a passkey only when they are null, and says
+otherwise that none is needed until 15 minutes after `confirmedAt`; a
+`403 auth.reauth_required` (the window closed meanwhile) brings the field
+back.
+
 ### The instance settings the page shows
 
 The page shows whether the site requires two-step verification
@@ -234,6 +264,7 @@ after the password was found right.
 | `user.impersonate_self`      | 409    | You can't sign in as yourself.                                                                                                                                                                                                                    |
 | `user.impersonate_disabled`  | 409    | You can't sign in as a disabled user. Enable it first.                                                                                                                                                                                            |
 | `auth.impersonating`         | 403    | You're signed in as {name}, so this isn't available. Return to your account to do it. (`args.name`)                                                                                                                                               |
+| `auth.reauth_required`       | 403    | Enter your password again to continue. (`POST /users/{id}/impersonate` without a recent confirmation)                                                                                                                                             |
 
 ## Events
 

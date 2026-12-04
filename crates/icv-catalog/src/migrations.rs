@@ -115,6 +115,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "acting_end",
         sql: include_str!("../migrations/0017_acting_end.sql"),
     },
+    Migration {
+        version: 18,
+        name: "session_confirmed",
+        sql: include_str!("../migrations/0018_session_confirmed.sql"),
+    },
 ];
 
 /// The schema version this build writes.

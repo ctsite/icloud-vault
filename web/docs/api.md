@@ -133,7 +133,7 @@ Every error response is `application/problem+json` (RFC 9457):
 | `auth.unauthenticated`          | 401                          | No signed-in session (or the second step was not done)                                                  | Your sign-in has expired. Please sign in again.                                                                                                                                                                                                                                                           |                                    |
 | `auth.invalid_credentials`      | 401                          | Wrong user name or password                                                                             | The user name or password is not right. — or, with tries left before a lock: The user name or password is not right. One more failed try locks sign-in for {lockMinutes} minutes. / The user name or password is not right. {remainingAttempts} more failed tries lock sign-in for {lockMinutes} minutes. | `remainingAttempts`, `lockMinutes` |
 | `auth.locked`                   | 429                          | Too many failed sign-ins                                                                                | Too many failed sign-ins, so sign-in is locked for now. Try again in {minutes} minutes, or ask an administrator.                                                                                                                                                                                          | `minutes`                          |
-| `auth.reauth_required`          | 403                          | `POST /me/totp/setup` without a recent proof of the password                                            | Enter your password again to continue.                                                                                                                                                                                                                                                                    |                                    |
+| `auth.reauth_required`          | 403                          | `POST /me/totp/setup`, `POST /users/{id}/impersonate` without a recent proof                            | Enter your password again to continue.                                                                                                                                                                                                                                                                    |                                    |
 | `auth.totp_invalid`             | 401 (sign-in) or field (422) | Wrong or expired TOTP code                                                                              | That code is wrong or has expired. Check the current digits in the app and try again.                                                                                                                                                                                                                     |                                    |
 | `auth.recovery_code_invalid`    | 401                          | Unknown or already used recovery code                                                                   | That recovery code is wrong or has been used.                                                                                                                                                                                                                                                             |                                    |
 | `auth.password_incorrect`       | field (422)                  | The current password confirming an action is wrong                                                      | That password is not right.                                                                                                                                                                                                                                                                               |                                    |
@@ -185,8 +185,22 @@ by its status.
   expiresAt: string | null            // when the session ends unless used
   impersonator: { id, displayName } | null  // addition: the super administrator, while signed in as `user`
   actingSince: string | null          // addition: since when
+  confirmedAt: string | null          // addition: the last proof it's them that still counts (15 minutes)
+  confirmedWith: 'password' | 'passkey' | null   // addition: how
 }
 ```
+
+**The last confirmation** (**addition** 2026-12-04). `confirmedAt` and
+`confirmedWith` are when and how the session's own user last proved it was
+them, while that still counts (15 minutes; both null after): signing in
+(a passkey sign-in is `passkey`, every other is `password`), `POST
+/session/elevate`, or a confirmation sent when beginning to sign in as
+someone ([api/users.md](api/users.md)). While signed in as someone they are
+the super administrator's, not the person's. They are apart from
+`elevatedUntil`: signing in as someone and going back close the hidden
+photos but leave these as they are. The website's dialog for beginning to
+sign in as someone says from them that no password is needed now ("You
+entered your password at {time}…").
 
 **Restrictions.** A signed-in user may have something to do before anything
 else, given in `restriction`:
@@ -217,13 +231,17 @@ endpoints answer `401 auth.unauthenticated`.
 `POST /session/elevate` `{ password }` → `200 Session` with `elevatedUntil`
 set (15 minutes; the session cookie is renewed). Errors: `422` with
 `fields.password.code` `auth.password_incorrect`, `429 auth.locked`. It opens
-hidden photos and counts as a recent proof of the password. **Addition**:
+hidden photos and counts as a recent proof of the password (and sets
+`confirmedAt`). **Addition**:
 `{ passkey }` in place of `{ password }`, and signing in with a passkey
 (`POST /session/passkey`), in [api/passkeys.md](api/passkeys.md).
 
 **Signing in as someone else (addition).** The super administrator may sign
 in as any other enabled user, administrators included
-(`POST /users/{id}/impersonate`, [api/users.md](api/users.md)). The browser's
+(`POST /users/{id}/impersonate`, [api/users.md](api/users.md)), having
+confirmed it's them within the last 15 minutes (**changed** 2026-12-04:
+`403 auth.reauth_required` otherwise, or the password or a passkey in the
+request; see there). The browser's
 own session then is that user's: `user` is theirs, and so is everything every
 endpoint answers and allows, as if they had signed in themself (their photos,
 their settings, their role), with three differences:

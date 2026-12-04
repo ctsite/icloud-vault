@@ -677,6 +677,169 @@ async fn a_page_made_for_someone_else_is_refused() {
     assert_eq!(reason(&c, w.root_id).await, Value::Null);
 }
 
+#[tokio::test]
+async fn beginning_needs_a_recent_confirmation() {
+    let w = world().await;
+    let to = |id: i64| format!("/api/v1/users/{id}/impersonate");
+    let back = || async {
+        let r = w.root.delete("/api/v1/session/impersonation").await;
+        assert_eq!(r.status, 200, "{}", r.text);
+        assert!(r.body["impersonator"].is_null());
+        r
+    };
+    // Signing in is a confirmation, while it is recent.
+    let s = w.root.get("/api/v1/session").await.body;
+    assert!(s["confirmedAt"].is_string(), "{s}");
+    assert_eq!(s["confirmedWith"], "password");
+    // The sign-in was long ago: nothing begins without a confirmation.
+    w.t.advance(Duration::from_secs(16 * 60));
+    let s = w.root.get("/api/v1/session").await.body;
+    assert!(
+        s["confirmedAt"].is_null() && s["confirmedWith"].is_null(),
+        "{s}"
+    );
+    let r = w.root.post_empty(&to(w.ann_id)).await;
+    assert_eq!(
+        (r.status, r.code()),
+        (403, "auth.reauth_required"),
+        "{}",
+        r.text
+    );
+    assert_eq!(r.body["message"], "Enter your password again to continue.");
+    assert!(w.root.get("/api/v1/session").await.body["impersonator"].is_null());
+    // A wrong password counts towards the lock and is written down.
+    let r = w
+        .root
+        .post(&to(w.ann_id), json!({"password": "wrong"}))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.text);
+    assert_eq!(
+        r.body["fields"]["password"]["code"],
+        "auth.password_incorrect"
+    );
+    let creds =
+        w.t.catalog
+            .reader()
+            .unwrap()
+            .user_credentials("root")
+            .unwrap()
+            .unwrap();
+    assert_eq!(creds.failed_logins, 1);
+    let failed = audit(&w.ada, "action=auth.password_confirm_failed").await;
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["targetId"], w.root_id.to_string());
+    assert!(
+        audit(&w.ada, "action=auth.impersonation_start")
+            .await
+            .is_empty()
+    );
+    // The password in the request itself: in one step.
+    let r = w
+        .root
+        .post(&to(w.ann_id), json!({"password": ROOT_PASSWORD}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["user"]["id"], w.ann_id.to_string());
+    assert_eq!(r.body["impersonator"]["id"], w.root_id.to_string());
+    // It is root's confirmation that the session shows, and it opens
+    // nothing: ann's hidden photos still take root's password on their own.
+    assert!(r.body["confirmedAt"].is_string(), "{}", r.text);
+    assert_eq!(r.body["confirmedWith"], "password");
+    assert!(r.body["elevatedUntil"].is_null(), "{}", r.text);
+    let hidden = w.root.get("/api/v1/library/assets?area=hidden").await;
+    assert_eq!(
+        (hidden.status, hidden.code()),
+        (403, "auth.reauth_required"),
+        "{}",
+        hidden.text
+    );
+    elevate(&w.root).await;
+    let hidden = w.root.get("/api/v1/library/assets?area=hidden").await;
+    assert_eq!(hidden.status, 200, "{}", hidden.text);
+    // Going back never asks; beginning again within the window does not
+    // either, as someone else too.
+    back().await;
+    let r = w.root.post_empty(&to(w.ada_id)).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    back().await;
+    let r = w.root.post_empty(&to(w.ann_id)).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    back().await;
+    // After it, asked again.
+    w.t.advance(Duration::from_secs(16 * 60));
+    let r = w.root.post_empty(&to(w.ann_id)).await;
+    assert_eq!((r.status, r.code()), (403, "auth.reauth_required"));
+
+    // Opening the hidden area is a confirmation too. Beginning and going
+    // back close the hidden area but leave the window open.
+    let r = w
+        .root
+        .post(
+            "/api/v1/session/elevate",
+            json!({"password": ROOT_PASSWORD}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert!(r.body["elevatedUntil"].is_string());
+    assert_eq!(r.body["confirmedWith"], "password");
+    w.t.advance(Duration::from_secs(10 * 60));
+    let r = w.root.post_empty(&to(w.ann_id)).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert!(r.body["elevatedUntil"].is_null(), "{}", r.text);
+    // The hidden area stays closed meanwhile; opening it is root's own
+    // password, as ever.
+    assert!(w.root.get("/api/v1/session").await.body["elevatedUntil"].is_null());
+    let r = back().await;
+    assert!(r.body["elevatedUntil"].is_null(), "{}", r.text);
+    let r = w.root.post_empty(&to(w.ada_id)).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    back().await;
+    w.t.advance(Duration::from_secs(6 * 60));
+    let r = w.root.post_empty(&to(w.ann_id)).await;
+    assert_eq!((r.status, r.code()), (403, "auth.reauth_required"));
+    assert_eq!(
+        audit(&w.ada, "action=auth.impersonation_start").await.len(),
+        5
+    );
+}
+
+#[tokio::test]
+async fn beginning_takes_a_passkey_too() {
+    use icv_testkit::webauthn::{Alg, Authenticator};
+    let w = world().await;
+    let boss = w.t.localhost_client();
+    boss.sign_in("root", ROOT_PASSWORD).await;
+    let mut a = Authenticator::new(&boss.base);
+    let r = boss.post_empty("/api/v1/me/passkeys/options").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let credential = a.create(&r.body, Alg::Es256);
+    let r = boss
+        .post(
+            "/api/v1/me/passkeys",
+            json!({"name": "Laptop", "credential": credential}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.text);
+    w.t.advance(Duration::from_secs(16 * 60));
+    let to = format!("/api/v1/users/{}/impersonate", w.ann_id);
+    let r = boss.post_empty(&to).await;
+    assert_eq!((r.status, r.code()), (403, "auth.reauth_required"));
+    let o = boss.post_empty("/api/v1/session/elevate/options").await;
+    assert_eq!(o.status, 200, "{}", o.text);
+    let r = boss.post(&to, json!({"passkey": a.get(&o.body, 0)})).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["impersonator"]["id"], w.root_id.to_string());
+    assert!(r.body["elevatedUntil"].is_null());
+    assert_eq!(r.body["confirmedWith"], "passkey");
+    let used = audit(&w.ada, "action=auth.elevate").await;
+    assert_eq!(used[0]["detail"]["method"], "passkey");
+    // Back, and again within the window without asking.
+    let r = boss.delete("/api/v1/session/impersonation").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let r = boss.post_empty(&to).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+}
+
 const PW: &str = "apple password 1";
 
 #[tokio::test]

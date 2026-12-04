@@ -109,6 +109,11 @@ pub struct Session {
     pub acting_ended_as: Option<UserId>,
     /// Why that ended, as the audit log has it ([`crate::ActingEnd`]).
     pub acting_end_reason: Option<String>,
+    /// When the session's own user last confirmed it was them (the hidden
+    /// area's opening aside: signing in as someone leaves this alone).
+    pub confirmed_at: Option<i64>,
+    /// How: `password` or `passkey`.
+    pub confirmed_with: Option<String>,
 }
 
 impl Session {
@@ -382,7 +387,7 @@ pub(crate) fn drive_accounts_of(conn: &Connection, user: UserId) -> Result<Vec<A
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub(crate) const SESSION_COLUMNS: &str = "id, user_id, mfa_pending, elevated_until, created_at, last_seen_at, expires_at, ip, user_agent, sign_in_method, acting_as, acting_since, acting_seen_at, acting_ended_as, acting_end_reason";
+pub(crate) const SESSION_COLUMNS: &str = "id, user_id, mfa_pending, elevated_until, created_at, last_seen_at, expires_at, ip, user_agent, sign_in_method, acting_as, acting_since, acting_seen_at, acting_ended_as, acting_end_reason, confirmed_at, confirmed_with";
 
 pub(crate) fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
     Ok(Session {
@@ -401,6 +406,8 @@ pub(crate) fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Sessio
         acting_seen_at: r.get(12)?,
         acting_ended_as: r.get(13)?,
         acting_end_reason: r.get(14)?,
+        confirmed_at: r.get(15)?,
+        confirmed_with: r.get(16)?,
     })
 }
 

@@ -70,6 +70,13 @@ pub struct SessionView {
     pub impersonator: Option<SuperAdministratorRef>,
     /// While signed in as `user`: since when.
     pub acting_since: Option<String>,
+    /// When the session's own user (the super administrator, while signed
+    /// in as someone) last proved it was them, while that still counts (15
+    /// minutes): signing in, `POST /session/elevate`, or a confirmation
+    /// when beginning to sign in as someone. Null otherwise.
+    pub confirmed_at: Option<String>,
+    /// How: `password` or `passkey`. Null with `confirmedAt`.
+    pub confirmed_with: Option<String>,
 }
 
 fn empty(state: SessionState, csrf: String) -> SessionView {
@@ -84,6 +91,8 @@ fn empty(state: SessionState, csrf: String) -> SessionView {
         expires_at: None,
         impersonator: None,
         acting_since: None,
+        confirmed_at: None,
+        confirmed_with: None,
     }
 }
 
@@ -136,9 +145,61 @@ pub(crate) async fn view(
                 });
                 v.acting_since = Some(rfc3339(a.since));
             }
+            if let Some((at, with)) = last_confirmation(state, s) {
+                v.confirmed_at = Some(rfc3339(at));
+                v.confirmed_with = Some(with.to_owned());
+            }
             Ok((v, None))
         }
     }
+}
+
+/// The latest proof by the session's own user that it was them, while it
+/// still counts (`SessionLifetimes::elevation`, 15 minutes): signing in, or
+/// a confirmation since (`POST /session/elevate`, or when beginning to sign
+/// in as someone). When, and how (`password` or `passkey`). The hidden
+/// area's opening is apart from this.
+pub(crate) fn last_confirmation(state: &AppState, s: &SessionAuth) -> Option<(i64, &'static str)> {
+    let since = state
+        .now_ms()
+        .saturating_sub(ms(state.options().sessions.elevation));
+    let how = |m: Option<&str>| {
+        if m == Some("passkey") {
+            "passkey"
+        } else {
+            "password"
+        }
+    };
+    let signed_in = (
+        s.session.created_at,
+        how(s.session.sign_in_method.as_deref()),
+    );
+    let confirmed = s
+        .session
+        .confirmed_at
+        .map(|t| (t, how(s.session.confirmed_with.as_deref())));
+    [Some(signed_in), confirmed]
+        .into_iter()
+        .flatten()
+        .filter(|(t, _)| *t > since)
+        .max_by_key(|(t, _)| *t)
+}
+
+/// Notes a confirmation by the session's own user (`how` they gave it).
+pub(crate) async fn note_confirmed(
+    state: &AppState,
+    s: &SessionAuth,
+    how: crate::passkeys::Confirmed,
+) -> ApiResult<()> {
+    let with = match how {
+        crate::passkeys::Confirmed::Password => "password",
+        crate::passkeys::Confirmed::Passkey => "passkey",
+    };
+    let (session, now) = (s.session.id, state.now_ms());
+    state
+        .db(move |c| c.writer()?.note_session_confirmed(session, with, now))
+        .await?;
+    Ok(())
 }
 
 fn ms(d: Duration) -> i64 {
@@ -680,6 +741,7 @@ pub async fn elevate_session(
     ApiJson(req): ApiJson<Confirmation>,
 ) -> ApiResult<Response> {
     let how = crate::passkeys::confirm(&state, &s, "password", req).await?;
+    note_confirmed(&state, &s, how).await?;
     let until = state.now_ms() + ms(state.options().sessions.elevation);
     if how == crate::passkeys::Confirmed::Password {
         audit(
