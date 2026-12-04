@@ -78,6 +78,10 @@ messages! {
     FILES_ICLOUD_BUSY = "iCloud is busy. Try again in a few minutes.";
     FILES_FOLDER_FIXED = "The files folder can't be changed once it is set.";
     PASSWORD_CHANGE_REQUIRED = "Choose a new password before you continue.";
+    IMPERSONATING = "You're signed in as {name}, so this isn't available. Go back to your own account to do it.";
+    USER_CHANGED = "This browser is now signed in as {name}. Reload the page to continue.";
+    IMPERSONATE_SELF = "You can't sign in as yourself.";
+    IMPERSONATE_DISABLED = "You can't sign in as a disabled user. Enable it first.";
     TOTP_ENROLLMENT_REQUIRED = "Set up two-step verification before you continue.";
     TOKEN_NOT_ACCEPTED = "API tokens cannot be used for this request. Sign in on the website instead.";
     TOKEN_INVALID = "The API token is not valid. It may have expired or been revoked.";
@@ -361,6 +365,14 @@ messages! {
     AUDIT_PASSKEY_REMOVE = "{actor} removed a passkey.";
     AUDIT_PASSKEY_REMOVE_ALL = "{actor} removed the passkeys of {target}.";
     AUDIT_SIGN_OUT = "{actor} signed out.";
+    AUDIT_IMPERSONATION_START = "{actor} signed in as {target}.";
+    AUDIT_IMPERSONATION_END = "{actor} stopped signing in as {target}.";
+    AUDIT_IMPERSONATION_END_IDLE = "{actor} stopped signing in as {target} after {minutes} minutes without activity.";
+    AUDIT_IMPERSONATION_END_SIGNED_OUT = "{actor} stopped signing in as {target} by signing out.";
+    AUDIT_IMPERSONATION_END_EXPIRED = "{actor} stopped signing in as {target}: the session expired.";
+    AUDIT_IMPERSONATION_END_ROLE = "{actor} stopped signing in as {target}: the super administrator role moved to someone else.";
+    AUDIT_IMPERSONATION_END_DISABLED = "{actor} stopped signing in as {target}: the user was disabled.";
+    AUDIT_IMPERSONATION_END_DELETED = "{actor} stopped signing in as {target}: the user was deleted.";
     AUDIT_SESSIONS_REVOKE = "{actor} signed {target} out of every browser.";
     AUDIT_SESSION_REVOKE = "{actor} signed out one of their browsers.";
     AUDIT_SETUP_COMPLETE = "First-run setup made {target} the super administrator.";

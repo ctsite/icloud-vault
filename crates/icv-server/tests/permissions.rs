@@ -5,6 +5,10 @@
 //! must name every route of the OpenAPI description, so a new route cannot
 //! be added without saying who may call it.
 //!
+//! The super administrator signed in as someone else gets that person's
+//! answers, but for the routes marked unavailable meanwhile
+//! (`auth.impersonating`).
+//!
 //! Also: what principals see of each other (accounts, notifications,
 //! sessions, badges).
 
@@ -86,6 +90,12 @@ fn table() -> Vec<Route> {
             Some(json!({"code": "000000"})),
         ),
         way_out(route(Method::POST, "/api/v1/session/elevate", User, pw())),
+        way_out(route(
+            Method::DELETE,
+            "/api/v1/session/impersonation",
+            User,
+            None,
+        )),
         // Passkeys. The test server is reached at 127.0.0.1, where they
         // are unavailable (409): allowed, harmless.
         route(
@@ -190,6 +200,12 @@ fn table() -> Vec<Route> {
         ),
         route(Method::DELETE, "/api/v1/users/{id}/totp", Admin, None),
         route(Method::DELETE, "/api/v1/users/{id}/sessions", Admin, None),
+        route(
+            Method::POST,
+            "/api/v1/users/{id}/impersonate",
+            SuperAdmin,
+            None,
+        ),
         way_out(route(Method::GET, "/api/v1/super-admin", User, None)),
         route(
             Method::POST,
@@ -741,7 +757,59 @@ const DENIALS: &[&str] = &[
     "auth.password_change_required",
     "auth.totp_enrollment_required",
     "annotation.token_required",
+    "auth.impersonating",
 ];
+
+/// What the super administrator cannot do while signed in as someone else
+/// (the routes the API description marks `x-while-impersonating`).
+const WHILE_ACTING: &[(&str, &str)] = &[
+    ("POST", "/api/v1/me/password"),
+    ("GET", "/api/v1/me/sessions"),
+    ("DELETE", "/api/v1/me/sessions"),
+    ("DELETE", "/api/v1/me/sessions/{id}"),
+    ("POST", "/api/v1/me/totp/setup"),
+    ("POST", "/api/v1/me/totp/enable"),
+    ("POST", "/api/v1/me/totp/disable"),
+    ("POST", "/api/v1/me/totp/recovery-codes"),
+    ("GET", "/api/v1/me/passkeys"),
+    ("POST", "/api/v1/me/passkeys"),
+    ("POST", "/api/v1/me/passkeys/options"),
+    ("PATCH", "/api/v1/me/passkeys/{id}"),
+    ("DELETE", "/api/v1/me/passkeys/{id}"),
+    ("POST", "/api/v1/users/{id}/password"),
+    ("DELETE", "/api/v1/users/{id}/totp"),
+    ("DELETE", "/api/v1/users/{id}/sessions"),
+    ("GET", "/api/v1/users/{id}/passkeys"),
+    ("DELETE", "/api/v1/users/{id}/passkeys"),
+    ("POST", "/api/v1/users/{id}/impersonate"),
+    ("GET", "/api/v1/free-space/limits"),
+    ("GET", "/api/v1/accounts/{id}/free-space/candidates"),
+    ("POST", "/api/v1/accounts/{id}/free-space/dry-run"),
+    ("POST", "/api/v1/accounts/{id}/free-space/runs"),
+    ("GET", "/api/v1/free-space/runs"),
+    ("GET", "/api/v1/free-space/runs/{runId}"),
+    ("POST", "/api/v1/free-space/runs/{runId}/cancel"),
+    ("POST", "/api/v1/free-space/runs/{runId}/stop"),
+    ("POST", "/api/v1/free-space/runs/{runId}/dismiss"),
+    ("POST", "/api/v1/tokens"),
+    ("DELETE", "/api/v1/tokens/{id}"),
+    ("POST", "/api/v1/webhooks"),
+    ("PATCH", "/api/v1/webhooks/{id}"),
+    ("DELETE", "/api/v1/webhooks/{id}"),
+    ("POST", "/api/v1/webhooks/{id}/test"),
+    (
+        "POST",
+        "/api/v1/webhooks/{id}/deliveries/{deliveryId}/resend",
+    ),
+    ("POST", "/api/v1/me/notification-channels/{id}/test"),
+    ("POST", "/api/v1/settings/notification-channels/{id}/test"),
+];
+
+fn unavailable_while_acting(r: &Route) -> bool {
+    WHILE_ACTING
+        .iter()
+        .any(|(m, p)| *m == r.method.as_str() && *p == r.path)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum As {
@@ -753,11 +821,20 @@ enum As {
     Token,
     /// A user who has to change their password first.
     MustChange,
+    /// The super administrator signed in as a plain user.
+    ActingUser,
+    /// The super administrator signed in as an administrator.
+    ActingAdmin,
 }
 
 fn allowed(r: &Route, as_: As) -> bool {
     if as_ == As::MustChange {
         return r.who == Who::Public || r.restricted_ok;
+    }
+    match as_ {
+        As::ActingUser => return !unavailable_while_acting(r) && allowed(r, As::User),
+        As::ActingAdmin => return !unavailable_while_acting(r) && allowed(r, As::Admin),
+        _ => {}
     }
     match r.who {
         Who::Public => true,
@@ -821,6 +898,12 @@ async fn check(callers: &[(As, &Client, Option<&str>)]) -> Vec<String> {
                 continue;
             }
             for (as_, c, bearer) in callers {
+                let acting = matches!(as_, As::ActingUser | As::ActingAdmin);
+                // Going back to one's own account is checked last, too.
+                if acting && r.method == Method::DELETE && r.path == "/api/v1/session/impersonation"
+                {
+                    continue;
+                }
                 let ok = allowed(r, *as_);
                 if ok != pass_allowed {
                     continue;
@@ -833,6 +916,21 @@ async fn check(callers: &[(As, &Client, Option<&str>)]) -> Vec<String> {
                         r.method,
                         r.path,
                         if ok { "allowed" } else { "denied" }
+                    ));
+                }
+                // Unavailable while signed in as someone, whoever that is,
+                // and only then.
+                let unavailable = acting && unavailable_while_acting(r);
+                if unavailable != (code == "auth.impersonating") {
+                    failures.push(format!(
+                        "{} {} as {as_:?}: {status} {code} (expected {})",
+                        r.method,
+                        r.path,
+                        if unavailable {
+                            "auth.impersonating"
+                        } else {
+                            "anything else"
+                        }
                     ));
                 }
             }
@@ -954,6 +1052,121 @@ async fn every_route_against_every_kind_of_caller() {
         )
         .await;
     assert_eq!((r.status, r.code()), (401, "auth.token_invalid"));
+}
+
+/// Drops `keys` wherever they are in `v`.
+fn forget(v: &mut Value, keys: &[&str]) {
+    match v {
+        Value::Object(o) => {
+            for k in keys {
+                o.remove(*k);
+            }
+            o.values_mut().for_each(|v| forget(v, keys));
+        }
+        Value::Array(a) => a.iter_mut().for_each(|v| forget(v, keys)),
+        _ => {}
+    }
+}
+
+/// Signs `c` in as root and then as user `id`.
+async fn impersonating(t: &TestServer, id: i64) -> Client {
+    let c = t.client();
+    c.sign_in("root", ROOT_PASSWORD).await;
+    let r = c
+        .post_empty(&format!("/api/v1/users/{id}/impersonate"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body["user"]["id"], id.to_string());
+    assert!(r.body["impersonator"]["id"].is_string());
+    c
+}
+
+#[tokio::test]
+async fn signed_in_as_someone_the_super_administrator_gets_their_answers() {
+    // A server of its own: the super administrator's calls in the other
+    // matrix would sign these sessions out.
+    let t = TestServer::start().await;
+    let root = t.setup().await;
+    let (admin, admin_id) = t.user(&root, "ada", "admin").await;
+    let (user, user_id) = t.user(&root, "ann", "user").await;
+    t.account(user_id, "family");
+    t.account(admin_id, "office");
+    let as_user = impersonating(&t, user_id).await;
+    let as_admin = impersonating(&t, admin_id).await;
+
+    // The routes marked in the description are the ones listed here.
+    let doc: Value = root.get("/api/v1/openapi.json").await.body;
+    let mut marked = BTreeSet::new();
+    for (path, ops) in doc["paths"].as_object().unwrap() {
+        for (method, op) in ops.as_object().unwrap() {
+            if op.get("x-while-impersonating").is_some() {
+                assert_eq!(op["x-while-impersonating"], "unavailable");
+                marked.insert((method.to_uppercase(), path.clone()));
+            }
+        }
+    }
+    let listed: BTreeSet<(String, String)> = WHILE_ACTING
+        .iter()
+        .map(|(m, p)| ((*m).to_owned(), (*p).to_owned()))
+        .collect();
+    assert_eq!(marked, listed);
+
+    let callers: Vec<(As, &Client, Option<&str>)> = vec![
+        (As::ActingUser, &as_user, None),
+        (As::ActingAdmin, &as_admin, None),
+    ];
+    let failures = check(&callers).await;
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    // What a plain user reads, signed in as them, is what they read
+    // themselves (the session itself says who is at the keyboard).
+    let mut differ = Vec::new();
+    for r in table() {
+        if r.method != Method::GET
+            || unavailable_while_acting(&r)
+            || matches!(r.path, "/api/v1/session" | "/api/v1/events")
+        {
+            continue;
+        }
+        for (own, acting) in [(&user, &as_user), (&admin, &as_admin)] {
+            let path = r
+                .path
+                .replace("{id}", "999999")
+                .replace("{runId}", "999999");
+            let path = path
+                .replace("{userId}", "999999")
+                .replace("{fileId}", "999999")
+                .replace("{v}", "no-such-version")
+                .replace("{token}", "no-such-ticket")
+                .replace("{flow}", "no-such-flow")
+                .replace("{namespace}", "matrix")
+                .replace("{deliveryId}", "999999");
+            let mut a = own.get(&path).await;
+            let mut b = acting.get(&path).await;
+            // Each answer has its own request id, and a new account's next
+            // run is "now".
+            for r in [&mut a, &mut b] {
+                forget(&mut r.body, &["requestId", "nextRunAt"]);
+            }
+            if (a.status, &a.body) != (b.status, &b.body) {
+                differ.push(format!(
+                    "GET {path}: {} {} / {} {}",
+                    a.status, a.text, b.status, b.text
+                ));
+            }
+        }
+    }
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+
+    // Both are still signed in as them; going back works last.
+    for c in [&as_user, &as_admin] {
+        let r = c.get("/api/v1/session").await;
+        assert!(r.body["impersonator"].is_object(), "{}", r.text);
+        let r = c.delete("/api/v1/session/impersonation").await;
+        assert_eq!(r.status, 200, "{}", r.text);
+        assert!(r.body["impersonator"].is_null());
+        assert_eq!(r.body["user"]["username"], "root");
+    }
 }
 
 #[tokio::test]

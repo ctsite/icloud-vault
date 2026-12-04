@@ -449,6 +449,7 @@ fn removed_folders_go_to_the_trash_whole_and_come_back_whole() {
             account: None,
             actions: &[],
             actor: None,
+            acting_as: None,
             since: None,
             before: None,
             limit: 500,

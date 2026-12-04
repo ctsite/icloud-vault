@@ -30,6 +30,8 @@ pub struct SessionLifetimes {
     pub mfa_pending: Duration,
     /// How long a confirmed password opens the hidden area.
     pub elevation: Duration,
+    /// Signing in as someone else ends after this long without activity.
+    pub acting_idle: Duration,
 }
 
 impl Default for SessionLifetimes {
@@ -39,6 +41,7 @@ impl Default for SessionLifetimes {
             absolute: Duration::from_secs(30 * 24 * 3600),
             mfa_pending: Duration::from_secs(10 * 60),
             elevation: Duration::from_secs(15 * 60),
+            acting_idle: Duration::from_secs(60 * 60),
         }
     }
 }
@@ -444,6 +447,8 @@ pub(crate) struct Shared {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Touch {
     Session(SessionId),
+    /// Activity while signed in as someone.
+    Acting(SessionId),
     Token(TokenId),
 }
 

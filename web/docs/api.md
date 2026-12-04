@@ -47,6 +47,16 @@ below).
   replace the session (new cookie, new token); the response carries the new token.
 - A request that needs a signed-in session and has none gets `401` with code
   `auth.unauthenticated`. The website then reloads the session and shows sign-in.
+- **Addition**: the website sends `X-Session-User: <user id>` on every request,
+  the id of the user the page was made for (`user.id` of the session it last
+  read). When the session is someone else by now (the super administrator
+  began or stopped signing in as someone in another tab, or it ended by
+  itself, see "Signing in as someone else" below), the request is refused with
+  `409 auth.user_changed` and nothing is done; the website then reads
+  `GET /session` and reloads. `GET /session`, `DELETE /session` and
+  `DELETE /session/impersonation` are never refused for this. Without the
+  header nothing is checked (the event stream, which cannot send it, ends by
+  itself instead).
 
 ## Messages and translation
 
@@ -115,6 +125,8 @@ Every error response is `application/problem+json` (RFC 9457):
 | `auth.account_disabled`         | 403                          | Signing in as a disabled user (after a right password)                                                  | This user is disabled. Ask an administrator to enable it.                                                                                                                                                                                                                                                 |                                    |
 | `auth.password_change_required` | 403                          | A restriction is set (see Session)                                                                      | Choose a new password before you continue.                                                                                                                                                                                                                                                                |                                    |
 | `auth.totp_enrollment_required` | 403                          | A restriction is set (see Session)                                                                      | Set up two-step verification before you continue.                                                                                                                                                                                                                                                         |                                    |
+| `auth.impersonating`            | 403                          | **Addition**: not available while the super administrator is signed in as someone else (see Session)    | You're signed in as {name}, so this isn't available. Go back to your own account to do it.                                                                                                                                                                                                                | `name`                             |
+| `auth.user_changed`             | 409                          | **Addition**: the session is someone else than `X-Session-User` says, or signing in as someone ended    | This browser is now signed in as {name}. Reload the page to continue.                                                                                                                                                                                                                                     | `name`                             |
 | `csrf.invalid`                  | 403                          | Missing or wrong `X-CSRF-Token`                                                                         | This page has expired. Reload it and try again.                                                                                                                                                                                                                                                           |                                    |
 | `setup.code_invalid`            | 400                          | Wrong setup code                                                                                        | That setup code is not right. Copy it again from the container log or the QTS page.                                                                                                                                                                                                                       |                                    |
 | `setup.code_required`           | 403                          | Before the setup code was accepted (also every endpoint but `GET /session` and `/setup*` before setup)  | Enter the setup code first.                                                                                                                                                                                                                                                                               |                                    |
@@ -155,6 +167,8 @@ by its status.
   restriction: 'auth.password_change_required' | 'auth.totp_enrollment_required' | null  // when authenticated
   elevatedUntil: string | null        // until when hidden photos are open
   expiresAt: string | null            // when the session ends unless used
+  impersonator: { id, displayName } | null  // addition: the super administrator, while signed in as `user`
+  actingSince: string | null          // addition: since when
 }
 ```
 
@@ -190,6 +204,50 @@ set (15 minutes; the session cookie is renewed). Errors: `422` with
 hidden photos and counts as a recent proof of the password. **Addition**:
 `{ passkey }` in place of `{ password }`, and signing in with a passkey
 (`POST /session/passkey`), in [api/passkeys.md](api/passkeys.md).
+
+**Signing in as someone else (addition).** The super administrator may sign
+in as any other enabled user, administrators included
+(`POST /users/{id}/impersonate`, [api/users.md](api/users.md)). The browser's
+own session then is that user's: `user` is theirs, and so is everything every
+endpoint answers and allows, as if they had signed in themself (their photos,
+their settings, their role), with three differences:
+
+- `impersonator` and `actingSince` say who is at the keyboard and since when.
+  The website shows it on every page, with a way back.
+- What would let the super administrator take the person's sign-in over or act
+  in their name outside the site is not available: their password, two-step
+  verification and recovery codes, passkeys and signed-in browsers (and those
+  of other users, as an administrator), freeing iCloud space, creating,
+  changing or testing API tokens and webhooks, and testing notification
+  channels. These answer `403 auth.impersonating` right after the session
+  and its CSRF token are checked, whatever else the request says (also where
+  the person's role would refuse it). The API description marks each of them with
+  `"x-while-impersonating": "unavailable"`; the website hides them meanwhile.
+- The person's own restrictions do not apply; `restriction` is the super
+  administrator's. Confirming it's them (`POST /session/elevate`, and every
+  `{ password }` or `{ passkey }` confirmation) takes the super
+  administrator's own password or passkey, and a wrong one counts towards
+  the super administrator's sign-in lock.
+
+The person is not told. Their last sign-in, their signed-in browsers and
+what they have read do not change (a notification is marked read only when
+marked); a download made meanwhile, a link to iCloud under way and the event
+stream are the session's for that time only. The audit log has an entry when it
+begins (`auth.impersonation_start`) and when it ends
+(`auth.impersonation_end`, with the reason), and names both people in every
+entry in between ([api/audit.md](api/audit.md)).
+
+It ends with `DELETE /session/impersonation` → `200 Session` (the super
+administrator's own again; nothing to do when not signed in as anyone), and by
+itself: after 60 minutes without activity (the website's own polls of
+`GET /session`, `/events`, `/attention` and `/notifications` are not
+activity), when the session ends (signing out, expiry), when the role moves to
+someone else, and when the person is disabled or deleted. Beginning and ending
+close hidden photos (`elevatedUntil` null). The request that finds it over by
+itself is refused with `409 auth.user_changed`, as if it carried
+`X-Session-User`. Signing in as someone else again, or as another person,
+needs going back first (`403 auth.impersonating`). The cookie and the CSRF
+token never change for any of it.
 
 `GET /instance` → `200 { name, defaultLanguage: string | null, version, setupRequired }`.
 

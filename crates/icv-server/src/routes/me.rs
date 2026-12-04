@@ -140,7 +140,9 @@ pub struct PasswordChanged {
         (status = 200, body = PasswordChanged, description = "Changed; the session cookie is renewed"),
         (status = 422, body = Problem, description = "`validation.failed`: `currentPassword` `auth.password_incorrect`; `newPassword` `password.required`, `password.too_long`, `password.same_as_current`"),
         (status = 429, body = Problem, description = "`auth.locked`"),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn change_password(
     State(state): State<AppState>,
     AnyUser(s): AnyUser,
@@ -205,7 +207,9 @@ pub struct SessionList {
 
 /// The own signed-in browsers.
 #[utoipa::path(get, path = "/api/v1/me/sessions", tag = "me",
-    responses((status = 200, body = SessionList)), security(("session" = [])))]
+    responses((status = 200, body = SessionList)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = [])))]
 pub async fn list_sessions(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
@@ -233,7 +237,9 @@ pub async fn list_sessions(
 
 /// Signs out every other session.
 #[utoipa::path(delete, path = "/api/v1/me/sessions", tag = "me",
-    responses((status = 200, body = Count)), security(("session" = []), ("csrf" = [])))]
+    responses((status = 200, body = Count)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn revoke_other_sessions(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
@@ -256,6 +262,7 @@ pub async fn revoke_other_sessions(
 #[utoipa::path(delete, path = "/api/v1/me/sessions/{id}", tag = "me",
     params(("id" = String, Path)),
     responses((status = 204), (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn revoke_session(
     State(state): State<AppState>,
@@ -316,7 +323,9 @@ pub(crate) fn recently_proven(state: &AppState, s: &SessionAuth) -> bool {
         (status = 403, body = Problem, description = "`auth.reauth_required`"),
         (status = 409, body = Problem, description = "`totp.already_enabled`, `passkey.challenge_expired`"),
         (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn start_totp(
     State(state): State<AppState>,
     AnyUser(s): AnyUser,
@@ -395,7 +404,9 @@ async fn new_recovery_codes(
         (status = 409, body = Problem, description = "`totp.already_enabled`, `totp.setup_expired` (not started)"),
         (status = 422, body = Problem, description = "`fields.code.code = auth.totp_invalid`"),
         (status = 429, body = Problem, description = "`rate_limited`"),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn enable_totp(
     State(state): State<AppState>,
     AnyUser(s): AnyUser,
@@ -457,7 +468,9 @@ pub async fn enable_totp(
         (status = 401, body = Problem, description = "`passkey.not_registered`, `passkey.invalid`"),
         (status = 409, body = Problem, description = "`totp.not_enabled`, `passkey.challenge_expired`"),
         (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn disable_totp(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
@@ -484,7 +497,9 @@ pub async fn disable_totp(
         (status = 401, body = Problem, description = "`passkey.not_registered`, `passkey.invalid`"),
         (status = 409, body = Problem, description = "`totp.not_enabled`, `passkey.challenge_expired`"),
         (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn regenerate_recovery_codes(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,

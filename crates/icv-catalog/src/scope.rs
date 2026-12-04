@@ -35,10 +35,18 @@ pub enum Principal {
 /// [`Reader::viewer_for_user`], [`Reader::viewer_for_session`] and
 /// [`Reader::viewer_for_api_token`]; it cannot be built, defaulted or
 /// deserialized elsewhere.
+///
+/// A web session has one identity at a time: its own user's, or, while the
+/// super administrator signs in as someone, that person's. A viewer made
+/// for one identity of a session reads nothing once the session has
+/// another (or the same one again, later).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Viewer {
     principal: Principal,
     session: Option<SessionId>,
+    /// When the session began to act as the principal; `None` for the
+    /// session's own user.
+    acting_since: Option<i64>,
 }
 
 impl Viewer {
@@ -65,6 +73,12 @@ impl Viewer {
     pub fn session(&self) -> Option<SessionId> {
         self.session
     }
+
+    /// Whether this is a session signed in as someone else, and since
+    /// when.
+    pub fn acting_since(&self) -> Option<i64> {
+        self.acting_since
+    }
 }
 
 /// A web session, as stored.
@@ -84,6 +98,20 @@ pub struct Session {
     /// `password_recovery_code`, `passkey` or `setup` (`None` before this
     /// was kept).
     pub sign_in_method: Option<String>,
+    /// The user the session acts as: the super administrator signed in as
+    /// someone else. `None` for the session's own user.
+    pub acting_as: Option<UserId>,
+    /// When it began to act as `acting_as`.
+    pub acting_since: Option<i64>,
+    /// The last activity while acting (for the idle limit).
+    pub acting_seen_at: Option<i64>,
+}
+
+impl Session {
+    /// The stretch of acting as someone: who, since when.
+    pub fn acting(&self) -> Option<(UserId, i64)> {
+        self.acting_as.zip(self.acting_since)
+    }
 }
 
 /// What a viewer may see right now. Internal: resolved per read.
@@ -199,7 +227,10 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
                 None => false,
                 Some(sid) => {
                     let s = session_row(conn, sid)?.ok_or(Error::Unauthenticated)?;
-                    if s.user_id != user || s.mfa_pending || s.expires_at <= now {
+                    if !session_is(conn, &s, user, viewer.acting_since)?
+                        || s.mfa_pending
+                        || s.expires_at <= now
+                    {
                         return Err(Error::Unauthenticated);
                     }
                     s.elevated_until.is_some_and(|t| t > now)
@@ -295,6 +326,27 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
     })
 }
 
+/// Whether a session's identity is `user`: the session's own user while it
+/// acts as nobody, or the user it acts as (since `acting_since`) while its
+/// own user is still the super administrator.
+fn session_is(
+    conn: &Connection,
+    s: &Session,
+    user: UserId,
+    acting_since: Option<i64>,
+) -> Result<bool> {
+    Ok(match (s.acting(), acting_since) {
+        (None, None) => s.user_id == user && s.acting_since.is_none(),
+        (Some((as_, since)), Some(want)) => {
+            as_ == user
+                && since == want
+                && s.user_id != user
+                && active_role(conn, s.user_id)? == Some(Role::SuperAdmin)
+        }
+        _ => false,
+    })
+}
+
 /// The role of a user who exists and is not disabled.
 fn active_role(conn: &Connection, user: UserId) -> Result<Option<Role>> {
     crate::audit::role_of(conn, user)
@@ -344,7 +396,7 @@ pub(crate) fn drive_accounts_of(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub(crate) const SESSION_COLUMNS: &str = "id, user_id, mfa_pending, elevated_until, created_at, last_seen_at, expires_at, ip, user_agent, sign_in_method";
+pub(crate) const SESSION_COLUMNS: &str = "id, user_id, mfa_pending, elevated_until, created_at, last_seen_at, expires_at, ip, user_agent, sign_in_method, acting_as, acting_since, acting_seen_at";
 
 pub(crate) fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
     Ok(Session {
@@ -358,10 +410,13 @@ pub(crate) fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Sessio
         ip: r.get(7)?,
         user_agent: r.get(8)?,
         sign_in_method: r.get(9)?,
+        acting_as: r.get(10)?,
+        acting_since: r.get(11)?,
+        acting_seen_at: r.get(12)?,
     })
 }
 
-fn session_row(conn: &Connection, id: SessionId) -> Result<Option<Session>> {
+pub(crate) fn session_row(conn: &Connection, id: SessionId) -> Result<Option<Session>> {
     Ok(conn
         .prepare_cached(&format!(
             "SELECT {SESSION_COLUMNS} FROM user_sessions WHERE id = ?1"
@@ -378,13 +433,17 @@ impl Reader<'_> {
             Ok(user_active(c, user)?.then_some(Viewer {
                 principal: Principal::User(user),
                 session: None,
+                acting_since: None,
             }))
         })
     }
 
-    /// A viewer for the web session whose cookie hashes to `token_hash`.
-    /// `None` when there is no such session, it expired, it still waits
-    /// for the second factor, or its user is disabled.
+    /// A viewer for the web session whose cookie hashes to `token_hash`,
+    /// for the session's identity: its own user's, or the user it acts as
+    /// (the super administrator signed in as someone else). `None` when
+    /// there is no such session, it expired, it still waits for the second
+    /// factor, its user (or the one it acts as) is disabled, or it acts as
+    /// someone while its user is no longer the super administrator.
     pub fn viewer_for_session(&self, token_hash: &[u8]) -> Result<Option<(Viewer, Session)>> {
         let now = self.clock.now_ms();
         self.snapshot(|c| {
@@ -398,10 +457,18 @@ impl Reader<'_> {
             if s.mfa_pending || s.expires_at <= now || !user_active(c, s.user_id)? {
                 return Ok(None);
             }
+            let (user, acting_since) = match s.acting() {
+                None => (s.user_id, None),
+                Some((as_, since)) => (as_, Some(since)),
+            };
+            if !user_active(c, user)? || !session_is(c, &s, user, acting_since)? {
+                return Ok(None);
+            }
             Ok(Some((
                 Viewer {
-                    principal: Principal::User(s.user_id),
+                    principal: Principal::User(user),
                     session: Some(s.id),
+                    acting_since,
                 },
                 s,
             )))
@@ -422,6 +489,7 @@ impl Reader<'_> {
             let viewer = Viewer {
                 principal: Principal::ApiToken(id),
                 session: None,
+                acting_since: None,
             };
             match resolve(c, &viewer, now) {
                 Ok(_) => Ok(Some(viewer)),

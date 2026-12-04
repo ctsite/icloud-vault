@@ -32,8 +32,14 @@ pub struct AuditQuery {
     /// (`user.create`) or a group ending in `.*` (`auth.*` is every
     /// `auth.` action), for example `token.*,integration.*`.
     pub action: Option<String>,
-    /// Only what this user did.
+    /// Only what this user did (the super administrator's own actions
+    /// include what they did signed in as someone else).
     pub actor: Option<i64>,
+    /// Only what was done while the super administrator was signed in as
+    /// this user.
+    #[serde(rename = "actingAs")]
+    #[param(rename = "actingAs")]
+    pub acting_as: Option<i64>,
     /// Only entries at or after this time (RFC 3339).
     pub since: Option<String>,
     /// Entries older than this id (the `nextBefore` of the previous page).
@@ -51,7 +57,14 @@ pub struct AuditEntryView {
     pub actor_user_id: Option<String>,
     pub actor_token_id: Option<String>,
     /// The actor's name when it was written (`system` for the service).
+    /// What the super administrator did signed in as someone else names
+    /// the super administrator here and the person in `actingAs*`.
     pub actor_name: Option<String>,
+    /// The user it was done as, while the super administrator was signed
+    /// in as them; null otherwise.
+    pub acting_as_user_id: Option<String>,
+    /// Their user name when it was written.
+    pub acting_as_name: Option<String>,
     /// What happened, for example `user.create`.
     pub action: String,
     pub target_type: Option<String>,
@@ -91,6 +104,7 @@ fn audit_key(action: &str) -> Key {
         "passkey.remove" => m::AUDIT_PASSKEY_REMOVE,
         "passkey.remove_all" => m::AUDIT_PASSKEY_REMOVE_ALL,
         "auth.sign_out" => m::AUDIT_SIGN_OUT,
+        "auth.impersonation_start" => m::AUDIT_IMPERSONATION_START,
         "auth.sessions_revoke" => m::AUDIT_SESSIONS_REVOKE,
         "auth.session_revoke" => m::AUDIT_SESSION_REVOKE,
         "setup.complete" => m::AUDIT_SETUP_COMPLETE,
@@ -230,6 +244,15 @@ fn audit_message(r: &AuditRecord, names: &Names) -> Message {
             "auth.elevate" if r.detail.get("method").and_then(Value::as_str) == Some("passkey") => {
                 m::AUDIT_ELEVATE_PASSKEY
             }
+            "auth.impersonation_end" => match r.detail.get("reason").and_then(Value::as_str) {
+                Some("idle") => m::AUDIT_IMPERSONATION_END_IDLE,
+                Some("signed_out") => m::AUDIT_IMPERSONATION_END_SIGNED_OUT,
+                Some("session_expired") => m::AUDIT_IMPERSONATION_END_EXPIRED,
+                Some("role_transferred") => m::AUDIT_IMPERSONATION_END_ROLE,
+                Some("user_disabled") => m::AUDIT_IMPERSONATION_END_DISABLED,
+                Some("user_deleted") => m::AUDIT_IMPERSONATION_END_DELETED,
+                _ => m::AUDIT_IMPERSONATION_END,
+            },
             other => audit_key(other),
         }
     };
@@ -247,6 +270,7 @@ fn audit_message(r: &AuditRecord, names: &Names) -> Message {
             "count" => Value::from(count),
             "account" => target.clone().into(),
             "days" => r.detail.get("days").cloned().unwrap_or(Value::from(30)),
+            "minutes" => r.detail.get("minutes").cloned().unwrap_or(Value::from(60)),
             "previous" => previous_owner.clone().unwrap_or_else(|| "?".into()).into(),
             _ => Value::from("?"),
         };
@@ -293,6 +317,7 @@ pub async fn list_audit(
                 account: q.account.map(AccountId::new),
                 actions: &actions,
                 actor: q.actor.map(UserId::new),
+                acting_as: q.acting_as.map(UserId::new),
                 since,
                 before: q.before.map(AuditId::new),
                 limit,
@@ -319,6 +344,8 @@ pub async fn list_audit(
                     actor_user_id: r.actor_user.map(|u| u.to_string()),
                     actor_token_id: r.actor_token.map(|t| t.to_string()),
                     actor_name: r.actor_name,
+                    acting_as_user_id: r.acting_as_user.map(|u| u.to_string()),
+                    acting_as_name: r.acting_as_name,
                     action: r.action,
                     target_type: r.target_type,
                     target_id: r.target_id.map(|t| t.to_string()),
@@ -741,6 +768,8 @@ mod tests {
             actor_user: Some(UserId::new(1)),
             actor_token: None,
             actor_name: Some("ann".into()),
+            acting_as_user: None,
+            acting_as_name: None,
             action: action.into(),
             target_type: Some("account".into()),
             target_id: Some(1),

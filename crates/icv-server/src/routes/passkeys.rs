@@ -346,6 +346,8 @@ pub async fn passkey_sign_in(
 /// A challenge for confirming it's the signed-in user with a passkey, in
 /// place of the password (`{ passkey }` wherever a request takes `{
 /// password }` to confirm), naming the user's passkeys for this host.
+/// While the super administrator is signed in as someone else, it's their
+/// own passkeys.
 #[utoipa::path(post, path = "/api/v1/session/elevate/options", tag = "session",
     responses(
         (status = 200, body = PasskeyRequestOptions),
@@ -357,7 +359,7 @@ pub async fn passkey_confirm_options(
     AnyUser(s): AnyUser,
 ) -> ApiResult<Json<PasskeyRequestOptions>> {
     let rp = passkeys::relying_party(&s.meta)?;
-    let mine: Vec<_> = passkeys_of(&state, s.user.id)
+    let mine: Vec<_> = passkeys_of(&state, s.real().id)
         .await?
         .into_iter()
         .filter(|p| p.rp_id == rp.id)
@@ -369,7 +371,7 @@ pub async fn passkey_confirm_options(
     let c = state.inner.challenges.issue(
         Purpose::Confirm(s.session.id, s.session.created_at),
         rp,
-        Some(s.user.id),
+        Some(s.real().id),
         state.clock().instant(),
     );
     Ok(Json(PasskeyRequestOptions {
@@ -383,7 +385,9 @@ pub async fn passkey_confirm_options(
 
 /// The own passkeys, newest first.
 #[utoipa::path(get, path = "/api/v1/me/passkeys", tag = "me",
-    responses((status = 200, body = PasskeyList)), security(("session" = [])))]
+    responses((status = 200, body = PasskeyList)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = [])))]
 pub async fn list_my_passkeys(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
@@ -405,7 +409,9 @@ pub async fn list_my_passkeys(
         (status = 409, body = Problem, description = "`passkey.limit` (args `max`), `passkey.challenge_expired`, `passkey.unavailable`"),
         (status = 422, body = Problem, description = "`fields.password.code = auth.password_incorrect`"),
         (status = 429, body = Problem, description = "`auth.locked`, `rate_limited`"),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn passkey_registration_options(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
@@ -481,7 +487,9 @@ fn limit_reached() -> ApiError {
         (status = 201, body = PasskeyView),
         (status = 409, body = Problem, description = "`passkey.challenge_expired`, `passkey.already_registered`, `passkey.limit` (args `max`)"),
         (status = 422, body = Problem, description = "`passkey.invalid`, `passkey.algorithm`, or `validation.failed` with `fields.name.code = passkey.name_invalid`"),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn add_passkey(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
@@ -581,7 +589,9 @@ fn credential_id(id: &str) -> ApiResult<Vec<u8>> {
         (status = 200, body = PasskeyView),
         (status = 404, body = Problem),
         (status = 422, body = Problem, description = "`fields.name.code = passkey.name_invalid`"),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn rename_passkey(
     State(state): State<AppState>,
     SignedIn(s): SignedIn,
@@ -616,6 +626,7 @@ pub async fn rename_passkey(
 #[utoipa::path(delete, path = "/api/v1/me/passkeys/{id}", tag = "me",
     params(("id" = String, Path, description = "The credential id, base64url")),
     responses((status = 204), (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn remove_passkey(
     State(state): State<AppState>,
@@ -645,6 +656,7 @@ async fn known_user(state: &AppState, id: &str) -> ApiResult<icv_catalog::User> 
 /// A user's passkeys (administrators).
 #[utoipa::path(get, path = "/api/v1/users/{id}/passkeys", tag = "users", params(("id" = String, Path)),
     responses((status = 200, body = PasskeyList), (status = 403, body = Problem), (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = [])))]
 pub async fn list_user_passkeys(
     State(state): State<AppState>,
@@ -666,7 +678,9 @@ pub async fn list_user_passkeys(
         (status = 200, body = Count, description = "How many were removed"),
         (status = 403, body = Problem, description = "`auth.forbidden`, `user.super_admin_protected`"),
         (status = 404, body = Problem),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn remove_user_passkeys(
     State(state): State<AppState>,
     Admin(admin): Admin,

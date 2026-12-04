@@ -26,6 +26,11 @@ analysis service is in the repository: `examples/webhook-tagger`.
 integration.account_not_visible`), who then becomes its `createdBy`: its
   reach is bound to theirs. Renaming it, choosing other events, turning it
   on or off is open to any administrator.
+- **Not while signed in as someone else** (**addition**): creating or
+  revoking a token, creating, changing, removing or testing a webhook and
+  resending a delivery answer `403 auth.impersonating` while the super
+  administrator is signed in as another user ([../api.md](../api.md),
+  Session). Listing tokens, webhooks and deliveries works as for that user.
 - API tokens never see hidden photos: a hidden item answers as a missing one
   (`404`), and events about hidden photos are neither delivered nor pulled.
 

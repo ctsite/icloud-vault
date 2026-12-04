@@ -412,37 +412,45 @@ fn app(state: &AppState) -> Router {
         .inner
         .openapi
         .set(doc.to_json().unwrap_or_else(|_| "{}".into()));
+    let unavailable = Arc::new(routes::unavailable_while_acting(&doc));
     let opts = state.options();
-    api.method_not_allowed_fallback(method_not_allowed)
-        .fallback(fallback)
-        .layer(middleware::from_fn_with_state(state.clone(), setup_gate))
-        .layer(middleware::from_fn_with_state(state.clone(), timeout))
-        .layer(DefaultBodyLimit::max(opts.max_body))
-        .layer(middleware::from_fn_with_state(state.clone(), net::client::client_meta))
-        .layer(CompressionLayer::new().compress_when(compressible))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            headers::security_headers,
-        ))
-        .layer(
-            TraceLayer::new_for_http().make_span_with(|req: &http::Request<axum::body::Body>| {
-                let id = req
-                    .headers()
-                    .get("x-request-id")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("");
-                // The path only: queries could carry values worth hiding.
-                tracing::debug_span!("request", method = %req.method(), path = %req.uri().path(), id)
-            }),
-        )
-        .layer(PropagateRequestIdLayer::x_request_id())
-        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-        .layer(SetSensitiveRequestHeadersLayer::new([
-            header::AUTHORIZATION,
-            header::COOKIE,
-            http::HeaderName::from_static("x-csrf-token"),
-        ]))
-        .with_state(state.clone())
+    api.route_layer(middleware::from_fn_with_state(
+        (state.clone(), unavailable),
+        routes::while_acting,
+    ))
+    .method_not_allowed_fallback(method_not_allowed)
+    .fallback(fallback)
+    .layer(middleware::from_fn_with_state(state.clone(), setup_gate))
+    .layer(middleware::from_fn_with_state(state.clone(), timeout))
+    .layer(DefaultBodyLimit::max(opts.max_body))
+    .layer(middleware::from_fn_with_state(
+        state.clone(),
+        net::client::client_meta,
+    ))
+    .layer(CompressionLayer::new().compress_when(compressible))
+    .layer(middleware::from_fn_with_state(
+        state.clone(),
+        headers::security_headers,
+    ))
+    .layer(
+        TraceLayer::new_for_http().make_span_with(|req: &http::Request<axum::body::Body>| {
+            let id = req
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            // The path only: queries could carry values worth hiding.
+            tracing::debug_span!("request", method = %req.method(), path = %req.uri().path(), id)
+        }),
+    )
+    .layer(PropagateRequestIdLayer::x_request_id())
+    .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+    .layer(SetSensitiveRequestHeadersLayer::new([
+        header::AUTHORIZATION,
+        header::COOKIE,
+        http::HeaderName::from_static("x-csrf-token"),
+    ]))
+    .with_state(state.clone())
 }
 
 /// Only text is compressed: JSON, the website's scripts, styles and
@@ -582,6 +590,7 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
     let mut tick = tokio::time::interval(state.options().watch_interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_prune = 0i64;
+    let mut last_idle_sweep = 0i64;
     loop {
         tokio::select! {
             _ = tick.tick() => {}
@@ -656,6 +665,23 @@ async fn watch_loop(state: AppState, mut shutdown: watch::Receiver<bool>) {
         if now - last_prune > 3_600_000 {
             last_prune = now;
             let _ = state.db(move |c| c.writer()?.prune_sessions(now)).await;
+        }
+        // Signing in as someone ends after a while without activity, also
+        // when no request comes to notice it.
+        if now - last_idle_sweep >= 60_000 {
+            last_idle_sweep = now;
+            let idle = state.options().sessions.acting_idle;
+            let seen_before =
+                now.saturating_sub(i64::try_from(idle.as_millis()).unwrap_or(i64::MAX));
+            let minutes = i64::try_from(idle.as_secs() / 60).unwrap_or(0);
+            let _ = state
+                .db(move |c| {
+                    if c.reader()?.idle_acting(seen_before)? {
+                        c.writer()?.end_idle_acting(seen_before, minutes, now)?;
+                    }
+                    Ok(())
+                })
+                .await;
         }
         state.network().watched();
     }

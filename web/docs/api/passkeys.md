@@ -155,6 +155,12 @@ rate_limited`.
 and counts as a recent proof for setting up two-step verification and adding
 a passkey.
 
+**Addition**: while the super administrator is signed in as someone else
+([../api.md](../api.md), Session), the passkeys offered and accepted here,
+and the password, are the super administrator's own, and a wrong password
+counts towards their lock. Managing passkeys (`/me/passkeys*`,
+`/users/{id}/passkeys`) answers `403 auth.impersonating` then.
+
 A passkey given as proof fails with `409 passkey.challenge_expired`, `401
 passkey.not_registered` (not one of this user's passkeys for this host name)
 or `401 passkey.invalid`. These answers never sign the user out (the website

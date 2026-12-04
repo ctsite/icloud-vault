@@ -26,12 +26,78 @@ pub mod users;
 pub mod vault;
 pub mod views;
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use axum::extract::{MatchedPath, Request, State};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::auth::{self, Auth};
 use crate::state::AppState;
+
+/// The extension of the operations that are not available while the super
+/// administrator is signed in as someone else (value `unavailable`): the
+/// person's sign-in security (and other users'), freeing iCloud space,
+/// changing API tokens and webhooks, and what would send the person
+/// something. They answer `403 auth.impersonating` then, before anything
+/// else is looked at.
+pub const WHILE_ACTING: &str = "x-while-impersonating";
+
+/// Operations: (method, path as routed).
+pub type Operations = HashSet<(http::Method, String)>;
+
+/// The operations the API description marks with [`WHILE_ACTING`].
+pub fn unavailable_while_acting(doc: &utoipa::openapi::OpenApi) -> Operations {
+    let mut out = HashSet::new();
+    for (path, item) in &doc.paths.paths {
+        let ops = [
+            (http::Method::GET, &item.get),
+            (http::Method::PUT, &item.put),
+            (http::Method::POST, &item.post),
+            (http::Method::DELETE, &item.delete),
+            (http::Method::PATCH, &item.patch),
+        ];
+        for (method, op) in ops {
+            let marked = op
+                .as_ref()
+                .and_then(|o| o.extensions.as_ref())
+                .is_some_and(|e| e.contains_key(WHILE_ACTING));
+            if marked {
+                out.insert((method, path.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// The one guard of the operations marked [`WHILE_ACTING`].
+pub(crate) async fn while_acting(
+    State((state, unavailable)): State<(AppState, Arc<Operations>)>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let marked = req
+        .extensions()
+        .get::<MatchedPath>()
+        .is_some_and(|p| unavailable.contains(&(req.method().clone(), p.as_str().to_owned())));
+    if !marked {
+        return next.run(req).await;
+    }
+    let (mut parts, body) = req.into_parts();
+    match auth::resolve(&mut parts, &state).await {
+        Ok(Auth::User(s)) if s.acting.is_some() => {
+            return auth::impersonating(&s.user.display_name).into_response();
+        }
+        Err(e) => return e.into_response(),
+        Ok(_) => {}
+    }
+    next.run(Request::from_parts(parts, body)).await
+}
 
 #[derive(OpenApi)]
 #[openapi(
@@ -110,6 +176,7 @@ pub fn api() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(session::complete_totp))
         .routes(routes!(session::elevate_session))
+        .routes(routes!(session::stop_impersonating))
         .routes(routes!(passkeys::passkey_sign_in_options))
         .routes(routes!(passkeys::passkey_sign_in))
         .routes(routes!(passkeys::passkey_confirm_options))
@@ -142,6 +209,7 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(users::reset_user_password))
         .routes(routes!(users::remove_user_totp))
         .routes(routes!(users::revoke_user_sessions))
+        .routes(routes!(users::impersonate_user))
         .routes(routes!(users::get_super_admin))
         .routes(routes!(users::transfer_super_admin))
         .routes(routes!(settings::get_settings, settings::update_settings))

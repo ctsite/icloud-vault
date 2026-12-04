@@ -95,6 +95,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "people",
         sql: include_str!("../migrations/0013_people.sql"),
     },
+    Migration {
+        version: 14,
+        name: "impersonation",
+        sql: include_str!("../migrations/0014_impersonation.sql"),
+    },
 ];
 
 /// The schema version this build writes.

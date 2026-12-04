@@ -959,6 +959,7 @@ pub async fn activity(
                 account: None,
                 actions: &[icv_catalog::AuditAction::Exact("access.grant".into())],
                 actor: None,
+                acting_as: None,
                 since: None,
                 before: None,
                 limit,

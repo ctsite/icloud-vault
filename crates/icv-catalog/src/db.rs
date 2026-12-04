@@ -174,6 +174,7 @@ impl Catalog {
         Ok(Writer {
             conn: lock(&self.inner.writer),
             places: self.place_resolver(),
+            clock: self.clock.clone(),
         })
     }
 
@@ -398,6 +399,9 @@ impl Reader<'_> {
 pub struct Writer<'a> {
     conn: MutexGuard<'a, Connection>,
     pub(crate) places: Option<Arc<dyn PlaceResolver>>,
+    /// What time it is, for what a write records by itself (the end of
+    /// signing in as someone when a session goes).
+    pub(crate) clock: Clock,
 }
 
 impl Writer<'_> {

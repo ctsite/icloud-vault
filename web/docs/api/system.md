@@ -436,6 +436,11 @@ it at their own address, or else at the shared one:
 | `discord`  | the channel of its webhook | none                                   | the channel                               |
 | `webhook`  | its address                | none                                   | the address                               |
 
+Testing a channel (`POST /settings/notification-channels/{id}/test`,
+`POST /me/notification-channels/{id}/test`) answers `403
+auth.impersonating` while the super administrator is signed in as someone
+else (**addition**): it would send that person something.
+
 **Security notices** about a person's own sign-in (a passkey added, a new
 password while passkeys remain; [passkeys.md](passkeys.md)) never go to a
 shared address: only to the notification centre and to the person's own

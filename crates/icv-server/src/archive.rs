@@ -30,7 +30,11 @@ const QUEUE: usize = 4;
 /// Who an archive is for, to count them per caller.
 pub(crate) fn principal_key(caller: &Caller) -> String {
     match caller {
-        Caller::User(s) => format!("u{}", s.user.id),
+        // While signed in as someone: theirs only until that ends.
+        Caller::User(s) => match &s.acting {
+            None => format!("u{}", s.user.id),
+            Some(a) => format!("u{}@u{}:{}", s.user.id, a.by.id, a.since),
+        },
         Caller::Token(t) => format!("t{}", t.token),
     }
 }

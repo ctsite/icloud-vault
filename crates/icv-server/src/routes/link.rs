@@ -358,6 +358,7 @@ pub async fn start_apple_session(
         link::Start {
             user: s.user.id,
             web_session: s.session.id,
+            acting: s.acting.as_ref().map(|a| (a.by.id, a.since)),
             purpose: Purpose::Link,
             apple_id,
             realm,
@@ -381,7 +382,7 @@ pub async fn get_apple_session(
     SignedIn(s): SignedIn,
     ApiPath(id): ApiPath<String>,
 ) -> ApiResult<Json<AppleSessionView>> {
-    let f = link::find(&state, &id, s.session.id)?;
+    let f = link::find(&state, &id, &s)?;
     Ok(Json(link::view(&state, &f).await))
 }
 
@@ -395,7 +396,7 @@ pub async fn drop_apple_session(
     SignedIn(s): SignedIn,
     ApiPath(id): ApiPath<String>,
 ) -> ApiResult<StatusCode> {
-    if link::find(&state, &id, s.session.id).is_ok() {
+    if link::find(&state, &id, &s).is_ok() {
         link::abandon(&state, &id);
     }
     Ok(StatusCode::NO_CONTENT)
@@ -422,7 +423,7 @@ pub async fn verify_code(
     ApiPath(id): ApiPath<String>,
     ApiJson(req): ApiJson<CodeEntry>,
 ) -> ApiResult<Json<AppleSessionView>> {
-    let f = link::find(&state, &id, s.session.id)?;
+    let f = link::find(&state, &id, &s)?;
     Ok(Json(link::submit_code(&state, &f, &req.code).await?))
 }
 
@@ -438,7 +439,7 @@ pub async fn another_code(
     SignedIn(s): SignedIn,
     ApiPath(id): ApiPath<String>,
 ) -> ApiResult<Json<AppleSessionView>> {
-    let f = link::find(&state, &id, s.session.id)?;
+    let f = link::find(&state, &id, &s)?;
     Ok(Json(link::resend(&state, &f).await?))
 }
 
@@ -492,7 +493,7 @@ pub async fn create_account(
     if !allowed {
         return Err(not_allowed());
     }
-    let f = link::find(&state, &req.session, s.session.id)?;
+    let f = link::find(&state, &req.session, &s)?;
     let verified = link::verified(&f).await?;
     let mut err = ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
     let name = display_name(&req.name);
@@ -659,7 +660,7 @@ pub async fn create_account(
     if let Err(e) = link::save_signed_in(
         &state,
         created,
-        s.user.id,
+        s.actor(),
         Some(verified.session.clone()),
         verified.password.clone(),
         link::SignedIn {
@@ -762,7 +763,7 @@ pub async fn sign_in_again(
         link::save_signed_in(
             &state,
             account,
-            s.user.id,
+            s.actor(),
             Some(auth.state()),
             link::PasswordChoice::Keep,
             link::SignedIn::default(),
@@ -791,6 +792,7 @@ pub async fn sign_in_again(
         link::Start {
             user: s.user.id,
             web_session: s.session.id,
+            acting: s.acting.as_ref().map(|a| (a.by.id, a.since)),
             purpose: Purpose::SignInAgain { account },
             apple_id: l.account.apple_id.clone(),
             realm: l.account.realm,

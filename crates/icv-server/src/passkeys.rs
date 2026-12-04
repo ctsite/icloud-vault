@@ -337,7 +337,8 @@ pub(crate) fn handle_matches(assertion: &AssertionResponse, stored: &icv_catalog
     }
 }
 
-/// Checks a passkey given as proof of who the signed-in user is: the
+/// Checks a passkey given as proof of who the signed-in user is (the super
+/// administrator's own, while signed in as someone else): the
 /// confirmation challenge of this session (used up now), one of the user's
 /// passkeys for the challenge's host, and its assertion. Failures never
 /// count towards the password's lock and never sign the user out.
@@ -346,23 +347,25 @@ pub async fn confirm_passkey(
     s: &SessionAuth,
     assertion: &AssertionResponse,
 ) -> ApiResult<()> {
+    // The person at the keyboard: the super administrator, also while
+    // signed in as someone else.
     let purpose = Purpose::Confirm(s.session.id, s.session.created_at);
     let challenge = state
         .inner
         .challenges
         .take(&purpose, state.clock().instant())
-        .filter(|c| c.user == Some(s.user.id))
+        .filter(|c| c.user == Some(s.real().id))
         .ok_or_else(challenge_expired)?;
     let id = webauthn::b64url_decode(&assertion.id).map_err(|_| not_registered())?;
     let stored = state
         .db(move |c| c.reader()?.passkey(&id))
         .await?
-        .filter(|p| p.user_id == s.user.id && p.rp_id == challenge.rp.id)
+        .filter(|p| p.user_id == s.real().id && p.rp_id == challenge.rp.id)
         .filter(|p| handle_matches(assertion, p))
         .ok_or_else(not_registered)?;
     if let Err(f) = check_and_record(state, &stored, assertion, &challenge).await {
         tracing::info!(
-            user = s.user.id.get(),
+            user = s.real().id.get(),
             reason = failure_name(f),
             "a passkey confirmation failed"
         );
@@ -370,7 +373,7 @@ pub async fn confirm_passkey(
             state,
             icv_catalog::Actor::system().with_ip(s.meta.ip.to_string()),
             icv_catalog::AuditEntry::new("auth.passkey_failed")
-                .target("user", s.user.id.get())
+                .target("user", s.real().id.get())
                 .detail(json!({ "passkey": stored.name, "reason": failure_name(f), "confirmation": true })),
         )
         .await;
@@ -380,7 +383,7 @@ pub async fn confirm_passkey(
         state,
         s.actor(),
         icv_catalog::AuditEntry::new("auth.elevate")
-            .target("user", s.user.id.get())
+            .target("user", s.real().id.get())
             .detail(json!({ "method": "passkey", "passkey": stored.name })),
     )
     .await;

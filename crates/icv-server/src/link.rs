@@ -111,6 +111,9 @@ pub struct AppleSession {
     pub id: String,
     pub user: UserId,
     pub web_session: SessionId,
+    /// The super administrator signed in as `user`, and since when; the
+    /// session is theirs only while that goes on.
+    pub acting: Option<(UserId, i64)>,
     pub apple_key: String,
     pub purpose: Purpose,
     deadline: Mutex<(Instant, i64)>,
@@ -280,6 +283,8 @@ impl AppleSession {
 pub struct Start {
     pub user: UserId,
     pub web_session: SessionId,
+    /// The super administrator signed in as `user`, and since when.
+    pub acting: Option<(UserId, i64)>,
     pub purpose: Purpose,
     pub apple_id: String,
     pub realm: icv_catalog::Realm,
@@ -329,6 +334,7 @@ pub async fn start(state: &AppState, s: Start) -> Result<AppleSessionView, ApiEr
             id: random_token(),
             user: s.user,
             web_session: s.web_session,
+            acting: s.acting,
             apple_key: key,
             purpose: s.purpose,
             deadline: Mutex::new((
@@ -363,20 +369,22 @@ pub async fn start(state: &AppState, s: Start) -> Result<AppleSessionView, ApiEr
     run_step(state, &session, async move { step_sign_in(&st, &f).await }).await
 }
 
-/// Finds a session of this web session; anything else (unknown, another
-/// user's or browser's, dropped) is `410 link.session_expired`.
+/// Finds a session of this web session, as who it is now; anything else
+/// (unknown, another user's or browser's, started before or while signed in
+/// as someone else, dropped) is `410 link.session_expired`.
 pub fn find(
     state: &AppState,
     id: &str,
-    web_session: SessionId,
+    web: &crate::auth::SessionAuth,
 ) -> Result<Arc<AppleSession>, ApiError> {
+    let acting = web.acting.as_ref().map(|a| (a.by.id, a.since));
     let session = state
         .inner
         .flows
         .lock()
         .get(id)
         .cloned()
-        .filter(|f| f.web_session == web_session)
+        .filter(|f| f.web_session == web.session.id && f.user == web.user.id && f.acting == acting)
         .ok_or_else(expired)?;
     if session.expired() {
         state.inner.flows.remove(id);
@@ -664,7 +672,11 @@ async fn finish_sign_in(
                 trusted: inner.trusted,
                 with_code: inner.code_verified,
             };
-            match save_signed_in(state, account, session.user, st, choice, how, true).await {
+            let mut actor = Actor::user(session.user);
+            if let Some((by, _)) = session.acting {
+                actor = actor.signed_in_by(by);
+            }
+            match save_signed_in(state, account, actor, st, choice, how, true).await {
                 Ok(()) => {
                     inner.stage = Stage::Done;
                     inner.password = Zeroizing::default();
@@ -691,7 +703,7 @@ pub(crate) struct SignedIn {
 pub(crate) async fn save_signed_in(
     state: &AppState,
     account: AccountId,
-    actor_user: UserId,
+    actor: Actor,
     session: Option<SessionState>,
     password: PasswordChoice,
     how: SignedIn,
@@ -713,7 +725,6 @@ pub(crate) async fn save_signed_in(
     };
     let now = state.now_ms();
     let trust = how.trusted.then_some(now + TRUST_LIFETIME_MS);
-    let actor = Actor::user(actor_user);
     let resolved = state
         .db(move |c| {
             let mut w = c.writer()?;

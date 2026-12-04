@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use crate::auth::{Admin, AnyUser, SessionAuth, SuperAdmin};
 use crate::error::{ApiError, ApiResult, Problem};
 use crate::extract::{ApiJson, ApiPath, parse_id};
-use crate::routes::session::{SessionView, answer_with_session, audit, rotate};
+use crate::routes::session::{SessionView, answer_with_session, audit, resolve_new, rotate, view};
 use crate::routes::views::{
     Count, RoleView, SuperAdminView, UserView, check_language, display_name, username,
 };
@@ -472,7 +472,9 @@ pub struct PasswordResetResult {
         (status = 200, body = PasswordResetResult),
         (status = 403, body = Problem, description = "`user.super_admin_protected`"),
         (status = 422, body = Problem, description = "`password.required`, `password.too_long`"),
-    ), security(("session" = []), ("csrf" = [])))]
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
 pub async fn reset_user_password(
     State(state): State<AppState>,
     Admin(admin): Admin,
@@ -516,6 +518,7 @@ pub async fn reset_user_password(
 /// administrator.
 #[utoipa::path(delete, path = "/api/v1/users/{id}/totp", tag = "users", params(("id" = String, Path)),
     responses((status = 204), (status = 403, body = Problem, description = "`user.super_admin_protected`")),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn remove_user_totp(
     State(state): State<AppState>,
@@ -535,6 +538,7 @@ pub async fn remove_user_totp(
 /// Signs a user out everywhere. Not for the super administrator.
 #[utoipa::path(delete, path = "/api/v1/users/{id}/sessions", tag = "users", params(("id" = String, Path)),
     responses((status = 200, body = Count), (status = 403, body = Problem, description = "`user.super_admin_protected`")),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn revoke_user_sessions(
     State(state): State<AppState>,
@@ -554,6 +558,51 @@ pub async fn revoke_user_sessions(
     )
     .await;
     Ok(Json(Count { count: n as u64 }))
+}
+
+/// Signs in as another user (the super administrator only): this browser's
+/// session becomes theirs, with their role and what they see, until going
+/// back (`DELETE /session/impersonation`) or after an hour without
+/// activity. The cookie does not change. The user is not told; the audit
+/// log is, and names the super administrator in all that is done meanwhile.
+/// Not while already signed in as someone (go back first).
+#[utoipa::path(post, path = "/api/v1/users/{id}/impersonate", tag = "users", params(("id" = String, Path)),
+    responses(
+        (status = 200, body = SessionView, description = "The session is now the user's (`impersonator` is set)"),
+        (status = 401, body = Problem),
+        (status = 403, body = Problem, description = "`forbidden` (not the super administrator), `auth.token_not_accepted`, `auth.impersonating` (signed in as someone already)"),
+        (status = 404, body = Problem),
+        (status = 409, body = Problem, description = "`user.impersonate_self`, `user.impersonate_disabled`"),
+    ),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
+    security(("session" = []), ("csrf" = [])))]
+pub async fn impersonate_user(
+    State(state): State<AppState>,
+    SuperAdmin(s): SuperAdmin,
+    ApiPath(id): ApiPath<String>,
+) -> ApiResult<Json<SessionView>> {
+    let (target, _) = load(&state, &id).await?;
+    if target.id == s.user.id {
+        return Err(ApiError::new(StatusCode::CONFLICT, "user.impersonate_self"));
+    }
+    if target.disabled {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "user.impersonate_disabled",
+        ));
+    }
+    if s.acting.is_some() {
+        return Err(crate::auth::impersonating(&s.user.display_name));
+    }
+    let (actor, session, now) = (s.real_actor(), s.session.id, state.now_ms());
+    state
+        .db(move |c| c.writer()?.start_acting(&actor, session, target.id, now))
+        .await?;
+    // Passkey challenges were for who the session was.
+    state.inner.challenges.forget_session(session);
+    let again = resolve_new(&state, &s.meta, &s.token).await?;
+    let (v, _) = view(&state, &again).await?;
+    Ok(Json(v))
 }
 
 /// Who the super administrator is; null before first-run setup.

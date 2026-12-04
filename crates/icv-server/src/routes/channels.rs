@@ -861,6 +861,7 @@ pub struct TestResult {
     params(("id" = String, Path)),
     responses((status = 200, body = TestResult), (status = 404, body = Problem),
               (status = 409, body = Problem), (status = 502, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn test_my_channel(
     State(state): State<AppState>,
@@ -900,6 +901,7 @@ pub struct ChannelTest {
     params(("id" = String, Path)),
     responses((status = 200, body = ChannelTest), (status = 403, body = Problem),
               (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn test_channel(
     State(state): State<AppState>,

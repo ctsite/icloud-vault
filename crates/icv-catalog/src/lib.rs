@@ -48,6 +48,7 @@ mod files;
 mod free_space;
 mod fts;
 pub mod ids;
+mod impersonation;
 mod ingest;
 mod list;
 pub mod migrations;
@@ -101,6 +102,9 @@ pub use free_space::{
     UNSUPPORTED_FLAGS, item_state, run_state,
 };
 pub use ids::*;
+pub use impersonation::{
+    ActingEnd, END_ACTION as ACTING_END_ACTION, START_ACTION as ACTING_START_ACTION,
+};
 pub use ingest::{
     AlbumRecord, ApplyStats, AssetRecord, ChangeBatch, EnumerationCoverage, FaceCropRecord,
     FaceRecord, Location, MasterRecord, MembershipRecord, PersonRecord, RawRecord, RecordChange,

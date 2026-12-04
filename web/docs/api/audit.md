@@ -10,7 +10,7 @@ in [../api.md](../api.md).
 
 ## Listing
 
-`GET /audit?account=&action=&actor=&since=&before=&limit=` → `200 AuditPage`
+`GET /audit?account=&action=&actor=&actingAs=&since=&before=&limit=` → `200 AuditPage`
 
 ```ts
 AuditPage = { items: AuditEntry[], nextBefore: string | null }   // pass nextBefore as `before`; null at the end
@@ -19,6 +19,8 @@ AuditEntry = {
   actorUserId: string | null,     // the user who did it
   actorTokenId: string | null,    // or the API token
   actorName: string | null,       // the user name when it was written; `system` for the service, `token:<name>` for a token
+  actingAsUserId: string | null,  // addition: the user it was done as, while the super administrator (the actor) was signed in as them
+  actingAsName: string | null,    // their user name when it was written
   action: string,                 // what happened: `user.create`, `auth.sign_in`, …
   targetType: string | null,      // `user`, `token`, `integration`…
   targetId: string | null,
@@ -30,19 +32,48 @@ AuditEntry = {
 }
 ```
 
-| Parameter | Meaning                                                                                                                                                                                                   |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `account` | Only entries about this iCloud account.                                                                                                                                                                   |
-| `action`  | Only these actions: up to 50, comma-separated, each exact (`user.create`) or a prefix ending in `.*` (`token.*,integration.*`), for the kind filters. `auth.*` keeps `auth.sign_in`, not `authx.sign_in`. |
-| `actor`   | Only what this user did.                                                                                                                                                                                  |
-| `since`   | Only entries at or after this time (RFC 3339), for the time filter.                                                                                                                                       |
-| `before`  | Entries older than this id: the `nextBefore` of the previous page.                                                                                                                                        |
-| `limit`   | 1 to 500, default 100.                                                                                                                                                                                    |
+| Parameter  | Meaning                                                                                                                                                                                                   |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account`  | Only entries about this iCloud account.                                                                                                                                                                   |
+| `action`   | Only these actions: up to 50, comma-separated, each exact (`user.create`) or a prefix ending in `.*` (`token.*,integration.*`), for the kind filters. `auth.*` keeps `auth.sign_in`, not `authx.sign_in`. |
+| `actor`    | Only what this user did (for the super administrator, also what they did signed in as someone else).                                                                                                      |
+| `actingAs` | **Addition**: only what the super administrator did signed in as this user.                                                                                                                               |
+| `since`    | Only entries at or after this time (RFC 3339), for the time filter.                                                                                                                                       |
+| `before`   | Entries older than this id: the `nextBefore` of the previous page.                                                                                                                                        |
+| `limit`    | 1 to 500, default 100.                                                                                                                                                                                    |
 
 Errors: `401 auth.unauthenticated`, `403 auth.forbidden` (not an
 administrator), `422 validation.failed` with `value.invalid` on `action` (an
 empty item, a `*` anywhere but in a `.*` end, more than 50) or on `since` (not
 RFC 3339). The server refuses unknown parameters.
+
+## Signing in as someone else
+
+**Addition**. While the super administrator is signed in as someone else
+([../api.md](../api.md), Session), every entry names both: the super
+administrator as the actor (`actorUserId`, `actorName`, and `actor` in `args`)
+and the person in `actingAsUserId` and `actingAsName`. The page shows such
+entries as the super administrator's, "as" the person. Where it begins and
+where it ends are entries of their own, by the super administrator, about the
+person (`targetType` `user`), without `actingAs*`:
+
+| Action                     | `detail`                              | Message                                                                                     |
+| -------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `auth.impersonation_start` |                                       | {actor} signed in as {target}.                                                              |
+| `auth.impersonation_end`   | `reason: 'stopped'`, `since`          | {actor} stopped signing in as {target}.                                                     |
+|                            | `reason: 'idle'`, `minutes`, `since`  | {actor} stopped signing in as {target} after {minutes} minutes without activity.            |
+|                            | `reason: 'signed_out'`, `since`       | {actor} stopped signing in as {target} by signing out.                                      |
+|                            | `reason: 'session_expired'`, `since`  | {actor} stopped signing in as {target}: the session expired.                                |
+|                            | `reason: 'role_transferred'`, `since` | {actor} stopped signing in as {target}: the super administrator role moved to someone else. |
+|                            | `reason: 'user_disabled'`, `since`    | {actor} stopped signing in as {target}: the user was disabled.                              |
+|                            | `reason: 'user_deleted'`, `since`     | {actor} stopped signing in as {target}: the user was deleted.                               |
+
+`since` is when it began (milliseconds since the epoch, as written), so the
+page can pair an end with its beginning. `signed_out` also covers the session
+being removed otherwise (a new sign-in in the same browser, signing out every
+browser). Confirming a password while signed in as someone
+(`auth.elevate`, `auth.password_confirm_failed`) names the super
+administrator as the target: it was their password.
 
 ## The page's filters
 

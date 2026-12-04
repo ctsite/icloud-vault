@@ -12,6 +12,7 @@ use crate::audit::{self, Actor, AuditEntry, require_admin, require_self_or_syste
 use crate::db::{Reader, Writer};
 use crate::error::{Error, Result, conflict_on_unique};
 use crate::ids::{SessionId, UserId};
+use crate::impersonation::{ActingEnd, end_where};
 use crate::model::{Role, parse_word};
 use crate::scope::{SESSION_COLUMNS, Session, session_from_row};
 use crate::sql::parse_json;
@@ -266,6 +267,8 @@ impl Writer<'_> {
                     "the last administrator cannot be disabled".into(),
                 ));
             }
+            end_where(&tx, "acting_as = ?1", [user], ActingEnd::UserDisabled, now)?;
+            end_where(&tx, "user_id = ?1", [user], ActingEnd::SignedOut, now)?;
             tx.execute("DELETE FROM user_sessions WHERE user_id = ?1", [user])?;
         }
         audit::record(
@@ -301,6 +304,8 @@ impl Writer<'_> {
         if audit::role_of(&tx, to)?.is_none() {
             return Err(Error::NotFound("enabled user"));
         }
+        // Signing in as others was the role's; it ends with it.
+        end_where(&tx, "user_id = ?1", [from], ActingEnd::RoleTransferred, now)?;
         // In this order, so there is never a second holder.
         tx.execute(
             "UPDATE users SET role = 'admin', updated_at = ?2 WHERE id = ?1",
@@ -333,6 +338,8 @@ impl Writer<'_> {
             ));
         }
         // Written first, while the name can still be read.
+        end_where(&tx, "acting_as = ?1", [user], ActingEnd::UserDeleted, now)?;
+        end_where(&tx, "user_id = ?1", [user], ActingEnd::SignedOut, now)?;
         audit::record(
             &tx,
             actor,
@@ -557,7 +564,15 @@ impl Writer<'_> {
     /// Signs out one of `user`'s own sessions. Returns false when the
     /// session does not exist or belongs to someone else.
     pub fn delete_user_session(&mut self, user: UserId, session: SessionId) -> Result<bool> {
+        let now = self.clock.now_ms();
         let tx = self.tx()?;
+        end_where(
+            &tx,
+            "id = ?1 AND user_id = ?2",
+            params![session, user],
+            ActingEnd::SignedOut,
+            now,
+        )?;
         let n = tx.execute(
             "DELETE FROM user_sessions WHERE id = ?1 AND user_id = ?2",
             params![session, user],
@@ -570,11 +585,14 @@ impl Writer<'_> {
     /// signs out the rest. Returns how many were removed.
     pub fn trim_user_sessions(&mut self, user: UserId, keep: usize) -> Result<usize> {
         let keep = i64::try_from(keep).unwrap_or(i64::MAX);
+        let now = self.clock.now_ms();
         let tx = self.tx()?;
-        let n = tx.execute(
-            "DELETE FROM user_sessions WHERE user_id = ?1 AND id NOT IN (
+        const BEYOND: &str = "user_id = ?1 AND id NOT IN (
                  SELECT id FROM user_sessions WHERE user_id = ?1
-                 ORDER BY last_seen_at DESC, id DESC LIMIT ?2)",
+                 ORDER BY last_seen_at DESC, id DESC LIMIT ?2)";
+        end_where(&tx, BEYOND, params![user, keep], ActingEnd::SignedOut, now)?;
+        let n = tx.execute(
+            &format!("DELETE FROM user_sessions WHERE {BEYOND}"),
             params![user, keep],
         )?;
         tx.commit()?;
@@ -595,7 +613,9 @@ impl Writer<'_> {
 
     /// Signs a session out.
     pub fn delete_session(&mut self, session: SessionId) -> Result<()> {
+        let now = self.clock.now_ms();
         let tx = self.tx()?;
+        end_where(&tx, "id = ?1", [session], ActingEnd::SignedOut, now)?;
         tx.execute("DELETE FROM user_sessions WHERE id = ?1", [session])?;
         tx.commit()?;
         Ok(())
@@ -603,7 +623,15 @@ impl Writer<'_> {
 
     /// Signs a user out everywhere, except perhaps one session.
     pub fn delete_user_sessions(&mut self, user: UserId, keep: Option<SessionId>) -> Result<usize> {
+        let now = self.clock.now_ms();
         let tx = self.tx()?;
+        end_where(
+            &tx,
+            "user_id = ?1 AND (?2 IS NULL OR id <> ?2)",
+            params![user, keep],
+            ActingEnd::SignedOut,
+            now,
+        )?;
         let n = tx.execute(
             "DELETE FROM user_sessions WHERE user_id = ?1 AND (?2 IS NULL OR id <> ?2)",
             params![user, keep],
@@ -615,6 +643,13 @@ impl Writer<'_> {
     /// Deletes expired sessions.
     pub fn prune_sessions(&mut self, now: i64) -> Result<usize> {
         let tx = self.tx()?;
+        end_where(
+            &tx,
+            "expires_at <= ?1",
+            [now],
+            ActingEnd::SessionExpired,
+            now,
+        )?;
         let n = tx.execute("DELETE FROM user_sessions WHERE expires_at <= ?1", [now])?;
         tx.commit()?;
         Ok(n)

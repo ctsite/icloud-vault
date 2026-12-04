@@ -51,6 +51,7 @@ pub struct LimitsView {
 /// The limits.
 #[utoipa::path(get, path = "/api/v1/free-space/limits", tag = "accounts",
     responses((status = 200, body = LimitsView), (status = 401, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = [])))]
 pub async fn free_space_limits(
     State(state): State<AppState>,
@@ -192,6 +193,7 @@ fn span(items: &[icv_catalog::FreeSpaceItem]) -> (Option<String>, Option<String>
     responses((status = 200, body = CandidatePage), (status = 401, body = Problem),
               (status = 403, body = Problem), (status = 404, body = Problem),
               (status = 409, body = Problem), (status = 422, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = [])))]
 pub async fn free_space_candidates(
     State(state): State<AppState>,
@@ -310,6 +312,7 @@ pub struct Plan {
     responses((status = 200, body = Plan), (status = 401, body = Problem),
               (status = 403, body = Problem), (status = 404, body = Problem),
               (status = 409, body = Problem), (status = 422, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn free_space_dry_run(
     State(state): State<AppState>,
@@ -367,6 +370,7 @@ pub struct StartRun {
               (status = 403, body = Problem), (status = 404, body = Problem),
               (status = 409, body = Problem), (status = 422, body = Problem),
               (status = 429, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn start_free_space_run(
     State(state): State<AppState>,
@@ -464,6 +468,7 @@ pub struct RunList {
 /// The user's own runs, newest first (at most 20).
 #[utoipa::path(get, path = "/api/v1/free-space/runs", tag = "accounts", params(RunsQuery),
     responses((status = 200, body = RunList), (status = 401, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = [])))]
 pub async fn list_free_space_runs(
     State(state): State<AppState>,
@@ -509,6 +514,7 @@ async fn own_run(
     params(("runId" = String, Path)),
     responses((status = 200, body = RunView), (status = 401, body = Problem),
               (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = [])))]
 pub async fn get_free_space_run(
     State(state): State<AppState>,
@@ -524,6 +530,7 @@ pub async fn get_free_space_run(
     params(("runId" = String, Path)),
     responses((status = 200, body = RunView), (status = 401, body = Problem),
               (status = 404, body = Problem), (status = 409, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn cancel_free_space_run(
     State(state): State<AppState>,
@@ -561,6 +568,7 @@ pub async fn cancel_free_space_run(
     params(("runId" = String, Path)),
     responses((status = 200, body = RunView), (status = 401, body = Problem),
               (status = 404, body = Problem), (status = 409, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn stop_free_space_run(
     State(state): State<AppState>,
@@ -600,6 +608,7 @@ pub async fn stop_free_space_run(
     params(("runId" = String, Path)),
     responses((status = 204, description = "Dismissed"), (status = 401, body = Problem),
               (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn dismiss_free_space_run(
     State(state): State<AppState>,

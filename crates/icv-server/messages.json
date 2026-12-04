@@ -1022,6 +1022,12 @@
     "message": "This archive holds {count} files, {sizeBytes} in all. Confirm to download it."
   },
   {
+    "args": [
+      "name"
+    ],
+    "message": "This browser is now signed in as {name}. Reload the page to continue."
+  },
+  {
     "args": [],
     "message": "This file layout template can't be used. Check it against the fields listed under it."
   },
@@ -1291,6 +1297,14 @@
   },
   {
     "args": [],
+    "message": "You can't sign in as a disabled user. Enable it first."
+  },
+  {
+    "args": [],
+    "message": "You can't sign in as yourself."
+  },
+  {
+    "args": [],
     "message": "You cannot do this to your own user. Ask another administrator."
   },
   {
@@ -1306,6 +1320,12 @@
       "max"
     ],
     "message": "You have {max} passkeys, the most allowed. Remove one first."
+  },
+  {
+    "args": [
+      "name"
+    ],
+    "message": "You're signed in as {name}, so this isn't available. Go back to your own account to do it."
   },
   {
     "args": [],
@@ -1806,6 +1826,13 @@
   },
   {
     "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} signed in as {target}."
+  },
+  {
+    "args": [
       "actor"
     ],
     "message": "{actor} signed in to Apple for an iCloud account."
@@ -1848,6 +1875,56 @@
       "version"
     ],
     "message": "{actor} started an upgrade to {version}."
+  },
+  {
+    "args": [
+      "actor",
+      "target",
+      "minutes"
+    ],
+    "message": "{actor} stopped signing in as {target} after {minutes} minutes without activity."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} stopped signing in as {target} by signing out."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} stopped signing in as {target}."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} stopped signing in as {target}: the session expired."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} stopped signing in as {target}: the super administrator role moved to someone else."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} stopped signing in as {target}: the user was deleted."
+  },
+  {
+    "args": [
+      "actor",
+      "target"
+    ],
+    "message": "{actor} stopped signing in as {target}: the user was disabled."
   },
   {
     "args": [

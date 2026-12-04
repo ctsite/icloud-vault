@@ -65,6 +65,11 @@ pub struct SessionView {
     /// Until when the hidden area is open (password confirmed again).
     pub elevated_until: Option<String>,
     pub expires_at: Option<String>,
+    /// While the super administrator is signed in as `user`: the super
+    /// administrator. Null otherwise.
+    pub impersonator: Option<SuperAdministratorRef>,
+    /// While signed in as `user`: since when.
+    pub acting_since: Option<String>,
 }
 
 fn empty(state: SessionState, csrf: String) -> SessionView {
@@ -77,6 +82,8 @@ fn empty(state: SessionState, csrf: String) -> SessionView {
         restriction: None,
         elevated_until: None,
         expires_at: None,
+        impersonator: None,
+        acting_since: None,
     }
 }
 
@@ -122,6 +129,13 @@ pub(crate) async fn view(
             v.restriction = s.restriction.map(|r| r.code().to_owned());
             v.elevated_until = rfc3339_opt(s.session.elevated_until.filter(|t| *t > now));
             v.expires_at = Some(rfc3339(s.session.expires_at));
+            if let Some(a) = &s.acting {
+                v.impersonator = Some(SuperAdministratorRef {
+                    id: a.by.id.to_string(),
+                    display_name: a.by.display_name.clone(),
+                });
+                v.acting_since = Some(rfc3339(a.since));
+            }
             Ok((v, None))
         }
     }
@@ -351,8 +365,9 @@ pub(crate) async fn check_lock(state: &AppState, user: UserId) -> ApiResult<()> 
     }
 }
 
-/// Checks a user's password. A wrong one counts towards the lock and is
-/// answered as `validation.failed` with `fields[field].code =
+/// Checks the signed-in user's password (the super administrator's own,
+/// while signed in as someone else). A wrong one counts towards the lock
+/// and is answered as `validation.failed` with `fields[field].code =
 /// auth.password_incorrect`.
 pub(crate) async fn confirm_password(
     state: &AppState,
@@ -361,8 +376,8 @@ pub(crate) async fn confirm_password(
     password: String,
 ) -> ApiResult<()> {
     let password = Zeroizing::new(password);
-    check_lock(state, s.user.id).await?;
-    let user = s.user.id;
+    let user = s.real().id;
+    check_lock(state, user).await?;
     let hash = state.db(move |c| c.reader()?.password_hash(user)).await?;
     let ok = match hash {
         Some(h) if password.len() <= crate::password::MAX_BYTES => {
@@ -656,7 +671,7 @@ pub async fn elevate_session(
         audit(
             &state,
             s.actor(),
-            AuditEntry::new("auth.elevate").target("user", s.user.id.get()),
+            AuditEntry::new("auth.elevate").target("user", s.real().id.get()),
         )
         .await;
     }
@@ -676,11 +691,12 @@ pub async fn sign_out(
     if let Auth::User(s) | Auth::Pending(s) = &auth {
         let id = s.session.id;
         state.inner.challenges.forget_session(id);
+        // Signed in as someone, that ends first (and says so).
         state.db(move |c| c.writer()?.delete_session(id)).await?;
         audit(
             &state,
-            s.actor(),
-            AuditEntry::new("auth.sign_out").target("user", s.user.id.get()),
+            s.real_actor(),
+            AuditEntry::new("auth.sign_out").target("user", s.real().id.get()),
         )
         .await;
     }
@@ -692,4 +708,32 @@ pub async fn sign_out(
         auth::anon_cookie(&random_token(), meta.https),
     );
     Ok(res)
+}
+
+/// Goes back to one's own account after signing in as someone else
+/// (the super administrator). The session cookie stays; the hidden area
+/// closes. Nothing to do when not signed in as anyone.
+#[utoipa::path(delete, path = "/api/v1/session/impersonation", tag = "session",
+    responses(
+        (status = 200, body = SessionView, description = "The session is the super administrator's own again"),
+        (status = 401, body = Problem),
+        (status = 403, body = Problem, description = "`auth.token_not_accepted`"),
+    ), security(("session" = []), ("csrf" = [])))]
+pub async fn stop_impersonating(
+    State(state): State<AppState>,
+    AnyUser(s): AnyUser,
+) -> ApiResult<Json<SessionView>> {
+    if let Some(a) = &s.acting {
+        auth::end_acting(
+            &state,
+            s.session.id,
+            a.since,
+            icv_catalog::ActingEnd::Stopped,
+            Some(s.meta.ip.to_string()),
+        )
+        .await?;
+    }
+    let again = resolve_new(&state, &s.meta, &s.token).await?;
+    let (v, _) = view(&state, &again).await?;
+    Ok(Json(v))
 }

@@ -15,6 +15,32 @@
 //! different name, so a secure cookie left from HTTPS never shadows it
 //! after switching back to HTTP).
 //!
+//! # Signing in as someone else
+//!
+//! The super administrator may sign in as another user without a new
+//! cookie: their own session then acts as the person
+//! (`user_sessions.acting_as`). Every request of that session is the
+//! person's: [`SessionAuth::user`], its role and [`Viewer`] are theirs (so
+//! are the permissions the catalog checks), while
+//! [`SessionAuth::acting`] keeps the super administrator, for the audit log
+//! ([`SessionAuth::actor`] names both), for confirming it's them
+//! ([`SessionAuth::real`]: the hidden area asks for their own password),
+//! and for the routes that are not available meanwhile (`403
+//! auth.impersonating`, see [`crate::routes::WHILE_ACTING`]). It ends by
+//! itself, on the next request, after [`SessionLifetimes::acting_idle`]
+//! without activity, when the session ends, when the role moves on, or
+//! when the person is disabled or deleted. The person's own restrictions
+//! (a new password, a second factor due) do not apply; the super
+//! administrator's do.
+//!
+//! A page may say who it was made for in `X-Session-User` (the user id it
+//! shows); when the session is someone else by now (signing in as someone
+//! started or ended in another tab, or a sign-in replaced it), the request
+//! is refused with `409 auth.user_changed` and nothing is done. The request
+//! that finds signing in as someone due to end by itself is refused the
+//! same way, with or without the header. `GET /session`, signing out and
+//! going back to one's own account are never refused for this.
+//!
 //! # CSRF
 //!
 //! Requests that change something (`POST`, `PUT`, `PATCH`, `DELETE`) must
@@ -35,12 +61,12 @@ use std::time::Duration;
 use axum::extract::FromRequestParts;
 use http::request::Parts;
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
-use icv_catalog::{Role, Session, TokenId, User, UserId, Viewer};
+use icv_catalog::{ActingEnd, Role, Session, TokenId, User, UserId, Viewer};
 use zeroize::Zeroizing;
 
 use crate::error::ApiError;
 use crate::net::client::ClientMeta;
-use crate::state::{AppState, Touch};
+use crate::state::{AppState, SessionLifetimes, Touch};
 use crate::util::{b64url, constant_eq, sha256_labelled};
 
 pub const SESSION_COOKIE: &str = "icv_session";
@@ -50,6 +76,8 @@ pub const SESSION_COOKIE_SECURE: &str = "__Host-icv_session";
 pub const ANON_COOKIE: &str = "icv_anon";
 pub const ANON_COOKIE_SECURE: &str = "__Host-icv_anon";
 pub const CSRF_HEADER: &str = "x-csrf-token";
+/// The user id a page was made for (see the module's notes).
+pub const SESSION_USER_HEADER: &str = "x-session-user";
 /// API tokens start with this.
 pub const TOKEN_PREFIX: &str = "icv_";
 
@@ -185,17 +213,33 @@ impl Restriction {
     }
 }
 
+/// The super administrator signed in as the session's [`SessionAuth::user`].
+#[derive(Debug)]
+pub struct Acting {
+    /// The super administrator (the session's own user).
+    pub by: User,
+    /// When it began.
+    pub since: i64,
+}
+
 /// A web session and its user.
 #[derive(Debug)]
 pub struct SessionAuth {
+    /// Who the request is: the session's user, or the person the super
+    /// administrator is signed in as.
     pub user: User,
     pub session: Session,
-    /// For reads of photos; `None` while the second factor is due.
+    /// For reads of photos (as `user`); `None` while the second factor is
+    /// due.
     pub viewer: Option<Viewer>,
     /// The cookie's token (to derive the CSRF token; never logged).
     pub token: Zeroizing<String>,
+    /// The super administrator's own restriction while signed in as
+    /// someone (the person's do not apply).
     pub restriction: Option<Restriction>,
     pub meta: ClientMeta,
+    /// While the super administrator is signed in as `user`.
+    pub acting: Option<Acting>,
 }
 
 impl SessionAuth {
@@ -207,9 +251,27 @@ impl SessionAuth {
         self.user.id
     }
 
-    /// The actor for the catalog: this user, from this address.
+    /// The person at the keyboard: the session's own user (the super
+    /// administrator while signed in as someone). Proofs of who someone
+    /// is (passwords, passkeys) are theirs.
+    pub fn real(&self) -> &User {
+        self.acting.as_ref().map_or(&self.user, |a| &a.by)
+    }
+
+    /// The actor for the catalog: this user, from this address; while
+    /// signed in as them, done by the super administrator.
     pub fn actor(&self) -> icv_catalog::Actor {
-        icv_catalog::Actor::user(self.user.id).with_ip(self.meta.ip.to_string())
+        let a = icv_catalog::Actor::user(self.user.id).with_ip(self.meta.ip.to_string());
+        match &self.acting {
+            Some(x) => a.signed_in_by(x.by.id),
+            None => a,
+        }
+    }
+
+    /// The actor for what the session's own user does as themself (signing
+    /// out, starting or stopping to sign in as someone).
+    pub fn real_actor(&self) -> icv_catalog::Actor {
+        icv_catalog::Actor::user(self.real().id).with_ip(self.meta.ip.to_string())
     }
 }
 
@@ -292,6 +354,80 @@ fn csrf_failed() -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, "csrf.invalid")
 }
 
+/// `403 auth.impersonating`: not while signed in as `name`.
+pub fn impersonating(name: &str) -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, "auth.impersonating").with_message(
+        crate::messages::Message::new(crate::messages::IMPERSONATING).arg("name", name),
+    )
+}
+
+/// Requests the website makes by itself, which do not keep signing in as
+/// someone from going idle: the session, the event stream, the polls of
+/// the notifications and the badges.
+fn passive(method: &Method, path: &str) -> bool {
+    *method == Method::GET
+        && matches!(
+            path,
+            "/api/v1/session" | "/api/v1/events" | "/api/v1/attention" | "/api/v1/notifications"
+        )
+}
+
+/// Requests a page may make whoever the session is now: learning it,
+/// signing out, going back to one's own account.
+fn identity_free(method: &Method, path: &str) -> bool {
+    matches!(
+        (method.as_str(), path),
+        ("GET" | "DELETE", "/api/v1/session") | ("DELETE", "/api/v1/session/impersonation")
+    )
+}
+
+/// Why signing in as someone has to end now, if it does: the session's
+/// user is no longer the super administrator, the person is gone or
+/// disabled, or nothing was done for too long.
+pub(crate) fn due_end(
+    session: &Session,
+    owner: &User,
+    person: Option<&User>,
+    now: i64,
+    lifetimes: &SessionLifetimes,
+) -> Option<ActingEnd> {
+    let since = session.acting_since?;
+    if owner.role != Role::SuperAdmin || owner.disabled {
+        return Some(ActingEnd::RoleTransferred);
+    }
+    match person {
+        None => return Some(ActingEnd::UserDeleted),
+        Some(p) if p.disabled => return Some(ActingEnd::UserDisabled),
+        Some(_) => {}
+    }
+    let idle = i64::try_from(lifetimes.acting_idle.as_millis()).unwrap_or(i64::MAX);
+    let seen = session.acting_seen_at.unwrap_or(since);
+    (now.saturating_sub(seen) >= idle).then(|| ActingEnd::Idle {
+        minutes: i64::try_from(lifetimes.acting_idle.as_secs() / 60).unwrap_or(i64::MAX),
+    })
+}
+
+/// Ends a session's signing in as someone (if it still goes on).
+pub(crate) async fn end_acting(
+    state: &AppState,
+    session: icv_catalog::SessionId,
+    since: i64,
+    reason: ActingEnd,
+    ip: Option<String>,
+) -> Result<bool, ApiError> {
+    let now = state.now_ms();
+    let ended = state
+        .db(move |c| {
+            c.writer()?
+                .end_acting(session, since, reason, ip.as_deref(), now)
+        })
+        .await?;
+    if ended {
+        state.inner.challenges.forget_session(session);
+    }
+    Ok(ended)
+}
+
 /// Whether the request's `X-CSRF-Token` is the one derived from `token`.
 fn csrf_matches(headers: &HeaderMap, token: Option<&str>) -> bool {
     let Some(token) = token else {
@@ -366,72 +502,147 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
     let token = Zeroizing::new(token);
     let hash = session_hash(&token);
     let lifetimes = state.options().sessions;
-    let now = state.now_ms();
-    let found = state
-        .db(move |c| {
-            let r = c.reader()?;
-            let Some(session) = r.session_by_token(&hash)? else {
-                return Ok(None);
-            };
-            let Some(user) = r.user(session.user_id)? else {
-                return Ok(None);
-            };
-            let viewer = if session.mfa_pending {
-                None
-            } else {
-                match r.viewer_for_session(&hash)? {
-                    Some((v, _)) => Some(v),
-                    None => return Ok(None),
+    // Whether signing in as someone ended by itself on this request: the
+    // request was meant for that person, so it is refused (but for the few
+    // that work whoever the session is).
+    let mut ended = false;
+    // Each pass ends at most one stretch of signing in as someone that is
+    // due to end; the next one then sees the session as its own user's.
+    for _ in 0..3 {
+        let now = state.now_ms();
+        let h = hash.clone();
+        let found = state
+            .db(move |c| {
+                let r = c.reader()?;
+                let Some(session) = r.session_by_token(&h)? else {
+                    return Ok(None);
+                };
+                let Some(user) = r.user(session.user_id)? else {
+                    return Ok(None);
+                };
+                let person = match session.acting_as {
+                    Some(p) => r.user(p)?,
+                    None => None,
+                };
+                let viewer = if session.mfa_pending {
+                    None
+                } else {
+                    r.viewer_for_session(&h)?.map(|(v, _)| v)
+                };
+                let require_totp = crate::routes::settings::require_totp(&r)?;
+                Ok(Some((session, user, person, viewer, require_totp)))
+            })
+            .await?;
+        let Some((session, user, person, viewer, require_totp)) = found else {
+            return anonymous(meta, anon);
+        };
+        let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
+        let expired = user.disabled
+            || session.expires_at <= now
+            || session.created_at.saturating_add(ms(lifetimes.absolute)) <= now
+            || (session.mfa_pending
+                && session.created_at.saturating_add(ms(lifetimes.mfa_pending)) <= now);
+        if expired {
+            if let Some(since) = session.acting_since {
+                end_acting(
+                    state,
+                    session.id,
+                    since,
+                    ActingEnd::SessionExpired,
+                    Some(meta.ip.to_string()),
+                )
+                .await?;
+            }
+            return anonymous(meta, anon);
+        }
+        if unsafe_req && !csrf_matches(&parts.headers, Some(&token)) {
+            return Err(csrf_failed());
+        }
+        if let Some(reason) = due_end(&session, &user, person.as_ref(), now, &lifetimes) {
+            let since = session.acting_since.unwrap_or_default();
+            end_acting(state, session.id, since, reason, Some(meta.ip.to_string())).await?;
+            ended = true;
+            continue;
+        }
+        if session.mfa_pending {
+            let s = Arc::new(SessionAuth {
+                user,
+                session,
+                viewer: None,
+                token,
+                restriction: None,
+                meta,
+                acting: None,
+            });
+            return Ok(Auth::Pending(s));
+        }
+        // The session's identity (its user's, or the person's) has a
+        // viewer; without one it ended meanwhile.
+        let Some(viewer) = viewer else {
+            return anonymous(meta, anon);
+        };
+        if now - session.last_seen_at > 60_000 {
+            let id = session.id;
+            let expires = (now.saturating_add(ms(lifetimes.idle)))
+                .min(session.created_at.saturating_add(ms(lifetimes.absolute)));
+            state.touch(Touch::Session(id), move |c| {
+                c.writer()?.touch_session(id, expires, now)
+            });
+        }
+        let restriction = if user.must_change_password {
+            Some(Restriction::PasswordChange)
+        } else if require_totp && !user.totp_enabled {
+            Some(Restriction::TotpEnrollment)
+        } else {
+            None
+        };
+        let (who, acting) = match (session.acting(), person) {
+            (Some((as_, since)), Some(person)) => {
+                if viewer.user() != Some(as_) || viewer.acting_since() != Some(since) {
+                    // It changed between the reads: look again.
+                    continue;
                 }
-            };
-            let require_totp = crate::routes::settings::require_totp(&r)?;
-            Ok(Some((session, user, viewer, require_totp)))
-        })
-        .await?;
-    let Some((session, user, viewer, require_totp)) = found else {
-        return anonymous(meta, anon);
-    };
-    let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
-    let expired = user.disabled
-        || session.expires_at <= now
-        || session.created_at.saturating_add(ms(lifetimes.absolute)) <= now
-        || (session.mfa_pending
-            && session.created_at.saturating_add(ms(lifetimes.mfa_pending)) <= now);
-    if expired {
-        return anonymous(meta, anon);
-    }
-    if unsafe_req && !csrf_matches(&parts.headers, Some(&token)) {
-        return Err(csrf_failed());
-    }
-    if !session.mfa_pending && now - session.last_seen_at > 60_000 {
-        let id = session.id;
-        let expires = (now.saturating_add(ms(lifetimes.idle)))
-            .min(session.created_at.saturating_add(ms(lifetimes.absolute)));
-        state.touch(Touch::Session(id), move |c| {
-            c.writer()?.touch_session(id, expires, now)
+                let seen = session.acting_seen_at.unwrap_or(since);
+                if !passive(&parts.method, parts.uri.path()) && now - seen > 60_000 {
+                    let id = session.id;
+                    state.touch(Touch::Acting(id), move |c| {
+                        c.writer()?.touch_acting(id, since, now)
+                    });
+                }
+                (person, Some(Acting { by: user, since }))
+            }
+            _ => {
+                if viewer.user() != Some(user.id) || viewer.acting_since().is_some() {
+                    continue;
+                }
+                (user, None)
+            }
+        };
+        let s = Arc::new(SessionAuth {
+            user: who,
+            session,
+            viewer: Some(viewer),
+            token,
+            restriction,
+            meta,
+            acting,
         });
+        let expected = parts.headers.get(SESSION_USER_HEADER);
+        let changed = ended
+            || expected.is_some_and(|e| {
+                e.to_str().ok().map(str::trim) != Some(s.user.id.to_string().as_str())
+            });
+        if changed && !identity_free(&parts.method, parts.uri.path()) {
+            return Err(
+                ApiError::new(StatusCode::CONFLICT, "auth.user_changed").with_message(
+                    crate::messages::Message::new(crate::messages::USER_CHANGED)
+                        .arg("name", s.user.display_name.clone()),
+                ),
+            );
+        }
+        return Ok(Auth::User(s));
     }
-    let restriction = if user.must_change_password {
-        Some(Restriction::PasswordChange)
-    } else if require_totp && !user.totp_enabled {
-        Some(Restriction::TotpEnrollment)
-    } else {
-        None
-    };
-    let pending = session.mfa_pending;
-    let s = Arc::new(SessionAuth {
-        user,
-        session,
-        viewer,
-        token,
-        restriction,
-        meta,
-    });
-    Ok(if pending {
-        Auth::Pending(s)
-    } else {
-        Auth::User(s)
-    })
+    Err(ApiError::internal("the session kept changing"))
 }
 
 /// Any request; the principal may be nobody.

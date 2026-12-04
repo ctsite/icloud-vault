@@ -10,8 +10,9 @@ mock: `src/mocks/areas/users.ts`; pages: `/admin/users` and
 
 ## Who may do what
 
-- Every endpoint but `GET /super-admin` and `POST /super-admin/transfer` is
-  for administrators (the super administrator included). Others get `403
+- Every endpoint but `GET /super-admin`, `POST /super-admin/transfer` and
+  `POST /users/{id}/impersonate` is for administrators (the super
+  administrator included). Others get `403
 auth.forbidden`; nobody signed in gets `401 auth.unauthenticated`.
 - **The super administrator is protected.** Nobody else may reset their
   password, remove their two-step verification, sign them out, change their
@@ -66,18 +67,19 @@ UserDetail = UserView & { grants: GrantView[], sessions: number }   // sessions:
 
 ## Endpoints
 
-| Request                       | Body                                                                         | Answer                                                        |
-| ----------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `GET /users`                  |                                                                              | `200 { items: UserListItem[] }`, by user name                 |
-| `POST /users`                 | `{ username, displayName, role, password?, mustChangePassword?, language? }` | `201 { user: UserView, generatedPassword: string \| null }`   |
-| `GET /users/{id}`             |                                                                              | `200 UserDetail`                                              |
-| `PATCH /users/{id}`           | `{ displayName?, role?, disabled? }`                                         | `200 UserView`                                                |
-| `DELETE /users/{id}`          |                                                                              | `204`                                                         |
-| `POST /users/{id}/password`   | `{ password?, mustChangePassword? }`                                         | `200 { generatedPassword: string \| null, passkeys: number }` |
-| `DELETE /users/{id}/totp`     |                                                                              | `204`                                                         |
-| `DELETE /users/{id}/sessions` |                                                                              | `200 { count }`                                               |
-| `GET /super-admin`            |                                                                              | `200 { id, username, displayName } \| null`                   |
-| `POST /super-admin/transfer`  | `{ userId, password }`                                                       | `200 Session`                                                 |
+| Request                        | Body                                                                         | Answer                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `GET /users`                   |                                                                              | `200 { items: UserListItem[] }`, by user name                 |
+| `POST /users`                  | `{ username, displayName, role, password?, mustChangePassword?, language? }` | `201 { user: UserView, generatedPassword: string \| null }`   |
+| `GET /users/{id}`              |                                                                              | `200 UserDetail`                                              |
+| `PATCH /users/{id}`            | `{ displayName?, role?, disabled? }`                                         | `200 UserView`                                                |
+| `DELETE /users/{id}`           |                                                                              | `204`                                                         |
+| `POST /users/{id}/password`    | `{ password?, mustChangePassword? }`                                         | `200 { generatedPassword: string \| null, passkeys: number }` |
+| `DELETE /users/{id}/totp`      |                                                                              | `204`                                                         |
+| `DELETE /users/{id}/sessions`  |                                                                              | `200 { count }`                                               |
+| `GET /super-admin`             |                                                                              | `200 { id, username, displayName } \| null`                   |
+| `POST /super-admin/transfer`   | `{ userId, password }`                                                       | `200 Session`                                                 |
+| `POST /users/{id}/impersonate` |                                                                              | `200 Session`                                                 |
 
 An unknown `{id}` is `404 not_found`.
 
@@ -152,6 +154,25 @@ holder sees every account's photos at once; the caller becomes an
 administrator. The answer is the caller's renewed `Session` (new cookie and
 CSRF token), which the website applies at once.
 
+### Signing in as someone else
+
+**Addition**. `POST /users/{id}/impersonate` lets the super administrator sign
+in as another user, an administrator or not: the answer is the browser's
+`Session`, now with that user as `user` and the super administrator as
+`impersonator` (the cookie and the CSRF token do not change). What the session
+then may do and see, what is not available meanwhile, how it ends and what the
+audit log says are in [../api.md](../api.md) (Session, "Signing in as someone
+else"). The user is not told.
+
+Only the super administrator (`403 auth.forbidden` for anyone else, `403
+auth.token_not_accepted` with an API token). The checks, in the server's
+order: no such user → `404 not_found`; the caller → `409
+user.impersonate_self`; a disabled user → `409 user.impersonate_disabled`;
+already signed in as someone → `403 auth.impersonating` (go back first with
+`DELETE /session/impersonation`; there is no switching from one person to
+another directly). The page offers it on each user but the super
+administrator's own, and not for a disabled one.
+
 ### The instance settings the page shows
 
 The page shows whether the site requires two-step verification
@@ -164,21 +185,23 @@ The page shows whether the site requires two-step verification
 Each change is written to the audit log ([audit.md](audit.md)) with the
 server's messages:
 
-| Action                         | Message                                                 |
-| ------------------------------ | ------------------------------------------------------- |
-| `user.create`                  | {actor} added the user {target}.                        |
-| `user.update`                  | {actor} changed the user {target}.                      |
-| `user.role`                    | {actor} changed the role of {target}.                   |
-| `user.disable`                 | {actor} disabled the user {target}.                     |
-| `user.enable`                  | {actor} enabled the user {target}.                      |
-| `user.delete`                  | {actor} deleted the user {target}.                      |
-| `user.password_reset`          | {actor} set a new password for {target}.                |
-| `user.password_change`         | {actor} changed their password. (the caller's own)      |
-| `user.totp_remove`             | {actor} turned off two-step verification for {target}.  |
-| `auth.sessions_revoke`         | {actor} signed {target} out of every browser.           |
-| `user.super_admin_transfer`    | {actor} made {target} the super administrator.          |
-| `auth.password_confirm_failed` | {target} entered a wrong password to confirm an action. |
-| `auth.sign_in_refused`         | {target} tried to sign in but is disabled.              |
+| Action                         | Message                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| `user.create`                  | {actor} added the user {target}.                                               |
+| `user.update`                  | {actor} changed the user {target}.                                             |
+| `user.role`                    | {actor} changed the role of {target}.                                          |
+| `user.disable`                 | {actor} disabled the user {target}.                                            |
+| `user.enable`                  | {actor} enabled the user {target}.                                             |
+| `user.delete`                  | {actor} deleted the user {target}.                                             |
+| `user.password_reset`          | {actor} set a new password for {target}.                                       |
+| `user.password_change`         | {actor} changed their password. (the caller's own)                             |
+| `user.totp_remove`             | {actor} turned off two-step verification for {target}.                         |
+| `auth.sessions_revoke`         | {actor} signed {target} out of every browser.                                  |
+| `user.super_admin_transfer`    | {actor} made {target} the super administrator.                                 |
+| `auth.password_confirm_failed` | {target} entered a wrong password to confirm an action.                        |
+| `auth.sign_in_refused`         | {target} tried to sign in but is disabled.                                     |
+| `auth.impersonation_start`     | {actor} signed in as {target}.                                                 |
+| `auth.impersonation_end`       | {actor} stopped signing in as {target}. (and the reason, [audit.md](audit.md)) |
 
 Signing in as a disabled user is refused with `403 auth.account_disabled`,
 after the password was found right.
@@ -195,6 +218,9 @@ after the password was found right.
 | `user.same`                  | field  | You already hold this role.                                                                                                                                                                                                                       |
 | `language.invalid`           | field  | Use a language tag such as en or zh-TW.                                                                                                                                                                                                           |
 | `auth.account_disabled`      | 403    | This user is disabled. Ask an administrator to enable it. (`POST /session`)                                                                                                                                                                       |
+| `user.impersonate_self`      | 409    | You can't sign in as yourself.                                                                                                                                                                                                                    |
+| `user.impersonate_disabled`  | 409    | You can't sign in as a disabled user. Enable it first.                                                                                                                                                                                            |
+| `auth.impersonating`         | 403    | You're signed in as {name}, so this isn't available. Go back to your own account to do it. (`args.name`)                                                                                                                                          |
 
 ## Events
 

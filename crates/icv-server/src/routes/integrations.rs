@@ -206,6 +206,7 @@ pub(crate) fn valid_namespace(ns: &str) -> bool {
         (status = 403, body = Problem, description = "`auth.forbidden`, `integration.account_not_visible`"),
         (status = 404, body = Problem, description = "An unknown account"),
         (status = 422, body = Problem, description = "`validation.failed`: `name.required`, `token.scopes_required`, `integration.accounts_required`, `token.namespace_required`, `token.namespace_invalid`, `token.expiry_past`")),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn create_token(
     State(state): State<AppState>,
@@ -304,6 +305,7 @@ async fn token_by_id(state: &AppState, id: TokenId) -> ApiResult<Option<ApiToken
 #[utoipa::path(delete, path = "/api/v1/tokens/{id}", tag = "integrations",
     params(("id" = String, Path)),
     responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn revoke_token(
     State(state): State<AppState>,
@@ -558,6 +560,7 @@ pub struct CreatedWebhook {
         (status = 403, body = Problem, description = "`auth.forbidden`, `integration.account_not_visible`"),
         (status = 404, body = Problem, description = "An unknown account"),
         (status = 422, body = Problem, description = "`validation.failed`: `name.required`, `webhook.url_invalid`, `webhook.events_required`, `integration.accounts_required`")),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn create_webhook(
     State(state): State<AppState>,
@@ -644,6 +647,7 @@ pub struct WebhookUpdate {
     params(("id" = String, Path)), request_body = WebhookUpdate,
     responses((status = 200, body = WebhookView), (status = 403, body = Problem),
         (status = 404, body = Problem), (status = 422, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn update_webhook(
     State(state): State<AppState>,
@@ -711,6 +715,7 @@ pub async fn update_webhook(
 #[utoipa::path(delete, path = "/api/v1/webhooks/{id}", tag = "integrations",
     params(("id" = String, Path)),
     responses((status = 204), (status = 403, body = Problem), (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn delete_webhook(
     State(state): State<AppState>,
@@ -846,6 +851,7 @@ async fn delivery_view(
     params(("id" = String, Path)),
     responses((status = 202, body = WebhookDeliveryView), (status = 403, body = Problem),
         (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn test_webhook(
     State(state): State<AppState>,
@@ -869,6 +875,7 @@ pub async fn test_webhook(
     params(("id" = String, Path), ("deliveryId" = String, Path)),
     responses((status = 202, body = WebhookDeliveryView), (status = 403, body = Problem),
         (status = 404, body = Problem)),
+    extensions(("x-while-impersonating" = json!("unavailable"))),
     security(("session" = []), ("csrf" = [])))]
 pub async fn resend_delivery(
     State(state): State<AppState>,

@@ -38,6 +38,10 @@ all. API tokens cannot use any of it: it is for the web session only.
   `GET /accounts/{id}` ([accounts.md](accounts.md)), which the website reads
   first, to explain instead of offering the flow.
 
+- **Not while signed in as someone else** (**addition**): every endpoint
+  here, reads included, answers `403 auth.impersonating` while the super
+  administrator is signed in as another user, even as the owner
+  ([../api.md](../api.md), Session). The website hides freeing space then.
 - **Runs** are seen and controlled by their owner only; anyone else gets
   `404 not_found`. Cancelling and stopping check only that: a run must always
   be stoppable, even if the account changed meanwhile.

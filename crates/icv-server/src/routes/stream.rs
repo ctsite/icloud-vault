@@ -86,6 +86,9 @@ struct Feed {
     _guard: StreamGuard,
     state: AppState,
     user: UserId,
+    /// While the super administrator is signed in as `user`: since when.
+    /// The stream ends when the session is someone else.
+    acting_since: Option<i64>,
     admin: bool,
     hash: Vec<u8>,
     events: broadcast::Receiver<(u64, ServerEvent)>,
@@ -173,6 +176,42 @@ impl Feed {
         }
     }
 
+    /// Whether the session still is who the stream was opened for (and,
+    /// signed in as someone, has not gone idle: that ends here too).
+    async fn alive(&self) -> bool {
+        let hash = self.hash.clone();
+        let found = self
+            .state
+            .db(move |c| c.reader()?.viewer_for_session(&hash))
+            .await
+            .ok()
+            .flatten();
+        let Some((viewer, session)) = found else {
+            return false;
+        };
+        if viewer.user() != Some(self.user) || viewer.acting_since() != self.acting_since {
+            return false;
+        }
+        if let Some(since) = self.acting_since {
+            let lifetimes = self.state.options().sessions;
+            let idle = i64::try_from(lifetimes.acting_idle.as_millis()).unwrap_or(i64::MAX);
+            let seen = session.acting_seen_at.unwrap_or(since);
+            if self.state.now_ms().saturating_sub(seen) >= idle {
+                let minutes = i64::try_from(lifetimes.acting_idle.as_secs() / 60).unwrap_or(0);
+                let _ = crate::auth::end_acting(
+                    &self.state,
+                    session.id,
+                    since,
+                    icv_catalog::ActingEnd::Idle { minutes },
+                    None,
+                )
+                .await;
+                return false;
+            }
+        }
+        true
+    }
+
     async fn next(&mut self) -> Option<Event> {
         if let Some(e) = self.queued.pop_front() {
             return Some(e);
@@ -206,13 +245,7 @@ impl Feed {
                 },
                 _ = self.shutdown.changed() => return None,
                 _ = self.check.tick() => {
-                    let hash = self.hash.clone();
-                    let alive = self
-                        .state
-                        .db(move |c| Ok(c.reader()?.viewer_for_session(&hash)?.is_some()))
-                        .await
-                        .unwrap_or(false);
-                    if !alive {
+                    if !self.alive().await {
                         return None;
                     }
                 }
@@ -241,7 +274,9 @@ pub async fn open_stream(
     headers: http::HeaderMap,
     ApiQuery(q): ApiQuery<StreamQuery>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let guard = StreamGuard::acquire(&state, s.user.id)?;
+    // Counted for the person at the keyboard (signed in as someone, not
+    // against that person's streams).
+    let guard = StreamGuard::acquire(&state, s.real().id)?;
     let heartbeat = state.options().stream_heartbeat;
     let mut check = tokio::time::interval((heartbeat * 4).max(Duration::from_millis(200)));
     check.reset();
@@ -282,6 +317,7 @@ pub async fn open_stream(
     let mut feed = Feed {
         _guard: guard,
         user: s.user.id,
+        acting_since: s.acting.as_ref().map(|a| a.since),
         admin,
         hash: session_hash(&s.token),
         events,

@@ -13,12 +13,19 @@ use crate::sql::parse_json;
 
 /// Who did something. Written into the audit log; for users, also checked
 /// against what they are allowed to do.
+///
+/// While the super administrator is signed in as someone else, `user` is
+/// that person (whose permissions every check sees) and `impersonator` the
+/// super administrator. The log then names the super administrator as the
+/// actor and the person as who it was done as.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Actor {
     pub user: Option<UserId>,
     pub token: Option<TokenId>,
     /// The client's address, as the server saw it.
     pub ip: Option<String>,
+    /// The super administrator signed in as `user`.
+    pub impersonator: Option<UserId>,
 }
 
 impl Actor {
@@ -45,6 +52,12 @@ impl Actor {
 
     pub fn with_ip(mut self, ip: impl Into<String>) -> Self {
         self.ip = Some(ip.into());
+        self
+    }
+
+    /// The same actor, done by `by` signed in as the actor's user.
+    pub fn signed_in_by(mut self, by: UserId) -> Self {
+        self.impersonator = Some(by);
         self
     }
 
@@ -96,9 +109,15 @@ impl<'a> AuditEntry<'a> {
 pub struct AuditRecord {
     pub id: AuditId,
     pub at: i64,
+    /// Who did it: the user (the super administrator, when signed in as
+    /// someone else) or the token.
     pub actor_user: Option<UserId>,
     pub actor_token: Option<TokenId>,
     pub actor_name: Option<String>,
+    /// The user it was done as, when the super administrator was signed in
+    /// as them; their user name then.
+    pub acting_as_user: Option<UserId>,
+    pub acting_as_name: Option<String>,
     pub action: String,
     pub target_type: Option<String>,
     pub target_id: Option<i64>,
@@ -151,6 +170,8 @@ pub struct AuditFilter<'a> {
     /// Only entries with one of these actions; all when empty.
     pub actions: &'a [AuditAction],
     pub actor: Option<UserId>,
+    /// Only entries done while signed in as this user.
+    pub acting_as: Option<UserId>,
     /// Only entries written at or after this time.
     pub since: Option<i64>,
     /// Entries older than this one (keyset).
@@ -164,11 +185,23 @@ pub(crate) fn record(
     entry: &AuditEntry<'_>,
     now: i64,
 ) -> Result<AuditId> {
-    let name: Option<String> = match (actor.user, actor.token) {
-        (Some(u), _) => conn
+    let username = |u: UserId| -> Result<Option<String>> {
+        Ok(conn
             .prepare_cached("SELECT username FROM users WHERE id = ?1")?
             .query_row([u], |r| r.get(0))
-            .optional()?,
+            .optional()?)
+    };
+    // Signed in as someone: the super administrator did it, as `user`.
+    let (actor_user, acting_as) = match (actor.impersonator, actor.user) {
+        (Some(by), Some(user)) => (Some(by), Some(user)),
+        (_, user) => (user, None),
+    };
+    let acting_as_name = match acting_as {
+        Some(u) => username(u)?,
+        None => None,
+    };
+    let name: Option<String> = match (actor_user, actor.token) {
+        (Some(u), _) => username(u)?,
         (None, Some(t)) => conn
             .prepare_cached("SELECT 'token:' || name FROM api_tokens WHERE id = ?1")?
             .query_row([t], |r| r.get(0))
@@ -204,12 +237,13 @@ pub(crate) fn record(
     }
     conn.prepare_cached(
         "INSERT INTO audit_log (at, actor_user_id, actor_token_id, actor_name, action,
-                                target_type, target_id, account_id, ip, detail)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                target_type, target_id, account_id, ip, detail,
+                                acting_as_user_id, acting_as_name)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?
     .execute(params![
         now,
-        actor.user,
+        actor_user,
         actor.token,
         name,
         entry.action,
@@ -218,6 +252,8 @@ pub(crate) fn record(
         entry.account,
         actor.ip,
         detail.to_string(),
+        acting_as,
+        acting_as_name,
     ])?;
     Ok(AuditId::new(conn.last_insert_rowid()))
 }
@@ -305,6 +341,8 @@ impl Reader<'_> {
                     actor_user: r.get(2)?,
                     actor_token: r.get(3)?,
                     actor_name: r.get(4)?,
+                    acting_as_user: r.get(11)?,
+                    acting_as_name: r.get(12)?,
                     action: r.get(5)?,
                     target_type: r.get(6)?,
                     target_id: r.get(7)?,
@@ -323,12 +361,13 @@ impl Reader<'_> {
 fn audit_query(filter: &AuditFilter<'_>) -> (String, Vec<Sql>) {
     let mut sql = String::from(
         "SELECT id, at, actor_user_id, actor_token_id, actor_name, action, target_type,
-                target_id, account_id, ip, detail
+                target_id, account_id, ip, detail, acting_as_user_id, acting_as_name
          FROM audit_log
          WHERE (?1 IS NULL OR account_id = ?1)
            AND (?2 IS NULL OR actor_user_id = ?2)
            AND (?3 IS NULL OR id < ?3)
-           AND (?4 IS NULL OR at >= ?4)",
+           AND (?4 IS NULL OR at >= ?4)
+           AND (?6 IS NULL OR acting_as_user_id = ?6)",
     );
     let mut args: Vec<Sql> = vec![
         filter.account.map(|a| a.get()).into(),
@@ -336,6 +375,7 @@ fn audit_query(filter: &AuditFilter<'_>) -> (String, Vec<Sql>) {
         filter.before.map(|b| b.get()).into(),
         filter.since.into(),
         limit(filter.limit).into(),
+        filter.acting_as.map(|u| u.get()).into(),
     ];
     // `+action` keeps the planner off the action index, which would gather
     // every match and sort it by id before taking a page.
