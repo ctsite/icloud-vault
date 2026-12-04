@@ -931,13 +931,21 @@ async fn failures_are_listed_and_retried() {
         "{}",
         r.text
     );
-    assert!(items[0]["fileName"].as_str().unwrap().starts_with("IMG_"));
-    // An administrator without a grant manages it without file names.
-    let r = ada
-        .get(&format!("/api/v1/accounts/{account}/failures"))
-        .await;
-    assert_eq!(r.body["items"][0]["fileName"], "", "{}", r.text);
-    assert!(r.body["items"][0]["detail"].is_null());
+    let name = items[0]["fileName"].as_str().unwrap().to_owned();
+    assert!(name.starts_with("IMG_"));
+    // An administrator without a grant (the super administrator too)
+    // manages it without file names: the kind, the error code and the time
+    // only.
+    let stem = name.split('.').next().unwrap();
+    for c in [&ada, &root] {
+        let r = c.get(&format!("/api/v1/accounts/{account}/failures")).await;
+        assert_eq!(r.body["items"][0]["fileName"], "", "{}", r.text);
+        assert!(r.body["items"][0]["detail"].is_null());
+        assert_eq!(r.body["items"][0]["stage"], "download");
+        assert_eq!(r.body["items"][0]["reason"]["code"], "sync.verify_failed");
+        assert!(r.body["items"][0]["createdAt"].is_string());
+        assert!(!r.text.contains(stem), "{}", r.text);
+    }
     // The history shows it.
     let r = ann.get(&format!("/api/v1/accounts/{account}/runs")).await;
     let run = &r.body["items"][0];

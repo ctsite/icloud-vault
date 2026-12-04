@@ -1744,7 +1744,13 @@ fn failure_stage(stage: &str) -> &str {
 }
 
 fn failure_reason(error: &str, stage: &str, attempts: u32) -> MessageView {
-    let (step, rest) = error.split_once(": ").unwrap_or((stage, error));
+    // The engine writes `step: text`. Anything else before a colon may be a
+    // file's name or path (`write /x/a.pdf: denied`), never shown: the
+    // recorded stage stands in for it.
+    let (step, rest) = match error.split_once(": ") {
+        Some((step, rest)) if ENGINE_STEPS.contains(&step) => (step, rest),
+        _ => (stage, error),
+    };
     let low = rest.to_ascii_lowercase();
     // The engine's steps: url, request, receive (download); check
     // (verify); prepare, place, record (write); media.
@@ -1776,6 +1782,12 @@ fn failure_reason(error: &str, stage: &str, attempts: u32) -> MessageView {
     }
     MessageView::new(code, msg)
 }
+
+/// The steps the engine names at the start of a failure's text.
+const ENGINE_STEPS: &[&str] = &[
+    "url", "request", "receive", "download", "check", "verify", "prepare", "place", "record",
+    "write", "media",
+];
 
 /// The items still failing, newest first.
 #[utoipa::path(get, path = "/api/v1/accounts/{id}/failures", tag = "accounts",
@@ -2326,6 +2338,11 @@ mod tests {
         let r = failure_reason("odd", "lookup", 3);
         assert_eq!(r.code, "sync.step_failed");
         assert_eq!(r.args["stage"], "lookup");
+        // What is not a step (a file's path) never becomes the stage.
+        let r = failure_reason("write /photos/ann/Taxes.pdf: denied", "files", 3);
+        assert_eq!(r.code, "sync.step_failed");
+        assert_eq!(r.args["stage"], "files");
+        assert!(!serde_json::to_string(&r).unwrap().contains("Taxes"));
     }
 
     #[test]

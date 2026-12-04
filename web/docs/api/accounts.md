@@ -298,7 +298,8 @@ its `fileName` is empty and its `detail` is for those who see the files.
 Failure reasons: `sync.download_timeout` (args `attempts`),
 `sync.download_failed` (args `attempts`), `sync.size_mismatch`,
 `sync.verify_failed`, `sync.file_write_failed`, `sync.media_failed`,
-`sync.step_failed` (args `stage`). Without file names the website says once
+`sync.step_failed` (args `stage`: the engine's step, never text from the
+error, which may name the file). Without file names the website says once
 above the list that names are hidden because the photos are not theirs to
 see, and labels each row "File name hidden".
 
