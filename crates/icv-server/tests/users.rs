@@ -570,3 +570,128 @@ async fn an_administrator_removes_a_lost_second_factor() {
         "authenticated"
     );
 }
+
+#[tokio::test]
+async fn the_last_activity_counts_using_the_website_only() {
+    let t = TestServer::start().await;
+    let root = t.setup().await;
+    let root_id: i64 = my_id(&root).await.parse().unwrap();
+    let (_ada, ada_id) = t.user(&root, "ada", "admin").await;
+    let (ann, ann_id) = t.user(&root, "ann", "user").await;
+    let times = |id: i64| {
+        let root = root.clone();
+        async move {
+            let u = root.get(&format!("/api/v1/users/{id}")).await.body;
+            (
+                u["lastLoginAt"].as_str().unwrap_or("").to_owned(),
+                u["lastActiveAt"].as_str().unwrap_or("").to_owned(),
+            )
+        }
+    };
+    // Just signed in: the sign-in is the last activity.
+    let (login, active) = times(ann_id).await;
+    assert!(!login.is_empty());
+    assert_eq!(active, login);
+    // Using the site counts, without signing in again.
+    t.advance(Duration::from_secs(120));
+    assert_eq!(ann.get("/api/v1/accounts").await.status, 200);
+    assert!(
+        eventually(PATIENCE, || async { times(ann_id).await.1 > login }).await,
+        "the use was never recorded"
+    );
+    let (login_after, active) = times(ann_id).await;
+    assert_eq!(login_after, login);
+    let r = root.get("/api/v1/users").await;
+    let ann_key = ann_id.to_string();
+    let listed = r.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == ann_key.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(listed["lastActiveAt"], active.as_str());
+    // At most once a minute per session.
+    t.advance(Duration::from_secs(30));
+    assert_eq!(ann.get("/api/v1/accounts").await.status, 200);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(times(ann_id).await.1, active);
+    t.advance(Duration::from_secs(31));
+    assert_eq!(ann.get("/api/v1/accounts").await.status, 200);
+    assert!(
+        eventually(PATIENCE, || async { times(ann_id).await.1 > active }).await,
+        "the use a minute later was never recorded"
+    );
+
+    // An API token's use does not count.
+    let acc = t.account(ada_id, "office");
+    let (token, hash, _) = icv_server::auth::new_api_token();
+    t.catalog
+        .writer()
+        .unwrap()
+        .create_api_token(
+            &Actor::user(UserId::new(ada_id)),
+            &icv_catalog::NewApiToken {
+                name: "tagger",
+                token_hash: &hash,
+                hint: None,
+                scopes: &[icv_catalog::TokenScope::CatalogRead],
+                accounts: &[icv_catalog::AccountId::new(acc)],
+                namespace: None,
+                expires_at: None,
+            },
+            0,
+        )
+        .unwrap();
+    let before = times(ada_id).await;
+    t.advance(Duration::from_secs(120));
+    let tc = t.client();
+    let r = tc
+        .raw(
+            tc.request(reqwest::Method::GET, "/api/v1/whoami")
+                .bearer_auth(token.as_str()),
+        )
+        .await;
+    assert_eq!(r.body["kind"], "token");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(times(ada_id).await, before);
+
+    // Nor does the super administrator's signed in as ann: that is the
+    // super administrator's own use.
+    let ann_before = times(ann_id).await;
+    let as_ann = t.client();
+    as_ann.sign_in("root", ROOT_PASSWORD).await;
+    let r = as_ann
+        .post_empty(&format!("/api/v1/users/{ann_id}/impersonate"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    // The session signed in as ann, and when it was last used.
+    let acting = || {
+        t.catalog
+            .reader()
+            .unwrap()
+            .sessions(UserId::new(root_id))
+            .unwrap()
+            .into_iter()
+            .find(|s| s.acting_as == Some(UserId::new(ann_id)))
+            .unwrap()
+            .last_seen_at
+    };
+    let used = acting();
+    t.advance(Duration::from_secs(120));
+    assert_eq!(as_ann.get("/api/v1/accounts").await.status, 200);
+    assert!(
+        eventually(PATIENCE, || async { acting() > used }).await,
+        "the use was never recorded"
+    );
+    assert_eq!(times(ann_id).await, ann_before);
+    let root_active = t
+        .catalog
+        .reader()
+        .unwrap()
+        .user(UserId::new(root_id))
+        .unwrap()
+        .unwrap()
+        .last_active_at;
+    assert!(root_active >= Some(used + 120_000));
+}

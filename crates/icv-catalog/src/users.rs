@@ -41,6 +41,11 @@ pub struct User {
     pub disabled: bool,
     pub totp_enabled: bool,
     pub last_login_at: Option<i64>,
+    /// When they last used the website: the later of the last sign-in and
+    /// the last use of one of their web sessions (written at most once a
+    /// minute per session). Neither API tokens nor the super administrator
+    /// signed in as them count.
+    pub last_active_at: Option<i64>,
     pub created_at: i64,
 }
 
@@ -74,7 +79,8 @@ pub struct TotpSecret {
 
 const USER_COLUMNS: &str = "u.id, u.username, u.display_name, u.role, u.locale, u.preferences,
      u.must_change_password, u.disabled_at, u.last_login_at, u.created_at,
-     EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL)";
+     EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL),
+     nullif(max(coalesce(u.last_login_at, 0), coalesce(u.last_active_at, 0)), 0)";
 
 fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
     let role: String = r.get(3)?;
@@ -91,6 +97,7 @@ fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
         last_login_at: r.get(8)?,
         created_at: r.get(9)?,
         totp_enabled: r.get(10)?,
+        last_active_at: r.get(11)?,
     })
 }
 
@@ -599,13 +606,19 @@ impl Writer<'_> {
         Ok(n)
     }
 
-    /// Extends a session that is being used.
+    /// Extends a session that is being used, and stamps its user's last
+    /// activity.
     pub fn touch_session(&mut self, session: SessionId, expires_at: i64, now: i64) -> Result<()> {
         let tx = self.tx()?;
         tx.execute(
             "UPDATE user_sessions SET last_seen_at = ?2, expires_at = max(expires_at, ?3)
              WHERE id = ?1",
             params![session, now, expires_at],
+        )?;
+        tx.execute(
+            "UPDATE users SET last_active_at = max(coalesce(last_active_at, 0), ?2)
+             WHERE id = (SELECT user_id FROM user_sessions WHERE id = ?1)",
+            params![session, now],
         )?;
         tx.commit()?;
         Ok(())

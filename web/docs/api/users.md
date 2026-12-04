@@ -49,7 +49,8 @@ UserView = {
   mustChangePassword: boolean,      // asked for a new password at the next sign-in
   disabled: boolean,                // cannot sign in
   totpEnabled: boolean,
-  lastLoginAt: string | null,
+  lastLoginAt: string | null,       // the last sign-in (password or passkey)
+  lastActiveAt: string | null,      // addition: the last use of the website, see below
   createdAt: string
 }
 UserListItem = UserView & {
@@ -64,6 +65,14 @@ GrantView = {
 }
 UserDetail = UserView & { grants: GrantView[], sessions: number }   // sessions: browsers signed in now
 ```
+
+`lastActiveAt` is the later of `lastLoginAt` and the last time one of the
+user's own browsers used the site (a request with their session, counted at
+most once a minute per browser), so someone who stays signed in shows when
+they were last here. It is kept when the browser signs out. Using an API
+token does not count, nor does the super administrator signed in as the user
+(that counts as the super administrator's own use). The users page shows it
+as the last activity. **Addition** (2026-12-04).
 
 ## Endpoints
 

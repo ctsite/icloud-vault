@@ -73,6 +73,11 @@ pub struct UserView {
     pub disabled: bool,
     pub totp_enabled: bool,
     pub last_login_at: Option<String>,
+    /// When they last used the website: the later of the last sign-in and
+    /// the last use of one of their browsers (counted at most once a
+    /// minute). API tokens and the super administrator signed in as them
+    /// do not count.
+    pub last_active_at: Option<String>,
     pub created_at: String,
 }
 
@@ -89,6 +94,7 @@ impl From<&User> for UserView {
             disabled: u.disabled,
             totp_enabled: u.totp_enabled,
             last_login_at: rfc3339_opt(u.last_login_at),
+            last_active_at: rfc3339_opt(u.last_active_at),
             created_at: rfc3339(u.created_at),
         }
     }
