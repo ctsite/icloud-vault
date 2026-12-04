@@ -172,6 +172,13 @@ pub struct AuditFilter<'a> {
     pub actor: Option<UserId>,
     /// Only entries done while signed in as this user.
     pub acting_as: Option<UserId>,
+    /// Only entries this user did, that were done as them (`acting_as`),
+    /// and where signing in as them began and ended.
+    pub person: Option<UserId>,
+    /// Only entries of signing in as someone (`true`: those done while
+    /// signed in as someone, and the start and end of each stretch), or
+    /// only the others (`false`).
+    pub acting: Option<bool>,
     /// Only entries written at or after this time.
     pub since: Option<i64>,
     /// Entries older than this one (keyset).
@@ -367,7 +374,13 @@ fn audit_query(filter: &AuditFilter<'_>) -> (String, Vec<Sql>) {
            AND (?2 IS NULL OR actor_user_id = ?2)
            AND (?3 IS NULL OR id < ?3)
            AND (?4 IS NULL OR at >= ?4)
-           AND (?6 IS NULL OR acting_as_user_id = ?6)",
+           AND (?6 IS NULL OR acting_as_user_id = ?6)
+           AND (?7 IS NULL OR actor_user_id = ?7 OR acting_as_user_id = ?7
+                OR (+action IN ('auth.impersonation_start', 'auth.impersonation_end')
+                    AND target_type = 'user' AND target_id = ?7))
+           AND (?8 IS NULL OR (acting_as_name IS NOT NULL
+                               OR +action IN ('auth.impersonation_start',
+                                              'auth.impersonation_end')) = ?8)",
     );
     let mut args: Vec<Sql> = vec![
         filter.account.map(|a| a.get()).into(),
@@ -376,6 +389,8 @@ fn audit_query(filter: &AuditFilter<'_>) -> (String, Vec<Sql>) {
         filter.since.into(),
         limit(filter.limit).into(),
         filter.acting_as.map(|u| u.get()).into(),
+        filter.person.map(|u| u.get()).into(),
+        filter.acting.into(),
     ];
     // `+action` keeps the planner off the action index, which would gather
     // every match and sort it by id before taking a page.

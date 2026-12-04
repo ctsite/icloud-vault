@@ -595,6 +595,7 @@ pub async fn impersonate_user(
     if s.acting.is_some() {
         return Err(crate::auth::impersonating(&s.user.display_name));
     }
+    confirm_start(&state, &s).await?;
     let (actor, session, now) = (s.real_actor(), s.session.id, state.now_ms());
     state
         .db(move |c| c.writer()?.start_acting(&actor, session, target.id, now))
@@ -604,6 +605,15 @@ pub async fn impersonate_user(
     let again = resolve_new(&state, &s.meta, &s.token).await?;
     let (v, _) = view(&state, &again).await?;
     Ok(Json(v))
+}
+
+/// What signing in as someone asks of the super administrator before it
+/// begins, besides being signed in as themself: nothing more for now. A
+/// confirmation with their own password or passkey, if it is wanted, goes
+/// here (with `crate::passkeys::confirm`, as handing the role on does, and
+/// a request body for it).
+async fn confirm_start(_state: &AppState, _s: &crate::auth::SessionAuth) -> ApiResult<()> {
+    Ok(())
 }
 
 /// Who the super administrator is; null before first-run setup.

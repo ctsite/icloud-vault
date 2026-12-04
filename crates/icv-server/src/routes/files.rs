@@ -2148,8 +2148,8 @@ pub async fn put_files_settings(
         .ok_or_else(ApiError::not_found)?;
     let mut stored = FilesOptions::parse(&current.options).unwrap_or_default();
     // Choosing folders by name is for those who see the account's files
-    // (an administrator grants themself first, as for photos). Others may
-    // change the rest: the folders left out, or sent as they are, stay.
+    // (the owner, and viewers with files). Others may change the rest: the
+    // folders left out, or sent as they are, stay.
     let folders = req
         .selection
         .as_ref()

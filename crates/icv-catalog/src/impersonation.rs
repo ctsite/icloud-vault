@@ -106,17 +106,24 @@ pub(crate) fn end_where(
         .collect::<rusqlite::Result<_>>()?;
     for (id, by, acting_as, since) in &rows {
         record_end(conn, *by, *acting_as, *since, reason, None, now)?;
-        clear(conn, *id)?;
+        clear(conn, *id, *acting_as, reason)?;
     }
     Ok(rows.len())
 }
 
-fn clear(conn: &Connection, session: SessionId) -> Result<()> {
+/// Clears a session's stretch, keeping whom it was as and why it ended.
+fn clear(
+    conn: &Connection,
+    session: SessionId,
+    acting_as: Option<UserId>,
+    reason: ActingEnd,
+) -> Result<()> {
     conn.execute(
         "UPDATE user_sessions SET acting_as = NULL, acting_since = NULL, acting_seen_at = NULL,
-                                  elevated_until = NULL
+                                  elevated_until = NULL, acting_ended_as = ?2,
+                                  acting_end_reason = ?3
          WHERE id = ?1",
-        [session],
+        params![session, acting_as, reason.as_str()],
     )?;
     Ok(())
 }
@@ -228,9 +235,23 @@ impl Writer<'_> {
             return Ok(false);
         };
         record_end(&tx, by, acting_as, since, reason, ip, now)?;
-        clear(&tx, session)?;
+        clear(&tx, session, acting_as, reason)?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// Notes on a new session that the browser's previous one acted as
+    /// `user` until a new sign-in left it, so a page still made for that
+    /// person can be told why it ended (`signed_out`).
+    pub fn note_left_acting(&mut self, session: SessionId, user: UserId) -> Result<()> {
+        let tx = self.tx()?;
+        tx.execute(
+            "UPDATE user_sessions SET acting_ended_as = ?2, acting_end_reason = ?3
+             WHERE id = ?1",
+            params![session, user, ActingEnd::SignedOut.as_str()],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Records activity while acting (for the idle limit), for the stretch
@@ -437,6 +458,13 @@ mod tests {
             Err(Error::Unauthenticated)
         ));
         assert!(r.visible_accounts(&own).is_ok());
+        // The session keeps whom it was as and why it ended.
+        let s = &r.sessions(w.root).unwrap()[0];
+        assert_eq!(s.acting(), None);
+        assert_eq!(
+            (s.acting_ended_as, s.acting_end_reason.as_deref()),
+            (Some(w.ann), Some("stopped"))
+        );
         drop(r);
         // A later stretch as the same person is another identity.
         start(&w, w.ann, 30).unwrap();

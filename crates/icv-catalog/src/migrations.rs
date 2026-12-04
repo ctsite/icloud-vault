@@ -110,6 +110,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "no_self_grants",
         sql: include_str!("../migrations/0016_no_self_grants.sql"),
     },
+    Migration {
+        version: 17,
+        name: "acting_end",
+        sql: include_str!("../migrations/0017_acting_end.sql"),
+    },
 ];
 
 /// The schema version this build writes.

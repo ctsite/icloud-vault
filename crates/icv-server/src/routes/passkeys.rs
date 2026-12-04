@@ -322,12 +322,13 @@ pub async fn passkey_sign_in(
         ));
     }
     // A browser that signs in again leaves its old session.
+    let left = crate::routes::session::left_acting(&auth);
     if let Auth::User(s) | Auth::Pending(s) = &auth {
         let old = s.session.id;
         state.inner.challenges.forget_session(old);
         state.db(move |c| c.writer()?.delete_session(old)).await?;
     }
-    let token = start_session(&state, user.id, false, &meta, &headers, "passkey").await?;
+    let token = start_session(&state, user.id, false, &meta, &headers, "passkey", left).await?;
     let (uid, now) = (user.id, state.now_ms());
     state
         .db(move |c| c.writer()?.record_sign_in_time(uid, now))

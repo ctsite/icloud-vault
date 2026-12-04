@@ -232,7 +232,7 @@ pub async fn create_first_admin(
             tracing::warn!(error = %e.code, "cannot deliver the notifications from before setup")
         }
     }
-    let session = start_session(&state, user, false, &meta, &headers, "setup").await?;
+    let session = start_session(&state, user, false, &meta, &headers, "setup", None).await?;
     state
         .db(move |c| c.writer()?.record_login_success(user, now))
         .await?;

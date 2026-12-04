@@ -146,7 +146,8 @@ fn ms(d: Duration) -> i64 {
 }
 
 /// A new session for `user`, signed in by `method` (`password`,
-/// `passkey`, `setup`). Returns its token.
+/// `passkey`, `setup`). `left` is the user the browser's previous session
+/// acted as, when signing in again ended that. Returns its token.
 pub(crate) async fn start_session(
     state: &AppState,
     user: UserId,
@@ -154,6 +155,7 @@ pub(crate) async fn start_session(
     meta: &ClientMeta,
     headers: &HeaderMap,
     method: &'static str,
+    left: Option<UserId>,
 ) -> ApiResult<Zeroizing<String>> {
     let token = Zeroizing::new(random_token());
     let hash = auth::session_hash(&token);
@@ -183,11 +185,22 @@ pub(crate) async fn start_session(
                 now,
             )?;
             w.set_session_sign_in_method(id, method)?;
+            if let Some(left) = left {
+                w.note_left_acting(id, left)?;
+            }
             w.trim_user_sessions(user, keep)?;
             Ok(())
         })
         .await?;
     Ok(token)
+}
+
+/// The user a browser's session acts as, which signing in again ends.
+pub(crate) fn left_acting(auth: &Auth) -> Option<UserId> {
+    match auth {
+        Auth::User(s) if s.acting.is_some() => Some(s.user.id),
+        _ => None,
+    }
 }
 
 /// The `Set-Cookie` of a session's token.
@@ -510,6 +523,7 @@ pub async fn sign_in(
         ));
     }
     // A browser that signs in again leaves its old session.
+    let left = left_acting(&auth);
     if let Auth::User(s) | Auth::Pending(s) = &auth {
         let old: SessionId = s.session.id;
         state.inner.challenges.forget_session(old);
@@ -524,7 +538,7 @@ pub async fn sign_in(
             .db(move |c| c.writer()?.record_login_success(user_id, now))
             .await?;
     }
-    let token = start_session(&state, user_id, pending, &meta, &headers, "password").await?;
+    let token = start_session(&state, user_id, pending, &meta, &headers, "password", left).await?;
     audit(
         &state,
         Actor::user(user_id).with_ip(meta.ip.to_string()),

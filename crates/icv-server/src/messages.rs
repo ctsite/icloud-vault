@@ -78,7 +78,7 @@ messages! {
     FILES_ICLOUD_BUSY = "iCloud is busy. Try again in a few minutes.";
     FILES_FOLDER_FIXED = "The files folder can't be changed once it is set.";
     PASSWORD_CHANGE_REQUIRED = "Choose a new password before you continue.";
-    IMPERSONATING = "You're signed in as {name}, so this isn't available. Go back to your own account to do it.";
+    IMPERSONATING = "You're signed in as {name}, so this isn't available. Return to your account to do it.";
     USER_CHANGED = "This browser is now signed in as {name}. Reload the page to continue.";
     IMPERSONATE_SELF = "You can't sign in as yourself.";
     IMPERSONATE_DISABLED = "You can't sign in as a disabled user. Enable it first.";

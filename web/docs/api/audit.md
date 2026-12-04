@@ -10,7 +10,7 @@ in [../api.md](../api.md).
 
 ## Listing
 
-`GET /audit?account=&action=&actor=&actingAs=&since=&before=&limit=` → `200 AuditPage`
+`GET /audit?account=&action=&actor=&actingAs=&person=&acting=&since=&before=&limit=` → `200 AuditPage`
 
 ```ts
 AuditPage = { items: AuditEntry[], nextBefore: string | null }   // pass nextBefore as `before`; null at the end
@@ -32,20 +32,26 @@ AuditEntry = {
 }
 ```
 
-| Parameter  | Meaning                                                                                                                                                                                                   |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `account`  | Only entries about this iCloud account.                                                                                                                                                                   |
-| `action`   | Only these actions: up to 50, comma-separated, each exact (`user.create`) or a prefix ending in `.*` (`token.*,integration.*`), for the kind filters. `auth.*` keeps `auth.sign_in`, not `authx.sign_in`. |
-| `actor`    | Only what this user did (for the super administrator, also what they did signed in as someone else).                                                                                                      |
-| `actingAs` | **Addition**: only what the super administrator did signed in as this user.                                                                                                                               |
-| `since`    | Only entries at or after this time (RFC 3339), for the time filter.                                                                                                                                       |
-| `before`   | Entries older than this id: the `nextBefore` of the previous page.                                                                                                                                        |
-| `limit`    | 1 to 500, default 100.                                                                                                                                                                                    |
+| Parameter  | Meaning                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account`  | Only entries about this iCloud account.                                                                                                                                                                                                                                                                                                                                                   |
+| `action`   | Only these actions: up to 50, comma-separated, each exact (`user.create`) or a prefix ending in `.*` (`token.*,integration.*`), for the kind filters. `auth.*` keeps `auth.sign_in`, not `authx.sign_in`.                                                                                                                                                                                 |
+| `actor`    | Only what this user did (for the super administrator, also what they did signed in as someone else).                                                                                                                                                                                                                                                                                      |
+| `actingAs` | **Addition**: only what the super administrator did signed in as this user.                                                                                                                                                                                                                                                                                                               |
+| `person`   | **Addition** 2026-12-04, for the "who" filter: only entries about what this user did or what was done as them: what `actor` and `actingAs` give together, and the beginning and end of each time the super administrator signed in as them (`auth.impersonation_start`, `auth.impersonation_end` about them). For the super administrator: what they did, also signed in as someone else. |
+| `acting`   | **Addition** 2026-12-04, for the "signing in as someone" kind: `true` keeps only what was done while signed in as someone (`actingAsUserId` set) and the beginnings and ends (`auth.impersonation_start`, `auth.impersonation_end`); `false` only the rest.                                                                                                                               |
+| `since`    | Only entries at or after this time (RFC 3339), for the time filter.                                                                                                                                                                                                                                                                                                                       |
+| `before`   | Entries older than this id: the `nextBefore` of the previous page.                                                                                                                                                                                                                                                                                                                        |
+| `limit`    | 1 to 500, default 100.                                                                                                                                                                                                                                                                                                                                                                    |
 
 Errors: `401 auth.unauthenticated`, `403 auth.forbidden` (not an
 administrator), `422 validation.failed` with `value.invalid` on `action` (an
 empty item, a `*` anywhere but in a `.*` end, more than 50) or on `since` (not
-RFC 3339). The server refuses unknown parameters.
+RFC 3339), and `422 validation.failed` (no field) when `acting` is neither
+`true` nor `false`. The server refuses unknown parameters. The filters
+combine (each narrows the list), so `person` with `acting=true` is the times
+someone was signed in as this person (or, for the super administrator, the
+times they signed in as someone).
 
 ## Signing in as someone else
 

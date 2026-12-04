@@ -1341,7 +1341,7 @@
     "args": [
       "name"
     ],
-    "message": "You're signed in as {name}, so this isn't available. Go back to your own account to do it."
+    "message": "You're signed in as {name}, so this isn't available. Return to your account to do it."
   },
   {
     "args": [],

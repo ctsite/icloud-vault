@@ -274,6 +274,85 @@ async fn the_session_becomes_theirs_and_back_and_the_log_names_both() {
         between.iter().all(|e| e["actingAsName"] == "ann"),
         "{between:?}"
     );
+    // The "who" filter: ann's own entries (her sign-in when the world was
+    // made), what was done as her, and where it began and ended; root's
+    // own entries are not hers.
+    let actions = |items: Vec<Value>| -> Vec<String> {
+        items
+            .iter()
+            .map(|e| e["action"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (ann_s, root_s) = (json!(w.ann_id.to_string()), json!(w.root_id.to_string()));
+    let ann_log = audit(&w.ada, &format!("person={}", w.ann_id)).await;
+    for a in [
+        "auth.impersonation_end",
+        "account.update",
+        "auth.impersonation_start",
+        "auth.sign_in",
+    ] {
+        assert!(ann_log.iter().any(|e| e["action"] == a), "{a}: {ann_log:?}");
+    }
+    assert!(
+        ann_log.iter().all(|e| e["actorUserId"] == ann_s
+            || e["actingAsUserId"] == ann_s
+            || e["targetId"] == ann_s),
+        "{ann_log:?}"
+    );
+    assert!(
+        ann_log
+            .iter()
+            .filter(|e| e["actorUserId"] == root_s)
+            .all(|e| e["actingAsUserId"] == ann_s
+                || e["action"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("auth.impersonation_")),
+        "{ann_log:?}"
+    );
+    // Root's: also what he did as ann.
+    let root_log = actions(audit(&w.ada, &format!("person={}", w.root_id)).await);
+    assert!(
+        root_log.contains(&"account.update".to_owned()),
+        "{root_log:?}"
+    );
+    assert!(root_log.contains(&"user.create".to_owned()), "{root_log:?}");
+    // The kind: only the stretch, from its beginning to its end.
+    assert_eq!(
+        actions(audit(&w.ada, "acting=true").await),
+        [
+            "auth.impersonation_end",
+            "account.update",
+            "auth.impersonation_start"
+        ]
+    );
+    let rest = actions(audit(&w.ada, "acting=false").await);
+    assert!(
+        !rest
+            .iter()
+            .any(|a| a.starts_with("auth.impersonation_") || a == "account.update"),
+        "{rest:?}"
+    );
+    assert!(rest.contains(&"user.create".to_owned()), "{rest:?}");
+    // Together: the times someone was signed in as ann.
+    assert_eq!(
+        audit(&w.ada, &format!("person={}&acting=true", w.ann_id))
+            .await
+            .len(),
+        3
+    );
+    assert!(
+        audit(&w.ada, &format!("person={}&acting=true", w.ada_id))
+            .await
+            .is_empty()
+    );
+    let r = w.ada.get("/api/v1/audit?acting=maybe").await;
+    assert_eq!(
+        (r.status, r.code()),
+        (422, "validation.failed"),
+        "{}",
+        r.text
+    );
 
     // Ann sees no trace: no notification, the same read state, the same
     // last sign-in.
@@ -390,6 +469,7 @@ async fn it_ends_after_an_hour_without_activity() {
     let r = c.get("/api/v1/accounts").await;
     assert_eq!((r.status, r.code()), (409, "auth.user_changed"));
     assert_eq!(r.body["args"]["name"], "Root");
+    assert_eq!(r.body["args"]["reason"], "idle");
     let s = c.get("/api/v1/session").await.body;
     assert_eq!(s["user"]["username"], "root");
     assert!(s["impersonator"].is_null());
@@ -472,6 +552,7 @@ async fn it_ends_when_the_person_or_the_role_goes() {
         )
         .await;
     assert_eq!((r.status, r.code()), (409, "auth.user_changed"));
+    assert_eq!(r.body["args"]["reason"], "user_disabled");
     let s = c.get("/api/v1/session").await.body;
     assert_eq!(s["user"]["username"], "root");
     assert!(s["elevatedUntil"].is_null(), "{s}");
@@ -491,6 +572,16 @@ async fn it_ends_when_the_person_or_the_role_goes() {
     assert_eq!(ends(&w.ada).await, ["user_deleted"]);
     let e = &audit(&w.ada, "action=auth.impersonation_end").await[0];
     assert_eq!(e["args"]["target"], "dan");
+    let r = c
+        .raw(
+            c.request(Method::GET, "/api/v1/accounts")
+                .header("x-session-user", dan_id.to_string()),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code(), r.body["args"]["reason"].clone()),
+        (409, "auth.user_changed", json!("user_deleted"))
+    );
     let s = c.get("/api/v1/session").await.body;
     assert_eq!(s["user"]["username"], "root");
     assert!(s["elevatedUntil"].is_null(), "{s}");
@@ -508,6 +599,16 @@ async fn it_ends_when_the_person_or_the_role_goes() {
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(ends(&w.ada).await, ["role_transferred"]);
+    let r = c
+        .raw(
+            c.request(Method::GET, "/api/v1/accounts")
+                .header("x-session-user", w.ann_id.to_string()),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.code(), r.body["args"]["reason"].clone()),
+        (409, "auth.user_changed", json!("role_transferred"))
+    );
     let s = c.get("/api/v1/session").await.body;
     assert_eq!(s["user"]["username"], "root");
     assert_eq!(s["user"]["role"], "admin");
@@ -527,6 +628,7 @@ async fn a_page_made_for_someone_else_is_refused() {
     let r = c.raw(mine(&c, w.root_id)).await;
     assert_eq!((r.status, r.code()), (409, "auth.user_changed"));
     assert_eq!(r.body["args"]["name"], "ann");
+    assert_eq!(r.body["args"]["reason"], "started");
     assert_eq!(c.raw(mine(&c, w.ann_id)).await.status, 200);
     // The session, signing out and going back work whoever it is.
     let r = c
@@ -544,6 +646,35 @@ async fn a_page_made_for_someone_else_is_refused() {
         .await;
     assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(c.raw(mine(&c, w.root_id)).await.status, 200);
+    // A tab still showing ann hears that root went back (in another tab).
+    let reason = |c: &Client, who: i64| {
+        let c = c.clone();
+        let req = mine(&c, who);
+        async move {
+            let r = c.raw(req).await;
+            assert_eq!(
+                (r.status, r.code()),
+                (409, "auth.user_changed"),
+                "{}",
+                r.text
+            );
+            r.body["args"]["reason"].clone()
+        }
+    };
+    assert_eq!(reason(&c, w.ann_id).await, "stopped");
+    // Signing in again in the same browser ends it too.
+    let r = c
+        .post_empty(&format!("/api/v1/users/{}/impersonate", w.ann_id))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    c.sign_in("root", ROOT_PASSWORD).await;
+    assert_eq!(reason(&c, w.ann_id).await, "signed_out");
+    // Anything else has no reason: here a page of ada's.
+    assert_eq!(reason(&c, w.ada_id).await, Value::Null);
+    // Someone else signing in in this browser: a page of root's has no
+    // reason either.
+    c.sign_in("ada", PASSWORD).await;
+    assert_eq!(reason(&c, w.root_id).await, Value::Null);
 }
 
 const PW: &str = "apple password 1";
@@ -635,6 +766,28 @@ async fn signed_in_as_someone_the_rest_works_as_theirs() {
     let removed = audit(&root, "action=assets.trash").await;
     assert_eq!(removed[0]["actorName"], "root");
     assert_eq!(removed[0]["actingAsName"], "ann");
+    // Anywhere else it is ann's doing, as she sees it herself: who started
+    // the sync, who removed the photo.
+    let runs = ann.get(&format!("/api/v1/accounts/{a}/runs")).await.body;
+    let manual: Vec<&Value> = runs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["cause"] == "manual")
+        .collect();
+    assert_eq!(manual.len(), 2, "{runs}");
+    assert!(
+        manual.iter().all(|r| r["startedBy"]["username"] == "ann"),
+        "{runs}"
+    );
+    let trash = ann
+        .get("/api/v1/library/assets?area=trash&order=removed")
+        .await
+        .body;
+    assert_eq!(trash["items"][0]["id"], json!(ids[0]), "{trash}");
+    assert_eq!(trash["items"][0]["trashedBy"]["username"], "ann", "{trash}");
+    let text = format!("{runs}{trash}");
+    assert!(!text.contains("root") && !text.contains("Root"), "{text}");
 
     let r = c.delete("/api/v1/session/impersonation").await;
     assert_eq!(r.status, 200, "{}", r.text);

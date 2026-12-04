@@ -40,6 +40,14 @@ pub struct AuditQuery {
     #[serde(rename = "actingAs")]
     #[param(rename = "actingAs")]
     pub acting_as: Option<i64>,
+    /// Only entries about what this user did or what was done as them:
+    /// `actor` or `actingAs` is them, and where signing in as them began and
+    /// ended.
+    pub person: Option<i64>,
+    /// `true`: only entries of signing in as someone (done while signed in
+    /// as someone, and where each stretch began and ended); `false`: only
+    /// the others.
+    pub acting: Option<bool>,
     /// Only entries at or after this time (RFC 3339).
     pub since: Option<String>,
     /// Entries older than this id (the `nextBefore` of the previous page).
@@ -328,6 +336,8 @@ pub async fn list_audit(
                 actions: &actions,
                 actor: q.actor.map(UserId::new),
                 acting_as: q.acting_as.map(UserId::new),
+                person: q.person.map(UserId::new),
+                acting: q.acting,
                 since,
                 before: q.before.map(AuditId::new),
                 limit,

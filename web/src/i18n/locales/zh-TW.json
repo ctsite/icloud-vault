@@ -467,7 +467,7 @@
   "Disabled. The {items} items backed up stay in the vault.": "已停用，已備份的{items}項保留在保管庫。",
   "Disabled: can't sign in until an administrator enables it.": "已停用：管理者啟用之前無法登入。",
   "Disabled_status": "已停用",
-  "You're signed in as {name}, so this isn't available. Go back to your own account to do it.": "你正以{name}的身分登入，無法使用這項功能。請回到自己的帳號再操作。",
+  "You're signed in as {name}, so this isn't available. Return to your account to do it.": "你正以{name}的身分登入，這件事現在不能做。回到自己的帳號再做。",
   "This browser is now signed in as {name}. Reload the page to continue.": "這個瀏覽器現在以{name}的身分登入。請重新載入頁面再繼續。",
   "You can't sign in as yourself.": "不能以自己的身分登入。",
   "You can't sign in as a disabled user. Enable it first.": "無法以已停用的使用者身分登入。請先啟用這位使用者。",

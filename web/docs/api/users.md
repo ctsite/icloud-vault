@@ -233,7 +233,7 @@ after the password was found right.
 | `auth.account_disabled`      | 403    | This user is disabled. Ask an administrator to enable it. (`POST /session`)                                                                                                                                                                       |
 | `user.impersonate_self`      | 409    | You can't sign in as yourself.                                                                                                                                                                                                                    |
 | `user.impersonate_disabled`  | 409    | You can't sign in as a disabled user. Enable it first.                                                                                                                                                                                            |
-| `auth.impersonating`         | 403    | You're signed in as {name}, so this isn't available. Go back to your own account to do it. (`args.name`)                                                                                                                                          |
+| `auth.impersonating`         | 403    | You're signed in as {name}, so this isn't available. Return to your account to do it. (`args.name`)                                                                                                                                               |
 
 ## Events
 

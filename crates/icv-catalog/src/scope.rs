@@ -105,6 +105,10 @@ pub struct Session {
     pub acting_since: Option<i64>,
     /// The last activity while acting (for the idle limit).
     pub acting_seen_at: Option<i64>,
+    /// The user the session last acted as, once that ended.
+    pub acting_ended_as: Option<UserId>,
+    /// Why that ended, as the audit log has it ([`crate::ActingEnd`]).
+    pub acting_end_reason: Option<String>,
 }
 
 impl Session {
@@ -378,7 +382,7 @@ pub(crate) fn drive_accounts_of(conn: &Connection, user: UserId) -> Result<Vec<A
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub(crate) const SESSION_COLUMNS: &str = "id, user_id, mfa_pending, elevated_until, created_at, last_seen_at, expires_at, ip, user_agent, sign_in_method, acting_as, acting_since, acting_seen_at";
+pub(crate) const SESSION_COLUMNS: &str = "id, user_id, mfa_pending, elevated_until, created_at, last_seen_at, expires_at, ip, user_agent, sign_in_method, acting_as, acting_since, acting_seen_at, acting_ended_as, acting_end_reason";
 
 pub(crate) fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
     Ok(Session {
@@ -395,6 +399,8 @@ pub(crate) fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Sessio
         acting_as: r.get(10)?,
         acting_since: r.get(11)?,
         acting_seen_at: r.get(12)?,
+        acting_ended_as: r.get(13)?,
+        acting_end_reason: r.get(14)?,
     })
 }
 

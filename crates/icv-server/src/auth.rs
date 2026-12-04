@@ -36,9 +36,11 @@
 //! A page may say who it was made for in `X-Session-User` (the user id it
 //! shows); when the session is someone else by now (signing in as someone
 //! started or ended in another tab, or a sign-in replaced it), the request
-//! is refused with `409 auth.user_changed` and nothing is done. The request
-//! that finds signing in as someone due to end by itself is refused the
-//! same way, with or without the header. `GET /session`, signing out and
+//! is refused with `409 auth.user_changed` and nothing is done; its
+//! `args.reason` says why when it can (see `change_reason`; the session
+//! keeps how its last stretch ended for this). The request that finds
+//! signing in as someone due to end by itself is refused the same way, with
+//! or without the header. `GET /session`, signing out and
 //! going back to one's own account are never refused for this.
 //!
 //! # CSRF
@@ -502,10 +504,10 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
     let token = Zeroizing::new(token);
     let hash = session_hash(&token);
     let lifetimes = state.options().sessions;
-    // Whether signing in as someone ended by itself on this request: the
+    // Why signing in as someone ended by itself on this request: the
     // request was meant for that person, so it is refused (but for the few
     // that work whoever the session is).
-    let mut ended = false;
+    let mut ended: Option<ActingEnd> = None;
     // Each pass ends at most one stretch of signing in as someone that is
     // due to end; the next one then sees the session as its own user's.
     for _ in 0..3 {
@@ -561,7 +563,7 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
         if let Some(reason) = due_end(&session, &user, person.as_ref(), now, &lifetimes) {
             let since = session.acting_since.unwrap_or_default();
             end_acting(state, session.id, since, reason, Some(meta.ip.to_string())).await?;
-            ended = true;
+            ended = Some(reason);
             continue;
         }
         if session.mfa_pending {
@@ -627,22 +629,50 @@ async fn resolve_uncached(parts: &Parts, state: &AppState) -> Result<Auth, ApiEr
             meta,
             acting,
         });
-        let expected = parts.headers.get(SESSION_USER_HEADER);
-        let changed = ended
-            || expected.is_some_and(|e| {
-                e.to_str().ok().map(str::trim) != Some(s.user.id.to_string().as_str())
-            });
+        let expected = parts
+            .headers
+            .get(SESSION_USER_HEADER)
+            .map(|e| e.to_str().unwrap_or_default().trim());
+        let changed =
+            ended.is_some() || expected.is_some_and(|e| e != s.user.id.to_string().as_str());
         if changed && !identity_free(&parts.method, parts.uri.path()) {
             return Err(
                 ApiError::new(StatusCode::CONFLICT, "auth.user_changed").with_message(
                     crate::messages::Message::new(crate::messages::USER_CHANGED)
-                        .arg("name", s.user.display_name.clone()),
+                        .arg("name", s.user.display_name.clone())
+                        .arg("reason", change_reason(ended, expected, &s)),
                 ),
             );
         }
         return Ok(Auth::User(s));
     }
     Err(ApiError::internal("the session kept changing"))
+}
+
+/// Why a session is no longer who a page was made for (`args.reason` of
+/// `409 auth.user_changed`): how signing in as someone ended, by the end's
+/// reason in the audit log (`stopped`, `idle`, `role_transferred`,
+/// `user_disabled`, `user_deleted`, `signed_out`), `started` when it began
+/// meanwhile, or `null` for anything else (another user signed in).
+fn change_reason(
+    ended: Option<ActingEnd>,
+    expected: Option<&str>,
+    s: &SessionAuth,
+) -> Option<String> {
+    if let Some(reason) = ended {
+        return Some(reason.as_str().to_owned());
+    }
+    let expected = expected?;
+    let session = &s.session;
+    // A page made for the one it was acting as (it would be no change if
+    // the session acted as them again).
+    if session
+        .acting_ended_as
+        .is_some_and(|u| u.to_string() == expected)
+    {
+        return session.acting_end_reason.clone();
+    }
+    (s.acting.is_some() && s.real().id.to_string() == expected).then(|| "started".to_owned())
 }
 
 /// Any request; the principal may be nobody.

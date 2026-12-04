@@ -56,7 +56,23 @@ below).
   `GET /session` and reloads. `GET /session`, `DELETE /session` and
   `DELETE /session/impersonation` are never refused for this. Without the
   header nothing is checked (the event stream, which cannot send it, ends by
-  itself instead).
+  itself instead). `args.reason` (**addition** 2026-12-04) says why, as a
+  stable key, so the website can say it when signing in as someone ended:
+  - `stopped`: the super administrator went back to their own account (in
+    another tab);
+  - `idle`, `role_transferred`, `user_disabled`, `user_deleted`: it ended by
+    itself (60 minutes without activity; the super administrator role moved to
+    someone else; the person was disabled; the person was deleted);
+  - `signed_out`: the session it was in was signed out and this browser signed
+    in again (when the session is simply gone the answer is
+    `401 auth.unauthenticated` instead, and no reason is given);
+  - `started`: the page was the super administrator's own and they began
+    signing in as someone (in another tab);
+  - `null`: anything else (someone else signed in in this browser).
+
+  All but the last two are the reasons the audit log gives the end
+  (`auth.impersonation_end`); `session_expired` never comes here (an expired
+  session is `401`). `args.name` is who the session is now.
 
 ## Messages and translation
 
@@ -125,8 +141,8 @@ Every error response is `application/problem+json` (RFC 9457):
 | `auth.account_disabled`         | 403                          | Signing in as a disabled user (after a right password)                                                  | This user is disabled. Ask an administrator to enable it.                                                                                                                                                                                                                                                 |                                    |
 | `auth.password_change_required` | 403                          | A restriction is set (see Session)                                                                      | Choose a new password before you continue.                                                                                                                                                                                                                                                                |                                    |
 | `auth.totp_enrollment_required` | 403                          | A restriction is set (see Session)                                                                      | Set up two-step verification before you continue.                                                                                                                                                                                                                                                         |                                    |
-| `auth.impersonating`            | 403                          | **Addition**: not available while the super administrator is signed in as someone else (see Session)    | You're signed in as {name}, so this isn't available. Go back to your own account to do it.                                                                                                                                                                                                                | `name`                             |
-| `auth.user_changed`             | 409                          | **Addition**: the session is someone else than `X-Session-User` says, or signing in as someone ended    | This browser is now signed in as {name}. Reload the page to continue.                                                                                                                                                                                                                                     | `name`                             |
+| `auth.impersonating`            | 403                          | **Addition**: not available while the super administrator is signed in as someone else (see Session)    | You're signed in as {name}, so this isn't available. Return to your account to do it.                                                                                                                                                                                                                     | `name`                             |
+| `auth.user_changed`             | 409                          | **Addition**: the session is someone else than `X-Session-User` says, or signing in as someone ended    | This browser is now signed in as {name}. Reload the page to continue.                                                                                                                                                                                                                                     | `name`, `reason`                   |
 | `csrf.invalid`                  | 403                          | Missing or wrong `X-CSRF-Token`                                                                         | This page has expired. Reload it and try again.                                                                                                                                                                                                                                                           |                                    |
 | `setup.code_invalid`            | 400                          | Wrong setup code                                                                                        | That setup code is not right. Copy it again from the container log or the QTS page.                                                                                                                                                                                                                       |                                    |
 | `setup.code_required`           | 403                          | Before the setup code was accepted (also every endpoint but `GET /session` and `/setup*` before setup)  | Enter the setup code first.                                                                                                                                                                                                                                                                               |                                    |
@@ -222,7 +238,10 @@ their settings, their role), with three differences:
   channels. These answer `403 auth.impersonating` right after the session
   and its CSRF token are checked, whatever else the request says (also where
   the person's role would refuse it). The API description marks each of them with
-  `"x-while-impersonating": "unavailable"`; the website hides them meanwhile.
+  `"x-while-impersonating": "unavailable"`; the website keeps each of them in
+  its place, not available (disabled or replaced by the reason), with the
+  reason and a way back to the super administrator's own account (**changed**
+  2026-12-04: it no longer hides them).
 - The person's own restrictions do not apply; `restriction` is the super
   administrator's. Confirming it's them (`POST /session/elevate`, and every
   `{ password }` or `{ passkey }` confirmation) takes the super
@@ -236,6 +255,11 @@ stream are the session's for that time only. The audit log has an entry when it
 begins (`auth.impersonation_start`) and when it ends
 (`auth.impersonation_end`, with the reason), and names both people in every
 entry in between ([api/audit.md](api/audit.md)).
+Everywhere outside the audit log that says who did something (a sync's
+`startedBy`, a removed photo's or file's `trashedBy`, who added a viewer or
+linked an account, who began a change of the port) names the person, as if
+they had done it themself, never the super administrator (**decided**
+2026-12-04).
 
 It ends with `DELETE /session/impersonation` → `200 Session` (the super
 administrator's own again; nothing to do when not signed in as anyone), and by

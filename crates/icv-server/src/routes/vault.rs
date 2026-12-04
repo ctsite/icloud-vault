@@ -960,6 +960,8 @@ pub async fn activity(
                 actions: &[icv_catalog::AuditAction::Exact("access.grant".into())],
                 actor: None,
                 acting_as: None,
+                person: None,
+                acting: None,
                 since: None,
                 before: None,
                 limit,

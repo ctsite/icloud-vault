@@ -17,6 +17,31 @@ server is marked **addition**.
 - **Open an account** (`GET /accounts/{id}` and its history): administrators
   any account; the owner and viewers their own. Others get `404 not_found`
   (not `403`, so ids do not leak).
+- **Manage without seeing** (**changed** 2026-12-04: the super administrator
+  too): an administrator who is neither the owner nor a viewer
+  (`access: 'none'`) gets what running the account needs and nothing that
+  names what is in it:
+  - `GET /accounts`, `GET /accounts/{id}`: the status, sign-in, schedule,
+    settings, backup folder and the vault's counts and bytes, as for anyone;
+    the current sync's figures without `currentFile` (null) or `files`
+    (null); `filters.albums` reads `[]` (see `Filters`); held deletions as
+    counts (`held`), but `GET /accounts/{id}/held/items` answers `403`.
+  - `GET /accounts/{id}/runs`, `GET /accounts/{id}/runs/{runId}`: each run's
+    counts and error; `counts.files` null; a dry run's `plan` without
+    `sample_paths`.
+  - `GET /accounts/{id}/failures`: each failure with its kind (`stage`),
+    error code (`reason.code`), time (`createdAt`), `retryable` and `runId`
+    only: `fileName` empty, `detail` null (no file names or paths); how many
+    is the list's length. Retrying them works.
+  - The event stream's `sync.progress` and `account.updated`: as the detail.
+  - The account's notifications (sign in again, a sync that stopped, held
+    deletions, finished syncs) carry counts only.
+  - `GET /accounts/{id}/files` and `…/files/estimate` ([files.md](files.md)):
+    the settings, figures and totals, without the top-level folders' names.
+
+  Its photos, albums, files, people, places, search and trash are not theirs
+  (`404`, or left out of lists), as for any user it is not shared with.
+
 - **Manage it** (sync now, pause, resume, cancel, retry failures, schedule,
   sync mode, versions, filters, name, held deletions, viewers): administrators
   and the owner. `canManage` in the detail says which. Viewers get `403
