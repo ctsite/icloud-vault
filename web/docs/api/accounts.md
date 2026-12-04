@@ -344,10 +344,10 @@ The overview's figure "Files" is `files.fileCount`.
 
 (Addition 2026-12-04.) Each account keeps everything it backs up in one
 **account folder**, by default `<root>/<owner's user name>/<Apple ID>`
-(lower-cased; `-china` after it for the China realm when the same Apple ID is
-linked in the other realm too), with three fixed subfolders: `photos/`,
-`files/` and `shared-albums/`. New accounts get it when linked
-([link.md](link.md)). Accounts linked before this version have the **older
+(lower-cased; `-china` after it for the China realm, always: **changed**
+2026-12-05, before only when the same Apple ID was linked in the other realm
+too), with three fixed subfolders: `photos/`, `files/` and `shared-albums/`.
+New accounts get it when linked ([link.md](link.md)). Accounts linked before this version have the **older
 layout** (a photos folder and, once files were turned on, a files folder of
 their own) until the service moves them, once, after the upgrade (below).
 
@@ -442,12 +442,12 @@ a sentence by reason, see Messages). `GET /attention` lists the accounts the
 user may act on whose move failed (until put away) or is stuck under
 `folders: { id, name, state, reason }[]`.
 
-| Method and path                                       | Body                 | Answer              | Who                           |
-| ----------------------------------------------------- | -------------------- | ------------------- | ----------------------------- |
-| `PUT /accounts/{id}/folder`                           | `{ folder }`         | `200 AccountDetail` | administrators and the owner  |
-| `POST /accounts/{id}/folder/retry`                    |                      | `200 AccountDetail` | administrators and the owner  |
-| `POST /accounts/{id}/folder/dismiss`                  |                      | `204`               | administrators and the owner  |
-| `GET /accounts/{id}/owner/preview?userId=`            |                      | `200 OwnerPreview`  | administrators                |
+| Method and path                            | Body         | Answer              | Who                          |
+| ------------------------------------------ | ------------ | ------------------- | ---------------------------- |
+| `PUT /accounts/{id}/folder`                | `{ folder }` | `200 AccountDetail` | administrators and the owner |
+| `POST /accounts/{id}/folder/retry`         |              | `200 AccountDetail` | administrators and the owner |
+| `POST /accounts/{id}/folder/dismiss`       |              | `204`               | administrators and the owner |
+| `GET /accounts/{id}/owner/preview?userId=` |              | `200 OwnerPreview`  | administrators               |
 
 - **Another folder** (`PUT …/folder`): the whole account folder moves there
   (an account of the older layout moves into it). Checked as when linking:
@@ -463,12 +463,12 @@ user may act on whose move failed (until put away) or is stuck under
   move did not fail.
 - **Put away** (`POST …/folder/dismiss`): the notice of the last finished
   move (`done`, `failed`) goes; `folderMove` reads null. A stuck move stays.
-- **Owner preview**: `OwnerPreview = { moves: boolean, custom: boolean,
-  older: boolean, from: string | null, to: string | null }`, what giving the
-  account to `userId` would do to its folder (`to`: the new owner's default;
-  null when `custom`, also when a planned move goes to a folder a person
-  chose). `422` `fields.userId` `owner.required` for no such or
-  a disabled user.
+- **Owner preview**: what giving the account to `userId` would do to its
+  folder,
+  `OwnerPreview = { moves: boolean, custom: boolean, older: boolean, from: string | null, to: string | null }`
+  (`to`: the new owner's default; null when `custom`, also when a planned
+  move goes to a folder a person chose). `422` `fields.userId`
+  `owner.required` for no such or a disabled user.
 
 ## Changing an account
 
@@ -593,10 +593,10 @@ file count and size for erasing, and always asks for the name (it sends
 
 ## Who can see it
 
-| Request                                  | Body                  | Answer              | Errors                                                                                                    |
-| ---------------------------------------- | --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------- |
-| `PUT /accounts/{id}/viewers/{userId}`    | `{ files?: boolean }` | `200 AccountDetail` | `404` (also a disabled user), `409 account.owner_is_not_viewer`, `403 access.self_grant_forbidden`, `403` |
-| `DELETE /accounts/{id}/viewers/{userId}` |                       | `200 AccountDetail` | `404`, `403`                                                                                              |
+| Request                                  | Body                  | Answer              | Errors                                                                                                               |
+| ---------------------------------------- | --------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `PUT /accounts/{id}/viewers/{userId}`    | `{ files?: boolean }` | `200 AccountDetail` | `404` (also a disabled user), `409 account.owner_is_not_viewer`, `403 access.self_grant_forbidden`, `403`            |
+| `DELETE /accounts/{id}/viewers/{userId}` |                       | `200 AccountDetail` | `404`, `403`                                                                                                         |
 | `PUT /accounts/{id}/owner`               | `{ userId }`          | `200 AccountDetail` | `422` `fields.userId` `owner.required`, `403 access.self_grant_forbidden`, `409 account.folder_moving`, `403`, `404` |
 
 Adding is idempotent. **Photos, or photos and files** (addition): a
@@ -719,7 +719,7 @@ starts; `notified` lists who was told.
 | `account.mirror_unconfirmed`  | Confirm turning on mirror mode: photos deleted in iCloud will then be deleted here too.                                                             |
 | `account.freeing_space`       | This account is freeing up iCloud storage. Turn on mirror mode once that has finished.                                                              |
 | `account.nothing_held`        | Nothing is waiting for a decision on this account.                                                                                                  |
-| `account.folder_moving`       | This account's folders are moving. It syncs again when they are in their new place.                                                                |
+| `account.folder_moving`       | This account's folders are moving. It syncs again when they are in their new place.                                                                 |
 | `folder.not_empty`            | This folder already exists and is not empty. Choose a new or empty folder.                                                                          |
 | `folder.unchanged`            | The account already uses this folder.                                                                                                               |
 | `folder.nothing_to_retry`     | No move of this account's folders failed, so there is nothing to try again.                                                                         |

@@ -478,13 +478,13 @@ FilesSelectionUpdate = FilesSelection, except `folders?: string[] | null`   // l
   ([accounts.md](accounts.md), "The account folder") keeps its files in the
   account folder's `files/`; there is nothing to choose, and turning the
   backup on needs no `folder` (the first-time flow has no folder step). An
-  account of the older layout, until its folders move, gets `<photos
-  folder>-files` when none is sent, or the folder sent: an absolute path
-  inside an allowed backup root, not overlapping another account's folders.
-  Either way it cannot change once set (`422` `fields.folder.code`
-  `files.folder_fixed`); moving it means moving the account folder (`PUT
-  /accounts/{id}/folder`). While the account's folders move, the answer is
-  `409 account.folder_moving`.
+  account of the older layout, until its folders move, gets
+  `<photos folder>-files` when none is sent, or the folder sent: an absolute
+  path inside an allowed backup root, not overlapping another account's
+  folders. Either way it cannot change once set (`422` `fields.folder.code`
+  `files.folder_fixed`); moving it means moving the account folder
+  (`PUT /accounts/{id}/folder`). While the account's folders move, the
+  answer is `409 account.folder_moving`.
 - Turning it off stops reading the drive; what the vault holds stays,
   browsable, and is still cleared from the trash on time.
 - Changing the folders (`selection.folders` other than they are) is for

@@ -267,9 +267,9 @@ still works) for `POST /accounts/{id}/sign-in`:
 choosing for its photos and another beside it for its files. Each account has
 one **account folder**, by default `<root>/<owner's user name>/<Apple ID>`
 (the first allowed root; the Apple ID in full, lower-cased, with `-china`
-after it for the China realm when the same Apple ID is linked in the other
-realm too), with three fixed subfolders: `photos/` (the photos, by the
-layout template), `files/` (iCloud Drive, once turned on) and
+after it for the China realm, always: **changed** 2026-12-05), with three
+fixed subfolders: `photos/` (the photos, by the layout template), `files/`
+(iCloud Drive, once turned on) and
 `shared-albums/` (shared albums, one folder each). The flow's folder step
 comes after the owner, since the default depends on them.
 
@@ -280,15 +280,15 @@ while the person types.
 
 ```ts
 LinkFolderCheck = {
-  default: string | null,    // <first root>/<owner's user name>/<Apple ID>; null without roots
-  path: string | null,       // the folder checked
-  custom: boolean,           // not the default: it stays where it is when the owner changes
-  new: boolean,              // not there yet (made when the account is linked)
-  photos: string | null,     // <path>/photos
-  files: string | null,      // <path>/files
+  default: string | null, // <first root>/<owner's user name>/<Apple ID>; null without roots
+  path: string | null, // the folder checked
+  custom: boolean, // not the default: it stays where it is when the owner changes
+  new: boolean, // not there yet (made when the account is linked)
+  photos: string | null, // <path>/photos
+  files: string | null, // <path>/files
   sharedAlbums: string | null, // <path>/shared-albums
-  freeBytes: number,         // on its disk (or its nearest existing parent's); 0 if unreadable
-  error: FieldError | null   // why it cannot be used: a `fields.accountFolder` code below
+  freeBytes: number, // on its disk (or its nearest existing parent's); 0 if unreadable
+  error: FieldError | null, // why it cannot be used: a `fields.accountFolder` code below
 }
 ```
 
@@ -346,24 +346,24 @@ The website sends every field, as the person chose them.
   sync reports (`preferences.notifications.syncReports`); not the owner.
 - The stream sends `account.updated` for the new account.
 
-| Status | Code                        | When                                                                                                                                                                | Message                                                                               |
-| ------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| 422    | `validation.failed`         | `fields.name`: `account.name_required`                                                                                                                              | Enter a name for this iCloud account.                                                 |
-| 422    | `validation.failed`         | `fields.ownerId`: `owner.required` (no such user, or a disabled one)                                                                                                | Choose who owns this iCloud account.                                                  |
-| 422    | `validation.failed`         | `fields.viewerIds`, `fields.firstRun`, `fields['policy.mode']`: `value.invalid`                                                                                     | This value is not valid.                                                              |
-| 422    | `validation.failed`         | `fields['policy.mirrorAfterDays']`: `policy.days_invalid`; `fields['schedule.*']`, `fields['filters.*']` as for `PATCH /accounts/{id}` ([accounts.md](accounts.md)) | (there)                                                                               |
-| 422    | `validation.failed`         | `fields.accountFolder`: `folder.outside_roots` (also: no root at all for the default)                                                                               | Choose a folder inside one of the allowed folders.                                    |
-| 422    | `validation.failed`         | `fields.accountFolder`: `folder.name_invalid` (a part that is only dots, a backslash)                                                                               | Use a folder name without slashes, and not only dots.                                 |
-| 422    | `validation.failed`         | `fields.accountFolder`: `folder.not_empty` (it exists and holds something, or is a file)                                                                            | This folder already exists and is not empty. Choose a new or empty folder.            |
-| 422    | `validation.failed`         | `fields.accountFolder`: `folder.in_use` (equals, contains or lies inside another account's folders; found as the account is made, after the other checks)            | This folder overlaps another iCloud account's backup folder. Choose another.          |
-| 422    | `validation.failed`         | `fields.accountFolder`: a `backup.*` code of the folder check (a link on the way)                                                                                   | ([accounts.md](accounts.md))                                                          |
-| 422    | `validation.failed`         | `fields.backupFolder`: `folder.field_replaced` (the field of earlier versions)                                                                                      | The backup folder is now the account folder. Send it as accountFolder.                |
-| 422    | `validation.failed`         | `fields.template`: `template.invalid`                                                                                                                               | This file layout template can't be used. Check it against the fields listed under it. |
-| 409    | `link.session_not_verified` | The code was not entered yet                                                                                                                                        | Enter the code from the trusted device first.                                         |
-| 409    | `apple.already_linked`      | Linked meanwhile                                                                                                                                                    | This Apple ID is already linked to Vault for iCloud. Ask an administrator about it.   |
-| 410    | `link.session_expired`      |                                                                                                                                                                     | Apple's sign-in for this account timed out. Sign in again to continue.                |
-| 403    | `link.not_allowed`          | A user while linking is off                                                                                                                                         | (above)                                                                               |
-| 403    | `auth.forbidden`            | A user naming another owner                                                                                                                                         | (core)                                                                                |
+| Status | Code                        | When                                                                                                                                                                 | Message                                                                               |
+| ------ | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| 422    | `validation.failed`         | `fields.name`: `account.name_required`                                                                                                                               | Enter a name for this iCloud account.                                                 |
+| 422    | `validation.failed`         | `fields.ownerId`: `owner.required` (no such user, or a disabled one)                                                                                                 | Choose who owns this iCloud account.                                                  |
+| 422    | `validation.failed`         | `fields.viewerIds`, `fields.firstRun`, `fields['policy.mode']`: `value.invalid`                                                                                      | This value is not valid.                                                              |
+| 422    | `validation.failed`         | `fields['policy.mirrorAfterDays']`: `policy.days_invalid`; `fields['schedule.*']`, `fields['filters.*']` as for `PATCH /accounts/{id}` ([accounts.md](accounts.md))  | (there)                                                                               |
+| 422    | `validation.failed`         | `fields.accountFolder`: `folder.outside_roots` (also: no root at all for the default)                                                                                | Choose a folder inside one of the allowed folders.                                    |
+| 422    | `validation.failed`         | `fields.accountFolder`: `folder.name_invalid` (a part that is only dots, a backslash)                                                                                | Use a folder name without slashes, and not only dots.                                 |
+| 422    | `validation.failed`         | `fields.accountFolder`: `folder.not_empty` (it exists and holds something, or is a file)                                                                             | This folder already exists and is not empty. Choose a new or empty folder.            |
+| 422    | `validation.failed`         | `fields.accountFolder`: `folder.in_use` (equals, contains or lies inside another account's folders; checked with the other fields, and again as the account is made) | This folder overlaps another iCloud account's backup folder. Choose another.          |
+| 422    | `validation.failed`         | `fields.accountFolder`: a `backup.*` code of the folder check (a link on the way)                                                                                    | ([accounts.md](accounts.md))                                                          |
+| 422    | `validation.failed`         | `fields.backupFolder`: `folder.field_replaced` (the field of earlier versions)                                                                                       | The backup folder is now the account folder. Send it as accountFolder.                |
+| 422    | `validation.failed`         | `fields.template`: `template.invalid`                                                                                                                                | This file layout template can't be used. Check it against the fields listed under it. |
+| 409    | `link.session_not_verified` | The code was not entered yet                                                                                                                                         | Enter the code from the trusted device first.                                         |
+| 409    | `apple.already_linked`      | Linked meanwhile                                                                                                                                                     | This Apple ID is already linked to Vault for iCloud. Ask an administrator about it.   |
+| 410    | `link.session_expired`      |                                                                                                                                                                      | Apple's sign-in for this account timed out. Sign in again to continue.                |
+| 403    | `link.not_allowed`          | A user while linking is off                                                                                                                                          | (above)                                                                               |
+| 403    | `auth.forbidden`            | A user naming another owner                                                                                                                                          | (core)                                                                                |
 
 ### Previewing the file layout
 

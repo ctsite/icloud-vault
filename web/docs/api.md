@@ -497,21 +497,21 @@ Notification = {
 Messages the website translates today (more can come; untranslated ones show
 in English):
 
-| Code                      | Title                                     | Body                                                                                               | `args`                             |
-| ------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `account.needs_reauth`    | {account} needs sign-in                   | Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.      | `account`, `owner`                 |
-| `account.deletions_held`  | {account} is on hold                      | {count} photos were deleted in iCloud at once, so mirror mode paused until you decide.             | `account`, `count`                 |
-| `files.deletions_held`    | {account} is on hold                      | {count} files were deleted in iCloud at once, so mirror mode paused until you decide.              | `account`, `count`                 |
-| `sync.failed`             | {account} stopped after repeated failures | Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry. | `account`, `failures`              |
-| `sync.failed` (disk full) | {account} stopped after repeated failures | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.           | `account`, `freeBytes`, `failures` |
-| `sync.completed`          | {account} finished syncing                | {added} added, {updated} updated.                                                                  | `account`, `added`, `updated`      |
-| `sync.started`            | {account} started its first sync          | {owner} just linked this account. Photos will appear as they arrive.                               | `account`, `owner`                 |
-| `upgrade.succeeded`       | Upgraded to {version}                     | Syncing has continued. See what's new in About and updates.                                        | `version`                          |
-| `upgrade.rolled_back`     | The upgrade to {version} didn't finish    | {from} was put back and nothing changed. See why in About and updates.                             | `version`, `from`                  |
-| `tls.expiring`            | HTTPS certificate expires in {days} days  | The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.   | `days`, `domain`, `expiresAt`      |
-| `update.available`        | Version {version} is available            | See what's new in About and updates.                                                               | `version`                          |
-| `account.folder_moved`    | The folders of {account} moved            | They are now in {folder}. Update backup jobs or other programs that used the old place. | `account`, `folder`                |
-| `account.folder_move_failed` | The folders of {account} did not move  | By reason ([api/accounts.md](api/accounts.md), "Messages")                                         | `account`, `path`, `name`, `reason` |
+| Code                         | Title                                     | Body                                                                                               | `args`                              |
+| ---------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `account.needs_reauth`       | {account} needs sign-in                   | Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.      | `account`, `owner`                  |
+| `account.deletions_held`     | {account} is on hold                      | {count} photos were deleted in iCloud at once, so mirror mode paused until you decide.             | `account`, `count`                  |
+| `files.deletions_held`       | {account} is on hold                      | {count} files were deleted in iCloud at once, so mirror mode paused until you decide.              | `account`, `count`                  |
+| `sync.failed`                | {account} stopped after repeated failures | Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry. | `account`, `failures`               |
+| `sync.failed` (disk full)    | {account} stopped after repeated failures | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.           | `account`, `freeBytes`, `failures`  |
+| `sync.completed`             | {account} finished syncing                | {added} added, {updated} updated.                                                                  | `account`, `added`, `updated`       |
+| `sync.started`               | {account} started its first sync          | {owner} just linked this account. Photos will appear as they arrive.                               | `account`, `owner`                  |
+| `upgrade.succeeded`          | Upgraded to {version}                     | Syncing has continued. See what's new in About and updates.                                        | `version`                           |
+| `upgrade.rolled_back`        | The upgrade to {version} didn't finish    | {from} was put back and nothing changed. See why in About and updates.                             | `version`, `from`                   |
+| `tls.expiring`               | HTTPS certificate expires in {days} days  | The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.   | `days`, `domain`, `expiresAt`       |
+| `update.available`           | Version {version} is available            | See what's new in About and updates.                                                               | `version`                           |
+| `account.folder_moved`       | The folders of {account} moved            | They are now in {folder}. Update backup jobs or other programs that used the old place.            | `account`, `folder`                 |
+| `account.folder_move_failed` | The folders of {account} did not move     | By reason ([api/accounts.md](api/accounts.md), "Messages")                                         | `account`, `path`, `name`, `reason` |
 
 `POST /notifications/{id}/read` → `204`. `POST /notifications/read-all` → `204`.
 

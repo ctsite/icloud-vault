@@ -92,8 +92,8 @@ prefer a VPN or a proxy with its own sign-in in front. See
 
 Each iCloud account keeps what it backs up in its own **account folder**,
 by default `<root>/<owner's user name>/<Apple ID>` (for example
-`/icloud/anna/anna@example.com`; an Apple ID linked in both of Apple's
-regions gets `-china` after it for the China one). Inside are three folders
+`/icloud/anna/anna@example.com`; an account of iCloud in China mainland
+gets `-china` after the Apple ID, as in `anna@example.com-china`). Inside are three folders
 with fixed names: `photos/` (the photos, laid out as below), `files/`
 (iCloud Drive, when backed up; [files.md](files.md)) and `shared-albums/`.
 A folder chosen by hand when linking stays where it is; one in the default
