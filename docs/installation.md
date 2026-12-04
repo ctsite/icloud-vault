@@ -120,7 +120,7 @@ asks for the **setup code**, which is
 Then:
 
 1. Create the first administrator. This account is the **super
-   administrator**: the one person who sees every account's photos (see
+   administrator**: the one person who can sign in as any other user (see
    [security.md](security.md#who-sees-what)). Choose a long password.
 2. Set up two-step verification with an authenticator app (recommended;
    you can do it later on **Sign-in and security** in your settings), and

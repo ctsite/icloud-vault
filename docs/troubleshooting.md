@@ -90,9 +90,9 @@ option is on. Hidden photos appear only after you enter your password
 again.
 
 **Files is not in the top bar, or an account's files are not there.** Files
-appear for the account's owner, the super administrator and viewers given
-the photos and files; administrators add themselves as such a viewer first
-([files.md](files.md#who-sees-the-files)). The backup of files is off until
+appear for the account's owner and viewers given the photos and files;
+administrators, the super administrator included, need the owner to make
+them such a viewer ([files.md](files.md#who-sees-the-files)). The backup of files is off until
 it is turned on on the account's **Files** tab, and it cannot read a drive
 with Advanced Data Protection on.
 

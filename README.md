@@ -84,7 +84,7 @@ Pick photos by age and type, see what will happen, then type the number of photo
 
 ### And also
 
-- **Users and access.** One super administrator sees everything; everyone else sees their own iCloud accounts and those shared with them. Sign in with a password and an authenticator app, or a passkey.
+- **Users and access.** Everyone sees their own iCloud accounts and those shared with them, administrators included; the super administrator can sign in as another user, which the audit log records. Sign in with a password and an authenticator app, or a passkey.
 - **Notifications** on the website and through ntfy, email, Telegram, Discord or a webhook, when an Apple ID needs signing in again or a sync has something to report.
 - **Upgrades** announced on the website, which installs them itself on QNAP or with the Docker socket mounted, and otherwise shows the two commands to run.
 - **English and Traditional Chinese.**

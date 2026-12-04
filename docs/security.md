@@ -57,16 +57,17 @@ them. Limit who can read the backup folders accordingly.
 
 | Role | Photos (and files) it sees | What else |
 | --- | --- | --- |
-| Super administrator (one, the first administrator) | Every account's | Everything an administrator does; can hand the role on |
-| Administrator | Only accounts it owns or was added to as a viewer; adding itself as a viewer is written to the audit log | Users, accounts, integrations, system settings, upgrades |
+| Super administrator (one, the first administrator) | Only accounts it owns or was added to as a viewer | Everything an administrator does; can sign in as another user (written to the audit log) and hand the role on |
+| Administrator | Only accounts it owns or was added to as a viewer; it cannot add itself | Users, accounts, integrations, system settings, upgrades |
 | User | Accounts it owns or was added to as a viewer | Its own settings; linking its own Apple IDs, if allowed |
 
 An account's iCloud Drive files are shared on their own: a viewer sees them
 only when given the photos and files, not the photos only
 ([files.md](files.md#who-sees-the-files)).
 
-Everyone is told that the super administrator sees all photos. Other
-administrators cannot reset the super administrator's password or remove
+Everyone is told that the super administrator can sign in as them and so
+see their photos; the audit log records when, and everything done
+meanwhile. Other administrators cannot reset the super administrator's password or remove
 its second factor; the commands on the host can
 ([configuration.md](configuration.md#getting-back-in)), so whoever controls
 the host controls the vault.

@@ -7,7 +7,8 @@ Drive files can be backed up too ([files.md](files.md)).
 
 The accounts are in **iCloud accounts**, in the menu behind your avatar (top
 right) and in the settings' list. Everyone sees the accounts they own and
-those shared with them; administrators see every account, with its owner.
+those shared with them; administrators also manage every other account
+(its settings, status and sync, not its photos), with its owner.
 
 Syncing only reads iCloud: it never deletes, moves or changes anything
 there. The one thing that writes to iCloud is freeing iCloud space, which an
@@ -94,10 +95,11 @@ the top, then the tabs:
   sees its photos and files and manages it.
 - The owner can add **viewers** on **Who can see it**, who see its photos
   (or its photos and files) but cannot change it.
-- **Administrators** manage every account, but see its photos and files
-  only after adding themselves as a viewer, which is written to the audit
-  log.
-- The **super administrator** sees every account's photos and files.
+- **Administrators**, the super administrator included, manage every
+  account, but see its photos and files only when its owner shares it with
+  them; nobody can add themselves as a viewer.
+- The **super administrator** can sign in as another user to see what they
+  see, which is written to the audit log.
 
 See [security.md](security.md#who-sees-what).
 

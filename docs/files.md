@@ -41,14 +41,15 @@ as it does for photos: an account with it on cannot back up its files.
 
 Files are shared on their own, not with the photos:
 
-- the account's **owner** and the **super administrator** see them;
+- the account's **owner** sees them;
 - a **viewer** sees the photos only, or the photos and files: choose it per
   viewer on the account's **Who can see it** tab. A viewer who sees only
   the photos does not see the files, also not once the backup of files is
   turned on;
-- **administrators** manage the backup of every account's files, but see
-  the files (and the names of the folders) only after adding themselves as a
-  viewer with the files, which is written to the audit log. Until then the
+- **administrators**, the super administrator included, manage the backup
+  of every account's files, but see the files (and the names of the
+  folders) only when the owner makes them a viewer with the files. Until
+  then the
   **Which folders** step shows the totals only, and every top-level folder
   is backed up unless the owner chose otherwise.
 
