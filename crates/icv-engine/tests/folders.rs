@@ -968,6 +968,8 @@ fn a_files_folder_inside_the_photos_folder_moves_and_goes_back() {
         ("ann", "ann/x/drive"),
         // The old photos folder already is the account folder.
         ("ann/ann@example.com", "ann/ann@example.com/drive"),
+        // ... and the files folder already is its files/.
+        ("ann/ann@example.com", "ann/ann@example.com/files"),
         // Elsewhere, an entry and deeper.
         ("family", "family/drive"),
         ("family", "family/x/drive"),
@@ -1006,7 +1008,8 @@ fn a_files_folder_inside_the_photos_folder_moves_and_goes_back() {
         // Not also among the photos.
         let rel = Path::new(files).strip_prefix(photos).unwrap();
         assert!(!base.join("photos").join(rel).exists(), "{files}");
-        assert!(!v.path(files).exists(), "{files}");
+        let stays = v.path(files) == base.join("files");
+        assert_eq!(v.path(files).exists(), stays, "{files}");
         // Back: both where they were, with what synced since.
         let m = v.state(moves[0].0);
         put(&base.join("photos/2026/01/01/new.jpg"), "new");
@@ -1038,7 +1041,7 @@ fn a_files_folder_inside_the_photos_folder_moves_and_goes_back() {
         assert_eq!(f.photos, s(&v.path(photos)), "{files}");
         assert_eq!(f.files, Some(s(&v.path(files))), "{files}");
         assert!(!base.join("photos").exists(), "{files}");
-        assert!(!base.join("files").exists(), "{files}");
+        assert_eq!(base.join("files").exists(), stays, "{files}");
     }
 }
 
