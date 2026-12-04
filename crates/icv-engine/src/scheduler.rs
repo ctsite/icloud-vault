@@ -55,13 +55,22 @@ impl Scheduler {
     pub async fn due(&self) -> crate::Result<HashMap<AccountId, i64>> {
         let offset = self.clock.local_offset_ms().unwrap_or_else(local_offset_ms);
         let now = self.clock.now_ms();
-        let accounts = self.engine.inner.db(|c| c.reader()?.accounts()).await?;
+        let (accounts, moving) = self
+            .engine
+            .inner
+            .db(|c| {
+                let r = c.reader()?;
+                Ok((r.accounts()?, r.accounts_moving_folders()?))
+            })
+            .await?;
         let mut out = HashMap::new();
-        // An account that needs a person to sign in again waits for them.
-        for a in accounts
-            .into_iter()
-            .filter(|a| a.enabled && a.status != icv_catalog::AccountStatus::NeedsReauth)
-        {
+        // An account that needs a person to sign in again waits for them;
+        // one whose folders are moving, for the move.
+        for a in accounts.into_iter().filter(|a| {
+            a.enabled
+                && a.status != icv_catalog::AccountStatus::NeedsReauth
+                && !moving.contains(&a.id)
+        }) {
             let Ok(settings) = AccountSettings::of(&a) else {
                 continue;
             };

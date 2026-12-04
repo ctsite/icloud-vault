@@ -707,7 +707,7 @@ fn unowned_accounts_are_for_the_service_only() {
         display_name: "cli",
         apple_id: "cli@example.invalid",
         realm: Realm::Global,
-        backup_dir: "/icloud/cli",
+        folder: icv_catalog::AccountFolder::Photos("/icloud/cli"),
         layout_template: "{yyyy}/{filename}",
         schedule: serde_json::json!({}),
         filters: serde_json::json!({}),

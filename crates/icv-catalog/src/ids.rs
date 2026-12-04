@@ -96,4 +96,6 @@ id_type! {
     DriveItemId;
     /// A content of a file of iCloud Drive (the current one or an earlier one).
     DriveFileId;
+    /// A move of an account's folders.
+    FolderMoveId;
 }

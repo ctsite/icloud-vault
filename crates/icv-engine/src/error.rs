@@ -56,6 +56,11 @@ pub enum EngineError {
     #[error("cancelled")]
     Cancelled,
 
+    /// The account's folders are moving (or a move stopped half way): it
+    /// does not sync until they are in one place.
+    #[error("the account's folders are moving")]
+    FolderMoving,
+
     #[error("invalid configuration: {0}")]
     Config(String),
 
@@ -82,6 +87,7 @@ impl EngineError {
             Self::SessionRejected => ("sync.session_rejected", json!({})),
             Self::Paused(n) => ("sync.paused_failures", json!({ "failures": n })),
             Self::Busy => ("sync.already_running", json!({})),
+            Self::FolderMoving => ("account.folder_moving", json!({})),
             Self::Cancelled => ("sync.cancelled", json!({})),
             Self::Io { source, .. } if source.kind() == std::io::ErrorKind::StorageFull => {
                 ("sync.disk_full", json!({}))

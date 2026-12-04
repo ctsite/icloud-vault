@@ -629,7 +629,7 @@ pub async fn create_account(
                     display_name: &name,
                     apple_id: &apple_id,
                     realm,
-                    backup_dir: &folder_text,
+                    folder: icv_catalog::AccountFolder::Photos(&folder_text),
                     layout_template: &template,
                     schedule,
                     filters,

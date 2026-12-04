@@ -120,6 +120,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "session_confirmed",
         sql: include_str!("../migrations/0018_session_confirmed.sql"),
     },
+    Migration {
+        version: 19,
+        name: "account_folders",
+        sql: include_str!("../migrations/0019_account_folders.sql"),
+    },
 ];
 
 /// The schema version this build writes.

@@ -57,7 +57,7 @@ impl Harness {
                     display_name: "Family",
                     apple_id: "someone@example.invalid",
                     realm: Realm::Global,
-                    backup_dir: backup.to_str().unwrap(),
+                    folder: icv_catalog::AccountFolder::Photos(backup.to_str().unwrap()),
                     layout_template: icv_engine::DEFAULT_TEMPLATE,
                     schedule: serde_json::json!({}),
                     filters: serde_json::json!({}),
@@ -152,10 +152,20 @@ impl Harness {
         rt.shutdown_timeout(std::time::Duration::from_secs(5));
     }
 
-    pub fn root(&self, dest: Destination) -> &Path {
+    /// Where the account's files of a destination are now (its photos
+    /// folder follows a move of its folders).
+    pub fn root(&self, dest: Destination) -> PathBuf {
         match dest {
-            Destination::Backup => &self.backup,
-            Destination::Cache => &self.cache,
+            Destination::Backup => PathBuf::from(
+                self.catalog()
+                    .reader()
+                    .unwrap()
+                    .account(self.account)
+                    .unwrap()
+                    .unwrap()
+                    .backup_dir,
+            ),
+            Destination::Cache => self.cache.clone(),
         }
     }
 
@@ -211,9 +221,9 @@ impl Harness {
         }
         for dest in [Destination::Backup, Destination::Cache] {
             let root = self.root(dest);
-            for path in walk(root) {
+            for path in walk(&root) {
                 let rel = path
-                    .strip_prefix(root)
+                    .strip_prefix(&root)
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/");

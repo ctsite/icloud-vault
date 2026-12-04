@@ -569,7 +569,9 @@ fn a_run_leaves_other_accounts_partial_downloads_alone() {
                 display_name: "Other",
                 apple_id: "other@example.invalid",
                 realm: Realm::Global,
-                backup_dir: h.dir.path().join("photos/other").to_str().unwrap(),
+                folder: icv_catalog::AccountFolder::Photos(
+                    h.dir.path().join("photos/other").to_str().unwrap(),
+                ),
                 layout_template: icv_engine::DEFAULT_TEMPLATE,
                 schedule: serde_json::json!({}),
                 filters: serde_json::json!({}),

@@ -608,7 +608,7 @@ mod tests {
                             display_name: name,
                             apple_id: &format!("{name}@example.invalid"),
                             realm: Realm::Global,
-                            backup_dir: &format!("/icloud/{name}"),
+                            folder: icv_catalog::AccountFolder::Photos(&format!("/icloud/{name}")),
                             layout_template: "{yyyy}/{filename}",
                             schedule: serde_json::json!({}),
                             filters: serde_json::json!({}),

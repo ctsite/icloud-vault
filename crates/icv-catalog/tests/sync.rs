@@ -752,7 +752,7 @@ fn account_rules() {
         display_name: "nested",
         apple_id: "nested@example.invalid",
         realm: Realm::Global,
-        backup_dir: "/icloud/alpha/inner",
+        folder: icv_catalog::AccountFolder::Photos("/icloud/alpha/inner"),
         layout_template: "{filename}",
         schedule: json!({}),
         filters: json!({}),
@@ -764,7 +764,7 @@ fn account_rules() {
         Err(Error::Conflict(_))
     ));
     let relative = NewAccount {
-        backup_dir: "photos/../etc",
+        folder: icv_catalog::AccountFolder::Photos("photos/../etc"),
         ..nested.clone()
     };
     assert!(matches!(
@@ -774,7 +774,7 @@ fn account_rules() {
     // Users may link their own Apple ID, not someone else's, and not once
     // the administrators turn it off.
     let own = NewAccount {
-        backup_dir: "/icloud/own",
+        folder: icv_catalog::AccountFolder::Photos("/icloud/own"),
         ..nested.clone()
     };
     assert!(matches!(
@@ -788,7 +788,7 @@ fn account_rules() {
         .unwrap();
     let other = NewAccount {
         apple_id: "other@example.invalid",
-        backup_dir: "/icloud/other",
+        folder: icv_catalog::AccountFolder::Photos("/icloud/other"),
         ..nested
     };
     assert!(matches!(

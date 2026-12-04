@@ -34,6 +34,7 @@ pub mod download;
 pub mod drive;
 mod error;
 mod faces;
+pub mod folders;
 pub mod free_space;
 pub mod fsx;
 pub mod hooks;
@@ -68,6 +69,7 @@ pub use drive::{
     FilesReport, FilesVaultReport, RenditionPurpose, apple_thumb_path, top_key,
 };
 pub use error::{EngineError, Result};
+pub use folders::{MoveOutcome, Refusal};
 pub use free_space::{BatchAnswer, BatchItem, FreeSpaceSession, ItemOutcome};
 pub use layout::{DEFAULT_TEMPLATE, Template};
 pub use media::MediaReport;

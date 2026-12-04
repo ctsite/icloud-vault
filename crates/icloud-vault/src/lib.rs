@@ -832,7 +832,7 @@ async fn account_command(ctx: &Ctx, c: AccountCommand) -> Result<u8> {
                     display_name: &name,
                     apple_id: &apple_id,
                     realm: if china { Realm::China } else { Realm::Global },
-                    backup_dir: dir,
+                    folder: icv_catalog::AccountFolder::Photos(dir),
                     layout_template: &layout,
                     schedule: serde_json::to_value(Schedule::default())?,
                     filters: serde_json::json!({}),
@@ -1030,6 +1030,7 @@ fn configure(ctx: &Ctx, a: ConfigureArgs) -> Result<u8> {
         &AccountUpdate {
             display_name: a.name.as_deref(),
             backup_dir: backup.as_deref(),
+            base_dir: None,
             layout_template: a.layout.as_deref(),
             schedule: Some(serde_json::to_value(&schedule)?),
             filters: Some(serde_json::to_value(&filters)?),

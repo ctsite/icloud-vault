@@ -252,6 +252,14 @@ impl Engine {
             .await?
             .ok_or_else(|| EngineError::Invalid("no such account".into()))?;
         let settings = AccountSettings::of(&acct)?;
+        // Its folders may be changing: it waits for the move.
+        if inner
+            .db(|c| c.reader()?.accounts_moving_folders())
+            .await?
+            .contains(&account)
+        {
+            return Err(EngineError::FolderMoving);
+        }
         inner
             .config
             .check_backup_dir(std::path::Path::new(&acct.backup_dir))?;

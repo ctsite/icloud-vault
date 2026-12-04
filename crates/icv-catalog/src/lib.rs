@@ -45,6 +45,7 @@ mod drive_site;
 mod error;
 mod events;
 mod files;
+mod folders;
 mod free_space;
 mod fts;
 pub mod ids;
@@ -70,8 +71,9 @@ mod vault;
 mod work;
 
 pub use accounts::{
-    Account, AccountUpdate, Grant, Library, NewAccount, SETTING_USERS_MAY_LINK, SealedSecret,
-    VisibleAccount, ZoneInput,
+    Account, AccountFolder, AccountUpdate, FILES_SUBFOLDER, Grant, Library, NewAccount,
+    PHOTOS_SUBFOLDER, SETTING_USERS_MAY_LINK, SHARED_ALBUMS_SUBFOLDER, SealedSecret,
+    VisibleAccount, ZoneInput, subfolders,
 };
 pub use audit::{Actor, AuditAction, AuditEntry, AuditFilter, AuditRecord};
 pub use db::{Catalog, CatalogOptions, Reader, Writer, latest_schema_version, schema_version_of};
@@ -95,6 +97,9 @@ pub use events::{
 pub use files::{
     DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif, LocalFile, MediaFile,
     MediaInputs,
+};
+pub use folders::{
+    FolderMove, Folders, MoveCause, MoveState, MoveStep, NewFolderMove, StepOp, StepState,
 };
 pub use free_space::{
     AUDIT_FREE_SPACE_CANCEL, AUDIT_FREE_SPACE_RUN, FreeSpaceFilter, FreeSpaceItem, FreeSpaceRules,

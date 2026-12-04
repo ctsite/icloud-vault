@@ -20,15 +20,45 @@ use crate::scope::Viewer;
 use crate::settings;
 use crate::sql::parse_json;
 
+/// Where a new account keeps what it backs up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountFolder<'a> {
+    /// The account folder: photos, files and shared albums go in its fixed
+    /// subfolders ([`PHOTOS_SUBFOLDER`], [`FILES_SUBFOLDER`],
+    /// [`SHARED_ALBUMS_SUBFOLDER`]). `custom`: a person chose it instead
+    /// of the default, so it stays where it is when the owner changes.
+    Account { dir: &'a str, custom: bool },
+    /// The older layout: a photos folder of its own (and, once files are
+    /// turned on, a files folder of its own). Accounts linked before
+    /// account folders were; the service moves them.
+    Photos(&'a str),
+}
+
+/// The account folder's subfolder of the photos.
+pub const PHOTOS_SUBFOLDER: &str = "photos";
+/// The account folder's subfolder of the files (iCloud Drive).
+pub const FILES_SUBFOLDER: &str = "files";
+/// The account folder's subfolder of the shared albums.
+pub const SHARED_ALBUMS_SUBFOLDER: &str = "shared-albums";
+
+/// The photos and files folders of an account folder.
+pub fn subfolders(base: &str) -> (String, String) {
+    let base = base.trim_end_matches('/');
+    (
+        format!("{base}/{PHOTOS_SUBFOLDER}"),
+        format!("{base}/{FILES_SUBFOLDER}"),
+    )
+}
+
 /// A new iCloud account.
 #[derive(Debug, Clone)]
 pub struct NewAccount<'a> {
     pub display_name: &'a str,
     pub apple_id: &'a str,
     pub realm: Realm,
-    /// Absolute path of the backup folder. Must not equal, contain or lie
-    /// inside another account's.
-    pub backup_dir: &'a str,
+    /// Absolute path. Must not equal, contain or lie inside another
+    /// account's folders.
+    pub folder: AccountFolder<'a>,
     pub layout_template: &'a str,
     pub schedule: Value,
     pub filters: Value,
@@ -40,7 +70,13 @@ pub struct NewAccount<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct AccountUpdate<'a> {
     pub display_name: Option<&'a str>,
+    /// Points an account of the older layout at another photos folder
+    /// (nothing is moved). Refused for an account with an account folder.
     pub backup_dir: Option<&'a str>,
+    /// Points an account at another account folder (nothing is moved): its
+    /// photos and files folders follow. The account's layout becomes the
+    /// account folder's; the folder counts as chosen by a person.
+    pub base_dir: Option<&'a str>,
     pub layout_template: Option<&'a str>,
     pub schedule: Option<Value>,
     pub filters: Option<Value>,
@@ -89,6 +125,14 @@ pub struct Account {
     /// The last time a sign-in for the account went through the code from
     /// a trusted device (none for an imported session before its first).
     pub last_verified_at: Option<i64>,
+    /// The account folder; `None` while the account has the older layout
+    /// (then `backup_dir` and `files_dir` are folders of their own).
+    pub base_dir: Option<String>,
+    /// A person chose the account folder (not the default place).
+    pub base_custom: bool,
+    /// The files folder: `<base_dir>/files` with an account folder; with
+    /// the older layout, set once files are turned on.
+    pub files_dir: Option<String>,
 }
 
 /// An account as a viewer sees it in the album: no settings.
@@ -163,6 +207,20 @@ pub(crate) fn check_backup_dir(
     dir: &str,
     except: Option<AccountId>,
 ) -> Result<()> {
+    check_dir(conn, dir, except, false)
+}
+
+/// As [`check_backup_dir`], for an account folder: none of the account's
+/// own folders count (it is where they go).
+pub(crate) fn check_account_dir(
+    conn: &Connection,
+    dir: &str,
+    except: Option<AccountId>,
+) -> Result<()> {
+    check_dir(conn, dir, except, true)
+}
+
+pub(crate) fn check_absolute(dir: &str) -> Result<()> {
     let new = Path::new(dir);
     if !new.is_absolute()
         || new
@@ -173,23 +231,30 @@ pub(crate) fn check_backup_dir(
             "the backup folder must be an absolute path without . or ..".into(),
         ));
     }
-    // Every photos folder and every files folder (of any account, the
-    // account's own files folder included: photos and files never share
-    // or nest folders).
+    Ok(())
+}
+
+fn check_dir(conn: &Connection, dir: &str, except: Option<AccountId>, whole: bool) -> Result<()> {
+    check_absolute(dir)?;
+    let new = Path::new(dir);
+    // Every account folder, photos folder and files folder (of any
+    // account; for a photos folder the account's own files folder too:
+    // photos and files never share or nest folders).
     let mut stmt = conn.prepare_cached(
         "SELECT id, backup_dir, 0 FROM accounts
-         UNION ALL SELECT id, files_dir, 1 FROM accounts WHERE files_dir IS NOT NULL",
+         UNION ALL SELECT id, files_dir, 1 FROM accounts WHERE files_dir IS NOT NULL
+         UNION ALL SELECT id, base_dir, 2 FROM accounts WHERE base_dir IS NOT NULL",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get::<_, AccountId>(0)?,
             r.get::<_, String>(1)?,
-            r.get::<_, bool>(2)?,
+            r.get::<_, i64>(2)?,
         ))
     })?;
     for row in rows {
-        let (id, other, is_files) = row?;
-        if Some(id) == except && !is_files {
+        let (id, other, kind) = row?;
+        if Some(id) == except && (whole || kind != 1) {
             continue;
         }
         let other = Path::new(&other);
@@ -200,6 +265,28 @@ pub(crate) fn check_backup_dir(
         }
     }
     Ok(())
+}
+
+/// The folder columns of a new account: (base, photos, files, custom).
+fn folder_columns(folder: AccountFolder<'_>) -> (Option<String>, String, Option<String>, bool) {
+    match folder {
+        AccountFolder::Account { dir, custom } => {
+            let dir = dir.trim_end_matches('/');
+            let (photos, files) = subfolders(dir);
+            (Some(dir.to_owned()), photos, Some(files), custom)
+        }
+        AccountFolder::Photos(dir) => (None, dir.to_owned(), None, false),
+    }
+}
+
+/// Checks the folder of a new account.
+fn check_new_folder(conn: &Connection, folder: AccountFolder<'_>) -> Result<()> {
+    match folder {
+        AccountFolder::Account { dir, .. } => {
+            check_account_dir(conn, dir.trim_end_matches('/'), None)
+        }
+        AccountFolder::Photos(dir) => check_backup_dir(conn, dir, None),
+    }
 }
 
 /// Why nobody may give themself access to an account.
@@ -251,7 +338,7 @@ const ACCOUNT_COLUMNS: &str = "a.id, a.display_name, a.apple_id, a.realm, a.back
      (SELECT g.user_id FROM account_access g WHERE g.account_id = a.id AND g.role = 'owner'),
      a.created_at, a.vault_mode, a.mirror_after_days, a.trash_days, a.deletions_held_at,
      a.status_since, a.status_code, a.status_args, a.signed_in_at, a.trust_expires_at,
-     a.mirror_since, a.last_verified_at";
+     a.mirror_since, a.last_verified_at, a.base_dir, a.base_custom, a.files_dir";
 
 fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let realm: String = r.get(3)?;
@@ -291,6 +378,9 @@ fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         trust_expires_at: r.get(25)?,
         mirror_since: r.get(26)?,
         last_verified_at: r.get(27)?,
+        base_dir: r.get(28)?,
+        base_custom: r.get(29)?,
+        files_dir: r.get(30)?,
     })
 }
 
@@ -342,24 +432,28 @@ impl Writer<'_> {
         if role_of(&tx, owner)?.is_none() {
             return Err(Error::NotFound("user"));
         }
-        check_backup_dir(&tx, account.backup_dir, None)?;
+        check_new_folder(&tx, account.folder)?;
+        let (base, photos, files, custom) = folder_columns(account.folder);
         tx.execute(
             "INSERT INTO accounts (display_name, apple_id, realm, backup_dir, layout_template,
                                    schedule, filters, options, save_password, created_by,
-                                   created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+                                   created_at, updated_at, base_dir, files_dir, base_custom)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12, ?13, ?14)",
             params![
                 account.display_name,
                 account.apple_id.trim(),
                 account.realm,
-                account.backup_dir,
+                photos,
                 account.layout_template,
                 account.schedule.to_string(),
                 account.filters.to_string(),
                 account.options.to_string(),
                 account.save_password,
                 actor.user,
-                now
+                now,
+                base,
+                files,
+                custom
             ],
         )
         .map_err(|e| conflict_on_unique(e, "this Apple ID or backup folder is already used"))?;
@@ -375,7 +469,7 @@ impl Writer<'_> {
             &AuditEntry::new("account.create")
                 .target("account", id.get())
                 .account(id)
-                .detail(json!({ "owner": owner, "backup_dir": account.backup_dir })),
+                .detail(json!({ "owner": owner, "backup_dir": photos, "base_dir": base })),
             now,
         )?;
         tx.commit()?;
@@ -399,23 +493,27 @@ impl Writer<'_> {
             ));
         }
         let tx = self.tx()?;
-        check_backup_dir(&tx, account.backup_dir, None)?;
+        check_new_folder(&tx, account.folder)?;
+        let (base, photos, files, custom) = folder_columns(account.folder);
         tx.execute(
             "INSERT INTO accounts (display_name, apple_id, realm, backup_dir, layout_template,
                                    schedule, filters, options, save_password, created_at,
-                                   updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                                   updated_at, base_dir, files_dir, base_custom)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13)",
             params![
                 account.display_name,
                 account.apple_id.trim(),
                 account.realm,
-                account.backup_dir,
+                photos,
                 account.layout_template,
                 account.schedule.to_string(),
                 account.filters.to_string(),
                 account.options.to_string(),
                 account.save_password,
-                now
+                now,
+                base,
+                files,
+                custom
             ],
         )
         .map_err(|e| conflict_on_unique(e, "this Apple ID or backup folder is already used"))?;
@@ -426,7 +524,7 @@ impl Writer<'_> {
             &AuditEntry::new("account.create")
                 .target("account", id.get())
                 .account(id)
-                .detail(json!({ "owner": null, "backup_dir": account.backup_dir })),
+                .detail(json!({ "owner": null, "backup_dir": photos, "base_dir": base })),
             now,
         )?;
         tx.commit()?;
@@ -445,7 +543,29 @@ impl Writer<'_> {
         account_exists(&tx, account)?;
         require_admin_or_owner(&tx, actor, account)?;
         if let Some(dir) = update.backup_dir {
+            let base: Option<String> = tx.query_row(
+                "SELECT base_dir FROM accounts WHERE id = ?1",
+                [account],
+                |r| r.get(0),
+            )?;
+            if base.is_some() || update.base_dir.is_some() {
+                return Err(Error::Invalid(
+                    "the account has an account folder; change that instead".into(),
+                ));
+            }
             check_backup_dir(&tx, dir, Some(account))?;
+        }
+        if let Some(dir) = update.base_dir {
+            let dir = dir.trim_end_matches('/');
+            check_account_dir(&tx, dir, Some(account))?;
+            let (photos, files) = subfolders(dir);
+            tx.execute(
+                "UPDATE accounts SET base_dir = ?2, base_custom = 1, backup_dir = ?3,
+                                     files_dir = ?4
+                 WHERE id = ?1",
+                params![account, dir, photos, files],
+            )
+            .map_err(|e| conflict_on_unique(e, "this folder is already used"))?;
         }
         tx.execute(
             "UPDATE accounts SET
@@ -483,6 +603,7 @@ impl Writer<'_> {
         for (k, set) in [
             ("display_name", update.display_name.is_some()),
             ("backup_dir", update.backup_dir.is_some()),
+            ("base_dir", update.base_dir.is_some()),
             ("layout_template", update.layout_template.is_some()),
             ("schedule", update.schedule.is_some()),
             ("filters", update.filters.is_some()),

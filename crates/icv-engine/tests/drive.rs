@@ -364,6 +364,7 @@ fn mirror_mode(h: &Harness, guard: serde_json::Value) {
             &icv_catalog::AccountUpdate {
                 display_name: None,
                 backup_dir: None,
+                base_dir: None,
                 layout_template: None,
                 schedule: None,
                 filters: None,

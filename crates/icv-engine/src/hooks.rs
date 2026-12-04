@@ -28,6 +28,12 @@ pub enum HookPoint {
     MediaJobStarted { job: i64 },
     /// Planning an account's media work is about to start.
     PlanningMedia { account: i64 },
+    /// A step of a folder move is recorded as started (`done: false`, the
+    /// step not yet run; can fail) or has run but is not yet recorded as
+    /// done (`done: true`).
+    FolderMoveStep { seq: i64, done: bool },
+    /// The same for undoing a step.
+    FolderMoveUndo { seq: i64, done: bool },
 }
 
 pub type HookFuture = Pin<Box<dyn Future<Output = ()> + Send>>;

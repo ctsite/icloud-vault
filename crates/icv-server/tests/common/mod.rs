@@ -324,7 +324,7 @@ impl TestServer {
                     display_name: name,
                     apple_id: &format!("{name}@example.invalid"),
                     realm: icv_catalog::Realm::Global,
-                    backup_dir: &format!("/icloud/{name}"),
+                    folder: icv_catalog::AccountFolder::Photos(&format!("/icloud/{name}")),
                     layout_template: "{yyyy}/{mm}/{dd}/{filename}",
                     schedule: json!({}),
                     filters: json!({}),
