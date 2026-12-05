@@ -231,14 +231,20 @@ test.describe('an iCloud account', () => {
     const openRemoval = async () => {
       await more.focus()
       await page.keyboard.press('Enter')
-      const remove = page.getByRole('menuitem', { name: zhT('Remove…') })
+      // The menu opens with its first item focused ("Turn on" here): only then down to
+      // "Remove…". Arrows pressed before it has focus are lost, and Enter would turn it on.
+      const menu = page.getByRole('menu')
+      const items = menu.getByRole('menuitem')
+      await expect(items.first()).toBeFocused()
+      const remove = menu.getByRole('menuitem', { name: zhT('Remove…') })
       for (
-        let i = 0;
-        i < 4 && !(await remove.evaluate((el) => el === document.activeElement));
-        i += 1
+        let i = await items.count();
+        i > 0 && !(await remove.evaluate((el) => el === document.activeElement));
+        i -= 1
       ) {
         await page.keyboard.press('ArrowDown')
       }
+      await expect(remove).toBeFocused()
       await page.keyboard.press('Enter')
       return page.getByRole('dialog', {
         name: zhT('Remove {name}?', { name: "Ming's old iCloud" }),

@@ -540,7 +540,7 @@ test.describe('users and access', () => {
     })
     await more.focus()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('menu')).toBeVisible()
+    await expect(page.getByRole('menu').getByRole('menuitem').first()).toBeFocused()
     // Down to "Reset password", the second item.
     await page.keyboard.press('ArrowDown')
     await expect(
