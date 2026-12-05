@@ -40,6 +40,8 @@ export interface LinkDraft {
   template: string
   /** null: the suggested name. */
   name: string | null
+  /** Sync the account's shared albums (on by default). */
+  sharedAlbums: boolean
 }
 
 export function initialDraft(context: LinkContext, ownerId: string | null): LinkDraft {
@@ -60,6 +62,7 @@ export function initialDraft(context: LinkContext, ownerId: string | null): Link
     filters: { albums: [], from: null, to: null, media: [], recent: null },
     template: context.defaults.template,
     name: null,
+    sharedAlbums: true,
   }
 }
 
@@ -92,5 +95,6 @@ export function newAccountRequest(
     versions: draft.versions,
     filters: draft.filters,
     firstRun,
+    sharedAlbums: draft.sharedAlbums,
   }
 }

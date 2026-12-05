@@ -223,6 +223,9 @@ export function SummaryStep({
               {versionsText(t, draft.versions)}
             </span>
             <span className="text-cap text-muted-foreground">{filtersText(t, draft.filters)}</span>
+            <span className="text-cap text-muted-foreground">
+              {draft.sharedAlbums ? t('Shared albums synced') : t('Shared albums not synced')}
+            </span>
             <span className="mono text-cap break-all text-muted-foreground">{draft.template}</span>
           </Row>
         </div>

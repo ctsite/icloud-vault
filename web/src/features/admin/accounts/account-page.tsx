@@ -13,6 +13,7 @@ import {
 } from './dialogs'
 import { SyncHistory } from './history'
 import { useDialogs } from './hooks'
+import { SharedAlbumsCard, SharedHeldNotice } from './shared-albums'
 import { HeldNotice, StatusNotice } from './notices'
 import { RemoveAccountDialog, TurnOffDialog } from './shared'
 import { CurrentSyncCard } from './sync-card'
@@ -345,6 +346,9 @@ function Overview({
       {account.access === 'none' ? <ManagedNotice account={account} /> : null}
       <FolderMoveNotice account={account} />
       {account.held ? <HeldNotice account={account} held={account.held} /> : null}
+      {account.sharedAlbums.held.map((held) => (
+        <SharedHeldNotice key={held.id} account={account} held={held} />
+      ))}
       <StatusNotice account={account} />
       <div className="grid gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,0.72fr)]">
         <CurrentSyncCard account={account} />
@@ -410,6 +414,7 @@ function Loaded({ account }: { account: AccountDetail }) {
             />
             <BackupCard account={account} />
             <SpaceCard account={account} />
+            <SharedAlbumsCard account={account} />
           </div>
         </TabsContent>
         {hasFilesTab(account) ? (

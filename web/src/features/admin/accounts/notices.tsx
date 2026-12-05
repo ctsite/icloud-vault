@@ -2,7 +2,7 @@
  * Notices at the top of an account's page: deletions mirror mode held back,
  * and the account's trouble (Apple's sign-in, repeated failures, turned off).
  */
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
@@ -24,6 +24,7 @@ import { ownerName } from '@/lib/owner'
 /** Mirror mode paused before a large deletion: what happened, and keep (primary) or confirm. */
 export function HeldNotice({ account, held }: { account: AccountDetail; held: HeldDeletions }) {
   const { t, i18n } = useTranslation()
+  const titleId = useId()
   const decide = useHeldDecision(account.id)
   const [confirming, setConfirming] = useState(false)
   const n = formatNumber(held.count)
@@ -65,12 +66,12 @@ export function HeldNotice({ account, held }: { account: AccountDetail; held: He
     })
   return (
     <section
-      aria-labelledby="held-title"
+      aria-labelledby={titleId}
       className="flex flex-wrap items-center gap-3 rounded-xl bg-st-warn-bg px-5 py-[18px] text-[14px] leading-[22px]"
     >
       <PauseCircleIcon className="self-start text-st-warn md:self-center" />
       <div className="flex min-w-0 flex-[1_1_460px] flex-col gap-1">
-        <h2 id="held-title" className="text-md tabular-nums">
+        <h2 id={titleId} className="text-md tabular-nums">
           {t('Paused first: {n} photos were deleted in iCloud at once', {
             n,
             count: held.count,

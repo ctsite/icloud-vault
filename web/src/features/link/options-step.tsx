@@ -31,6 +31,7 @@ import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { RowButton } from '@/components/ui/row-link'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { AlertCircleIcon } from '@/components/icons/icons'
 import { useLayoutPreview } from '@/api/link'
 import { fieldMessage } from '@/api/errors'
@@ -378,6 +379,25 @@ export function OptionsStep({ frame, draft, update, next }: StepProps) {
               </span>
             </span>
           </RowButton>
+        </div>
+        <div className="flex items-start gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span id="link-shared-albums" className="text-sm font-semibold">
+              {t('Sync shared albums')}
+            </span>
+            <span id="link-shared-albums-hint" className="text-cap text-muted-foreground">
+              {t(
+                'Albums others share with this account, and those it shares. They are in "Shared albums" in Albums, not in the timeline.',
+              )}
+            </span>
+          </span>
+          <Switch
+            aria-labelledby="link-shared-albums"
+            aria-describedby="link-shared-albums-hint"
+            checked={draft.sharedAlbums}
+            onCheckedChange={(sharedAlbums) => update({ sharedAlbums })}
+            className="mt-1"
+          />
         </div>
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
