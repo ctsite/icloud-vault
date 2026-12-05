@@ -124,7 +124,10 @@ verification, the super administrator), [accounts.md](accounts.md) (access:
 removing photos from the vault, restoring and clearing them),
 [files.md](files.md) (`files.enable`, `files.disable`, `files.update`,
 `files.trash`, `files.restore`, `files.purge`: the backup of files and its
-trash; `access.files_grant`, `access.files_revoke`: who sees the files), the session
+trash; `access.files_grant`, `access.files_revoke`: who sees the files),
+[shared-albums.md](shared-albums.md) (`deletions.confirm`,
+`deletions.dismiss` with `detail.what: 'shared_album'`: what a shared album
+held back), the session
 endpoints (`auth.sign_in`, `auth.sign_in_failed`, `auth.locked`, …) and
 settings (`settings.update`, `network.apply`, …), the notification channels
 (`channel.create`, `channel.update`, `channel.delete`, worded by the server

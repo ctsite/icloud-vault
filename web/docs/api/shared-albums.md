@@ -118,12 +118,15 @@ the items of that copy.
   page that begins with it.
 - The other filters apply as on every list. `area=trash` lists the copy's
   items in the vault's trash.
-- Not with `album`, `library` or `sharedAlbums`: `422 validation.failed`
-  (field `sharedAlbum`).
+- Not with `album` or `library`: `422 validation.failed` (field
+  `sharedAlbum`); not with `sharedAlbums` (field `sharedAlbums`).
+- `around={id}` pages around an item of the album (the viewer opened from
+  it), as on every list.
 
 Shared album items are never in the timeline, the albums, the shared
-library or the smart albums of the photo library. The vault's trash (`area=trash` without these parameters) lists them with
-the rest ([trash.md](trash.md)).
+library or the smart albums of the photo library. The vault's trash
+(`area=trash` without these parameters) lists them with the rest
+([trash.md](trash.md)).
 
 ## Search
 

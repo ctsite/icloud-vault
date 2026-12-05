@@ -255,6 +255,30 @@ async fn shared_albums_are_listed_opened_and_kept_from_others() {
     let r = get("/api/v1/library/assets".into()).await;
     assert_eq!(r.body["items"].as_array().unwrap().len(), 2);
 
+    // A viewer sees the album but may neither remove it nor decide what
+    // it holds back; the super administrator, a viewer here too, may not
+    // remove it either (it is not theirs).
+    let bob_id = my_id(&bob).await;
+    let r = ann
+        .put(&format!("/api/v1/accounts/{a}/viewers/{bob_id}"), json!({}))
+        .await;
+    assert!(r.status < 300, "{}", r.text);
+    assert_eq!(album_list(&bob).await.len(), 2);
+    for c in [&bob, &root] {
+        let r = c
+            .post_empty(&format!("/api/v1/shared-albums/{lid}/remove"))
+            .await;
+        assert_eq!((r.status, r.code()), (403, "library.remove_forbidden"));
+    }
+    let r = bob
+        .post_empty(&format!("/api/v1/shared-albums/{lid}/held/keep"))
+        .await;
+    assert_eq!(r.status, 403, "{}", r.text);
+    assert_eq!(
+        ann.get(&format!("/api/v1/shared-albums/{lid}")).await.body["count"],
+        2
+    );
+
     // Removing an album from the vault: its items go to the vault's trash.
     let r = ann
         .post_empty(&format!("/api/v1/shared-albums/{lid}/remove"))
@@ -339,10 +363,24 @@ async fn following_deletions_waits_for_the_owner_and_the_switch_keeps_albums_out
     assert_eq!(note["needsAction"], true);
     assert_eq!(note["title"], "{account} is on hold");
 
+    // An administrator who does not see the account's photos sees the
+    // figures without names, no album, and may decide.
+    let acc = account(&root, &a).await;
+    let held = acc["sharedAlbums"]["held"].as_array().unwrap();
+    assert_eq!(held.len(), 2);
+    assert!(held.iter().all(|h| h["name"].is_null()), "{held:?}");
+    assert_eq!(album_list(&root).await, Vec::<Value>::new());
+    assert_eq!(
+        root.get(&format!("/api/v1/shared-albums/{lid}"))
+            .await
+            .status,
+        404
+    );
+
     // Others cannot decide; deciding twice finds nothing.
     let keep = format!("/api/v1/shared-albums/{lid}/held/keep");
     assert_eq!(bob.post_empty(&keep).await.status, 404);
-    let r = ann.post_empty(&keep).await;
+    let r = root.post_empty(&keep).await;
     assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(r.body, json!({"removed": 0, "kept": 2}));
     let r = ann.post_empty(&keep).await;
@@ -409,4 +447,137 @@ async fn following_deletions_waits_for_the_owner_and_the_switch_keeps_albums_out
         acc["sharedAlbums"]["blocked"]["code"],
         "shared_albums.needs_account_folder"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_album_in_two_accounts_is_one_card_read_by_batches_and_removed_from_both() {
+    let fake = Fake::start();
+    fake.add_photos(10, 1);
+    let lisbon = fake.shared_collection("Lisbon", true);
+    fake.collection_photo(&lisbon, 1, ME, 1);
+    fake.collection_photo(&lisbon, 2, ME, 1);
+    fake.collection_photo(&lisbon, 3, &other_user(1), 2);
+    // Both of ann's Apple IDs have the album (the fake gives every account
+    // the same shared albums).
+    fake.add_apple_account(AppleAccount::new("ann@example.invalid", PW));
+    fake.add_apple_account(AppleAccount::new("ann.two@example.invalid", PW));
+    let t = TestServer::with_fake_media(&fake, media_without_tools(), |_| {}).await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    let mut accounts = Vec::new();
+    for apple_id in ["ann@example.invalid", "ann.two@example.invalid"] {
+        let a = link_account(&t, &fake, &ann, apple_id, PW, json!({"firstRun": "none"})).await;
+        sync_now(&ann, &a).await;
+        settled(&ann, &a, "ok").await;
+        accounts.push(a);
+    }
+
+    // One card, both copies behind it.
+    let items = album_list(&ann).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let card = &items[0];
+    assert_eq!(card["count"], 3);
+    let copies = card["copies"].as_array().unwrap();
+    assert_eq!(copies.len(), 2);
+    let mut copy_accounts: Vec<&str> = copies
+        .iter()
+        .map(|c| c["accountId"].as_str().unwrap())
+        .collect();
+    copy_accounts.sort_unstable();
+    let mut want: Vec<&str> = accounts.iter().map(String::as_str).collect();
+    want.sort_unstable();
+    assert_eq!(copy_accounts, want);
+    let id = card["id"].as_str().unwrap().to_owned();
+    let opening = card["accountId"].as_str().unwrap().to_owned();
+    let other = accounts.iter().find(|a| **a != opening).unwrap().clone();
+
+    // Batches, newest first, each opening its page.
+    let d = ann.get(&format!("/api/v1/shared-albums/{id}")).await.body;
+    let batches = d["batches"].as_array().unwrap();
+    assert_eq!(
+        batches
+            .iter()
+            .map(|b| b["count"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert_eq!(batches[0]["byAccount"], false);
+    assert_eq!(batches[1]["byAccount"], true);
+    let filename = |id: String| {
+        let ann = ann.clone();
+        async move {
+            ann.get(&format!("/api/v1/assets/{id}")).await.body["master"]["filename"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let page = ann
+        .get(&format!(
+            "/api/v1/library/assets?sharedAlbum={id}&after={}",
+            batches[1]["after"].as_str().unwrap()
+        ))
+        .await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    let first = page.body["items"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(filename(first).await, "IMG_0002.HEIC");
+
+    // The newest addition first; buckets and paging around an item.
+    let page = ann
+        .get(&format!("/api/v1/library/assets?sharedAlbum={id}"))
+        .await
+        .body;
+    let ids: Vec<String> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(filename(ids[0].clone()).await, "IMG_0003.HEIC");
+    for query in [
+        format!("sharedAlbum={id}&granularity=none"),
+        "sharedAlbums=true&granularity=month".to_owned(),
+    ] {
+        let r = ann.get(&format!("/api/v1/library/buckets?{query}")).await;
+        assert_eq!(r.status, 200, "{query}: {}", r.text);
+        assert_eq!(r.body["total"], 3, "{query}: {}", r.text);
+    }
+    let r = ann
+        .get(&format!(
+            "/api/v1/library/assets?sharedAlbum={id}&around={}",
+            ids[1]
+        ))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert!(
+        r.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == ids[1].as_str())
+    );
+
+    // The viewer names the user's other account that has it too.
+    let r = ann.get(&format!("/api/v1/assets/{}", ids[0])).await;
+    assert_eq!(
+        r.body["sharedAlbum"]["otherAccountIds"],
+        json!([other.as_str()])
+    );
+
+    // Removing it empties both copies.
+    let r = ann
+        .post_empty(&format!("/api/v1/shared-albums/{id}/remove"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(r.body, json!({"removed": 6, "copies": 2}));
+    for c in copies {
+        let r = ann
+            .get(&format!(
+                "/api/v1/shared-albums/{}",
+                c["id"].as_str().unwrap()
+            ))
+            .await;
+        assert_eq!(r.body["count"], 0, "{}", r.text);
+    }
 }

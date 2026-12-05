@@ -1,4 +1,5 @@
 {
+  "A shared album is no longer shared with this account. Its {count} items stay in the vault until you decide.": "有一本共享的相簿已經不再和這個帳號共享，裡面的{count}個項目先留在保管庫，等你決定。",
   "A sync is already running for this account.": "這個帳號已經在同步了。",
   "Apple asked to slow down, so this sync stopped. The next one tries again.": "Apple 要求放慢速度，這次同步先停下來，下次同步會再試。",
   "Apple asked to slow down. Wait {days} days before syncing this account again; trying sooner only makes the wait longer.": "Apple 要求放慢速度。請等{days}天再同步這個帳號；太早再試只會等得更久。",
@@ -95,6 +96,7 @@
   "{count} file of {account} was deleted from the NAS after {days} days in the trash.": "{account}的{count}個檔案在垃圾桶放滿{days}天，已從 NAS 上刪除。",
   "{count} files of {account} were deleted from the NAS after {days} days in the trash.": "{account}的{count}個檔案在垃圾桶放滿{days}天，已從 NAS 上刪除。",
   "{count} files were deleted in iCloud at once, so mirror mode paused until you decide.": "iCloud 上一次刪除了{count}個檔案，鏡像模式先暫停，等你確認。",
+  "{count} items left a shared album in iCloud at once, so they stay in the vault until you decide.": "iCloud 上一本共享的相簿一次少了{count}個項目，它們先留在保管庫，等你決定。",
   "{count} passkey still signs in as {user}. If you don't recognise it, remove it in Settings and administration › Sign-in and security.": "還有{count}把 Passkey 可以用{user}的身分登入。如果認不得它，請到「設定與管理 › 登入與安全」移除。",
   "{count} passkeys still sign in as {user}. Remove any you don't recognise in Settings and administration › Sign-in and security.": "還有{count}把 Passkey 可以用{user}的身分登入。認不得的請到「設定與管理 › 登入與安全」移除。",
   "{count} photo is in Recently Deleted in iCloud, which clears it after {days} days. The vault keeps it.": "{count}張照片在 iCloud 的「最近刪除」，iCloud 會在{days}天後清除。保管庫會保留它。",
@@ -106,7 +108,5 @@
   "{owner} just linked this account. Photos will appear as they arrive.": "{owner}剛連結這個帳號，照片會陸續出現。",
   "{path} already exists and is not this account's folder, so nothing moved. The account syncs in its old place. Rename or move that folder, or choose another account folder.": "{path}已經存在，而且不是這個帳號的資料夾。為了不蓋掉裡面的東西，這個帳號沒有搬，照常在原來的位置同步。請把那個資料夾改名或移走，或選別的帳號資料夾。",
   "{path} is not there, so nothing moved. Check that its volume is mounted, then try again.": "找不到{path}，所以什麼都沒有搬。請確認它的磁碟區已經掛載，再試一次。",
-  "{path} overlaps another account's folders, so nothing moved. The account syncs in its old place. Choose another account folder.": "{path}和另一個帳號的資料夾重疊，所以什麼都沒有搬，這個帳號照常在原來的位置同步。請選別的帳號資料夾。",
-  "A shared album is no longer shared with this account. Its {count} items stay in the vault until you decide.": "有一本共享的相簿已經不再和這個帳號共享，裡面的{count}個項目先留在保管庫，等你決定。",
-  "{count} items left a shared album in iCloud at once, so they stay in the vault until you decide.": "iCloud 上一本共享的相簿一次少了{count}個項目，它們先留在保管庫，等你決定。"
+  "{path} overlaps another account's folders, so nothing moved. The account syncs in its old place. Choose another account folder.": "{path}和另一個帳號的資料夾重疊，所以什麼都沒有搬，這個帳號照常在原來的位置同步。請選別的帳號資料夾。"
 }
