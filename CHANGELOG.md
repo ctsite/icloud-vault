@@ -11,6 +11,102 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
+## 0.2.0 - 2026-12-05
+
+Each iCloud account keeps what it backs up in one account folder, and
+accounts linked before move into theirs after the upgrade; iCloud's shared
+albums come along; everyone sees only their own accounts and those shared
+with them, and the super administrator can sign in as another user.
+
+### Added
+
+- Account folders: each iCloud account keeps what it backs up in one
+  folder, by default `<root>/<owner's user name>/<Apple ID>` (with `-china`
+  after the Apple ID for an account of iCloud in China mainland), with
+  `photos/`, `files/` and `shared-albums/` inside. Linking an account shows
+  the folder it will use, and it can be changed there. The backup of
+  iCloud Drive goes to the account folder's `files/` without asking for a
+  folder. When an account is given to another owner, its folder moves
+  along (renamed, not copied), unless it was chosen by hand. Accounts
+  linked with an earlier version move into theirs after the upgrade (see
+  "Before you upgrade"); the account's page shows the move while it waits,
+  runs and ends, and says why if it could not.
+- Shared albums: the albums an iCloud account owns or subscribes to in
+  Photos' Shared Albums are synced into the account folder's
+  `shared-albums/`, one folder per album, and shown as a section of their
+  own on the albums page, with who added which photos when, the album's
+  members, and its photos in the viewer and in the search. Photos that
+  leave a shared album in iCloud stay in the vault; an account can follow
+  iCloud's deletions in its shared albums instead (off by default), which
+  stops and asks first when a whole album or many photos at once would go.
+  An album no longer shared with the account stays, marked "Not shared
+  now". The same album in two accounts is kept once per account and shown
+  as one album to anyone who sees both. Shared albums are a setting of the
+  account, on by default, and are kept only in an account folder: an
+  account linked before the upgrade gets them once it has moved into its
+  folder. They are never sent to integrations, and API tokens do not see
+  them.
+- Signing in as another user: the super administrator can use the website
+  as any other user, after confirming with their own password or passkey
+  (not asked again within 15 minutes). A banner shows it on every page,
+  with the way back. The person is not told; the audit log records the
+  start and the end, and everything done meanwhile as "A as B". Sign-in
+  security, freeing up iCloud storage, API tokens and webhooks are not
+  available while signed in as someone, and hidden photos ask for the super
+  administrator's own password.
+- The audit log can be filtered by person (what they did and what was done
+  as them) and by signing in as someone.
+- The users pages show when each user last used the website.
+- The command line's `account folders list`, and `account folders
+  restore-old-layout` for going back to an earlier version.
+
+### Fixed
+
+- When Vault for iCloud stops signing in to an Apple ID for a while (two
+  sign-ins Apple refused within a day, too many sign-ins of one Apple ID or
+  of the whole service within an hour), the website now says that it is
+  Vault for iCloud pausing, not Apple, why, and until when (in local
+  time), with a link to icloud.com to check the password. Apple's refusals
+  with a code Vault for iCloud does not know are shown with that code, so
+  it can be reported, and count towards the pause.
+
+### Before you upgrade
+
+- Nobody sees other people's iCloud accounts any more, the super
+  administrator included: everyone sees their own accounts and those
+  shared with them. Administrators still manage every account's settings
+  and syncing, but without its photos and files; to see someone's photos,
+  the super administrator signs in as them, or the owner shares the
+  account. Administrators can no longer give themselves access to an
+  account: the access they gave themselves with an earlier version is
+  taken back at the upgrade, each recorded in the audit log. The super
+  administrator's API tokens and webhooks narrow the same way, to the
+  accounts the super administrator owns or that are shared with them.
+- After the upgrade, accounts linked with an earlier version move into
+  their account folders, once, by renaming on the same volume: ten minutes
+  after the new version starts at the earliest, and only once the upgrade
+  can no longer be rolled back. Until then they sync as before; each
+  pauses only while its own folders move (usually under a minute). If
+  something is in the way (a folder that exists, another volume, a
+  symbolic link), that account stays where it was and keeps syncing, and
+  its page says why. Update backup jobs or other programs that use the old
+  paths.
+- Before going back to an earlier version, stop the service and move the
+  accounts back with `account folders restore-old-layout`, then put back
+  the database copied before the upgrade
+  ([going back to an earlier version](https://github.com/ctsite/icloud-vault/blob/main/docs/upgrades.md#going-back-to-an-earlier-version)).
+  Files backed up from iCloud Drive after the upgrade by an account that
+  had no files backup before stay in its account folder's `files/`; before
+  upgrading again, move that folder away, or that account's move will
+  stop on it (its page then offers to choose another account folder).
+- API: `POST /api/v1/accounts` takes `accountFolder` and refuses
+  `backupFolder`; `PUT /api/v1/accounts/{id}/files` no longer needs
+  `folder`. The command line's `account add` takes `--folder` instead of
+  `--backup-dir`. Requests that carry `X-Session-User` get `409
+  auth.user_changed` when the session is someone else's by then.
+
+Requires package: 0.1.2
+
 ## 0.1.4 - 2026-12-01
 
 Videos play on iPhone and iPad, and the album pages no longer open on a

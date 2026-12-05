@@ -88,5 +88,6 @@ own repository, tagged `v<package version>`, with the file
 `icloud-vault-qnap_<version>_x86_64.qpkg` attached; its manager accepts
 package upgrades only from there, and takes the file's SHA-256 from
 GitHub's checksum of the file or from a line `<sha256>  <file name>` in the
-notes. The package's version is its own; the service version it installs by
-default is set when it is built.
+notes. The package's version is its own. A new install pulls the newest
+service release the package can run, by its digest; the version set when
+the package is built is installed only when GitHub can't be asked.

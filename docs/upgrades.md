@@ -153,7 +153,10 @@ back by hand after a successful upgrade:
    recorded before its move, by renaming as before; accounts linked with the
    newer version are left alone (the earlier version does not know them),
    and files backed up from iCloud Drive since stay in the account folder's
-   `files/` when the account had none before.
+   `files/` when the account had none before. Move that `files/` folder
+   away before upgrading again: otherwise that account's move into its
+   account folder stops on it, and its page says why (and offers to choose
+   another account folder).
 3. If the newer version changed the database's structure, an older version
    refuses to start with it (the log says the schema is newer than it
    knows). Put back the copy made before the upgrade: in `/data`, move

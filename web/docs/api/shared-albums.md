@@ -239,7 +239,10 @@ account's trash period; iCloud is not touched). While the album is shared,
 new items still come. The owner of every copy's account; if the user does
 not own one of them, nothing is removed and the answer is
 `403 library.remove_forbidden`. `404 not_found` for an album the user does
-not see. Audited per account as removing items ([trash.md](trash.md)).
+not see. `409 sync.already_running` when one of the accounts syncs: the
+copies are removed one account at a time, so those before it may be in the
+trash already; the website loads the album again, and asking again
+finishes it. Audited per account as removing items ([trash.md](trash.md)).
 
 ## Messages
 
