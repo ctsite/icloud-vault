@@ -450,20 +450,24 @@ pub(crate) async fn load(state: &AppState, s: &SessionAuth, id: &str) -> ApiResu
     let me = s.user.id;
     let found = state
         .db(move |c| {
-            let r = c.reader()?;
-            let Some(account) = r.account(id)? else {
-                return Ok(None);
-            };
-            let grants = r.account_grants(id)?;
-            let users: HashMap<UserId, User> = r.users()?.into_iter().map(|u| (u.id, u)).collect();
-            let files = r.files_config(id)?.map(|f| (f, r.drive_figures(id)));
-            let files = match files {
-                Some((f, Ok(d))) => Some((f, d)),
-                Some((_, Err(e))) => return Err(e),
-                None => None,
-            };
-            let moved = crate::routes::folders::shown(r.latest_folder_move(id)?);
-            Ok(Some((account, grants, users, files, moved)))
+            // One snapshot: the account's folders and its latest move agree
+            // even when the move finishes in between.
+            c.reader()?.consistent(|r| {
+                let Some(account) = r.account(id)? else {
+                    return Ok(None);
+                };
+                let grants = r.account_grants(id)?;
+                let users: HashMap<UserId, User> =
+                    r.users()?.into_iter().map(|u| (u.id, u)).collect();
+                let files = r.files_config(id)?.map(|f| (f, r.drive_figures(id)));
+                let files = match files {
+                    Some((f, Ok(d))) => Some((f, d)),
+                    Some((_, Err(e))) => return Err(e),
+                    None => None,
+                };
+                let moved = crate::routes::folders::shown(r.latest_folder_move(id)?);
+                Ok(Some((account, grants, users, files, moved)))
+            })
         })
         .await?;
     let Some((account, grants, users, files, folder_move)) = found else {
@@ -936,28 +940,31 @@ pub async fn list_accounts(
     let now = state.now_ms();
     let rows = state
         .db(move |c| {
-            let r = c.reader()?;
-            let users: HashMap<UserId, User> = r.users()?.into_iter().map(|u| (u.id, u)).collect();
-            let mut out = Vec::new();
-            for a in r.accounts()? {
-                let grants = r.account_grants(a.id)?;
-                let figures = r.account_figures(a.id)?;
-                let files = match r.files_config(a.id)? {
-                    Some(f) => Some((f, r.drive_figures(a.id)?)),
-                    None => None,
-                };
-                let held = if a.deletions_held_at.is_some() {
-                    Some(
-                        r.mirror_summary(a.id, a.policy.mirror_before(now).unwrap_or(0))?
-                            .due,
-                    )
-                } else {
-                    None
-                };
-                let moved = crate::routes::folders::shown(r.latest_folder_move(a.id)?);
-                out.push((a, grants, figures.items, held, files, moved));
-            }
-            Ok((out, users))
+            // One snapshot, as for one account (see `load`).
+            c.reader()?.consistent(|r| {
+                let users: HashMap<UserId, User> =
+                    r.users()?.into_iter().map(|u| (u.id, u)).collect();
+                let mut out = Vec::new();
+                for a in r.accounts()? {
+                    let grants = r.account_grants(a.id)?;
+                    let figures = r.account_figures(a.id)?;
+                    let files = match r.files_config(a.id)? {
+                        Some(f) => Some((f, r.drive_figures(a.id)?)),
+                        None => None,
+                    };
+                    let held = if a.deletions_held_at.is_some() {
+                        Some(
+                            r.mirror_summary(a.id, a.policy.mirror_before(now).unwrap_or(0))?
+                                .due,
+                        )
+                    } else {
+                        None
+                    };
+                    let moved = crate::routes::folders::shown(r.latest_folder_move(a.id)?);
+                    out.push((a, grants, figures.items, held, files, moved));
+                }
+                Ok((out, users))
+            })
         })
         .await?;
     let (rows, users) = rows;

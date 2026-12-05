@@ -368,12 +368,23 @@ pub struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// Runs `f` inside one read transaction.
+    /// Runs `f` inside one read transaction. Inside one already open (see
+    /// [`Reader::consistent`]) it joins that one.
     pub(crate) fn snapshot<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        if !self.conn.is_autocommit() {
+            return f(&self.conn);
+        }
         let tx = self.conn.unchecked_transaction()?;
         let out = f(&tx)?;
         tx.finish()?;
         Ok(out)
+    }
+
+    /// Runs several reads in one read transaction, so they all see the
+    /// same snapshot even when a write commits between them (an account
+    /// and its latest folder move, for example).
+    pub fn consistent<T>(&self, f: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        self.snapshot(|_| f(self))
     }
 
     #[cfg(test)]
@@ -476,6 +487,50 @@ mod tests {
             })
             .unwrap();
         assert_eq!(v, "2");
+    }
+
+    #[test]
+    fn reads_in_one_consistent_call_keep_their_snapshot_while_a_write_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open(dir.path().join("c.db")).unwrap();
+        let set = |sql: &str| {
+            let mut w = catalog.writer().unwrap();
+            let tx = w.tx().unwrap();
+            tx.execute(sql, []).unwrap();
+            tx.commit().unwrap();
+        };
+        let read = |r: &Reader<'_>| -> Result<String> {
+            r.snapshot(|c| {
+                Ok(
+                    c.query_row("SELECT value FROM settings WHERE key = 'a'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+        };
+        set("INSERT INTO settings (key, value, updated_at) VALUES ('a', '1', 0)");
+        let r = catalog.reader().unwrap();
+        let (before, after) = r
+            .consistent(|r| {
+                let before = read(r)?;
+                // A write commits between two reads of the same call.
+                set("UPDATE settings SET value = '2' WHERE key = 'a'");
+                Ok((before, read(r)?))
+            })
+            .unwrap();
+        assert_eq!((before.as_str(), after.as_str()), ("1", "1"));
+        // Once the call ends, reads see the commit; a failed call ends its
+        // transaction too.
+        assert!(r.conn().is_autocommit());
+        assert_eq!(read(&r).unwrap(), "2");
+        let err = r
+            .consistent(|r| {
+                read(r)?;
+                Err::<(), _>(Error::Invalid("stop".into()))
+            })
+            .unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)), "{err}");
+        assert!(r.conn().is_autocommit());
     }
 
     #[test]
