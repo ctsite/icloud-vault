@@ -5,14 +5,29 @@
  * their size), and, in "All", the first photos as a strip above the files.
  */
 import { useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { libraryApi, libraryKeys } from '@/api/library'
-import type { FileSearchRow, SearchScope } from '@/api/types'
+import type { FileSearchRow } from '@/api/types'
 import { paths } from '@/app/paths'
-import { ChevronRightIcon } from '@/components/icons/icons'
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FolderIcon,
+  PhotoIcon,
+  SearchIcon,
+  UsersIcon,
+} from '@/components/icons/icons'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { FileGlyph } from '@/features/files/file-glyph'
 import { driveName } from '@/features/files/text'
@@ -21,33 +36,145 @@ import { viewerHref, type ListSource } from '@/features/library/list-source'
 import { formatBytes, formatDay, formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 
+import type { SearchTab } from './search-state'
+
 /** All, photos, or files, with how many each finds. */
+export interface ScopeCounts {
+  photos: number | undefined
+  /** Absent when the user has no shared albums: no such choice. */
+  shared?: number | undefined
+  /** Absent when the user sees no files: no such choice. */
+  files?: number | undefined
+  /** Which parts there are to choose from. */
+  withShared: boolean
+  withFiles: boolean
+}
+
+/** How many all of them find: the sum once every part has answered. */
+function allCount({ photos, shared, files, withShared, withFiles }: ScopeCounts) {
+  if (photos === undefined) return undefined
+  if (withShared && shared === undefined) return undefined
+  if (withFiles && files === undefined) return undefined
+  return photos + (withShared ? (shared ?? 0) : 0) + (withFiles ? (files ?? 0) : 0)
+}
+
 export function ScopeChoice({
   scope,
-  photos,
-  files,
+  counts,
   onChange,
 }: {
-  scope: SearchScope
-  photos: number | undefined
-  files: number | undefined
-  onChange: (scope: SearchScope) => void
+  scope: SearchTab
+  counts: ScopeCounts
+  onChange: (scope: SearchTab) => void
 }) {
   const { t } = useTranslation()
   const count = (n: number | undefined) => (n === undefined ? '' : formatNumber(n))
   const label = (text: string, n: string) => (n ? t('{label} {n}', { label: text, n }) : text)
-  const all = photos !== undefined && files !== undefined ? photos + files : undefined
   return (
-    <SegmentedControl<SearchScope>
+    <SegmentedControl<SearchTab>
       aria-label={t('What to search')}
       value={scope}
       onValueChange={onChange}
       options={[
-        { value: 'all', label: label(t('All'), count(all)) },
-        { value: 'photos', label: label(t('Photos'), count(photos)) },
-        { value: 'files', label: label(t('Files'), count(files)) },
+        { value: 'all', label: label(t('All'), count(allCount(counts))) },
+        { value: 'photos', label: label(t('Photos'), count(counts.photos)) },
+        ...(counts.withShared
+          ? [{ value: 'shared' as const, label: label(t('Shared albums'), count(counts.shared)) }]
+          : []),
+        ...(counts.withFiles
+          ? [{ value: 'files' as const, label: label(t('Files'), count(counts.files)) }]
+          : []),
       ]}
     />
+  )
+}
+
+/**
+ * The phone's choice of what is searched when there are shared albums: a
+ * button with the chosen part and its count, opening the parts as a menu.
+ */
+export function ScopeMenu({
+  scope,
+  counts,
+  onChange,
+}: {
+  scope: SearchTab
+  counts: ScopeCounts
+  onChange: (scope: SearchTab) => void
+}) {
+  const { t } = useTranslation()
+  const parts: {
+    value: SearchTab
+    name: string
+    icon: ReactNode
+    n: number | undefined
+    note?: string
+  }[] = [
+    { value: 'all', name: t('All'), icon: <SearchIcon size={20} />, n: allCount(counts) },
+    { value: 'photos', name: t('Photos'), icon: <PhotoIcon size={20} />, n: counts.photos },
+    ...(counts.withShared
+      ? [
+          {
+            value: 'shared' as const,
+            name: t('Shared albums'),
+            icon: <UsersIcon size={20} />,
+            n: counts.shared,
+            note: t('Photos not in the library'),
+          },
+        ]
+      : []),
+    ...(counts.withFiles
+      ? [
+          {
+            value: 'files' as const,
+            name: t('Files'),
+            icon: <FolderIcon size={20} />,
+            n: counts.files,
+          },
+        ]
+      : []),
+  ]
+  const chosen = parts.find((part) => part.value === scope) ?? parts[0]
+  const shown =
+    chosen?.n === undefined
+      ? chosen?.name
+      : t('{label} {n}', { label: chosen.name, n: formatNumber(chosen.n) })
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={t('What to search: {scope}', { scope: shown ?? '' })}
+          className="inline-flex h-11 shrink-0 items-center gap-1 rounded-full bg-glass-selected pr-2.5 pl-3.5 text-[14px] font-semibold text-primary shadow-e1 tabular-nums"
+        >
+          {shown}
+          <ChevronDownIcon size={16} />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-[280px] max-w-[calc(100vw-32px)]">
+        <DropdownMenuRadioGroup
+          value={scope}
+          onValueChange={(value) => onChange(value as SearchTab)}
+        >
+          {parts.map((part) => (
+            <DropdownMenuRadioItem key={part.value} value={part.value} className="min-h-11">
+              {part.icon}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span>{part.name}</span>
+                {part.note ? (
+                  <span className="text-cap text-muted-foreground">{part.note}</span>
+                ) : null}
+              </span>
+              {part.n !== undefined ? (
+                <span className="text-sm text-muted-foreground tabular-nums">
+                  {formatNumber(part.n)}
+                </span>
+              ) : null}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -119,22 +246,28 @@ export function ResultsPart({
   id,
   title,
   count,
+  note,
   onAll,
 }: {
   id: string
   title: string
   count: number
+  /** A sentence after the count: what the part is. */
+  note?: string
   onAll?: () => void
 }) {
   const { t } = useTranslation()
   return (
     <div className="flex items-center gap-3">
-      <h3 id={id} className="flex-1 text-md">
-        {title}{' '}
-        <span className="text-sm font-normal text-muted-foreground tabular-nums">
-          {formatNumber(count)}
-        </span>
-      </h3>
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <h3 id={id} className="text-md">
+          {title}{' '}
+          <span className="text-sm font-normal text-muted-foreground tabular-nums">
+            {formatNumber(count)}
+          </span>
+        </h3>
+        {note ? <p className="text-cap text-muted-foreground">{note}</p> : null}
+      </div>
       {onAll ? (
         <Button variant="ghost" size="sm" onClick={onAll}>
           {t('See all {n}', { n: formatNumber(count) })}

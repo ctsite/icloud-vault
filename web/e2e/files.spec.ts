@@ -457,7 +457,10 @@ test.describe('search over files', () => {
 
   test('with nothing backed up, files find nothing', async ({ page }) => {
     await open(page, '/search?q=tax', 'super-admin', 'files-off')
-    await expect(page.getByRole('heading', { name: zhT('“{q}”', { q: 'tax' }) })).toBeVisible()
+    // The results' own heading (the empty state's heading quotes the words too).
+    await expect(
+      page.getByRole('heading', { level: 2, name: zhT('“{q}”', { q: 'tax' }) }),
+    ).toBeVisible()
     // Owners always see their files, turned on or not, so the choice stays; with nothing backed up it finds none.
     await expect(page.getByTestId('file-result')).toHaveCount(0)
   })

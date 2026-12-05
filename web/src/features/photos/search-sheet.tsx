@@ -5,7 +5,7 @@
  * stored, the accounts, the camera, the location, the integration a label
  * came from and favourites; its button shows how many items there are.
  */
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useFacets, useSearchOptions } from '@/api/albums'
@@ -43,10 +43,13 @@ export function SearchPhoneToolbar({
   state,
   accounts,
   onChange,
+  leading,
 }: {
   state: SearchState
   accounts: readonly AccountSummary[]
   onChange: (next: SearchState) => void
+  /** Before the filters (what is searched, when there are shared albums). */
+  leading?: ReactNode
 }) {
   const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -78,7 +81,8 @@ export function SearchPhoneToolbar({
         className="glass pointer-events-auto flex min-h-[52px] items-center gap-1 rounded-[26px] p-1"
       >
         <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]">
-          {applied.length === 0 ? (
+          {leading}
+          {applied.length === 0 && !leading ? (
             <button
               type="button"
               onClick={() => setOpen(true)}

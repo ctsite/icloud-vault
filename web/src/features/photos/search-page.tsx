@@ -1,11 +1,13 @@
+import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 
 import { useSuggestions } from '@/api/albums'
 import { useFileSearch, useSeesFiles } from '@/api/files'
-import { useBuckets } from '@/api/library'
+import { bucketsQuery, useBuckets } from '@/api/library'
 import { useAccounts, useCurrentUser } from '@/api/queries'
+import { useSharedAlbums } from '@/api/shared-albums'
 import type { AccountSummary, FileSearchRow } from '@/api/types'
 import { paths } from '@/app/paths'
 import {
@@ -36,19 +38,31 @@ import { SelectButton } from './list-chrome'
 import { forgetSearches, recentSearches, rememberSearch } from './recent-searches'
 import { SearchBox } from './search-box'
 import { applyOption, recentLabel, suggestionGroups } from './search-options'
-import { FileResultList, PhotoStrip, ResultsPart, ScopeChoice } from './search-files'
+import {
+  FileResultList,
+  PhotoStrip,
+  ResultsPart,
+  ScopeChoice,
+  ScopeMenu,
+  type ScopeCounts,
+} from './search-files'
+import { SharedPart, SharedResults } from './search-shared'
 import { SearchPhoneToolbar } from './search-sheet'
 import {
   emptySearch,
   filterCount,
   isSearching,
+  libraryFilters,
   nextDay,
   photoFilters,
   readSearch,
   searchSource,
+  sharedSource,
+  withoutLibraryFilters,
   withoutPhotoFilters,
   writeSearch,
   type SearchState,
+  type SearchTab,
 } from './search-state'
 import { SearchToolbar } from './search-toolbar'
 import { dateText, moreCount } from './search-words'
@@ -68,15 +82,32 @@ export function Component() {
   const accounts = useAccounts().data?.items.filter((a) => a.status !== 'disabled') ?? []
   const [params, setParams] = useSearchParams()
   const asked = useMemo(() => readSearch(params), [params])
-  // Those who see no files search photos only, with no choice to make.
+  // Those who see no files and have no shared albums search photos only, with no choice to make.
   const seesFiles = useSeesFiles()
+  const hasShared = (useSharedAlbums().data?.items.length ?? 0) > 0
+  const offered = (scope: SearchTab) =>
+    scope === 'files' ? seesFiles : scope === 'shared' ? hasShared : true
   const state = useMemo(
-    () => (seesFiles ? asked : { ...asked, scope: 'photos' as const }),
-    [asked, seesFiles],
+    () =>
+      !seesFiles && !hasShared
+        ? { ...asked, scope: 'photos' as const }
+        : (asked.scope === 'files' && !seesFiles) || (asked.scope === 'shared' && !hasShared)
+          ? { ...asked, scope: 'all' as const }
+          : asked,
+    [asked, seesFiles, hasShared],
   )
   const searching = isSearching(state)
   const photosTotal = useBuckets(searchSource(state), 'none').data?.total
   const files = useFoundFiles(state, seesFiles && searching)
+  const sharedTotal = useSharedTotal(state, hasShared && searching)
+  const counts: ScopeCounts = {
+    photos: searching ? photosTotal : undefined,
+    shared: searching ? sharedTotal : undefined,
+    files: searching ? files.total : undefined,
+    withShared: hasShared,
+    withFiles: seesFiles,
+  }
+  const chooses = seesFiles || hasShared
   const [recent, setRecent] = useState(() => recentSearches(user.id))
   const selection = useGridSelection()
   usePageTitle(t('Search'))
@@ -94,7 +125,13 @@ export function Component() {
    */
   const normal = (next: SearchState): SearchState => {
     // Nothing to search for: the start, whatever the tab was.
-    if (!seesFiles || !isSearching(next)) return { ...next, scope: 'all' }
+    if (!chooses || !isSearching(next)) return { ...next, scope: 'all' }
+    if (!offered(next.scope)) next = { ...next, scope: 'all' }
+    // Shared albums' photos have dates, types, accounts and storage, not the rest.
+    if (next.scope === 'shared') {
+      if (next.scope !== state.scope) return withoutLibraryFilters(next)
+      return libraryFilters(next) ? { ...next, scope: 'photos' } : next
+    }
     if (next.scope !== state.scope && next.scope !== 'photos') return withoutPhotoFilters(next)
     if (photoFilters(next) && next.scope !== 'photos') return { ...next, scope: 'photos' }
     return next
@@ -143,11 +180,10 @@ export function Component() {
             accounts={accounts}
             onChange={update}
             leading={
-              seesFiles ? (
+              chooses ? (
                 <ScopeChoice
                   scope={state.scope}
-                  photos={searching ? photosTotal : undefined}
-                  files={searching ? files.total : undefined}
+                  counts={counts}
                   onChange={(scope) => update({ ...state, scope })}
                 />
               ) : undefined
@@ -155,17 +191,30 @@ export function Component() {
           />
         ) : (
           <div className="flex flex-col gap-2">
-            {seesFiles ? (
+            {/* With shared albums four parts do not fit a row: a menu at the start of the filters. */}
+            {seesFiles && !hasShared ? (
               <div className="glass pointer-events-auto flex justify-center rounded-[26px] p-1">
                 <ScopeChoice
                   scope={state.scope}
-                  photos={searching ? photosTotal : undefined}
-                  files={searching ? files.total : undefined}
+                  counts={counts}
                   onChange={(scope) => update({ ...state, scope })}
                 />
               </div>
             ) : null}
-            <SearchPhoneToolbar state={state} accounts={accounts} onChange={update} />
+            <SearchPhoneToolbar
+              state={state}
+              accounts={accounts}
+              onChange={update}
+              leading={
+                hasShared && searching ? (
+                  <ScopeMenu
+                    scope={state.scope}
+                    counts={counts}
+                    onChange={(scope) => update({ ...state, scope })}
+                  />
+                ) : undefined
+              }
+            />
           </div>
         )}
       </BelowTopBar>
@@ -177,10 +226,13 @@ export function Component() {
       >
         {searching && state.scope === 'files' ? (
           <FileResults state={state} files={files} />
-        ) : searching && state.scope === 'all' && files.total > 0 ? (
+        ) : searching && state.scope === 'shared' ? (
+          <SharedResults state={state} selection={selection} />
+        ) : searching && state.scope === 'all' && (files.total > 0 || (sharedTotal ?? 0) > 0) ? (
           <AllResults
             state={state}
             photos={photosTotal ?? 0}
+            shared={sharedTotal ?? 0}
             files={files}
             onChange={update}
             onSearch={search}
@@ -209,6 +261,12 @@ export function Component() {
       </div>
     </>
   )
+}
+
+/** How many photos of shared albums match (none asked for without any shared album). */
+function useSharedTotal(state: SearchState, enabled: boolean): number | undefined {
+  const found = useQuery({ ...bucketsQuery(sharedSource(state), 'none'), enabled })
+  return enabled ? found.data?.total : undefined
 }
 
 interface FoundFiles {
@@ -289,23 +347,34 @@ function FileResults({ state, files }: { state: SearchState; files: FoundFiles }
   )
 }
 
-/** The "All" tab: the photos that match, then the files, each with a way to all of them. */
+/**
+ * The "All" tab: the photos that match, then those of shared albums, then
+ * the files, each with a way to all of them.
+ */
 function AllResults({
   state,
   photos,
+  shared,
   files,
   onChange,
   onSearch,
 }: {
   state: SearchState
   photos: number
+  shared: number
   files: FoundFiles
   onChange: (next: SearchState) => void
   onSearch: (next: SearchState) => void
 }) {
   const { t } = useTranslation()
   const source = searchSource(state)
-  const total = photos + files.total
+  const total = photos + shared + files.total
+  const numbers = {
+    n: formatNumber(total),
+    photos: formatNumber(photos),
+    shared: formatNumber(shared),
+    files: formatNumber(files.total),
+  }
   return (
     <section aria-labelledby="search-results" className="flex flex-col gap-5">
       <div className="flex flex-col gap-1">
@@ -313,11 +382,17 @@ function AllResults({
           {t('“{q}”', { q: state.q })}
         </h2>
         <p className="text-cap text-muted-foreground" aria-live="polite">
-          {t('{n} items match: {photos} photos and videos, {files} files and folders.', {
-            n: formatNumber(total),
-            photos: formatNumber(photos),
-            files: formatNumber(files.total),
-          })}
+          {shared === 0
+            ? t('{n} items match: {photos} photos and videos, {files} files and folders.', numbers)
+            : files.total === 0
+              ? t(
+                  '{n} items match: {photos} photos and videos, {shared} in shared albums.',
+                  numbers,
+                )
+              : t(
+                  '{n} items match: {photos} photos and videos, {shared} in shared albums, {files} files and folders.',
+                  numbers,
+                )}
         </p>
       </div>
       <AlsoMatches state={state} onSearch={onSearch} />
@@ -332,15 +407,24 @@ function AllResults({
           <PhotoStrip source={source} label={t('Photos and videos')} />
         </section>
       ) : null}
-      <section aria-labelledby="search-files" className="flex flex-col gap-2">
-        <ResultsPart
-          id="search-files"
-          title={t('Files')}
-          count={files.total}
-          onAll={files.total > 5 ? () => onChange({ ...state, scope: 'files' }) : undefined}
+      {shared > 0 ? (
+        <SharedPart
+          state={state}
+          count={shared}
+          onAll={() => onChange({ ...state, scope: 'shared' })}
         />
-        <FileResultList rows={files.rows.slice(0, 5)} label={t('Files and folders')} />
-      </section>
+      ) : null}
+      {files.total > 0 ? (
+        <section aria-labelledby="search-files" className="flex flex-col gap-2">
+          <ResultsPart
+            id="search-files"
+            title={t('Files')}
+            count={files.total}
+            onAll={files.total > 5 ? () => onChange({ ...state, scope: 'files' }) : undefined}
+          />
+          <FileResultList rows={files.rows.slice(0, 5)} label={t('Files and folders')} />
+        </section>
+      ) : null}
     </section>
   )
 }

@@ -2928,5 +2928,15 @@
   "A photo in a shared album": "共享相簿裡的照片",
   "Not in the library or the timeline.": "不在圖庫與時間軸裡。",
   "iCloud keeps shared albums in the smaller versions made when they were shared, without the place or the Live Photo video.": "共享的相簿在 iCloud 上保存的是分享時縮小的版本，沒有拍攝地點與 Live Photo 的影片。",
-  "Download {type}": "下載{type}"
+  "Download {type}": "下載{type}",
+  "Photos not in the library": "不在圖庫裡的照片",
+  "What to search: {scope}": "要找的範圍：{scope}",
+  "From_albums": "來自",
+  "Photos not in the library; compares only album names, file names and who added them": "不在圖庫裡的照片；只比對相簿名稱、檔名與加入的人",
+  "Photos in shared albums": "共享相簿裡的照片",
+  "{summary} in shared albums. Their photos are not in the library; compares only album names, file names and who added them.": "共享的相簿裡{summary}。裡面的照片不在圖庫裡；只比對相簿名稱、檔名與加入的人。",
+  "{summary} in shared albums.": "共享的相簿裡{summary}。",
+  "Nothing in shared albums matches.": "共享的相簿裡沒有符合的照片。",
+  "{n} items match: {photos} photos and videos, {shared} in shared albums.": "{n}項符合：{photos}張照片與影片、共享的相簿裡{shared}項。",
+  "{n} items match: {photos} photos and videos, {shared} in shared albums, {files} files and folders.": "{n}項符合：{photos}張照片與影片、共享的相簿裡{shared}項、{files}個檔案與資料夾。"
 }

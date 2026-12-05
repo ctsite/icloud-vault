@@ -3,15 +3,20 @@
  * filters. The address uses an inclusive "to" day, as people read a date
  * range; the list it becomes uses the list's exclusive `until`.
  */
-import type { MediaType, SearchScope } from '@/api/types'
+import type { MediaType } from '@/api/types'
 import { listSource, type ListSource } from '@/features/library/list-source'
 
 export type LocationFilter = 'any' | 'with' | 'without'
 export type StorageFilter = 'all' | 'vault' | 'icloud'
 
+/**
+ * What is searched (docs/api/library.md, "Search scope"): everything
+ * (default), the library's photos, the photos of shared albums, or files.
+ */
+export type SearchTab = 'all' | 'photos' | 'shared' | 'files'
+
 export interface SearchState {
-  /** What is searched: photos and files (default), photos or files (docs/api/library.md, "Search scope"). */
-  scope: SearchScope
+  scope: SearchTab
   q: string
   /** Capture days, `YYYY-MM-DD`, both inclusive; empty when open. */
   from: string
@@ -59,7 +64,7 @@ export function readSearch(params: URLSearchParams): SearchState {
   const storage = params.get('inIcloud')
   const scope = params.get('scope')
   return {
-    scope: scope === 'photos' || scope === 'files' ? scope : 'all',
+    scope: scope === 'photos' || scope === 'shared' || scope === 'files' ? scope : 'all',
     q: params.get('q') ?? '',
     from: day.test(from) ? from : '',
     to: day.test(to) ? to : '',
@@ -114,6 +119,37 @@ export function photoFilters(state: SearchState): boolean {
   )
 }
 
+/**
+ * The filters the photos of shared albums do not have (favourites, places,
+ * cameras, albums, integrations, people): choosing one searches the
+ * library's photos only. Dates, types, accounts and storage apply to both.
+ */
+export function libraryFilters(state: SearchState): boolean {
+  return (
+    state.favorite ||
+    state.location !== 'any' ||
+    !!state.place ||
+    !!state.camera ||
+    !!state.album ||
+    !!state.source ||
+    !!state.person
+  )
+}
+
+/** The same search without the filters shared albums' photos do not have. */
+export function withoutLibraryFilters(state: SearchState): SearchState {
+  return {
+    ...state,
+    favorite: false,
+    location: 'any',
+    place: '',
+    camera: '',
+    album: '',
+    source: '',
+    person: '',
+  }
+}
+
 /** The same search without the filters only photos have (for all, or files). */
 export function withoutPhotoFilters(state: SearchState): SearchState {
   return {
@@ -146,6 +182,28 @@ export function isSearching(state: SearchState): boolean {
 export function filterCount(state: SearchState): number {
   return [...writeSearch({ ...state, q: '', scope: 'all' }).keys()].filter((name) => name !== 'to')
     .length
+}
+
+/**
+ * The search's part in shared albums (docs/api/shared-albums.md, "Search"):
+ * the words, dates, types, accounts and storage, by capture time.
+ */
+export function sharedSource(state: SearchState): ListSource {
+  return listSource({
+    q: state.q.trim(),
+    from: state.from,
+    until: state.to ? nextDay(state.to) : undefined,
+    media: mediaOrder.filter((m) => state.media.includes(m)).join(','),
+    accounts: state.accounts,
+    inIcloud: state.storage === 'all' ? undefined : state.storage === 'icloud',
+    sharedAlbums: true,
+  })
+}
+
+/** One shared album's part of a search: the same filters, in that album. */
+export function sharedAlbumSearch(state: SearchState, id: string): ListSource {
+  const { sharedAlbums: _, ...params } = sharedSource(state).params
+  return listSource({ ...params, sharedAlbum: id, order: 'taken' })
 }
 
 /**
