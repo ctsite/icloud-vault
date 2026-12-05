@@ -3,7 +3,6 @@
  * memory only: nothing is stored in the browser, and nothing is created on the
  * server until the last step.
  */
-import { joinPath, suggestFolderName, suggestRoot } from './flow'
 
 import type {
   AppleSession,
@@ -25,12 +24,14 @@ export interface LinkDraft {
   session: AppleSession | null
   ownerId: string | null
   viewerIds: string[]
-  root: string | null
-  folderChoice: 'new' | 'existing'
-  newFolder: string
-  existingFolder: string | null
-  /** Typed by the person; null until then (the suggestion follows the owner). */
-  folderTouched: boolean
+  /**
+   * The account folder: null for the owner's default (asked of the server,
+   * `GET /link/folder`, which follows the owner), else the one the person
+   * chose, as a root and a folder name or path inside it.
+   */
+  folder: { root: string; name: string } | null
+  /** The account folder the folder step settled on (the default or the chosen one); null until then. */
+  accountFolder: string | null
   mode: SyncMode
   mirrorAfterDays: number
   schedule: Schedule
@@ -42,7 +43,6 @@ export interface LinkDraft {
 }
 
 export function initialDraft(context: LinkContext, ownerId: string | null): LinkDraft {
-  const root = suggestRoot(context.roots)
   return {
     appleId: '',
     password: '',
@@ -51,11 +51,8 @@ export function initialDraft(context: LinkContext, ownerId: string | null): Link
     session: null,
     ownerId,
     viewerIds: [],
-    root: root?.path ?? null,
-    folderChoice: 'new',
-    newFolder: '',
-    existingFolder: null,
-    folderTouched: false,
+    folder: null,
+    accountFolder: null,
     mode: context.defaults.policy.mode,
     mirrorAfterDays: context.defaults.policy.mirrorAfterDays || 7,
     schedule: context.defaults.schedule,
@@ -66,17 +63,10 @@ export function initialDraft(context: LinkContext, ownerId: string | null): Link
   }
 }
 
-/** The folder the new name would make, given the owner's user name. */
-export function suggestedFolder(context: LinkContext, draft: LinkDraft, username: string): string {
-  const root = context.roots.find((r) => r.path === draft.root)
-  return suggestFolderName(username, root?.folders ?? [])
-}
-
-/** The backup folder the draft points at, or null before one is chosen. */
-export function backupFolderOf(draft: LinkDraft): string | null {
-  if (!draft.root) return null
-  if (draft.folderChoice === 'existing') return draft.existingFolder
-  return draft.newFolder.trim() ? joinPath(draft.root, draft.newFolder) : null
+/** `/icloud` + `home` → `/icloud/home`; a name may hold more than one level (`family/home`). */
+export function chosenFolder(choice: { root: string; name: string }): string {
+  const name = choice.name.trim().replace(/^\/+|\/+$/g, '')
+  return `${choice.root.replace(/\/+$/, '')}/${name}`
 }
 
 export function newAccountRequest(
@@ -85,14 +75,14 @@ export function newAccountRequest(
   ownerId: string,
   firstRun: FirstRun,
 ): NewAccountRequest | null {
-  const folder = backupFolderOf(draft)
+  const folder = draft.accountFolder
   if (!draft.session || !folder) return null
   return {
     session: draft.session.id,
     name: name.trim(),
     ownerId,
     viewerIds: draft.viewerIds.filter((id) => id !== ownerId),
-    backupFolder: folder,
+    accountFolder: folder,
     template: draft.template.trim(),
     policy: {
       mode: draft.mode,

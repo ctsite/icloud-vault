@@ -100,7 +100,7 @@ describe('removing and restoring', () => {
       const error = await failure(post(path, { ids }))
       expect([path, error.status, error.code]).toEqual([path, 403, 'library.trash_forbidden'])
       expect(error.serverMessage).toBe(
-        "Only the account's owner or the super administrator can restore or clear its photos in the trash.",
+        "Only the account's owner can restore or clear its photos in the trash.",
       )
     }
     const refused = await failure(post('/library/remove', { ids: ['a_ming~x~0'] }))
@@ -177,16 +177,18 @@ describe('clearing', () => {
     expect((await trash('a_ming')).items).toHaveLength(5)
   })
 
-  it('lets the super administrator clear any account, also one he only views', async () => {
+  it('lets the super administrator clear only his own accounts, not one he views', async () => {
     await as('super-admin', 'trash-filled')
-    const result = await post<PurgeResult>('/library/empty-trash', { accounts: ['a_meiling'] })
-    expect(result.purged).toBe(9)
+    const named = await failure(post('/library/empty-trash', { accounts: ['a_meiling'] }))
+    expect([named.status, named.code]).toEqual([403, 'library.trash_forbidden'])
+    const result = await post<PurgeResult>('/library/empty-trash', { accounts: ['a_ming'] })
+    expect(result.purged).toBe(5)
     expect(mock.db.audit.at(-1)).toMatchObject({
       action: 'assets.purge',
-      accountId: 'a_meiling',
+      accountId: 'a_ming',
       detail: { reason: 'empty' },
     })
-    expect((await trash()).items).toHaveLength(5)
+    expect((await trash('a_meiling')).items).toHaveLength(9)
   })
 
   it('deletes items from the NAS once their trash days have passed', async () => {

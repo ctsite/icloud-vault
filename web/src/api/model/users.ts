@@ -23,6 +23,12 @@ export interface UserView {
   disabled: boolean
   totpEnabled: boolean
   lastLoginAt: string | null
+  /**
+   * When the user last used the website signed in as themself (recorded at
+   * most once a minute); API tokens and the super administrator signed in
+   * as them do not count.
+   */
+  lastActiveAt: string | null
   createdAt: string
 }
 
@@ -154,4 +160,42 @@ export const userMessages = {
   ownsAccounts: msg(
     'This user owns {count} iCloud accounts. Give them another owner or remove them first, or disable the user instead.',
   ),
+  /** `user.impersonate_self` */
+  impersonateSelf: msg("You can't sign in as yourself."),
+  /** `user.impersonate_disabled` */
+  impersonateDisabled: msg("You can't sign in as a disabled user. Enable it first."),
+  /** `403 auth.impersonating` (args `name`): unavailable while signed in as someone else. */
+  impersonating: msg(
+    "You're signed in as {name}, so this isn't available. Return to your account to do it.",
+  ),
+  /** `409 auth.user_changed` (args `name`, `reason`): the session is someone else by now. */
+  userChanged: msg('This browser is now signed in as {name}. Reload the page to continue.'),
+  /** `403 access.self_grant_forbidden` */
+  selfGrantForbidden: msg(
+    "You can't give yourself access to an iCloud account. Its owner can share it with you.",
+  ),
+} as const
+
+/** Why signing in as someone else ended (`auth.user_changed` `args.reason`, the audit log's `detail.reason`). */
+export type ActingEndReason =
+  | 'stopped'
+  | 'idle'
+  | 'signed_out'
+  | 'session_expired'
+  | 'role_transferred'
+  | 'user_disabled'
+  | 'user_deleted'
+
+/** The audit log's sentences for the beginning and end of signing in as someone else. */
+export const actingAuditMessages = {
+  started: msg('{actor} signed in as {target}.'),
+  stopped: msg('{actor} stopped signing in as {target}.'),
+  idle: msg('{actor} stopped signing in as {target} after {minutes} minutes without activity.'),
+  signed_out: msg('{actor} stopped signing in as {target} by signing out.'),
+  session_expired: msg('{actor} stopped signing in as {target}: the session expired.'),
+  role_transferred: msg(
+    '{actor} stopped signing in as {target}: the super administrator role moved to someone else.',
+  ),
+  user_disabled: msg('{actor} stopped signing in as {target}: the user was disabled.'),
+  user_deleted: msg('{actor} stopped signing in as {target}: the user was deleted.'),
 } as const

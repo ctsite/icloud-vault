@@ -8,6 +8,10 @@
 import type {
   AccountStatus,
   Filters,
+  FolderMoveCause,
+  FolderMoveReasonCode,
+  FolderMoveRow,
+  FolderMoveState,
   Message,
   RunCause,
   RunKind,
@@ -82,12 +86,45 @@ export interface MockFailure {
   createdAt: number
 }
 
+/** An account's folders moving (docs/api/accounts.md, "The account folder"); times in ms. */
+export interface MockFolderMove {
+  id: string
+  cause: FolderMoveCause
+  state: FolderMoveState
+  notBefore: number | null
+  waitsForUpgrade: boolean
+  startedAt: number | null
+  finishedAt: number | null
+  /** Moving: how long it takes before it is done (the mock's clock). */
+  takesMs: number
+  rows: FolderMoveRow[]
+  stays: string | null
+  /** The new account folder; null when going back to the older layout. */
+  to: string | null
+  /** The account folder chosen by a person (not the owner's default). */
+  custom: boolean
+  reason: { code: FolderMoveReasonCode; args: Record<string, string | number> } | null
+  ownerBefore: string | null
+  ownerAfter: string | null
+}
+
 export interface MockAccountDetail {
   realm: 'global' | 'china'
   passwordStored: boolean
   /** The last verification with a code from a trusted device; null when never (imported). */
   lastVerifiedAt: number | null
+  /** The photos folder: the account folder's `photos/`, or the older layout's own folder. */
   backupPath: string
+  /** The account folder; null with the older layout (docs/api/accounts.md, "The account folder"). */
+  accountFolder?: string | null
+  /** A person chose the account folder: it stays where it is when the owner changes. */
+  customFolder?: boolean
+  /** The account's folders moving (the last move, until its notice is put away). */
+  folderMove?: MockFolderMove | null
+  /** The switch for the account's shared albums (default on). */
+  sharedAlbums?: boolean
+  /** The mock's: trying a failed move again fails the same way. */
+  folderMoveFailsAgain?: boolean
   usedBytes: number
   template: string
   policy: VaultPolicy
@@ -170,8 +207,16 @@ function record(
   }
 }
 
+/** An account folder and its photos folder inside. */
+function folder(path: string, custom = false) {
+  return { accountFolder: path, customFolder: custom, backupPath: `${path}/photos` }
+}
+
 function base(partial: Partial<MockAccountDetail> & { backupPath: string }): MockAccountDetail {
   return {
+    accountFolder: null,
+    customFolder: false,
+    folderMove: null,
     realm: 'global',
     passwordStored: true,
     lastVerifiedAt: null,
@@ -201,7 +246,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
   switch (id) {
     case 'a_ming':
       return base({
-        backupPath: '/icloud/ming',
+        ...folder('/icloud/ming/ming.wang@example.com'),
         usedBytes: 412_000_000_000,
         lastVerifiedAt: now - 27 * day,
         freedBytes: 41_000_000_000,
@@ -245,7 +290,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       })
     case 'a_hua':
       return base({
-        backupPath: '/icloud/hua',
+        ...folder('/icloud/hua/hua.wang@example.com'),
         usedBytes: 38_000_000_000,
         lastVerifiedAt: now - 3 * hour,
         createdAt: at(nowDate, 0, 2, 38),
@@ -272,7 +317,7 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       })
     case 'a_meiling':
       return base({
-        backupPath: '/icloud/meiling',
+        ...folder('/icloud/meiling/meiling.chen@example.com'),
         usedBytes: 590_000_000_000,
         freedBytes: 46_000_000_000,
         onlyInVaultCount: 3_890,
@@ -300,7 +345,8 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       })
     case 'a_dad':
       return base({
-        backupPath: '/icloud-2/dad',
+        // Chosen by hand, on the second disk.
+        ...folder('/icloud-2/dad', true),
         usedBytes: 120_000_000_000,
         lastVerifiedAt: now - 84 * day,
         createdAt: new Date(2025, 4, 20).getTime(),
@@ -323,13 +369,13 @@ export function seedAccountDetail(id: string, nowDate: Date): MockAccountDetail 
       })
     case 'a_ming_old':
       return base({
-        backupPath: '/icloud/ming-old',
+        ...folder('/icloud/ming/ming.old@example.com'),
         usedBytes: 24_000_000_000,
         createdAt: new Date(2023, 6, 1).getTime(),
         runs: [record('r_o1', new Date(2025, 2, 2, 3, 0).getTime(), 4, [3, 0, 0, 0])],
       })
     default:
-      return base({ backupPath: `/icloud/${id}`, createdAt: now })
+      return base({ ...folder(`/icloud/${id}`), createdAt: now })
   }
 }
 

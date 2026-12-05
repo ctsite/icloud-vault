@@ -112,11 +112,18 @@ describe('the API client against the mock API', () => {
     await api.session.get()
     const mine = await api.accounts.list()
     expect(mine.items.map((a) => a.id)).toEqual(['a_hua'])
+    // The super administrator too sees only what is theirs or shared with them.
     mock.reset('super-admin')
-    const all = await api.accounts.list()
-    expect(all.items).toHaveLength(5)
-    expect(all.items.find((a) => a.id === 'a_meiling')?.access).toBe('viewer')
-    expect(all.items.find((a) => a.id === 'a_dad')?.access).toBe('all')
+    const seen = await api.accounts.list()
+    expect(seen.items.map((a) => a.id)).not.toContain('a_dad')
+    expect(seen.items.find((a) => a.id === 'a_meiling')?.access).toBe('viewer')
+    const managed = (await fetch(
+      new URL('/api/v1/accounts?scope=manage', window.location.href),
+    ).then((r) => r.json())) as {
+      items: { id: string; access: string }[]
+    }
+    expect(managed.items).toHaveLength(5)
+    expect(managed.items.find((a) => a.id === 'a_dad')?.access).toBe('none')
   })
 
   it('lists notifications with action items first and marks them read', async () => {

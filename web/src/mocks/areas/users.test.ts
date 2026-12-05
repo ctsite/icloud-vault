@@ -57,8 +57,8 @@ describe('the users mock, as the server', () => {
       expect.objectContaining({ accountId: 'a_meiling', role: 'owner', grantedBy: null }),
     ])
     expect(detail.sessions).toBe(4)
-    await accountsApi.addViewer('a_dad', 'u_meiling')
-    const after = await usersApi.detail('u_meiling')
+    await accountsApi.addViewer('a_dad', 'u_hua')
+    const after = await usersApi.detail('u_hua')
     expect(after.grants.find((g) => g.accountId === 'a_dad')).toMatchObject({
       role: 'viewer',
       grantedBy: 'u_meiling',

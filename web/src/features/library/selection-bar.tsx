@@ -11,7 +11,7 @@ import { useNavigate } from 'react-router'
 
 import { downloadArchive, useDownloadEstimate } from '@/api/downloads'
 import { errorMessage } from '@/api/errors'
-import { useAccounts, useCurrentUser } from '@/api/queries'
+import { useAccounts } from '@/api/queries'
 import { canRemove } from '@/api/trash'
 import type { ArchiveVariant, AssetSummary } from '@/api/types'
 import {
@@ -307,14 +307,12 @@ function DownloadChoice({
 /**
  * Remove from the vault (secondary, before Download, never in the danger
  * colour) and Download. Removing needs every chosen item's account to be the
- * user's own, or the user the super administrator; otherwise the button
- * stays, unavailable, with the reason.
+ * user's own; otherwise the button stays, unavailable, with the reason.
  */
 export function LibraryActions({ selection }: { selection: GridSelection }) {
   const { t, i18n } = useTranslation()
   const desktop = useIsDesktop()
   const navigate = useNavigate()
-  const user = useCurrentUser()
   const accounts = useAccounts().data?.items ?? []
   const [confirm, setConfirm] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -328,8 +326,7 @@ export function LibraryActions({ selection }: { selection: GridSelection }) {
   const readOnly = new Set<string>()
   for (const item of items) {
     const account = accounts.find((a) => a.id === item.accountId)
-    // The super administrator may remove even where they are only a viewer.
-    if (!canRemove(account?.access, user.role)) readOnly.add(account?.name ?? item.accountId)
+    if (!canRemove(account?.access)) readOnly.add(account?.name ?? item.accountId)
   }
   const removeReason =
     count === 0

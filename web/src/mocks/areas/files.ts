@@ -5,15 +5,16 @@
  * search, and each account's files settings with the estimate the first
  * turning on asks for.
  *
- * Who sees an account's files: its owner, the super administrator, and its
- * viewers given the files too. Everything else answers as if the item did
- * not exist (404). Removing, restoring and clearing are for the owner and
- * the super administrator; the settings for the owner and administrators.
+ * Who sees an account's files: its owner and its viewers given the files
+ * too. Everything else answers as if the item did not exist (404).
+ * Removing, restoring and clearing are for the owner; the settings for the
+ * owner and administrators.
  */
 import { http, HttpResponse, type HttpHandler } from 'msw'
 
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { publish } from '../events'
+import { defaultFilesFolder, filesFolderFor, folderBusy } from '../folders'
 import { areaState, type MockKit } from '../kit'
 import { samplePdf } from '../files/pdf'
 import { hash, random } from '../library/generate'
@@ -35,6 +36,7 @@ import {
 import {
   accountMessages,
   filesAuditMessages,
+  folderMessages,
   filesErrorMessages,
   linkMessages,
   type AccountFiles,
@@ -94,7 +96,7 @@ export function filesState(db: MockDb): FilesState {
   return areaState(db, 'files', () => {
     const now = Date.now()
     const seeded = seedDrives(
-      db.accounts.map((a) => ({ id: a.id, backupPath: a.detail.backupPath })),
+      db.accounts.map((a) => ({ id: a.id, filesFolder: defaultFilesFolder(a) })),
       now,
     )
     return {
@@ -135,9 +137,9 @@ function isAdmin(user: MockUser): boolean {
   return user.role === 'admin' || user.role === 'super_admin'
 }
 
-/** The account's files: its owner, the super administrator, its viewers with files. */
+/** The account's files: its owner and its viewers with files (administrators only manage). */
 export function seesFiles(db: MockDb, user: MockUser, account: MockAccount): boolean {
-  if (account.ownerId === user.id || user.role === 'super_admin') return true
+  if (account.ownerId === user.id) return true
   const drive = filesState(db).drives[account.id]
   return account.viewerIds.includes(user.id) && !!drive?.fileViewers.includes(user.id)
 }
@@ -147,9 +149,9 @@ function mayManage(user: MockUser, account: MockAccount): boolean {
   return account.ownerId === user.id || isAdmin(user)
 }
 
-/** May remove, restore and clear: the owner and the super administrator. */
+/** May remove, restore and clear: the owner only. */
 function mayChange(user: MockUser, account: MockAccount): boolean {
-  return account.ownerId === user.id || user.role === 'super_admin'
+  return account.ownerId === user.id
 }
 
 // ——— the tree ———
@@ -599,8 +601,14 @@ export function filesBytes(db: MockDb, account: MockAccount): number {
   return driveFigures(state, account.id).bytes
 }
 
-/** The files folder of an account, for removing it. */
+/** The files folder of an account: the account folder's `files/`, or the older layout's own once set. */
 export function filesFolderOf(db: MockDb, account: MockAccount): string | null {
+  return filesFolderFor(account, filesState(db).drives[account.id]?.folder ?? null)
+}
+
+/** The older layout's files folder, once set (null with an account folder). */
+export function olderFilesFolder(db: MockDb, account: MockAccount): string | null {
+  if (account.detail.accountFolder) return null
   return filesState(db).drives[account.id]?.folder ?? null
 }
 
@@ -815,7 +823,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
       ...item,
       path,
       account: { id: account.id, name: account.name },
-      backupPath: drive.folder ? `${drive.folder}/${relative}` : null,
+      backupPath: drive.folder
+        ? `${filesFolderFor(account, drive.folder) ?? drive.folder}/${relative}`
+        : null,
       icloudState:
         node.leftAt === null
           ? 'present'
@@ -1005,8 +1015,9 @@ export function handlers(kit: MockKit): HttpHandler[] {
     return {
       enabled: drive.enabled,
       state: driveState(db, drive),
-      folder: drive.folder,
-      defaultFolder: `${account.detail.backupPath}-files`,
+      folder: filesFolderFor(account, drive.folder),
+      defaultFolder: defaultFilesFolder(account),
+      folderFixed: !!account.detail.accountFolder,
       selection: drive.selection,
       figures: {
         files: figures.files,
@@ -1057,7 +1068,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
       .sort((a, b) => collator.compare(a.name, b.name))
     const loose = tops.filter((n) => n.kind === 'file')
     const looseBytes = loose.reduce((s, n) => s + (n.size ?? 0), 0)
-    const folder = drive.folder ?? `${account.detail.backupPath}-files`
+    const folder = filesFolderFor(account, drive.folder) ?? defaultFilesFolder(account)
     const root = db.roots.find((r) => folder.startsWith(`${r.path}/`))
     // The folders' names are the account's files: those who manage without seeing them get the totals.
     const hidden = !seesFiles(db, user, account)
@@ -1087,7 +1098,11 @@ export function handlers(kit: MockKit): HttpHandler[] {
     const overlaps = (a: string, b: string) =>
       a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
     const taken =
-      db.accounts.some((a) => overlaps(a.detail.backupPath, folder)) ||
+      db.accounts.some(
+        (a) =>
+          overlaps(a.detail.backupPath, folder) ||
+          (!!a.detail.accountFolder && overlaps(a.detail.accountFolder, folder)),
+      ) ||
       Object.values(state.drives).some(
         (d) => d.accountId !== account.id && d.folder !== null && overlaps(d.folder, folder),
       )
@@ -1599,25 +1614,33 @@ export function handlers(kit: MockKit): HttpHandler[] {
           return kit.problem(403, 'auth.forbidden')
         }
         const enabled = body.enabled === true
+        if (folderBusy(account)) {
+          return kit.problem(409, 'account.folder_moving', { message: folderMessages.moving })
+        }
         const fields: Record<string, { code: string; message: string }> = {}
-        let folder = drive.folder
+        // The account folder's `files/`, or the older layout's folder once set.
+        const fixed = filesFolderFor(account, drive.folder)
+        let folder = fixed
         if (body.folder !== undefined) {
           const asked = (typeof body.folder === 'string' ? body.folder : '')
             .trim()
             .replace(/\/+$/, '')
-          if (drive.folder !== null && asked !== drive.folder) {
+          if (fixed !== null && asked !== fixed) {
             fields.folder = {
               code: 'files.folder_fixed',
               message: filesErrorMessages['files.folder_fixed'],
             }
-          } else if (drive.folder === null) {
+          } else if (fixed === null) {
             const problem = folderProblem(db, state, account, asked)
             if (problem) fields.folder = problem
             else folder = asked
           }
-        }
-        if (enabled && folder === null && !fields.folder) {
-          fields.folder = { code: 'folder.outside_roots', message: linkMessages.folderOutsideRoots }
+        } else if (folder === null && enabled) {
+          // Left out: the default beside the photos folder.
+          const fallback = defaultFilesFolder(account)
+          const problem = folderProblem(db, state, account, fallback)
+          if (problem) fields.folder = problem
+          else folder = fallback
         }
         const selection = body.selection
           ? normalSelection(body.selection, drive.selection.folders, fields)
@@ -1629,7 +1652,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (JSON.stringify(selection) !== JSON.stringify(drive.selection)) changes.push('selection')
         drive.selection = selection
         if (enabled && !wasOn) {
-          if (drive.folder === null) {
+          if (drive.rootId === null) {
             // Turned on for the first time: the first listing waits to be downloaded.
             for (const node of firstListing(account.id, now)) state.nodes[node.id] = node
             drive.firstSyncAt = null
@@ -1949,7 +1972,7 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
       state.nodes[node.id] = { ...node, state: node.kind === 'file' ? 'verified' : 'ready' }
     }
     drive.enabled = true
-    drive.folder = `${account.detail.backupPath}-files`
+    drive.folder = defaultFilesFolder(account)
     drive.firstSyncAt = now - 10 * day
     drive.lastSyncAt = now - 2 * day
     drive.rootId = rootIdOf(account.id)

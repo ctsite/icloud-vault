@@ -81,6 +81,7 @@ function seed(db: MockDb): UsersState {
     grants: {
       'a_ming:u_meiling': { grantedBy: 'u_ming', grantedAt: past(2, 21, 15, now) },
       'a_meiling:u_ming': { grantedBy: 'u_meiling', grantedAt: new Date(2025, 1, 4).getTime() },
+      'a_hua:u_ming': { grantedBy: 'u_meiling', grantedAt: past(0, 1, 40, now) },
     },
     // The browsers are listed in the personal area (personal.ts), which keeps these in step.
     sessions: { u_ming: 3, u_meiling: 4, u_hua: 1, u_qiang: 0 },
@@ -113,6 +114,7 @@ function userView(db: MockDb, user: MockUser): UserView {
     disabled: user.disabled ?? false,
     totpEnabled: user.totpEnabled,
     lastLoginAt: user.lastLoginAt ? new Date(user.lastLoginAt).toISOString() : null,
+    lastActiveAt: user.lastActiveAt ? new Date(user.lastActiveAt).toISOString() : null,
     createdAt: new Date(state.createdAt[user.id] ?? 0).toISOString(),
   }
 }

@@ -116,6 +116,22 @@ export interface Session {
   elevatedUntil?: string | null
   /** When the session ends unless used. */
   expiresAt?: string | null
+  /**
+   * While the super administrator is signed in as someone else: the super
+   * administrator (`user` is then the person). Null otherwise.
+   */
+  impersonator?: SuperAdministrator | null
+  /** While signed in as someone else: since when. */
+  actingSince?: string | null
+  /**
+   * When the session's own user (the super administrator, also while signed
+   * in as someone) last proved it was them, while that still counts (15
+   * minutes): a sign-in, `POST /session/elevate`, or the confirmation that
+   * began signing in as someone. Null otherwise.
+   */
+  confirmedAt?: string | null
+  /** How it was proved; null with `confirmedAt`. */
+  confirmedWith?: 'password' | 'passkey' | null
 }
 
 export interface SignInRequest {
@@ -239,11 +255,11 @@ export interface NotificationList {
 export type NotificationFilter = 'all' | 'needs_action'
 
 /**
- * How the signed-in user relates to an account: `owner`, `viewer`, `all` (the
- * super administrator, who sees every account's photos without a grant), or
- * `none` (an administrator who manages it without seeing its photos).
+ * How the signed-in user relates to an account: `owner`, `viewer`, or `none`
+ * (an administrator, the super administrator too, who manages it without
+ * seeing its photos or files).
  */
-export type AccountAccess = 'owner' | 'viewer' | 'all' | 'none'
+export type AccountAccess = 'owner' | 'viewer' | 'none'
 
 export interface AccountSummary {
   id: string
@@ -253,7 +269,6 @@ export interface AccountSummary {
   /** Null when the account has no owner (the server allows it; an administrator gives it one). */
   owner: UserSummary | null
   viewers: UserSummary[]
-  /** `all`: the super administrator, who sees every account without a grant. */
   access: AccountAccess
   status: AccountStatus
   /** When the account entered its current status. */
@@ -280,6 +295,36 @@ export interface AccountSummary {
   files: AccountFiles | null
   /** Ids of the viewers who see the files too (a part of `viewers`). */
   fileViewers: string[]
+  /** The account's folders moving, in brief (docs/api/accounts.md, "The account folder"). */
+  folderMove: FolderMoveBrief | null
+}
+
+/** Why an account's folders did not move: `target_exists`, `cross_device`, `symlink`, `name_taken`, `source_missing`, `target_in_use`, `io`, `undo_failed`. */
+export type FolderMoveReasonCode =
+  | 'target_exists'
+  | 'cross_device'
+  | 'symlink'
+  | 'name_taken'
+  | 'source_missing'
+  | 'target_in_use'
+  | 'io'
+  | 'undo_failed'
+
+/** Why the folders move: after an upgrade, to a new owner's folder, to a folder a person chose, or back to the older layout. */
+export type FolderMoveCause = 'upgrade' | 'owner' | 'choose' | 'restore'
+
+/**
+ * `waiting` (it syncs as before), `moving` (it does not sync), `done`,
+ * `failed` (nothing changed; it syncs as before), `stuck` (undoing failed:
+ * it does not sync until a person puts the folders right).
+ */
+export type FolderMoveState = 'waiting' | 'moving' | 'done' | 'failed' | 'stuck'
+
+export interface FolderMoveBrief {
+  cause: FolderMoveCause
+  state: FolderMoveState
+  /** Why it did not move (`failed`, `stuck`). */
+  reason: FolderMoveReasonCode | null
 }
 
 export interface AccountList {
@@ -311,6 +356,15 @@ export interface Attention {
   systemWarnings: number
   /** Administrators: a newer release, if any. */
   update: { version: string } | null
+  /** Accounts the user may act on whose deletions are held in mirror mode. */
+  held: { id: string; name: string }[]
+  /** Accounts the user may act on whose folders did not move (until the notice is put away) or stopped half way. */
+  folders: {
+    id: string
+    name: string
+    state: 'failed' | 'stuck'
+    reason: FolderMoveReasonCode | null
+  }[]
 }
 
 /** A message about one field of a request. */

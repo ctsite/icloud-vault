@@ -25,7 +25,7 @@ import {
   usePurgeFiles,
   useRestoreFiles,
 } from '@/api/files'
-import { useAccounts, useCurrentUser } from '@/api/queries'
+import { useAccounts } from '@/api/queries'
 import { canRemove } from '@/api/trash'
 import type { AccountSummary, FileTrashRow } from '@/api/types'
 import { InfoCircleIcon, TrashIcon, UndoIcon } from '@/components/icons/icons'
@@ -94,7 +94,6 @@ function Where({ row, accounts }: { row: FileTrashRow; accounts: Map<string, Acc
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
-  const user = useCurrentUser()
   const accounts = useAccounts().data?.items
   const accountMap = useMemo(() => new Map((accounts ?? []).map((a) => [a.id, a])), [accounts])
   const drives = useFileLocations().data?.drives ?? []
@@ -113,8 +112,7 @@ export function Component() {
   const [emptying, setEmptying] = useState(false)
   const now = new Date()
   const line = useRowLine()
-  const mayChange = (row: FileTrashRow) =>
-    canRemove(accountMap.get(row.accountId)?.access, user.role)
+  const mayChange = (row: FileTrashRow) => canRemove(accountMap.get(row.accountId)?.access)
   const clearable = rows.filter(mayChange)
   const { exit } = selection
   useEffect(() => exit(), [accountId, exit])

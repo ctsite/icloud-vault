@@ -55,6 +55,8 @@ export interface MockUser {
   disabled?: boolean
   /** When the user last signed in (users area). */
   lastLoginAt?: number | null
+  /** When the user last used the website as themself (users area). */
+  lastActiveAt?: number | null
   channels: {
     id: string
     kind: ChannelKind
@@ -107,6 +109,9 @@ export interface MockAuditEntry {
   at: number
   actorUserId: string | null
   actorName: string | null
+  /** While the super administrator (the actor) was signed in as someone: the person. */
+  actingAsUserId?: string | null
+  actingAsName?: string | null
   action: string
   message: string
   args: Record<string, unknown>
@@ -127,6 +132,20 @@ export interface MockSession {
   signedInAt: number
   /** Until when the password was confirmed again (`POST /session/elevate`). */
   elevatedUntil: number
+  /**
+   * While the super administrator is signed in as someone else: the super
+   * administrator (`userId` is then the person).
+   */
+  impersonatorId?: string | null
+  /** Since when (ms). */
+  actingSince?: number
+  /** The session's own user last proved it was them (ms), and how: for the 15-minute window. */
+  confirmedAt?: number
+  confirmedWith?: 'password' | 'passkey' | null
+  /** The last request that counts as activity (not the website's polls), for the 60-minute idle end. */
+  lastActiveAt?: number
+  /** Why the session's user last changed, for `409 auth.user_changed`. */
+  changeReason?: string | null
 }
 
 export interface MockDb {
@@ -256,7 +275,8 @@ function household(now: Date): Pick<MockDb, 'users' | 'accounts' | 'notification
       name: "Hua's iCloud",
       appleId: 'hua.wang@example.com',
       ownerId: 'u_hua',
-      viewerIds: [],
+      // Meiling gave Ming access today.
+      viewerIds: ['u_ming'],
       status: 'syncing',
       statusSince: at(0, 2, 40, now),
       itemCount: 3_208,

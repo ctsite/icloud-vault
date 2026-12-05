@@ -24,6 +24,7 @@ import {
   type MockUser,
 } from './db'
 import { publish, subscribe } from './events'
+import { moveBrief, tickFolders } from './folders'
 import { progressBody, tick } from './sync-sim'
 import type { AuditInput, MockKit, MockStore } from './kit'
 
@@ -43,7 +44,8 @@ import type {
   SetupStatus,
   UserSummary,
 } from '@/api/types'
-import { userMessages } from '@/api/types'
+import { actingAuditMessages, userMessages, type ActingEndReason } from '@/api/types'
+import { unavailableWhileImpersonating } from '@/api/generated/server'
 import { errorMessages, notificationMessages } from '@/i18n/server-messages'
 
 export type { MockStore } from './kit'
@@ -138,6 +140,9 @@ function sessionBody(db: MockDb): Session {
   const user = db.users.find((u) => u.id === db.session.userId)
   const superAdmin = db.users.find((u) => u.role === 'super_admin')
   if (db.session.state === 'authenticated' && user) {
+    const impersonator = actingAs(db)
+    const own = impersonator ?? user
+    const confirmed = confirmation(db)
     return {
       state: 'authenticated',
       csrfToken: db.session.csrfToken,
@@ -146,12 +151,19 @@ function sessionBody(db: MockDb): Session {
         ? { id: superAdmin.id, displayName: superAdmin.displayName }
         : null,
       pendingUsername: null,
-      restriction: restrictionOf(db, user),
+      // The session's own user's: the person's never apply while signed in as them.
+      restriction: restrictionOf(db, own),
       // Until when the hidden photos are open (POST /session/elevate).
       elevatedUntil:
         db.session.elevatedUntil > Date.now()
           ? new Date(db.session.elevatedUntil).toISOString()
           : null,
+      impersonator: impersonator
+        ? { id: impersonator.id, displayName: impersonator.displayName }
+        : null,
+      actingSince: impersonator ? iso(db.session.actingSince ?? Date.now()) : null,
+      confirmedAt: confirmed ? new Date(confirmed.at).toISOString() : null,
+      confirmedWith: confirmed?.with ?? null,
     }
   }
   if (db.session.state === 'totp_required' && user) {
@@ -172,6 +184,71 @@ function sessionBody(db: MockDb): Session {
   }
 }
 
+/** The super administrator while signed in as someone else (the session's own user); null otherwise. */
+export function actingAs(db: MockDb): MockUser | null {
+  const id = db.session.impersonatorId
+  if (!id || db.session.state !== 'authenticated') return null
+  return db.users.find((u) => u.id === id) ?? null
+}
+
+/** How long a confirmation counts (a sign-in, `POST /session/elevate`, a start's confirmation). */
+export const confirmationMs = 15 * 60_000
+/** Signing in as someone ends after this long without activity. */
+export const actingIdleMs = 60 * 60_000
+
+/** The session's own user's last proof that still counts, if any. */
+export function confirmation(db: MockDb): { at: number; with: 'password' | 'passkey' } | null {
+  const now = Date.now()
+  const at = db.session.confirmedAt ?? 0
+  if (at > now - confirmationMs) return { at, with: db.session.confirmedWith ?? 'password' }
+  return null
+}
+
+/**
+ * Ends signing in as someone else: the session is the super administrator's
+ * again, the hidden area closes, and the end is audited with its reason.
+ */
+export function endActing(db: MockDb, reason: ActingEndReason) {
+  const admin = actingAs(db)
+  const person = db.users.find((u) => u.id === db.session.userId)
+  if (!admin) return
+  const since = db.session.actingSince ?? Date.now()
+  db.nextId += 1
+  db.audit.push({
+    id: `au_${db.nextId}`,
+    at: Date.now(),
+    actorUserId: admin.id,
+    actorName: admin.username,
+    action: 'auth.impersonation_end',
+    message: actingAuditMessages[reason],
+    args: {
+      actor: admin.username,
+      target: person?.username ?? '',
+      ...(reason === 'idle' ? { minutes: actingIdleMs / 60_000 } : {}),
+    },
+    accountId: null,
+    targetType: 'user',
+    targetId: person?.id ?? null,
+    detail: { reason, since, ...(reason === 'idle' ? { minutes: actingIdleMs / 60_000 } : {}) },
+  })
+  db.session.userId = admin.id
+  db.session.impersonatorId = null
+  db.session.actingSince = 0
+  db.session.elevatedUntil = 0
+  db.session.changeReason = reason
+}
+
+/** Whether `METHOD /api/v1/path` answers `403 auth.impersonating` while signed in as someone else. */
+const blockedWhileActing = unavailableWhileImpersonating.map((operation) => {
+  const [method = '', path = ''] = operation.split(' ')
+  const pattern = path.replace(/\{[^}]+\}/g, '[^/]+')
+  return { method, path: new RegExp(`^${pattern}$`) }
+})
+
+export function unavailableWhileActing(method: string, pathname: string): boolean {
+  return blockedWhileActing.some((b) => b.method === method && b.path.test(pathname))
+}
+
 /** What a signed-in user must do first, as the server decides it. */
 export function restrictionOf(db: MockDb, user: MockUser): Restriction | null {
   if (user.mustChangePassword) return 'auth.password_change_required'
@@ -190,12 +267,9 @@ const allowedWhileRestricted = [
   'POST /me/totp/enable',
 ]
 
+/** Owners and viewers see an account's photos; administrators (the super administrator too) only manage it. */
 function canSee(user: MockUser, account: MockAccount): boolean {
-  return (
-    user.role === 'super_admin' ||
-    account.ownerId === user.id ||
-    account.viewerIds.includes(user.id)
-  )
+  return account.ownerId === user.id || account.viewerIds.includes(user.id)
 }
 
 function accountSummary(db: MockDb, user: MockUser, account: MockAccount): AccountSummary {
@@ -219,9 +293,7 @@ function accountSummary(db: MockDb, user: MockUser, account: MockAccount): Accou
         ? 'owner'
         : account.viewerIds.includes(user.id)
           ? 'viewer'
-          : user.role === 'super_admin'
-            ? 'all'
-            : 'none',
+          : 'none',
     status: unlisted ? 'ok' : account.status,
     statusSince: iso(account.statusSince),
     statusDetail:
@@ -243,10 +315,18 @@ function accountSummary(db: MockDb, user: MockUser, account: MockAccount): Accou
     nextRunAt: iso(account.nextRunAt),
     mode: account.detail.policy.mode,
     lastVerifiedAt: iso(account.detail.lastVerifiedAt),
-    // Figures held still for a picture win, for those who see the files.
-    sync: sync ? { ...sync, files: files === null ? null : (sync.files ?? files) } : null,
+    // Figures held still for a picture win, for those who see the files. Those who
+    // only manage the account get no file names.
+    sync: sync
+      ? {
+          ...sync,
+          currentFile: canSee(user, account) ? sync.currentFile : null,
+          files: files === null ? null : (sync.files ?? files),
+        }
+      : null,
     heldCount: account.detail.held?.count ?? null,
     ...accountFiles(db, user, account),
+    folderMove: moveBrief(account),
   }
 }
 
@@ -274,15 +354,28 @@ function notificationBody(db: MockDb, item: MockDb['notifications'][number]): No
 }
 
 function audit(db: MockDb, entry: AuditInput): void {
+  // While the super administrator is signed in as someone, what the person
+  // "does" is the super administrator's, as the person.
+  const admin = actingAs(db)
+  const person = admin && entry.actor?.id === db.session.userId ? entry.actor : null
+  const actor = person ? admin : entry.actor
+  const args =
+    person &&
+    admin &&
+    (entry.args.actor === person.username || entry.args.actor === person.displayName)
+      ? { ...entry.args, actor: admin.username }
+      : entry.args
   db.nextId += 1
   db.audit.push({
     id: `au_${db.nextId}`,
     at: Date.now(),
-    actorUserId: entry.actor?.id ?? null,
-    actorName: entry.actor?.displayName ?? null,
+    actorUserId: actor?.id ?? null,
+    actorName: actor?.username ?? null,
+    actingAsUserId: person?.id ?? null,
+    actingAsName: person?.username ?? null,
     action: entry.action,
     message: entry.message,
-    args: entry.args,
+    args,
     accountId: entry.accountId ?? null,
     targetType: entry.targetType ?? null,
     targetId: entry.targetId ?? null,
@@ -314,6 +407,7 @@ export function createHandlers(store: MockStore) {
       if (latency > 0) await new Promise((resolve) => setTimeout(resolve, latency))
       const db = store.get()
       tick(db, Date.now())
+      tickFolders(db, Date.now())
       expireTrash(db, Date.now(), audit)
       if (
         unsafeMethods.has(info.request.method) &&
@@ -411,6 +505,9 @@ export function createHandlers(store: MockStore) {
     route,
     signedIn,
     isAdmin: (user) => user.role === 'admin' || user.role === 'super_admin',
+    self: (db) => actingAs(db) ?? signedIn(db),
+    actingAs,
+    endActing,
     rotate,
     sessionBody,
     problem,
@@ -454,10 +551,52 @@ export function createHandlers(store: MockStore) {
       return problem(403, 'setup.code_required')
     }),
 
+    // Signing in as someone else: the idle end, the page's user (`X-Session-User`)
+    // and what is unavailable meanwhile, before the routes' own checks.
+    http.all(`${base}/*`, ({ request }) => {
+      const db = store.get()
+      if (db.session.state !== 'authenticated') return undefined
+      const url = new URL(request.url)
+      const path = url.pathname
+      const operation = `${request.method} ${path.slice(base.length)}`
+      const now = Date.now()
+      // The website's own polls are not activity.
+      const poll = ['GET /session', 'GET /events', 'GET /attention', 'GET /notifications'].includes(
+        operation,
+      )
+      if (actingAs(db) && !poll && now - (db.session.lastActiveAt ?? now) > actingIdleMs) {
+        endActing(db, 'idle')
+        store.save()
+      }
+      const exempt = ['GET /session', 'DELETE /session', 'DELETE /session/impersonation'].includes(
+        operation,
+      )
+      const pageUser = request.headers.get('X-Session-User')
+      const user = signedIn(db)
+      if (!exempt && pageUser && user && pageUser !== user.id) {
+        return problem(409, 'auth.user_changed', {
+          message: userMessages.userChanged,
+          args: { name: user.displayName, reason: db.session.changeReason ?? null },
+        })
+      }
+      if (!poll) {
+        db.session.lastActiveAt = now
+        store.save()
+      }
+      if (actingAs(db) && user && unavailableWhileActing(request.method, path)) {
+        return problem(403, 'auth.impersonating', {
+          message: userMessages.impersonating,
+          args: { name: user.displayName },
+        })
+      }
+      return undefined
+    }),
+
     // A signed-in user with something due first may call only a few endpoints.
     http.all(`${base}/*`, ({ request }) => {
       const db = store.get()
-      const user = signedIn(db)
+      // The session's own user's (the super administrator's while signed in as someone).
+      const user = actingAs(db) ?? signedIn(db)
       const restriction = user ? restrictionOf(db, user) : null
       if (!restriction) return undefined
       const path = new URL(request.url).pathname.slice(base.length)
@@ -531,11 +670,19 @@ export function createHandlers(store: MockStore) {
         }
         user.failedSignIns = 0
         user.lockedUntil = null
+        // A new sign-in in this browser ends signing in as someone else.
+        if (actingAs(db)) endActing(db, 'signed_out')
         db.session.userId = user.id
         db.session.state = user.totpEnabled ? 'totp_required' : 'authenticated'
-        if (!user.totpEnabled) user.lastLoginAt = now
+        if (!user.totpEnabled) {
+          user.lastLoginAt = now
+          user.lastActiveAt = now
+        }
         db.session.signedInAt = Date.now()
         db.session.elevatedUntil = 0
+        db.session.confirmedAt = user.totpEnabled ? 0 : now
+        db.session.confirmedWith = 'password'
+        db.session.lastActiveAt = now
         rotate(db)
         return HttpResponse.json(sessionBody(db))
       }),
@@ -560,6 +707,9 @@ export function createHandlers(store: MockStore) {
         }
         db.session.state = 'authenticated'
         user.lastLoginAt = Date.now()
+        user.lastActiveAt = Date.now()
+        db.session.confirmedAt = Date.now()
+        db.session.confirmedWith = 'password'
         rotate(db)
         return HttpResponse.json(sessionBody(db))
       }),
@@ -569,8 +719,10 @@ export function createHandlers(store: MockStore) {
       `${base}/session`,
       route(() => {
         const db = store.get()
+        if (actingAs(db)) endActing(db, 'signed_out')
         db.session.state = 'anonymous'
         db.session.userId = null
+        db.session.changeReason = null
         rotate(db)
         return new HttpResponse(null, { status: 204 })
       }),
@@ -763,15 +915,19 @@ export function createHandlers(store: MockStore) {
       `${base}/session/elevate`,
       route(async ({ request }) => {
         const db = store.get()
-        const user = signedIn(db)
+        // The session's own user: the super administrator's password while signed in as someone.
+        const user = actingAs(db) ?? signedIn(db)
         if (!user) return problem(401, 'auth.unauthenticated')
         const body = await readJson<{ password: string; passkey: unknown }>(request)
         if (body.passkey !== undefined) {
           // Addition: a passkey instead of the password (docs/api/passkeys.md).
           const refused = await confirmPasskey({ problem, audit }, db, user, body.passkey)
           if (refused) return refused
-        } else if (body.password !== user.password)
+          db.session.confirmedWith = 'passkey'
+        } else if (body.password !== user.password) {
           return validation({ password: 'auth.password_incorrect' })
+        } else db.session.confirmedWith = 'password'
+        db.session.confirmedAt = Date.now()
         db.session.elevatedUntil = Date.now() + 15 * 60_000
         rotate(db)
         return HttpResponse.json(sessionBody(db))
@@ -973,8 +1129,8 @@ export function createHandlers(store: MockStore) {
         const user = signedIn(db)
         if (!user) return problem(401, 'auth.unauthenticated')
         const admin = user.role === 'admin' || user.role === 'super_admin'
-        const accounts = db.accounts
-          .filter((a) => (admin ? true : a.ownerId === user.id))
+        const mine = db.accounts.filter((a) => (admin ? true : a.ownerId === user.id))
+        const accounts = mine
           .filter(
             (a): a is MockAccount & { status: 'needs_reauth' | 'error' } =>
               a.status === 'needs_reauth' || a.status === 'error',
@@ -984,6 +1140,14 @@ export function createHandlers(store: MockStore) {
           accounts,
           systemWarnings: admin ? db.systemWarnings : 0,
           update: admin ? db.update : null,
+          held: mine.filter((a) => a.detail.held).map((a) => ({ id: a.id, name: a.name })),
+          folders: mine.flatMap((a) => {
+            const move = a.detail.folderMove
+            if (move?.state !== 'failed' && move?.state !== 'stuck') return []
+            return [
+              { id: a.id, name: a.name, state: move.state, reason: move.reason?.code ?? null },
+            ]
+          }),
         })
       }),
     ),

@@ -10,7 +10,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
-import { useAccounts, useSuperAdministrator } from '@/api/queries'
+import { useAccounts } from '@/api/queries'
 import type { AccountSummary, DriveLocation } from '@/api/types'
 import { paths } from '@/app/paths'
 import {
@@ -72,7 +72,6 @@ function Notice({
 /** No drive is backed up: the accounts, each with a way to turn it on (or who does). */
 export function NothingOn({ drives }: { drives: readonly DriveLocation[] }) {
   const { t } = useTranslation()
-  const superAdmin = useSuperAdministrator()
   return (
     <Notice icon={<FolderIcon size={28} />} title={t('No iCloud Drive files backed up yet')}>
       <p className="max-w-[56ch] text-sm text-muted-foreground">
@@ -115,14 +114,7 @@ export function NothingOn({ drives }: { drives: readonly DriveLocation[] }) {
       ) : null}
       <p className="flex items-start gap-2 text-left text-cap text-muted-foreground">
         <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
-        <span>
-          {superAdmin
-            ? t(
-                'Files are shared per iCloud account, like photos; the super administrator {name} sees every account’s files.',
-                { name: superAdmin.displayName },
-              )
-            : t('Files are shared per iCloud account, like photos.')}
-        </span>
+        <span>{t('Files are shared per iCloud account, like photos.')}</span>
       </p>
     </Notice>
   )

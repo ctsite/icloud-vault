@@ -107,7 +107,7 @@ describe('the removal dialog', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Move to the trash' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Only the account's owner or the super administrator can remove its photos from the vault.",
+      "Only the account's owner can remove its photos from the vault.",
     )
     expect(await trashOf('a_ming')).toEqual([])
   })
@@ -127,7 +127,7 @@ describe("the trash's bar", () => {
   })
 
   it('asks before clearing, in the bar, and can be cancelled with Escape', async () => {
-    const wrap = await as('super-admin', 'trash-filled')
+    const wrap = await as('admin', 'trash-filled')
     const items = (await list('area=trash&accounts=a_meiling')).items.slice(0, 3)
     const done = vi.fn()
     render(wrap(<TrashBar items={items} onClear={() => undefined} onDone={done} />))
@@ -161,7 +161,7 @@ describe("the trash's bar", () => {
       ),
     )
     const reason =
-      '1 of the chosen items belong to iCloud accounts you only view. Only the owner or the super administrator can restore or clear them.'
+      '1 of the chosen items belong to iCloud accounts you only view. Only the owner can restore or clear them.'
     for (const name of ['Restore', 'Clear now']) {
       const button = screen.getByRole('button', { name })
       expect(button).toBeDisabled()
@@ -205,7 +205,7 @@ describe('the bar of the review of what left iCloud', () => {
     const remove = screen.getByRole('button', { name: 'Remove from the vault' })
     expect(remove).toBeDisabled()
     expect(remove).toHaveAccessibleDescription(
-      '2 of the chosen photos belong to iCloud accounts you only view. Only the owner or the super administrator can remove them from the vault.',
+      '2 of the chosen photos belong to iCloud accounts you only view. Only the owner can remove them from the vault.',
     )
     await userEvent.setup().click(screen.getByRole('button', { name: 'Cancel' }))
     expect(cancel).toHaveBeenCalled()

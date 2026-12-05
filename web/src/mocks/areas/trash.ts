@@ -3,8 +3,7 @@
  * (docs/api/trash.md). Removing puts items in the trash; nothing changes in
  * iCloud. Restoring brings them back; purging (now, emptying the trash, or
  * at the end of the trash period) deletes them from the NAS for good. Who
- * may do any of it: the account's owner and the super administrator, as the
- * catalog's `require_owner_or_super`.
+ * may do any of it: the account's owner only.
  *
  * The figures the other pages show follow the library state: an account's
  * item count and vault-only count drop when its items go to the trash and
@@ -45,9 +44,9 @@ const dayMs = 86_400_000
 /** The instance's trash period, in days (every account's policy carries it). */
 export const instanceTrashDays = 30
 
-/** Who may remove, restore and clear an account's photos: its owner and the super administrator. */
+/** Who may remove, restore and clear an account's photos: its owner only. */
 export function mayChange(user: MockUser, account: MockAccount): boolean {
-  return account.ownerId === user.id || user.role === 'super_admin'
+  return account.ownerId === user.id
 }
 
 function accountOf(db: MockDb, accountId: string): MockAccount | undefined {

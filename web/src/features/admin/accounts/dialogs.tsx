@@ -3,20 +3,22 @@
  * giving or removing access to its photos, and another owner.
  */
 import { useId, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 
 import { frequencyText } from './text'
 
 import {
   useOwnerChange,
+  useOwnerPreview,
   useUpdateAccount,
   useViewerCandidates,
   useViewerChange,
 } from '@/api/accounts'
 import { errorMessage, fieldMessage, hasCode } from '@/api/errors'
-import { useCurrentUser } from '@/api/queries'
+import { useCurrentUser, useSession } from '@/api/queries'
 import { useUsers } from '@/api/users'
-import type { AccountDetail, Filters, UserSummary } from '@/api/types'
+import type { AccountDetail, Filters, OwnerPreview, UserSummary } from '@/api/types'
+import { FolderIcon, InfoCircleIcon, UsersIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -30,6 +32,7 @@ import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/states'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
+import { roleLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
 
 interface DialogProps {
@@ -506,13 +509,10 @@ export function AddViewerDialog({ account, open, onOpenChange }: DialogProps) {
                   onSuccess: () => {
                     close(false)
                     toast({
-                      title:
-                        person.id === user.id
-                          ? t('You can see {account} now.', { account: account.name })
-                          : t('{name} can see {account} now.', {
-                              name: person.displayName,
-                              account: account.name,
-                            }),
+                      title: t('{name} can see {account} now.', {
+                        name: person.displayName,
+                        account: account.name,
+                      }),
                     })
                   },
                 },
@@ -528,7 +528,7 @@ export function AddViewerDialog({ account, open, onOpenChange }: DialogProps) {
         <Skeleton className="h-28 rounded-xl" />
       ) : people.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {t('Everyone who signs in here can already see this account.')}
+          {t('Everyone else who signs in here can already see this account.')}
         </p>
       ) : (
         <fieldset className="flex flex-col gap-2">
@@ -546,11 +546,14 @@ export function AddViewerDialog({ account, open, onOpenChange }: DialogProps) {
                 className="size-[18px] accent-primary focus-visible:outline-none"
               />
               <Avatar size="sm" name={p.displayName} colorIndex={p.avatarColor} />
-              <span className="flex-1 text-sm">
-                {p.id === user.id ? t('{name} (you)', { name: p.displayName }) : p.displayName}
-              </span>
+              <span className="flex-1 text-sm">{p.displayName}</span>
             </label>
           ))}
+          <p className={hintClass}>
+            {account.owner?.id === user.id
+              ? t("You aren't in the list: you own this account.")
+              : t("You aren't in the list: nobody can add themself as a viewer.")}
+          </p>
         </fieldset>
       )}
       {people.length > 0 ? (
@@ -580,45 +583,6 @@ export function AddViewerDialog({ account, open, onOpenChange }: DialogProps) {
   )
 }
 
-/** An administrator giving themself access: it is recorded, so it is asked first. */
-export function SelfGrantDialog({ account, open, onOpenChange }: DialogProps) {
-  const { t } = useTranslation()
-  const user = useCurrentUser()
-  const change = useViewerChange(account.id)
-  const text = useAccessText(account, user)
-  return (
-    <ConfirmDialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) change.reset()
-        onOpenChange(next)
-      }}
-      title={t('Give yourself access to {account}?', { account: account.name })}
-      description={text}
-      confirmLabel={t('Give access')}
-      tone="primary"
-      pending={change.isPending}
-      onConfirm={() =>
-        change.mutate(
-          { userId: user.id, add: true },
-          {
-            onSuccess: () => {
-              onOpenChange(false)
-              toast({ title: t('You can see {account} now.', { account: account.name }) })
-            },
-          },
-        )
-      }
-    >
-      {change.isError ? (
-        <Alert tone="err" role="alert">
-          <span>{errorMessage(t, change.error)}</span>
-        </Alert>
-      ) : null}
-    </ConfirmDialog>
-  )
-}
-
 /**
  * Another owner (administrators): any enabled user. The owner before stays
  * as a viewer, so nobody loses sight of the photos unasked; the dialog says
@@ -627,13 +591,20 @@ export function SelfGrantDialog({ account, open, onOpenChange }: DialogProps) {
 export function ChangeOwnerDialog({ account, open, onOpenChange }: DialogProps) {
   const { t } = useTranslation()
   const user = useCurrentUser()
+  const session = useSession()
   // Asked only while the dialog is open: the page is also shown to owners and viewers.
   const users = useUsers(open)
   const change = useOwnerChange(account.id)
   const [chosen, setChosen] = useState<string | null>(null)
   const name = useId()
-  const people = (users.data?.items ?? []).filter((u) => !u.disabled && u.id !== account.owner?.id)
+  // Nobody makes themself the owner; while signed in as someone, the super
+  // administrator can't be chosen either.
+  const impersonator = session.data?.impersonator?.id ?? null
+  const people = (users.data?.items ?? []).filter(
+    (u) => !u.disabled && u.id !== account.owner?.id && u.id !== user.id && u.id !== impersonator,
+  )
   const person = people.find((p) => p.id === chosen) ?? null
+  const preview = useOwnerPreview(account.id, open ? (person?.id ?? null) : null)
   const previous = account.owner
   const close = (next: boolean) => {
     if (!next) {
@@ -706,21 +677,60 @@ export function ChangeOwnerDialog({ account, open, onOpenChange }: DialogProps) 
                 className="size-[18px] accent-primary focus-visible:outline-none"
               />
               <Avatar size="sm" name={p.displayName} colorIndex={p.avatarColor} />
-              <span className="flex-1 text-sm">{shown(p)}</span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-sm">{shown(p)}</span>
+                <span className="text-cap text-muted-foreground">
+                  {account.viewers.some((v) => v.id === p.id)
+                    ? t('{role}, a viewer now', { role: roleLabel(t, p.role) })
+                    : roleLabel(t, p.role)}
+                </span>
+              </span>
             </label>
           ))}
+          {account.owner?.id !== user.id ? (
+            <p className={hintClass}>
+              {t("You aren't in the list: nobody can make themself the owner.")}
+            </p>
+          ) : null}
         </fieldset>
       )}
       {person ? (
-        <p className="text-sm">
-          {previous
-            ? t(
-                '{name} becomes the owner. {previous} stays as a viewer and still sees the photos; remove them as a viewer afterwards if they should not. This is written to the audit log.',
-                { name: shown(person), previous: previous.displayName },
-              )
-            : t('{name} becomes the owner. This is written to the audit log.', {
-                name: shown(person),
-              })}
+        <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          <li className="flex items-start gap-2 text-sm">
+            <UsersIcon size={16} className="mt-0.5 shrink-0" />
+            <span>
+              {previous
+                ? t(
+                    '{name} becomes the owner and sees the photos and files; {previous} stays as a viewer. Remove them as a viewer afterwards if they should not see it.',
+                    { name: shown(person), previous: previous.displayName },
+                  )
+                : t('{name} becomes the owner and sees the photos and files.', {
+                    name: shown(person),
+                  })}
+            </span>
+          </li>
+          {preview.data ? (
+            <li className="flex items-start gap-2 text-sm">
+              <FolderIcon size={16} className="mt-0.5 shrink-0" />
+              <span>
+                <OwnerFolderText preview={preview.data} />
+              </span>
+            </li>
+          ) : preview.isPending ? (
+            <li>
+              <Skeleton className="h-5 w-72" />
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+      {person ? (
+        <p className="flex items-start gap-1.5 text-cap text-muted-foreground">
+          <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
+          <span>
+            {t(
+              "This change is written to the audit log. An account in a folder a person chose (not the default) doesn't move.",
+            )}
+          </span>
         </p>
       ) : null}
       {change.isError ? (
@@ -730,6 +740,40 @@ export function ChangeOwnerDialog({ account, open, onOpenChange }: DialogProps) 
       ) : null}
     </ResponsiveDialog>
   )
+}
+
+/** What another owner does to the account folder, as `GET …/owner/preview` says. */
+function OwnerFolderText({ preview }: { preview: OwnerPreview }) {
+  const { t } = useTranslation()
+  const path = { path: <span className="mono break-all" /> }
+  if (preview.custom) {
+    return (
+      <Trans
+        i18nKey="The account folder stays at <path>{path}</path>: it is one a person chose, so it doesn't follow the owner."
+        values={{ path: preview.from ?? '' }}
+        components={path}
+      />
+    )
+  }
+  if (preview.older && preview.to) {
+    return (
+      <Trans
+        i18nKey="Its folders move to <path>{path}</path> when their move after the upgrade runs, instead of the owner before's folder."
+        values={{ path: preview.to }}
+        components={path}
+      />
+    )
+  }
+  if (preview.moves && preview.to) {
+    return (
+      <Trans
+        i18nKey="The account folder moves to <path>{path}</path>: only its place changes, and the account doesn't sync while it moves. If it can't move it stays where it is, and the overview says why."
+        values={{ path: preview.to }}
+        components={path}
+      />
+    )
+  }
+  return <>{t('The account folder stays where it is.')}</>
 }
 
 /** Taking a viewer's access away. */

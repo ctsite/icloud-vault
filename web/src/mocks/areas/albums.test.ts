@@ -68,11 +68,12 @@ function item(id: string) {
 }
 
 describe('the album list', () => {
-  it("lists every account's albums and folders in iCloud's order, a folder in a folder", async () => {
+  it("lists the albums and folders of the accounts the user sees in iCloud's order, a folder in a folder", async () => {
     await as('super-admin')
     const list = await get<AlbumList>('/albums')
     const accounts = new Set(list.albums.map((a) => a.accountId))
-    expect(accounts).toEqual(new Set(['a_ming', 'a_meiling', 'a_hua', 'a_dad', 'a_ming_old']))
+    // The super administrator too: own and shared accounts, not Dad's.
+    expect(accounts).toEqual(new Set(['a_ming', 'a_meiling', 'a_hua', 'a_ming_old']))
     const trips = byName(list, 'Trips')
     expect(trips.kind).toBe('folder')
     expect(trips.parentId).toBeNull()

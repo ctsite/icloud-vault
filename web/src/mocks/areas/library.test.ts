@@ -38,8 +38,11 @@ describe('the library lists', () => {
     const months = await get<BucketList>('/library/buckets?granularity=month')
     const total = months.buckets.reduce((sum, b) => sum + b.count, 0)
     expect(months.total).toBe(total)
-    // Every account's items but the hidden ones (about one in two hundred) and the trash.
-    const all = mock.db.accounts.reduce((sum, a) => sum + a.itemCount, 0)
+    // The items of the accounts he owns or views (the super administrator too), but the
+    // hidden ones (about one in two hundred) and the trash.
+    const all = mock.db.accounts
+      .filter((a) => a.ownerId === 'u_ming' || a.viewerIds.includes('u_ming'))
+      .reduce((sum, a) => sum + a.itemCount, 0)
     expect(total).toBeGreaterThan(all * 0.98)
     expect(total).toBeLessThan(all)
     const keys = months.buckets.map((b) => b.key)

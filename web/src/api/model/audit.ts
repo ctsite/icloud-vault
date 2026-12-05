@@ -13,6 +13,10 @@ export interface AuditEntry {
   actorTokenId: string | null
   /** The actor's user name when it was written; `system` for the service, `token:<name>` for a token. */
   actorName: string | null
+  /** The user it was done as, while the super administrator (the actor) was signed in as them. */
+  actingAsUserId: string | null
+  /** Their user name when it was written. */
+  actingAsName: string | null
   /** What happened, such as `user.create`. */
   action: string
   /** What it was done to: `user`, `token`, `integration`… */
@@ -45,6 +49,12 @@ export interface AuditQuery {
   action?: string
   /** Only what this user did. */
   actor?: string
+  /** Only what the super administrator did signed in as this user. */
+  actingAs?: string
+  /** What this user did or what was done as them, and the times someone was signed in as them. */
+  person?: string
+  /** `true`: only what was done while signed in as someone, with the beginnings and ends; `false`: the rest. */
+  acting?: boolean
   /** Only entries at or after this time (RFC 3339). */
   since?: string
   before?: string

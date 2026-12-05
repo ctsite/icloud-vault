@@ -125,8 +125,12 @@ export interface NewAccountRequest {
   name: string
   ownerId: string
   viewerIds: string[]
-  /** Absolute, strictly inside an allowed root; created when missing. */
-  backupFolder: string
+  /**
+   * The account folder: absolute, strictly inside an allowed root, new or
+   * empty; made with its `photos/`, `files/` and `shared-albums/`. Left
+   * out: the owner's default (`GET /link/folder`).
+   */
+  accountFolder?: string
   /** Left out: the defaults of `GET /link` (and no filters). */
   template?: string
   policy?: { mode: SyncMode; mirrorAfterDays: number }
@@ -135,12 +139,43 @@ export interface NewAccountRequest {
   filters?: Filters
   /** Left out: `sync`. */
   firstRun?: FirstRun
+  /** Sync the account's shared albums; left out: on (docs/api/shared-albums.md). */
+  sharedAlbums?: boolean
+}
+
+/**
+ * `GET /link/folder?session=&ownerId=&folder=`: the owner's default account
+ * folder for the Apple ID signed in, and the check of `folder` (the default
+ * when left out), as the person types.
+ */
+export interface LinkFolderCheck {
+  /** `<first root>/<owner's user name>/<Apple ID>`; null without roots. */
+  default: string | null
+  /** The folder checked. */
+  path: string | null
+  /** Not the default: it stays where it is when the owner changes. */
+  custom: boolean
+  /** Not there yet: made when the account is linked. */
+  new: boolean
+  photos: string | null
+  files: string | null
+  sharedAlbums: string | null
+  /** Free on its disk (or its nearest existing parent's); 0 when unreadable. */
+  freeBytes: number
+  /** Why it can't be used: a `fields.accountFolder` code of `POST /accounts`. */
+  error: {
+    code: string
+    message: string
+    args?: Record<string, string | number | boolean | null>
+  } | null
 }
 
 /** `POST /accounts/layout-preview`: where a few example files would go with a file layout. */
 export interface LayoutPreviewRequest {
   template: string
-  /** Put in front of the examples when given. */
+  /** `<accountFolder>/photos` goes in front of the examples when given. */
+  accountFolder?: string
+  /** A photos folder put in front of the examples (when there is no account folder). */
   backupFolder?: string
 }
 
@@ -245,6 +280,11 @@ export const linkMessages = {
   folderOutsideRoots: msg('Choose a folder inside one of the allowed folders.'),
   folderNameInvalid: msg('Use a folder name without slashes, and not only dots.'),
   folderInUse: msg("This folder overlaps another iCloud account's backup folder. Choose another."),
+  folderNotEmpty: msg('This folder already exists and is not empty. Choose a new or empty folder.'),
+  /** `fields.backupFolder` `folder.field_replaced`: the field of earlier versions. */
+  folderFieldReplaced: msg(
+    'The backup folder is now the account folder. Send it as accountFolder.',
+  ),
   templateInvalid: msg(
     "This file layout template can't be used. Check it against the fields listed under it.",
   ),

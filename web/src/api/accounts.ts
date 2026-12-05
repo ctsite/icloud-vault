@@ -17,6 +17,7 @@ import type {
   AccountDetail,
   AccountList,
   AccountUpdate,
+  OwnerPreview,
   RemovalPreview,
   RemovalResult,
   RemoveAccountRequest,
@@ -36,6 +37,7 @@ export const accountKeys = {
   candidates: (id: string) => ['accounts', 'candidates', id] as const,
   /** Outside `accounts`, so reloading accounts does not ask for it again once it is gone. */
   removal: (id: string) => ['account-removal', id] as const,
+  ownerPreview: (id: string, userId: string) => ['account-owner-preview', id, userId] as const,
 }
 
 function path(id: string, rest = ''): string {
@@ -98,6 +100,17 @@ export const accountsApi = {
     apiRequest<AccountDetail>('POST', path(id, `/held/${decision}`)),
   retryFailures: (id: string, ids: string[] | null) =>
     apiRequest<RetryFailuresResult>('POST', path(id, '/failures/retry'), { ids }),
+  ownerPreview: (id: string, userId: string, options?: RequestOptions) =>
+    apiRequest<OwnerPreview>(
+      'GET',
+      path(id, `/owner/preview?userId=${encodeURIComponent(userId)}`),
+      undefined,
+      options,
+    ),
+  moveFolder: (id: string, folder: string) =>
+    apiRequest<AccountDetail>('PUT', path(id, '/folder'), { folder }),
+  retryFolderMove: (id: string) => apiRequest<AccountDetail>('POST', path(id, '/folder/retry')),
+  dismissFolderMove: (id: string) => apiRequest<undefined>('POST', path(id, '/folder/dismiss')),
 }
 
 /** Every account, for administrators (to manage, not necessarily to see the photos). */
@@ -239,6 +252,44 @@ export function useOwnerChange(id: string) {
       invalidateAccounts(client, id)
     },
   })
+}
+
+/** What giving the account to `userId` would do to its folder (administrators). */
+export function useOwnerPreview(id: string, userId: string | null) {
+  return useQuery({
+    queryKey: accountKeys.ownerPreview(id, userId ?? ''),
+    queryFn: ({ signal }) => accountsApi.ownerPreview(id, userId ?? '', { signal }),
+    enabled: userId !== null,
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+/**
+ * The account's folders: moved to another account folder, a failed move
+ * tried again, or the notice of the last finished move put away.
+ */
+export function useFolderMove(id: string) {
+  const client = useQueryClient()
+  const settled = (detail?: AccountDetail) => {
+    if (detail) client.setQueryData(accountKeys.detail(id), detail)
+    invalidateAccounts(client, id)
+    void client.invalidateQueries({ queryKey: queryKeys.attention })
+  }
+  return {
+    move: useMutation({
+      mutationFn: (folder: string) => accountsApi.moveFolder(id, folder),
+      onSuccess: settled,
+    }),
+    retry: useMutation({
+      mutationFn: () => accountsApi.retryFolderMove(id),
+      onSuccess: settled,
+    }),
+    dismiss: useMutation({
+      mutationFn: () => accountsApi.dismissFolderMove(id),
+      onSuccess: () => settled(),
+    }),
+  }
 }
 
 /** Mirror mode: let the held deletions go ahead, or keep those photos. */

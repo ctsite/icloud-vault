@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next'
 import { useState, type SubmitEvent, type ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 
-import { backupFolderOf, type LinkDraft } from './draft'
+import type { LinkDraft } from './draft'
 import { FlowFrame } from './flow-frame'
 import { rootOf, type LinkStep } from './flow'
 import { filtersText, scheduleText, versionsText } from './texts'
@@ -79,7 +79,7 @@ export function SummaryStep({
 }) {
   const { t, i18n } = useTranslation()
   const [nameError, setNameError] = useState<string | null>(null)
-  const folder = backupFolderOf(draft) ?? ''
+  const folder = draft.accountFolder ?? ''
   const root = rootOf(context.roots, folder)
   const owner = context.people.find((person) => person.id === draft.ownerId)
   const viewers = context.people
@@ -88,7 +88,7 @@ export function SummaryStep({
   const expired = hasCode(error, 'link.session_expired')
   const serverNameError = fieldMessage(t, error, 'name')
   const otherFieldError =
-    fieldMessage(t, error, 'backupFolder') ??
+    fieldMessage(t, error, 'accountFolder') ??
     fieldMessage(t, error, 'template') ??
     fieldMessage(t, error, 'ownerId')
 
@@ -199,15 +199,17 @@ export function SummaryStep({
             </Row>
           ) : null}
           <Row
-            term={t('Backup folder')}
-            change={{ label: t('Change the backup folder'), onClick: () => goTo('folder') }}
+            term={t('Account folder')}
+            change={{ label: t('Change the account folder'), onClick: () => goTo('folder') }}
           >
             <span className="mono break-all">{folder}</span>
-            {root ? (
-              <span className="text-cap text-muted-foreground tabular-nums">
-                {t('{free} free', { free: formatBytes(root.freeBytes) })}
-              </span>
-            ) : null}
+            <span className="text-cap text-muted-foreground tabular-nums">
+              <Trans
+                i18nKey="Photos go in its <path>photos/</path>."
+                components={{ path: <span className="mono" /> }}
+              />
+              {root ? ` ${t('{free} free', { free: formatBytes(root.freeBytes) })}` : null}
+            </span>
           </Row>
           <Row
             term={t('Sync settings')}

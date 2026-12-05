@@ -127,7 +127,7 @@ export interface FileDetail extends FileItem {
   viewUrl: string | null
   /** For `preview` text. */
   textUrl: string | null
-  /** The account's owner or the super administrator. */
+  /** The account's owner (only). */
   canRemove: boolean
 }
 
@@ -252,10 +252,12 @@ export interface FilesSelection {
 export interface FilesSettings {
   enabled: boolean
   state: DriveState
-  /** The files folder; null while never turned on. */
+  /** The files folder: the account folder's `files/` (also while off); null: the older layout, never turned on. */
   folder: string | null
-  /** `<photos folder>-files` beside the photos folder. */
+  /** The account folder's `files/`; with the older layout, `<photos folder>-files` beside the photos folder. */
   defaultFolder: string
+  /** The account folder's: there is nothing to choose. */
+  folderFixed: boolean
   selection: FilesSelection
   figures: {
     files: number
@@ -285,7 +287,7 @@ export type FilesSelectionUpdate = Omit<FilesSelection, 'folders'> & {
 /** `PUT /accounts/{id}/files`. */
 export interface FilesUpdate {
   enabled: boolean
-  /** Required the first time it is turned on. */
+  /** Left out: `defaultFolder`. Another than the one set is refused (`files.folder_fixed`). */
   folder?: string
   selection?: FilesSelectionUpdate
   /** With enabled: start a sync now. */
@@ -367,11 +369,9 @@ export const fileRemoveLimit = 10_000
 
 /** Error messages of the files API, by code. */
 export const filesErrorMessages = {
-  'files.remove_forbidden': msg(
-    "Only the account's owner or the super administrator can remove its files from the vault.",
-  ),
+  'files.remove_forbidden': msg("Only the account's owner can remove its files from the vault."),
   'files.trash_forbidden': msg(
-    "Only the account's owner or the super administrator can restore or clear its files in the trash.",
+    "Only the account's owner can restore or clear its files in the trash.",
   ),
   'files.zip_large': msg(
     'This archive holds {count} files, {sizeBytes} in all. Confirm to download it.',

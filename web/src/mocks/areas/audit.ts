@@ -445,6 +445,8 @@ export function handlers(kit: MockKit): HttpHandler[] {
       actorTokenId: null,
       // The server records the user name (`system` for the service).
       actorName: actor?.username ?? entry.actorName ?? 'system',
+      actingAsUserId: entry.actingAsUserId ?? null,
+      actingAsName: entry.actingAsName ?? null,
       action: serverAction[entry.action] ?? entry.action,
       targetType: entry.targetType,
       targetId: entry.targetId,

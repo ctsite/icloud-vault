@@ -3,6 +3,7 @@
  */
 import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 
 import { BackupCard, ScheduleCard, SyncModeCard } from './cards'
 import { CardSection } from './parts'
@@ -13,10 +14,12 @@ import { useUpdateAccount, useViewerChange } from '@/api/accounts'
 import { errorMessage, fieldMessage } from '@/api/errors'
 import { useCurrentUser, useSuperAdministrator } from '@/api/queries'
 import type { AccountDetail, UserSummary, Versions } from '@/api/types'
-import { EyeIcon, PlusIcon } from '@/components/icons/icons'
+import { useUsers } from '@/api/users'
+import { paths } from '@/app/paths'
+import { ActingIcon } from '@/features/acting/acting-icon'
+import { ChevronRightIcon, EyeOffIcon, InfoCircleIcon, PlusIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Avatar, PersonAvatar } from '@/components/ui/avatar'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, hintClass } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -24,6 +27,7 @@ import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
 import { formatDate, formatNumber } from '@/lib/format'
+import { roleLabel } from '@/i18n/labels'
 import { cn } from '@/lib/utils'
 
 function isAdministrator(role: string): boolean {
@@ -75,116 +79,179 @@ function ViewerScope({ account, viewer }: { account: AccountDetail; viewer: User
   )
 }
 
+/** A note under a section: a small icon and a sentence. */
+function Note({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-1.5 text-cap text-muted-foreground">
+      <span className="mt-0.5 shrink-0">{icon ?? <InfoCircleIcon size={16} />}</span>
+      <span>{children}</span>
+    </p>
+  )
+}
+
+/**
+ * The "Who can see it" tab: the owner, the viewers, and whether
+ * administrators see it (they don't, unless listed; the super administrator
+ * may sign in as someone who does, and that is in the audit log).
+ */
 export function ViewersTab({
   account,
   onAdd,
   onRemove,
-  onSelfGrant,
   onChangeOwner,
 }: {
   account: AccountDetail
   onAdd: () => void
   onRemove: (viewer: UserSummary) => void
-  onSelfGrant: () => void
   /** Administrators give the account another owner. */
   onChangeOwner?: () => void
 }) {
   const { t } = useTranslation()
   const user = useCurrentUser()
   const superAdmin = useSuperAdministrator()
-  const id = useId()
-  const selfGrant = account.canManage && user.role === 'admin' && account.access === 'none'
+  const admin = isAdministrator(user.role)
+  // The roles, to tell the people apart (administrators may list the users).
+  const users = useUsers(admin)
+  const roles = new Map(users.data?.items.map((u) => [u.id, u.role]))
+  const ownerId = useId()
+  const viewersId = useId()
+  const adminsId = useId()
+  const you = (person: UserSummary) =>
+    person.id === user.id ? t('{name} (you)', { name: person.displayName }) : person.displayName
+  const role = (person: UserSummary) => {
+    const r = roles.get(person.id)
+    return r ? roleLabel(t, r) : null
+  }
   return (
     <div className="flex max-w-[760px] flex-col gap-4">
-      {selfGrant ? (
-        <Alert tone="neutral" icon={<EyeIcon />} className="flex-wrap items-center">
-          <span className="min-w-0 flex-[1_1_320px]">
-            {t(
-              "You manage this account but can't see its photos. To see them, add yourself as a viewer; that is written to the audit log.",
-            )}
+      <CardSection id={ownerId} title={t('Owner')}>
+        <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1">
+          <PersonAvatar person={account.owner} />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span
+              className={cn('text-sm font-semibold', !account.owner && 'text-muted-foreground')}
+            >
+              {account.owner ? you(account.owner) : t('No owner')}
+            </span>
+            {account.owner && role(account.owner) ? (
+              <span className="text-cap text-muted-foreground">{role(account.owner)}</span>
+            ) : null}
           </span>
-          <Button size="sm" onClick={onSelfGrant}>
-            {t('Add yourself as a viewer')}
-          </Button>
-        </Alert>
-      ) : null}
+          {account.owner ? (
+            <span className="text-sm text-muted-foreground">{t('Photos and files')}</span>
+          ) : null}
+          {onChangeOwner ? (
+            <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={onChangeOwner}>
+              {account.owner ? t('Change owner…') : t('Choose an owner…')}
+            </Button>
+          ) : null}
+        </div>
+        <Note>
+          {t(
+            "The owner manages the viewers, removes photos from the vault, and is the only one who can free up iCloud storage. Administrators can give the account to another user: the owner before becomes a viewer, and the account folder moves to the new owner's folder.",
+          )}
+        </Note>
+      </CardSection>
       <CardSection
-        id={id}
-        title={t('Who can see it')}
+        id={viewersId}
+        title={
+          <>
+            {t('Viewers')}
+            <span className="ml-2 text-sm font-normal text-muted-foreground tabular-nums">
+              {formatNumber(account.viewers.length)}
+            </span>
+          </>
+        }
         action={
           account.canManage ? (
-            <Button size="sm" onClick={onAdd}>
+            <Button size="sm" aria-haspopup="dialog" onClick={onAdd}>
               <PlusIcon size={16} />
               {t('Add viewer')}
             </Button>
           ) : undefined
         }
       >
-        <ul className="flex flex-col">
-          <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2">
-            <PersonAvatar person={account.owner} />
-            <span className={cn('flex-1 text-sm', !account.owner && 'text-muted-foreground')}>
-              {account.owner
-                ? account.owner.id === user.id
-                  ? t('{name} (you)', { name: account.owner.displayName })
-                  : account.owner.displayName
-                : t('No owner')}
-            </span>
-            {account.owner ? <Badge variant="brand">{t('Owner')}</Badge> : null}
-            {account.owner ? (
-              <span className="text-sm text-muted-foreground">{t('Photos and files')}</span>
-            ) : null}
-            {onChangeOwner ? (
-              <Button variant="ghost" size="sm" onClick={onChangeOwner}>
-                {account.owner ? t('Change owner…') : t('Choose an owner…')}
-              </Button>
-            ) : null}
-          </li>
-          {account.viewers.map((viewer) => (
-            <li
-              key={viewer.id}
-              className="flex min-h-14 flex-wrap items-center gap-3 border-b border-border py-2 last:border-b-0"
-            >
-              <Avatar name={viewer.displayName} colorIndex={viewer.avatarColor} />
-              <span className="flex-1 text-sm">
-                {viewer.id === user.id
-                  ? t('{name} (you)', { name: viewer.displayName })
-                  : viewer.displayName}
-              </span>
-              <Badge>{t('Viewer')}</Badge>
-              <ViewerScope account={account} viewer={viewer} />
-              {account.canManage ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t('Remove {name}', { name: viewer.displayName })}
-                  onClick={() => onRemove(viewer)}
-                >
-                  {t('Remove')}
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
         {account.viewers.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t('No viewers yet.')}</p>
-        ) : null}
-        <p className="text-cap text-muted-foreground">
+        ) : (
+          <ul className="flex flex-col">
+            {account.viewers.map((viewer) => (
+              <li
+                key={viewer.id}
+                className="flex min-h-14 flex-wrap items-center gap-3 border-b border-border py-2 last:border-b-0"
+              >
+                <Avatar name={viewer.displayName} colorIndex={viewer.avatarColor} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-sm font-semibold">{you(viewer)}</span>
+                  {role(viewer) ? (
+                    <span className="text-cap text-muted-foreground">{role(viewer)}</span>
+                  ) : null}
+                </span>
+                <ViewerScope account={account} viewer={viewer} />
+                {account.canManage || viewer.id === user.id ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={t('Remove {name}', { name: viewer.displayName })}
+                    onClick={() => onRemove(viewer)}
+                  >
+                    {t('Remove')}
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        <Note>
           {t(
-            "Viewers see this account's photos and videos in Photos, Albums and Search. They can't change its settings, sync it or free up iCloud storage.",
+            "Viewers see this account in their own timeline, albums and search, and can download from it; they can't remove photos from the vault or free up iCloud storage.",
           )}
-        </p>
-        <p className="text-cap text-muted-foreground">
+        </Note>
+        <Note>
           {t(
             'Each viewer sees the photos, or the photos and the files: they are given apart, so a viewer of the photos does not start seeing the files when their backup is turned on.',
           )}
-        </p>
+        </Note>
+      </CardSection>
+      <CardSection id={adminsId} title={t('Can administrators see it?')}>
+        <div className="flex items-start gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <EyeOffIcon size={18} />
+          </span>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <p className="text-sm font-semibold">{t('No, unless they are in the lists above')}</p>
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "Administrators and the super administrator manage every iCloud account's settings and syncing and see its status and figures, but not its photos, file names or album names. To see what is in it, the owner or another administrator adds them as viewers; administrators can't add themselves.",
+              )}
+            </p>
+          </div>
+        </div>
         {superAdmin ? (
-          <p className="text-cap text-muted-foreground">
-            {t("The super administrator, {name}, sees every account's photos anyway.", {
-              name: superAdmin.displayName,
-            })}
-          </p>
+          <div className="flex flex-wrap items-start gap-3 border-t border-border pt-3">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+              <ActingIcon size={18} />
+            </span>
+            <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-0.5">
+              <p className="text-sm font-semibold">
+                {t('The super administrator can sign in as the owner')}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                {t(
+                  "The super administrator, {name}, can sign in as this account's owner or a viewer, and then sees what they see. Each start and end is written to the audit log; the person isn't notified.",
+                  { name: superAdmin.displayName },
+                )}
+              </p>
+            </div>
+            {admin ? (
+              <Button variant="ghost" size="sm" asChild>
+                <Link to={paths.audit}>
+                  {t('Audit log')}
+                  <ChevronRightIcon size={16} />
+                </Link>
+              </Button>
+            ) : null}
+          </div>
         ) : null}
       </CardSection>
     </div>

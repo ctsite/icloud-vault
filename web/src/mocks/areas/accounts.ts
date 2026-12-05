@@ -10,13 +10,24 @@ import { runState, type MockRun } from '../accounts-seed'
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { nextScheduled, progressBody } from '../sync-sim'
 import type { MockKit } from '../kit'
+import {
+  accountFolderBody,
+  checkAccountFolder,
+  fail,
+  folderBusy,
+  moveBody,
+  ownersDefault,
+  startMove,
+  tickFolders,
+} from '../folders'
 
-import { filesBytes, filesFolderOf, runFileCounts, setFileViewer } from './files'
+import { filesBytes, filesFolderOf, olderFilesFolder, runFileCounts, setFileViewer } from './files'
 import { activeRunFor } from './free-space'
 import { trashHeld } from './trash'
 
-import { accountFieldMessages, accountMessages } from '@/api/model/accounts'
+import { accountFieldMessages, accountMessages, folderMessages } from '@/api/model/accounts'
 import { linkMessages } from '@/api/model/link'
+import { userMessages } from '@/api/model/users'
 import type {
   AccountDetail,
   AccountUpdate,
@@ -24,6 +35,7 @@ import type {
   Message,
   MessageArgs,
   OwnerChange,
+  OwnerPreview,
   RemovalPreview,
   RemovalResult,
   RemoveAccountRequest,
@@ -37,7 +49,8 @@ import type {
 } from '@/api/types'
 import { parseTemplate } from '@/features/link/template'
 
-const minute = 60_000
+const second = 1000
+const minute = 60 * second
 const hour = 60 * minute
 const day = 24 * hour
 /** The service's limit on requests to iCloud at a time per account (the engine's default). */
@@ -92,7 +105,8 @@ export function detailBody(
     policy: d.policy,
     schedule: d.schedule,
     versions: d.versions,
-    filters: d.filters,
+    // Album names are the account's content: those who only manage it read none.
+    filters: kit.canSee(user, account) ? d.filters : { ...d.filters, albums: [] },
     signIn: {
       state: account.status === 'needs_reauth' ? 'expired' : 'valid',
       passwordStored: d.passwordStored,
@@ -118,6 +132,37 @@ export function detailBody(
         }
       : null,
     canManage: canManage(kit, user, account),
+    folder: accountFolderBody(account, olderFilesFolder(db, account)),
+    folderMove: moveBody(db, account),
+    sharedAlbums: sharedAlbumsBody(account),
+  }
+}
+
+/** The account's shared albums: none synced in the mock yet (docs/api/shared-albums.md). */
+function sharedAlbumsBody(account: MockAccount): AccountDetail['sharedAlbums'] {
+  const enabled = account.detail.sharedAlbums ?? true
+  return {
+    enabled,
+    follow: false,
+    followSince: null,
+    // On but not synced: shared albums are kept only in an account folder.
+    blocked:
+      enabled && !account.detail.accountFolder
+        ? {
+            code: 'shared_albums.needs_account_folder',
+            message:
+              "Shared albums are kept only in an account folder. Move this account's folders into one to sync them.",
+            args: {},
+          }
+        : null,
+    albums: 0,
+    owned: 0,
+    subscribed: 0,
+    notShared: 0,
+    items: 0,
+    bytes: 0,
+    failing: 0,
+    held: [],
   }
 }
 
@@ -206,6 +251,7 @@ function newRun(
 function removalPreview(db: MockDb, account: MockAccount): RemovalPreview {
   return {
     name: account.name,
+    accountFolder: account.detail.accountFolder ?? null,
     backupFolder: account.detail.backupPath,
     items: account.itemCount,
     // Originals, edited versions and Live Photo videos: a little more than one per item.
@@ -642,13 +688,50 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if ('error' in found) return found.error
         const { db, user, account } = found
         const body = await kit.readJson<OwnerChange>(request)
+        // Nobody makes themself the owner of someone else's account.
+        if (body.userId === user.id && account.ownerId !== user.id) {
+          return kit.problem(403, 'access.self_grant_forbidden', {
+            message: userMessages.selfGrantForbidden,
+          })
+        }
         const owner = db.users.find((u) => u.id === body.userId && !u.disabled)
         if (!owner) {
           return kit.validation({
             userId: { code: 'owner.required', message: linkMessages.ownerRequired },
           })
         }
+        if (folderBusy(account)) {
+          return kit.problem(409, 'account.folder_moving', { message: folderMessages.moving })
+        }
         if (owner.id !== account.ownerId) {
+          // The account folder moves to the new owner's folder, unless a person chose it.
+          const waiting = account.detail.folderMove?.state === 'waiting'
+          const to = ownersDefault(db, account, owner.id)
+          if (account.detail.accountFolder && !account.detail.customFolder && to) {
+            startMove(db, account, {
+              cause: 'owner',
+              to,
+              custom: false,
+              olderFiles: null,
+              ownerBefore: account.ownerId,
+              ownerAfter: owner.id,
+              now: Date.now(),
+            })
+          } else if (
+            waiting &&
+            account.detail.folderMove &&
+            !account.detail.folderMove.custom &&
+            to
+          ) {
+            // A planned move to a default place goes to the new owner's default instead.
+            const move = account.detail.folderMove
+            move.to = to
+            move.rows = move.rows.map((row) => ({
+              ...row,
+              to: row.what === 'files' ? `${to}/files` : `${to}/photos`,
+            }))
+            if (move.cause === 'owner') move.ownerAfter = owner.id
+          }
           const previous = db.users.find((u) => u.id === account.ownerId) ?? null
           account.viewerIds = account.viewerIds.filter((id) => id !== owner.id)
           if (previous && !account.viewerIds.includes(previous.id)) {
@@ -766,6 +849,8 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const found = loadToManage(params)
         if ('error' in found) return found.error
         const { db, user, account } = found
+        if (folderBusy(account))
+          return conflict(kit, 'account.folder_moving', folderMessages.moving)
         if (account.detail.run) {
           return conflict(kit, 'sync.already_running', accountMessages.alreadyRunning)
         }
@@ -847,7 +932,124 @@ export function handlers(kit: MockKit): HttpHandler[] {
       }),
     ),
 
-    // Who could be added as a viewer: users other than the owner, the viewers and the super administrator.
+    // The account folder: another folder (the whole account folder moves there).
+    http.put(
+      `${base}/accounts/:id/folder`,
+      route(async ({ params, request }) => {
+        const found = loadToManage(params)
+        if ('error' in found) return found.error
+        const { db, user, account } = found
+        if (folderBusy(account))
+          return conflict(kit, 'account.folder_moving', folderMessages.moving)
+        const body = await kit.readJson<{ folder: string }>(request)
+        const asked = (typeof body.folder === 'string' ? body.folder : '')
+          .trim()
+          .replace(/\/+$/, '')
+        if (asked && asked === account.detail.accountFolder) {
+          return kit.validation({
+            folder: { code: 'folder.unchanged', message: folderMessages.unchanged },
+          })
+        }
+        const checked = checkAccountFolder(db, asked, (a) => filesFolderOf(db, a), account)
+        if (!checked.ok) {
+          return kit.validation({ folder: { code: checked.code, message: checked.message } })
+        }
+        startMove(db, account, {
+          cause: 'choose',
+          to: checked.path,
+          custom: checked.path !== ownersDefault(db, account),
+          olderFiles: olderFilesFolder(db, account),
+          now: Date.now(),
+        })
+        audited(db, user, account, 'account.update', '{actor} changed an iCloud account.', {
+          folder: checked.path,
+        })
+        changed(account)
+        return HttpResponse.json(detailBody(kit, db, user, account))
+      }),
+    ),
+
+    // Try a move that failed again: the same place, or the owner's default worked out again.
+    http.post(
+      `${base}/accounts/:id/folder/retry`,
+      route(({ params }) => {
+        const found = loadToManage(params)
+        if ('error' in found) return found.error
+        const { db, user, account } = found
+        const move = account.detail.folderMove
+        if (move?.state !== 'failed') {
+          return conflict(kit, 'folder.nothing_to_retry', folderMessages.nothingToRetry)
+        }
+        const to = move.custom ? move.to : (ownersDefault(db, account) ?? move.to)
+        if (!to) return conflict(kit, 'folder.nothing_to_retry', folderMessages.nothingToRetry)
+        const next = startMove(db, account, {
+          cause: move.cause,
+          to,
+          custom: move.custom,
+          olderFiles: olderFilesFolder(db, account),
+          ownerBefore: move.ownerBefore,
+          ownerAfter: move.ownerAfter,
+          now: Date.now(),
+        })
+        // The mock's way to fail again: a retry tweak keeps the reason.
+        if (account.detail.folderMoveFailsAgain && move.reason) {
+          fail(db, account, next, move.reason, Date.now())
+        }
+        changed(account)
+        return HttpResponse.json(detailBody(kit, db, user, account))
+      }),
+    ),
+
+    // Put the notice of the last finished move away (a stuck one stays).
+    http.post(
+      `${base}/accounts/:id/folder/dismiss`,
+      route(({ params }) => {
+        const found = loadToManage(params)
+        if ('error' in found) return found.error
+        const { account } = found
+        const move = account.detail.folderMove
+        if (move && (move.state === 'done' || move.state === 'failed')) {
+          account.detail.folderMove = null
+          changed(account)
+        }
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    // What giving the account to someone would do to its folder (administrators).
+    http.get(
+      `${base}/accounts/:id/owner/preview`,
+      route(({ params, request }) => {
+        const admin = adminFirst()
+        if (admin) return admin
+        const found = load(params)
+        if ('error' in found) return found.error
+        const { db, account } = found
+        const userId = new URL(request.url).searchParams.get('userId') ?? ''
+        const owner = db.users.find((u) => u.id === userId && !u.disabled)
+        if (!owner) {
+          return kit.validation({
+            userId: { code: 'owner.required', message: linkMessages.ownerRequired },
+          })
+        }
+        const d = account.detail
+        const planned = d.folderMove?.state === 'waiting' ? d.folderMove : null
+        const custom = d.accountFolder ? (d.customFolder ?? false) : (planned?.custom ?? false)
+        const older = !d.accountFolder
+        const to = custom ? null : ownersDefault(db, account, owner.id)
+        const body: OwnerPreview = {
+          moves:
+            !custom && !older && owner.id !== account.ownerId && !!to && to !== d.accountFolder,
+          custom,
+          older,
+          from: d.accountFolder ?? d.backupPath,
+          to,
+        }
+        return HttpResponse.json(body)
+      }),
+    ),
+
+    // Who could be added as a viewer: enabled users other than the owner and the viewers.
     http.get(
       `${base}/accounts/:id/viewer-candidates`,
       route(({ params }) => {
@@ -858,11 +1060,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const body: ViewerCandidates = {
           items: db.users
             .filter(
-              (u) =>
-                !u.disabled &&
-                u.id !== account.ownerId &&
-                !account.viewerIds.includes(u.id) &&
-                u.role !== 'super_admin',
+              (u) => !u.disabled && u.id !== account.ownerId && !account.viewerIds.includes(u.id),
             )
             .sort((a, b) => a.displayName.localeCompare(b.displayName))
             .map(kit.summary),
@@ -881,6 +1079,12 @@ export function handlers(kit: MockKit): HttpHandler[] {
         // Photos, or photos and files: a new viewer sees the photos only unless `files` says so.
         const body = await kit.readJson<{ files: boolean }>(request)
         const files = typeof body.files === 'boolean' ? body.files : undefined
+        // Nobody gives themself access (any body), the super administrator included.
+        if (params.userId === user.id && account.ownerId !== user.id) {
+          return kit.problem(403, 'access.self_grant_forbidden', {
+            message: userMessages.selfGrantForbidden,
+          })
+        }
         // A disabled user cannot be given access (404, as the server).
         const viewer = db.users.find((u) => u.id === params.userId && !u.disabled)
         if (!viewer) return kit.problem(404, 'not_found')
@@ -890,13 +1094,10 @@ export function handlers(kit: MockKit): HttpHandler[] {
         if (!account.viewerIds.includes(viewer.id)) {
           account.viewerIds.push(viewer.id)
           setFileViewer(db, account, viewer.id, files ?? false)
-          const self = viewer.id === user.id
           kit.audit(db, {
             actor: user,
-            action: self ? 'access.self_grant' : 'access.grant',
-            message: self
-              ? '{actor} gave themself access to an iCloud account.'
-              : '{actor} gave {target} access to an iCloud account.',
+            action: 'access.grant',
+            message: '{actor} gave {target} access to an iCloud account.',
             args: { actor: user.displayName, target: viewer.displayName },
             accountId: account.id,
             targetType: 'user',
@@ -1196,4 +1397,143 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     db.accounts = []
     db.notifications = db.notifications.filter((n) => n.accountId === null)
   },
+  /**
+   * Every account of the older layout (before account folders): the photos
+   * in `<root>/<name>`, the files beside them in `<photos folder>-files`.
+   */
+  'folders-older': (db) => {
+    for (const account of db.accounts) olderLayout(account)
+  },
+  /** After the upgrade, Ming's folders wait to move until it is certain there is no going back (board AccountMoveWait). */
+  'move-waiting': (db) => {
+    const account = upgradeMove(db)
+    if (account?.detail.folderMove) {
+      account.detail.folderMove.state = 'waiting'
+      account.detail.folderMove.startedAt = null
+      account.detail.folderMove.notBefore = Date.now() + 20 * minute
+    }
+  },
+  /** As `move-waiting`, until the new version has run long enough to stay. */
+  'move-waiting-upgrade': (db) => {
+    const account = upgradeMove(db)
+    if (account?.detail.folderMove) {
+      account.detail.folderMove.state = 'waiting'
+      account.detail.folderMove.startedAt = null
+      account.detail.folderMove.waitsForUpgrade = true
+    }
+  },
+  /** Ming's folders moving to the account folder, a while yet (board AccountMoveRun). */
+  'move-moving': (db) => {
+    const move = upgradeMove(db)?.detail.folderMove
+    if (move) {
+      move.startedAt = Date.now() - 30 * second
+      move.takesMs = hour
+    }
+  },
+  /** Ming's folders moved a minute ago, in 4 seconds (board AccountMoveDone). */
+  'move-done': (db) => {
+    const account = upgradeMove(db)
+    const move = account?.detail.folderMove
+    if (!account || !move) return
+    const now = Date.now()
+    move.startedAt = now - minute - 4 * second
+    move.takesMs = 4 * second
+    tickFolders(db, now)
+  },
+  /** Ming's folders did not move: the account folder is there already (board AccountMoveFailed). */
+  'move-failed': (db) => {
+    const account = upgradeMove(db)
+    const move = account?.detail.folderMove
+    if (!account || !move?.to) return
+    move.startedAt = Date.now() - 2 * minute
+    fail(
+      db,
+      account,
+      move,
+      { code: 'target_exists', args: { path: move.to } },
+      Date.now() - 2 * minute,
+    )
+  },
+  /** Ming's folders stopped half way and could not be put back: no sync until someone looks. */
+  'move-stuck': (db) => {
+    const account = upgradeMove(db)
+    const move = account?.detail.folderMove
+    if (!account || !move) return
+    move.startedAt = Date.now() - 6 * minute
+    fail(db, account, move, { code: 'undo_failed', args: {} }, Date.now() - 5 * minute, true)
+  },
+  /** A failed move fails again when tried again. */
+  'move-fails-again': (db) => {
+    const account = ming(db)
+    if (account) account.detail.folderMoveFailsAgain = true
+  },
+  /** The moving move of any account ends now. */
+  'move-finish': (db) => {
+    for (const account of db.accounts) {
+      const move = account.detail.folderMove
+      if (move?.state === 'moving') {
+        move.takesMs = 0
+        move.startedAt = Date.now() - 1
+      }
+    }
+    tickFolders(db, Date.now())
+  },
+  /**
+   * Ming made Meiling the owner of his iCloud at 16:02: its account folder
+   * moves to hers (board AccountMoveOwner); Ming stays as a viewer.
+   */
+  'move-owner': (db) => {
+    const account = ming(db)
+    if (!account?.detail.accountFolder) return
+    const now = Date.now()
+    account.ownerId = 'u_meiling'
+    account.viewerIds = [...account.viewerIds.filter((v) => v !== 'u_meiling'), 'u_ming']
+    const to = ownersDefault(db, account, 'u_meiling')
+    if (!to) return
+    const move = startMove(db, account, {
+      cause: 'owner',
+      to,
+      custom: false,
+      olderFiles: null,
+      ownerBefore: 'u_ming',
+      ownerAfter: 'u_meiling',
+      now: now - 20 * second,
+    })
+    move.takesMs = hour
+  },
+}
+
+/** Where the older layout kept each seeded account's photos. */
+const olderPaths: Record<string, string> = {
+  a_ming: '/icloud/ming',
+  a_hua: '/icloud/hua',
+  a_meiling: '/icloud/meiling',
+  a_dad: '/icloud-2/dad',
+  a_ming_old: '/icloud/ming-old',
+}
+
+/** An account back in the older layout (as before the upgrade). */
+function olderLayout(account: MockAccount) {
+  const d = account.detail
+  if (!d.accountFolder) return
+  d.backupPath = olderPaths[account.id] ?? `/icloud/${account.id}`
+  d.accountFolder = null
+  d.customFolder = false
+}
+
+/** Ming's account in the older layout, moving to its account folder after the upgrade. */
+function upgradeMove(db: MockDb): MockAccount | undefined {
+  const account = ming(db)
+  if (!account) return undefined
+  olderLayout(account)
+  const to = ownersDefault(db, account)
+  if (!to) return undefined
+  startMove(db, account, {
+    cause: 'upgrade',
+    to,
+    custom: false,
+    olderFiles: `${account.detail.backupPath}-files`,
+    now: Date.now(),
+  })
+  return account
 }

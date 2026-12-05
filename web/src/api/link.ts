@@ -12,6 +12,7 @@ import type {
   LayoutPreview,
   LayoutPreviewRequest,
   LinkContext,
+  LinkFolderCheck,
   NewAccountRequest,
   SignInAgainRequest,
   StartLinkRequest,
@@ -54,18 +55,59 @@ export const linkApi = {
   create: (body: NewAccountRequest) => apiRequest<AccountDetail>('POST', '/accounts', body),
   layoutPreview: (body: LayoutPreviewRequest, options?: RequestOptions) =>
     apiRequest<LayoutPreview>('POST', '/accounts/layout-preview', body, options),
+  folder: (
+    query: { session: string; ownerId: string; folder?: string | null },
+    options?: RequestOptions,
+  ) => {
+    const params = new URLSearchParams({ session: query.session, ownerId: query.ownerId })
+    if (query.folder) params.set('folder', query.folder)
+    return apiRequest<LinkFolderCheck>(
+      'GET',
+      `/link/folder?${params.toString()}`,
+      undefined,
+      options,
+    )
+  },
+}
+
+/** The query of one account folder check (null folder: the owner's default). */
+export function linkFolderQuery(session: string, ownerId: string, folder: string | null) {
+  return {
+    queryKey: ['link', 'folder', session, ownerId, folder] as const,
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      linkApi.folder({ session, ownerId, folder }, { signal }),
+    staleTime: 10_000,
+    retry: false,
+  }
+}
+
+/**
+ * The owner's default account folder for the Apple ID signed in, and the
+ * check of the folder typed (null: the default), as the server sees it.
+ * The answer before stays while the next one loads.
+ */
+export function useLinkFolder(
+  session: string | null,
+  ownerId: string | null,
+  folder: string | null,
+) {
+  return useQuery({
+    ...linkFolderQuery(session ?? '', ownerId ?? '', folder),
+    enabled: !!session && !!ownerId,
+    placeholderData: keepPreviousData,
+  })
 }
 
 /**
  * Where example files would go with a layout, as the server places them
  * (null: nothing to ask). The examples before stay while new ones load.
  */
-export function useLayoutPreview(template: string | null, backupFolder: string) {
+export function useLayoutPreview(template: string | null, accountFolder: string) {
   return useQuery({
-    queryKey: ['link', 'layout', template, backupFolder] as const,
+    queryKey: ['link', 'layout', template, accountFolder] as const,
     queryFn: ({ signal }) =>
       linkApi.layoutPreview(
-        { template: template ?? '', ...(backupFolder ? { backupFolder } : {}) },
+        { template: template ?? '', ...(accountFolder ? { accountFolder } : {}) },
         { signal },
       ),
     enabled: template !== null,

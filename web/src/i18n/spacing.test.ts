@@ -46,14 +46,20 @@ describe('spacing around filled-in values', () => {
   })
 
   it('applies to t, plurals, server arguments and lists, in the translation file too', () => {
-    const viewers = zh("The super administrator, {name}, can see this account's photos.", {
-      name: 'Ming Wang',
-    })
+    const viewers = zh(
+      'The super administrator, {name}, can sign in as you and then sees it too; each time is written to the audit log.',
+      {
+        name: 'Ming Wang',
+      },
+    )
     expect(viewers).toContain(' Ming Wang ')
     expect(viewers).not.toMatch(new RegExp(`[${valueStart}${valueEnd}]`))
-    const chinese = zh("The super administrator, {name}, can see this account's photos.", {
-      name: chineseName,
-    })
+    const chinese = zh(
+      'The super administrator, {name}, can sign in as you and then sees it too; each time is written to the audit log.',
+      {
+        name: chineseName,
+      },
+    )
     expect(chinese).not.toContain(' ')
     expect(zh('{count} iCloud accounts need attention', { count: 2 })).toMatch(/^2 /)
     expect(en('{count} iCloud accounts need attention', { count: 2 })).toBe(

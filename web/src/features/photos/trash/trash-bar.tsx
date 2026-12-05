@@ -1,14 +1,14 @@
 /**
  * The trash's action bar while items are chosen: how many, clear the
  * selection, clear them now (asks first, in the bar itself), restore them
- * (the primary action). Restoring and clearing need the account's owner or
- * the super administrator; otherwise both are disabled with the reason.
+ * (the primary action). Restoring and clearing need the account's owner;
+ * otherwise both are disabled with the reason.
  */
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { errorMessage } from '@/api/errors'
-import { useAccounts, useCurrentUser } from '@/api/queries'
+import { useAccounts } from '@/api/queries'
 import { changeCheck, usePurge, useRestore } from '@/api/trash'
 import type { AssetSummary } from '@/api/types'
 import { RetryIcon } from '@/components/icons/icons'
@@ -32,7 +32,6 @@ export function TrashBar({
   onDone: () => void
 }) {
   const { t } = useTranslation()
-  const user = useCurrentUser()
   const accounts = useAccounts().data?.items
   const restore = useRestore()
   const purge = usePurge()
@@ -48,7 +47,7 @@ export function TrashBar({
   const reasonId = useId()
   const count = items.length
   const n = formatNumber(count)
-  const check = changeCheck(items, accounts, user.role)
+  const check = changeCheck(items, accounts)
   const blocked = count === 0 || !check.allowed
   const busy = restore.isPending || purge.isPending
   const error = restore.error ?? purge.error
@@ -128,7 +127,7 @@ export function TrashBar({
         {check.allowed ? null : (
           <Reason id={reasonId}>
             {t(
-              '{n} of the chosen items belong to iCloud accounts you only view. Only the owner or the super administrator can restore or clear them.',
+              '{n} of the chosen items belong to iCloud accounts you only view. Only the owner can restore or clear them.',
               { count: check.refused, n: formatNumber(check.refused) },
             )}
           </Reason>

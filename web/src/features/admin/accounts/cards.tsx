@@ -14,7 +14,6 @@ import { LastVerified } from './shared'
 
 import { serverText } from '@/api/errors'
 import { accountMessages } from '@/api/model/accounts'
-import { useSuperAdministrator } from '@/api/queries'
 import type { AccountDetail } from '@/api/types'
 import { FreeSpaceIcon, PlusIcon } from '@/components/icons/icons'
 import { Avatar, PersonAvatar } from '@/components/ui/avatar'
@@ -200,11 +199,10 @@ export function SignInCard({ account }: { account: AccountDetail }) {
   )
 }
 
-/** Who can see the photos: the owner, the viewers, and a note about the super administrator. */
+/** Who can see the photos: the owner and the viewers. */
 export function ViewersCard({ account, onAdd }: { account: AccountDetail; onAdd?: () => void }) {
   const { t } = useTranslation()
   const id = useId()
-  const superAdmin = useSuperAdministrator()
   return (
     <CardSection
       id={id}
@@ -234,13 +232,6 @@ export function ViewersCard({ account, onAdd }: { account: AccountDetail; onAdd?
           </li>
         ))}
       </ul>
-      {superAdmin ? (
-        <p className="text-cap text-muted-foreground">
-          {t("The super administrator, {name}, sees every account's photos anyway.", {
-            name: superAdmin.displayName,
-          })}
-        </p>
-      ) : null}
     </CardSection>
   )
 }

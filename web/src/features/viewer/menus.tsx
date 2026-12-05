@@ -88,7 +88,7 @@ export interface MoreMenuProps {
   onOpenChange: (open: boolean) => void
   /** Removing is offered (not for items already in the trash). */
   removable: boolean
-  /** The user may remove the item (its account's owner or the super administrator). */
+  /** The user may remove the item (its account's owner). */
   allowed: boolean
   trashDays: number
   onRemove: () => void
@@ -151,9 +151,7 @@ export function MoreMenu({
                   ? t('Goes to the trash for {days} days first; iCloud is not affected', {
                       days: trashDays,
                     })
-                  : t(
-                      "Only the account's owner or the super administrator can remove its photos from the vault.",
-                    )}
+                  : t("Only the account's owner can remove its photos from the vault.")}
               </span>
             </span>
           </DropdownMenuItem>

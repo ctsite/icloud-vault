@@ -13,9 +13,7 @@ import { msg } from '@/i18n/server-messages'
 /** Messages the server sends about the library (codes in docs/api/library.md and trash.md). */
 export const libraryMessages = {
   /** Addition (`library.remove_forbidden`). */
-  removeForbidden: msg(
-    "Only the account's owner or the super administrator can remove its photos from the vault.",
-  ),
+  removeForbidden: msg("Only the account's owner can remove its photos from the vault."),
 }
 
 /** The catalog's `MediaKind`. */

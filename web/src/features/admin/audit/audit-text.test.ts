@@ -19,6 +19,8 @@ function entry(partial: Partial<AuditEntry>): AuditEntry {
     actorUserId: 'u_ming',
     actorTokenId: null,
     actorName: 'ming',
+    actingAsUserId: null,
+    actingAsName: null,
     action: 'user.create',
     targetType: 'user',
     targetId: 'u_hua',

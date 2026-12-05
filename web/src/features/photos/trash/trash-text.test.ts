@@ -138,25 +138,18 @@ describe('the headings of a day', () => {
 })
 
 describe('who may remove, restore and clear', () => {
-  it('lets the owner and the super administrator, not a viewer', () => {
-    expect(canRemove('owner', 'user')).toBe(true)
-    expect(canRemove('all', 'super_admin')).toBe(true)
-    expect(canRemove('viewer', 'admin')).toBe(false)
-    expect(canRemove('none', 'admin')).toBe(false)
-    expect(canRemove(undefined, 'user')).toBe(false)
-    // The super administrator may also be a viewer of an account, and still change it.
-    expect(canRemove('viewer', 'super_admin')).toBe(true)
+  it('lets the owner only, whatever their role', () => {
+    expect(canRemove('owner')).toBe(true)
+    expect(canRemove('viewer')).toBe(false)
+    expect(canRemove('none')).toBe(false)
+    expect(canRemove(undefined)).toBe(false)
   })
 
   it('counts the chosen items a viewer may not change', () => {
     const items = [{ accountId: 'a_ming' }, { accountId: 'a_meiling' }, { accountId: 'a_ming' }]
-    expect(changeCheck(items, accounts, 'admin')).toEqual({ allowed: false, refused: 2 })
-    expect(changeCheck(items, accounts, 'super_admin')).toEqual({ allowed: true, refused: 0 })
-    expect(changeCheck(items.slice(1, 2), accounts, 'admin')).toEqual({
-      allowed: true,
-      refused: 0,
-    })
+    expect(changeCheck(items, accounts)).toEqual({ allowed: false, refused: 2 })
+    expect(changeCheck(items.slice(1, 2), accounts)).toEqual({ allowed: true, refused: 0 })
     // Before the accounts have loaded, nothing is allowed.
-    expect(changeCheck(items, undefined, 'user').allowed).toBe(false)
+    expect(changeCheck(items, undefined).allowed).toBe(false)
   })
 })

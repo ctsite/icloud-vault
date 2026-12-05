@@ -20,9 +20,7 @@ export interface PurgeResult {
 /** Errors about the trash (addition). */
 export const trashMessages = {
   /** `library.trash_forbidden` */
-  trashForbidden: msg(
-    "Only the account's owner or the super administrator can restore or clear its photos in the trash.",
-  ),
+  trashForbidden: msg("Only the account's owner can restore or clear its photos in the trash."),
 }
 
 /**

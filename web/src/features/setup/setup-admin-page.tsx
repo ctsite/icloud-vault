@@ -79,12 +79,12 @@ export function Component() {
 
   return (
     <SetupLayout step={1} title={t('Create the super administrator')} markSize={40}>
-      <Alert tone="warn" icon={<EyeIcon />}>
+      <Alert tone="info" icon={<EyeIcon />}>
         <div className="flex flex-col gap-1">
-          <p className="font-semibold">{t("This account sees everyone's photos")}</p>
+          <p className="font-semibold">{t('This account manages every user and iCloud account')}</p>
           <p className="text-sm">
             {t(
-              'There is one super administrator, who sees the photos of every iCloud account without being given access. Everyone who links an iCloud account is told so on screen. You can hand this role to another user later.',
+              "There is one super administrator, who manages every user and iCloud account. Photos are seen only by each account's owner and viewers, the super administrator too; to handle something for someone, the super administrator can sign in as them, and each time is written to the audit log. People who link an iCloud account are told so on screen. You can hand this role to another user later.",
             )}
           </p>
         </div>

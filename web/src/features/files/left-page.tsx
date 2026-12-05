@@ -17,7 +17,7 @@ import { itemHref, pathText } from './text'
 
 import { errorMessage } from '@/api/errors'
 import { useFileLocations, useFilesLeft } from '@/api/files'
-import { useAccounts, useCurrentUser } from '@/api/queries'
+import { useAccounts } from '@/api/queries'
 import { canRemove } from '@/api/trash'
 import type { FileLeftRow } from '@/api/types'
 import { paths } from '@/app/paths'
@@ -36,7 +36,6 @@ import { cn } from '@/lib/utils'
 export function Component() {
   const { t, i18n } = useTranslation()
   const desktop = useIsDesktop()
-  const user = useCurrentUser()
   const accounts = useAccounts().data?.items
   const accountMap = useMemo(() => new Map((accounts ?? []).map((a) => [a.id, a])), [accounts])
   const drives = useFileLocations().data?.drives ?? []
@@ -49,8 +48,7 @@ export function Component() {
   const [removing, setRemoving] = useState<FileLeftRow[] | null>(null)
   const { exit } = selection
   useEffect(() => exit(), [accountId, exit])
-  const mayRemove = (row: FileLeftRow) =>
-    canRemove(accountMap.get(row.accountId)?.access, user.role)
+  const mayRemove = (row: FileLeftRow) => canRemove(accountMap.get(row.accountId)?.access)
   const chosen = [...selection.items.values()]
 
   const toggle = (row: FileLeftRow) =>

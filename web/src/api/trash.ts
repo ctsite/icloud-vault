@@ -17,7 +17,6 @@ import type {
   PurgeResult,
   RemoveResult,
   RestoreResult,
-  Role,
 } from './types'
 
 export const trashApi = {
@@ -76,12 +75,11 @@ export function useTrashDays(): number {
 
 /**
  * Who may remove an account's photos from the vault, restore them and clear
- * them from the trash: its owner and the super administrator. Pass the
- * user's role too: the super administrator may also be a viewer of an
- * account (`access: 'viewer'`) and may still change it.
+ * them from the trash: its owner only (the super administrator too sees
+ * other people's accounts only while signed in as them).
  */
-export function canRemove(access: AccountAccess | undefined, role?: Role): boolean {
-  return access === 'owner' || access === 'all' || (role === 'super_admin' && access !== undefined)
+export function canRemove(access: AccountAccess | undefined): boolean {
+  return access === 'owner'
 }
 
 /**
@@ -91,10 +89,9 @@ export function canRemove(access: AccountAccess | undefined, role?: Role): boole
 export function changeCheck(
   items: Iterable<Pick<AssetSummary, 'accountId'>>,
   accounts: readonly Pick<AccountSummary, 'id' | 'access'>[] | undefined,
-  role: Role,
 ): { allowed: boolean; refused: number } {
   const access = new Map(accounts?.map((a) => [a.id, a.access]))
   let refused = 0
-  for (const item of items) if (!canRemove(access.get(item.accountId), role)) refused += 1
+  for (const item of items) if (!canRemove(access.get(item.accountId))) refused += 1
   return { allowed: refused === 0, refused }
 }

@@ -59,14 +59,14 @@ describe('the audit log mock', () => {
   it("shows what other handlers log, under the server's action names", async () => {
     await as('admin')
     await usersApi.update('u_hua', { disabled: true })
-    await accountsApi.addViewer('a_dad', 'u_meiling')
+    await accountsApi.addViewer('a_dad', 'u_ming')
     const { items } = await auditApi.list({ limit: 2 })
     expect(items[0]).toMatchObject({
-      action: 'access.self_grant',
+      action: 'access.grant',
       actorUserId: 'u_meiling',
       actorName: 'meiling',
       accountId: 'a_dad',
-      message: '{actor} gave themself access to an iCloud account.',
+      message: '{actor} gave {target} access to an iCloud account.',
     })
     expect(items[1]).toMatchObject({ action: 'user.disable', args: { target: 'hua' } })
   })

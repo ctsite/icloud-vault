@@ -9,7 +9,6 @@ import {
   FiltersDialog,
   RemoveViewerDialog,
   ScheduleDialog,
-  SelfGrantDialog,
   SyncModeDialog,
 } from './dialogs'
 import { SyncHistory } from './history'
@@ -72,7 +71,7 @@ const oldHashes: Record<string, Tab> = {
   settings: 'photos',
 }
 
-type DialogName = 'schedule' | 'mode' | 'filters' | 'viewer' | 'self' | 'owner' | 'off' | 'remove'
+type DialogName = 'schedule' | 'mode' | 'filters' | 'viewer' | 'owner' | 'off' | 'remove'
 
 /** Where "back" goes: the list of iCloud accounts. */
 function useBack(): { to: string; label: string } {
@@ -379,7 +378,6 @@ function Loaded({ account }: { account: AccountDetail }) {
             onRemove={(viewer) => {
               setRemoving(viewer)
             }}
-            onSelfGrant={() => openDialog('self')}
             onChangeOwner={admin ? () => openDialog('owner') : undefined}
           />
         </TabsContent>
@@ -398,7 +396,6 @@ function Loaded({ account }: { account: AccountDetail }) {
       <SyncModeDialog key={`mode-${opening}`} {...dialogProps('mode')} />
       <FiltersDialog key={`filters-${opening}`} {...dialogProps('filters')} />
       <AddViewerDialog key={`viewer-${opening}`} {...dialogProps('viewer')} />
-      <SelfGrantDialog {...dialogProps('self')} />
       {admin ? <ChangeOwnerDialog key={`owner-${opening}`} {...dialogProps('owner')} /> : null}
       <TurnOffDialog {...dialogProps('off')} />
       <RemoveAccountDialog

@@ -22,7 +22,7 @@ import { fit, pickWidth, type Size } from './zoom'
 
 import { isApiError } from '@/api/errors'
 import { useBuckets, useLibraryEvents } from '@/api/library'
-import { useAccounts, useCurrentUser } from '@/api/queries'
+import { useAccounts } from '@/api/queries'
 import { canRemove, useTrashDays } from '@/api/trash'
 import type { AssetDetail, AssetSummary } from '@/api/types'
 import { useAssetDetail, useNeighbours, viewerApi, viewerKeys } from '@/api/viewer'
@@ -314,8 +314,7 @@ export function Component() {
 
   const accounts = useAccounts()
   const account = accounts.data?.items.find((a) => a.id === current?.accountId)
-  const user = useCurrentUser()
-  const allowed = canRemove(account?.access, user.role)
+  const allowed = canRemove(account?.access)
   const trashDays = useTrashDays()
   const removable = current !== null && current.area !== 'trash'
 

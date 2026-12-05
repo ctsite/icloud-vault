@@ -47,7 +47,7 @@ import {
   useFileLocations,
   useFolder,
 } from '@/api/files'
-import { useAccounts, useCurrentUser } from '@/api/queries'
+import { useAccounts } from '@/api/queries'
 import { canRemove } from '@/api/trash'
 import type { FileItem, FileSort, SortOrder } from '@/api/types'
 import { paths } from '@/app/paths'
@@ -131,7 +131,6 @@ export function Component() {
   const { t, i18n } = useTranslation()
   const desktop = useIsDesktop()
   const navigate = useNavigate()
-  const user = useCurrentUser()
   const params = useParams()
   const routeAccount = params.accountId ?? null
   const locations = useFileLocations()
@@ -182,7 +181,7 @@ export function Component() {
   const zip = useZipDownload({
     onChooseInstead: () => selection.start(),
   })
-  const mayRemove = canRemove(account?.access, user.role)
+  const mayRemove = canRemove(account?.access)
   const current = items.find((item) => item.id === currentId) ?? null
   // A drive's top level is named after its drive.
   const panelItem = current ?? (folder ? (top ? { ...folder, name: title } : folder) : null)

@@ -39,12 +39,10 @@ async function folderAt(...names: string[]): Promise<FolderPage> {
 
 describe('the drives', () => {
   it('lists the drives whose files the user sees, also those not turned on', async () => {
+    // The super administrator too: the files of own accounts, not of the ones only managed.
     await as('super-admin')
     const locations = await filesApi.locations()
     expect(locations.drives.map((d) => [d.accountId, d.state])).toEqual([
-      ['a_dad', 'off'],
-      ['a_hua', 'ok'],
-      ['a_meiling', 'off'],
       ['a_ming', 'ok'],
       ['a_ming_old', 'off'],
     ])
@@ -118,7 +116,9 @@ describe('a folder', () => {
     expect(preview['Household budget.key']).toBe('none')
     const detail = await filesApi.item(taxes.items.find((i) => i.name === 'Notes.txt')?.id ?? '')
     expect(detail.textUrl).not.toBeNull()
-    expect(detail.backupPath).toBe('/icloud/ming-files/Documents/Taxes/Notes.txt')
+    expect(detail.backupPath).toBe(
+      '/icloud/ming/ming.wang@example.com/files/Documents/Taxes/Notes.txt',
+    )
     const text = await filesApi.text(detail.textUrl ?? '')
     expect(text.text).toContain('tax return')
     expect(text.truncated).toBe(false)
@@ -223,19 +223,21 @@ describe('the files settings', () => {
     await as('super-admin')
     const before = await filesApi.settings('a_dad')
     expect(before.enabled).toBe(false)
-    expect(before.defaultFolder).toBe('/icloud-2/dad-files')
+    // The account folder's files/: nothing to choose.
+    expect(before).toMatchObject({ defaultFolder: '/icloud-2/dad/files', folderFixed: true })
+    // Managed, not seen: the totals without the folders' names.
     const estimate = await filesApi.estimate('a_dad')
-    expect(estimate.folders.map((f) => f.name)).toContain('Documents')
+    expect(estimate).toMatchObject({ foldersHidden: true, folders: [] })
+    expect(estimate.total.items).toBeGreaterThan(0)
     const after = await filesApi.updateSettings('a_dad', {
       enabled: true,
-      folder: before.defaultFolder,
       selection: { folders: null, newFolders: true, exclude: [], maxFileBytes: null },
       startSync: true,
     })
     expect(after).toMatchObject({
       enabled: true,
       state: 'first_sync',
-      folder: '/icloud-2/dad-files',
+      folder: '/icloud-2/dad/files',
     })
     const changed = await failure(
       filesApi.updateSettings('a_dad', { enabled: true, folder: '/icloud-2/elsewhere' }),
@@ -243,12 +245,16 @@ describe('the files settings', () => {
     expect(changed.field('folder')?.code).toBe('files.folder_fixed')
   })
 
-  it('refuses a folder that overlaps another backup', async () => {
-    await as('super-admin')
+  it('refuses a folder that overlaps another backup (the older layout)', async () => {
+    await as('super-admin', 'folders-older')
+    const before = await filesApi.settings('a_dad')
+    expect(before).toMatchObject({ defaultFolder: '/icloud-2/dad-files', folderFixed: false })
     const error = await failure(
       filesApi.updateSettings('a_dad', { enabled: true, folder: '/icloud/ming' }),
     )
     expect(error.field('folder')?.code).toBe('backup.in_use')
+    const after = await filesApi.updateSettings('a_dad', { enabled: true })
+    expect(after.folder).toBe('/icloud-2/dad-files')
   })
 
   it('says why the estimate cannot be made', async () => {

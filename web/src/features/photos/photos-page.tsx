@@ -34,8 +34,8 @@ import { LibraryEmpty } from './library-empty'
 import { chosenAccount, filterAccounts, timelineSource } from './timeline-filter'
 
 /**
- * Photos: the timeline of every iCloud account the user sees (their own,
- * those shared with them, every one for the super administrator), merged,
+ * Photos: the timeline of every iCloud account the user sees (their own and
+ * those shared with them, the super administrator too), merged,
  * with a filter by account when there is more than one. Notices for the
  * user's accounts (sign in again, a first sync) sit above the photos.
  */

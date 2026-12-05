@@ -12,13 +12,13 @@ function account(id: string, access: AccountSummary['access'], status = 'ok'): A
 const accounts = [
   account('a_ming', 'owner'),
   account('a_meiling', 'viewer'),
-  account('a_hua', 'all'),
+  account('a_hua', 'viewer'),
   account('a_dad', 'none'),
   account('a_old', 'owner', 'disabled'),
 ]
 
 describe('the timeline’s account filter', () => {
-  it('offers own, shared and (for the super administrator) every account, disabled ones too', () => {
+  it('offers own and shared accounts, disabled ones too', () => {
     expect(filterAccounts(accounts).map((a) => a.id)).toEqual([
       'a_ming',
       'a_meiling',

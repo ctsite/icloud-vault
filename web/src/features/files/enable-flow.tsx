@@ -141,7 +141,7 @@ export function EnableFlow({
         <Point icon={<UsersIcon size={18} />} title={t('Who sees these files')}>
           {viewers.length > 0
             ? t(
-                'The owner and the super administrator. {names} see the photos only and do not start seeing the files; give them the files afterwards if they should.',
+                'The owner. {names} see the photos only and do not start seeing the files; give them the files afterwards if they should.',
                 {
                   names: formatList(
                     viewers.map((v) => v.displayName),
@@ -149,7 +149,7 @@ export function EnableFlow({
                   ),
                 },
               )
-            : t('The owner and the super administrator; viewers are given the files on their own.')}
+            : t('The owner; viewers are given the files on their own.')}
         </Point>
       </ul>
     )
@@ -348,13 +348,13 @@ export function EnableFlow({
           </dt>
           <dd className="col-span-2 m-0 border-b border-border px-4 py-3">
             {viewers.length > 0
-              ? t('The owner and the super administrator; {names} do not see the files', {
+              ? t('The owner; {names} do not see the files', {
                   names: formatList(
                     viewers.map((v) => v.displayName),
                     i18n.language,
                   ),
                 })
-              : t('The owner and the super administrator')}
+              : t('The owner')}
           </dd>
           <dt className="px-4 py-3 text-muted-foreground">{t('Deleted in iCloud')}</dt>
           <dd className="col-span-2 m-0 px-4 py-3">{t('They stay in the vault, as photos do')}</dd>

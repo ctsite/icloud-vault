@@ -2,14 +2,13 @@
  * The action bar of the review of what left iCloud while photos are
  * chosen: how many, that removed photos wait in the trash first, cancel,
  * and remove from the vault (through the removal dialog). Removing needs
- * the account's owner or the super administrator; otherwise the action is
- * disabled with the reason.
+ * the account's owner; otherwise the action is disabled with the reason.
  */
 import { useId, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 
-import { useAccounts, useCurrentUser } from '@/api/queries'
+import { useAccounts } from '@/api/queries'
 import { changeCheck, useTrashDays } from '@/api/trash'
 import type { AssetSummary } from '@/api/types'
 import { TrashIcon } from '@/components/icons/icons'
@@ -39,12 +38,11 @@ export function LeftBar({
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const user = useCurrentUser()
   const accounts = useAccounts().data?.items
   const trashDays = useTrashDays()
   const [removing, setRemoving] = useState(false)
   const reasonId = useId()
-  const check = changeCheck(items, accounts, user.role)
+  const check = changeCheck(items, accounts)
   const values = { n: formatNumber(items.length), days: formatNumber(trashDays) }
   return (
     <Card className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-4 py-3 max-md:[&>button]:h-11">
@@ -79,7 +77,7 @@ export function LeftBar({
       {check.allowed ? null : (
         <Reason id={reasonId}>
           {t(
-            '{n} of the chosen photos belong to iCloud accounts you only view. Only the owner or the super administrator can remove them from the vault.',
+            '{n} of the chosen photos belong to iCloud accounts you only view. Only the owner can remove them from the vault.',
             { count: check.refused, n: formatNumber(check.refused) },
           )}
         </Reason>

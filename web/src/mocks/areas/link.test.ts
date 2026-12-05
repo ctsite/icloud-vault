@@ -37,7 +37,7 @@ function request(session: string, extra: Partial<NewAccountRequest> = {}): NewAc
     name: 'Hua family',
     ownerId: 'u_hua',
     viewerIds: [],
-    backupFolder: '/icloud/hua-family',
+    accountFolder: '/icloud/hua-family',
     template: '{yyyy}/{mm}/{dd}/{filename}',
     policy: { mode: 'vault', mirrorAfterDays: 7 },
     schedule: { enabled: true, everyMinutes: 1440, cron: null, windows: [] },
@@ -306,7 +306,8 @@ describe('the link mock', () => {
       name: 'Hua family',
       status: 'syncing',
       owner: { id: 'u_hua' },
-      backupFolder: { path: '/icloud/hua-family' },
+      backupFolder: { path: '/icloud/hua-family/photos' },
+      folder: { path: '/icloud/hua-family', custom: true },
       signIn: { passwordStored: true, state: 'valid' },
       canManage: true,
     })
@@ -328,20 +329,29 @@ describe('the link mock', () => {
     const session = await verified()
     const fields = async (extra: Partial<NewAccountRequest>) =>
       ((await failure(linkApi.create(request(session.id, extra)))) as { fields?: unknown }).fields
-    await expect(fields({ backupFolder: '/icloud' })).resolves.toMatchObject({
-      backupFolder: { code: 'folder.outside_roots' },
+    await expect(fields({ accountFolder: '/icloud' })).resolves.toMatchObject({
+      accountFolder: { code: 'folder.outside_roots' },
     })
-    await expect(fields({ backupFolder: '/etc/hua' })).resolves.toMatchObject({
-      backupFolder: { code: 'folder.outside_roots' },
+    await expect(fields({ accountFolder: '/etc/hua' })).resolves.toMatchObject({
+      accountFolder: { code: 'folder.outside_roots' },
     })
-    await expect(fields({ backupFolder: '/icloud/hua' })).resolves.toMatchObject({
-      backupFolder: { code: 'folder.in_use' },
+    // Around another account's folder, or inside it.
+    await expect(fields({ accountFolder: '/icloud/hua' })).resolves.toMatchObject({
+      accountFolder: { code: 'folder.in_use' },
     })
-    await expect(fields({ backupFolder: '/icloud/hua/more' })).resolves.toMatchObject({
-      backupFolder: { code: 'folder.in_use' },
+    await expect(
+      fields({ accountFolder: '/icloud/hua/hua.wang@example.com/more' }),
+    ).resolves.toMatchObject({
+      accountFolder: { code: 'folder.in_use' },
     })
-    await expect(fields({ backupFolder: '/icloud/..' })).resolves.toMatchObject({
-      backupFolder: { code: 'folder.name_invalid' },
+    await expect(fields({ accountFolder: '/icloud/..' })).resolves.toMatchObject({
+      accountFolder: { code: 'folder.name_invalid' },
+    })
+    // The field of earlier versions is refused.
+    await expect(
+      fields({ backupFolder: '/icloud/hua-family' } as Partial<NewAccountRequest>),
+    ).resolves.toMatchObject({
+      backupFolder: { code: 'folder.field_replaced' },
     })
     await expect(fields({ template: '{yyyy}' })).resolves.toMatchObject({
       template: { code: 'template.invalid' },
@@ -365,19 +375,24 @@ describe('the link mock', () => {
     const detail = await linkApi.create(
       request(session.id, {
         ownerId: 'u_qiang',
-        viewerIds: ['u_meiling', 'u_hua'],
-        backupFolder: '/icloud-2/qiang',
+        viewerIds: ['u_hua'],
+        accountFolder: '/icloud-2/qiang',
         firstRun: 'dry_run',
       }),
     )
     expect(detail.owner?.id).toBe('u_qiang')
-    expect(detail.viewers.map((v) => v.id)).toEqual(['u_meiling', 'u_hua'])
+    expect(detail.viewers.map((v) => v.id)).toEqual(['u_hua'])
+    expect(detail.folder).toMatchObject({
+      path: '/icloud-2/qiang',
+      layout: 'account',
+      custom: true,
+      photos: '/icloud-2/qiang/photos',
+    })
     // The household's history comes first; then what this request did.
     expect(detail.policy.trashDays).toBe(30)
-    expect(mock.db.audit.slice(-4).map((a) => a.action)).toEqual([
+    expect(mock.db.audit.slice(-3).map((a) => a.action)).toEqual([
       'account.create',
       'account.vault_policy',
-      'access.self_grant',
       'access.grant',
     ])
     vi.setSystemTime(Date.now() + 60_000)
@@ -481,7 +496,6 @@ describe('the link mock', () => {
       name: 'Hua family',
       ownerId: 'u_hua',
       viewerIds: [],
-      backupFolder: '/icloud/hua-family',
       firstRun: 'none',
     })
     expect(detail).toMatchObject({
@@ -489,8 +503,40 @@ describe('the link mock', () => {
       sync: null,
       policy: { mode: 'vault', mirrorAfterDays: 7, trashDays: 30 },
       backupFolder: { template: '{yyyy}/{mm}/{dd}/{filename}' },
+      // The owner's default account folder.
+      folder: { path: '/icloud/hua/hua.family@example.com', custom: false },
     })
     expect(detail.nextRunAt).not.toBeNull()
+  })
+
+  it("tells the owner's default account folder and checks another", async () => {
+    mock.reset('admin')
+    await api.session.get()
+    const session = await verified('Qiang.Work@example.com')
+    const fallback = await linkApi.folder({ session: session.id, ownerId: 'u_qiang' })
+    expect(fallback).toMatchObject({
+      default: '/icloud/qiang/qiang.work@example.com',
+      path: '/icloud/qiang/qiang.work@example.com',
+      custom: false,
+      new: true,
+      photos: '/icloud/qiang/qiang.work@example.com/photos',
+      files: '/icloud/qiang/qiang.work@example.com/files',
+      sharedAlbums: '/icloud/qiang/qiang.work@example.com/shared-albums',
+      error: null,
+    })
+    // Another owner, another default.
+    await expect(linkApi.folder({ session: session.id, ownerId: 'u_hua' })).resolves.toMatchObject({
+      default: '/icloud/hua/qiang.work@example.com',
+    })
+    await expect(
+      linkApi.folder({ session: session.id, ownerId: 'u_qiang', folder: '/icloud-2/home' }),
+    ).resolves.toMatchObject({ path: '/icloud-2/home', custom: true, new: true, error: null })
+    await expect(
+      linkApi.folder({ session: session.id, ownerId: 'u_qiang', folder: '/icloud/ming' }),
+    ).resolves.toMatchObject({ photos: null, error: { code: 'folder.in_use' } })
+    await expect(
+      linkApi.folder({ session: session.id, ownerId: 'u_qiang', folder: '/srv/home' }),
+    ).resolves.toMatchObject({ error: { code: 'folder.outside_roots' } })
   })
 
   it("previews a layout with the server's example files", async () => {
@@ -498,12 +544,12 @@ describe('the link mock', () => {
     await api.session.get()
     const preview = await linkApi.layoutPreview({
       template: '{yyyy}/{album}/{media}-{id}-{filename}',
-      backupFolder: '/icloud/hua-family/',
+      accountFolder: '/icloud/hua-family/',
     })
     expect(preview.examples).toEqual([
-      '/icloud/hua-family/2026/Unsorted/photo-d25315c9-IMG_5012.HEIC',
-      '/icloud/hua-family/2025/Summer/photo-bb7d0cf1-IMG_3301.JPG',
-      '/icloud/hua-family/2025/Unsorted/video-6c9b19cb-IMG_0420.MOV',
+      '/icloud/hua-family/photos/2026/Unsorted/photo-d25315c9-IMG_5012.HEIC',
+      '/icloud/hua-family/photos/2025/Summer/photo-bb7d0cf1-IMG_3301.JPG',
+      '/icloud/hua-family/photos/2025/Unsorted/video-6c9b19cb-IMG_0420.MOV',
     ])
     await expect(failure(linkApi.layoutPreview({ template: '{yyyy}' }))).resolves.toMatchObject({
       fields: { template: { code: 'template.invalid' } },
@@ -522,12 +568,12 @@ describe('the link mock', () => {
       ownerId: { code: 'owner.required' },
     })
     await expect(
-      fields({ ownerId: 'u_qiang', backupFolder: '/icloud-2/q', viewerIds: ['u_hua'] }),
+      fields({ ownerId: 'u_qiang', accountFolder: '/icloud-2/q', viewerIds: ['u_hua'] }),
     ).resolves.toMatchObject({ viewerIds: { code: 'value.invalid' } })
     await expect(
       fields({
         ownerId: 'u_qiang',
-        backupFolder: '/icloud-2/q',
+        accountFolder: '/icloud-2/q',
         firstRun: 'later' as 'sync',
         policy: { mode: 'copy' as 'vault', mirrorAfterDays: 400 },
       }),

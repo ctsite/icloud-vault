@@ -152,9 +152,10 @@ function MyAccountCard({ account }: { account: AccountSummary }) {
           <p className="flex items-start gap-2 text-sm">
             <EyeIcon size={18} className="mt-0.5 text-muted-foreground" />
             <span>
-              {t("The super administrator, {name}, can see this account's photos.", {
-                name: superAdmin.displayName,
-              })}
+              {t(
+                'The super administrator, {name}, can sign in as you and then sees it too; each time is written to the audit log.',
+                { name: superAdmin.displayName },
+              )}
             </span>
           </p>
         ) : null}

@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next'
 
 import { errorMessage } from '@/api/errors'
 import { libraryApi, libraryKeys, useBuckets } from '@/api/library'
-import { useAccounts, useCurrentUser } from '@/api/queries'
+import { useAccounts } from '@/api/queries'
 import { canRemove, useEmptyTrash, useTrashDays } from '@/api/trash'
 import type { AssetSummary } from '@/api/types'
 import { TrashIcon } from '@/components/icons/icons'
@@ -38,7 +38,6 @@ import {
 
 export function Component() {
   const { t, i18n } = useTranslation()
-  const user = useCurrentUser()
   const accounts = useAccounts().data?.items
   const trashDays = useTrashDays()
   const { accountId, name: accountName, showAll } = useListAccount()
@@ -53,9 +52,9 @@ export function Component() {
   const buckets = useBuckets(source, 'day')
   const total = buckets.data?.total ?? 0
 
-  // What the user may clear: the trash of the accounts they own (every one, for the super administrator).
+  // What the user may clear: the trash of the accounts they own.
   const shown = (accounts ?? []).filter((a) => !accountId || a.id === accountId)
-  const mine = shown.filter((a) => canRemove(a.access, user.role)).map((a) => a.id)
+  const mine = shown.filter((a) => canRemove(a.access)).map((a) => a.id)
   const partly = mine.length < shown.length
   const mineKey = mine.join(',')
   const clearableSource = useMemo(
@@ -117,7 +116,7 @@ export function Component() {
         </Button>
         {mayClear === 0 ? (
           <Reason id={reasonId} className="md:max-w-[260px] md:basis-auto">
-            {t("Only the account's owner or the super administrator can clear its trash.")}
+            {t("Only the account's owner can clear its trash.")}
           </Reason>
         ) : null}
       </>

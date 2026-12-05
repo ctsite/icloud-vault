@@ -3,7 +3,6 @@ import { Trans, useTranslation } from 'react-i18next'
 import { FlowFrame } from './flow-frame'
 import type { FrameProps } from './step-types'
 
-import { useCurrentUser, useSuperAdministrator } from '@/api/queries'
 import { CheckIcon, CloseIcon, EyeIcon, PhoneIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -33,37 +32,20 @@ export function IntroStep({
   next: () => void
 }) {
   const { t } = useTranslation()
-  const user = useCurrentUser()
-  const superAdmin = useSuperAdministrator()
-  const iAmSuperAdmin = superAdmin?.id === user.id
   const strong = { strong: <strong className="font-semibold" /> }
-
-  let who
-  if (forSomeoneElse) {
-    who = iAmSuperAdmin ? (
-      t(
-        "You choose the owner after signing in. As the super administrator, you see every account's photos; others see them once the owner or an administrator adds them as viewers.",
-      )
-    ) : (
-      <Trans
-        i18nKey="You choose the owner after signing in. <strong>The super administrator, {name}, can also see this account's photos</strong>; others see them once the owner or an administrator adds them as viewers."
-        values={{ name: superAdmin?.displayName ?? '' }}
-        components={strong}
-      />
-    )
-  } else {
-    who = iAmSuperAdmin ? (
-      t(
-        "You are the owner. As the super administrator, you see every account's photos anyway. Others see them once you or an administrator add them as viewers.",
-      )
-    ) : (
-      <Trans
-        i18nKey="You are the owner. <strong>The super administrator, {name}, can also see this account's photos</strong> without you granting access. Others see them once you or an administrator add them as viewers."
-        values={{ name: superAdmin?.displayName ?? '' }}
-        components={strong}
-      />
-    )
-  }
+  // Only the owner and the viewers see the photos: administrators, the super
+  // administrator too, manage the account without seeing them.
+  const who = forSomeoneElse ? (
+    <Trans
+      i18nKey="The owner, and the viewers you add in the owner step; nobody else. <strong>Administrators and the super administrator manage the account's settings and syncing but don't see its photos</strong>, so you don't see an account you link for someone else either. The super administrator can sign in as the owner, and each time is written to the audit log."
+      components={strong}
+    />
+  ) : (
+    <Trans
+      i18nKey="You, as the owner, and the viewers you or an administrator add later; nobody else. <strong>Administrators and the super administrator manage the account's settings and syncing but don't see its photos.</strong> The super administrator can sign in as you, and each time is written to the audit log."
+      components={strong}
+    />
+  )
 
   return (
     <FlowFrame

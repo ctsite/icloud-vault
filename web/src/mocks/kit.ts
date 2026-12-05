@@ -9,7 +9,14 @@ import type { HttpResponse, HttpResponseResolver } from 'msw'
 import type { MockAccount, MockDb, MockUser } from './db'
 import type { Audience } from './events'
 
-import type { AccountSummary, MessageArgs, Problem, Session, UserSummary } from '@/api/types'
+import type {
+  AccountSummary,
+  ActingEndReason,
+  MessageArgs,
+  Problem,
+  Session,
+  UserSummary,
+} from '@/api/types'
 
 export interface MockStore {
   get: () => MockDb
@@ -34,6 +41,12 @@ export interface MockKit {
   /** The signed-in user, or null (also while the second step is pending). */
   signedIn: (db: MockDb) => MockUser | null
   isAdmin: (user: MockUser) => boolean
+  /** The session's own user: the super administrator while signed in as someone else, else `signedIn`. */
+  self: (db: MockDb) => MockUser | null
+  /** The super administrator while signed in as someone else; null otherwise. */
+  actingAs: (db: MockDb) => MockUser | null
+  /** Ends signing in as someone else (audited with the reason). */
+  endActing: (db: MockDb, reason: ActingEndReason) => void
   /** A new CSRF token, as when the server renews the session. */
   rotate: (db: MockDb) => void
   /** The session as `GET /session` answers it (for endpoints that renew the session). */
@@ -46,7 +59,7 @@ export interface MockKit {
   ) => HttpResponse<Problem>
   iso: (ms: number | null) => string | null
   summary: (user: MockUser) => UserSummary
-  /** Whether the user can see the account's photos (owner, viewer, super administrator). */
+  /** Whether the user can see the account's photos (owner, viewer). */
   canSee: (user: MockUser, account: MockAccount) => boolean
   accountSummary: (db: MockDb, user: MockUser, account: MockAccount) => AccountSummary
   readJson: <T>(request: Request) => Promise<Partial<T>>

@@ -56,6 +56,7 @@ function account(id: string, more: Partial<AccountSummary> = {}): AccountSummary
     heldCount: null,
     files: null,
     fileViewers: [],
+    folderMove: null,
     ...more,
   }
 }
@@ -107,8 +108,8 @@ describe('the overview', () => {
   const list = [
     account('ming'),
     account('mei', { status: 'needs_reauth', access: 'viewer' }),
-    account('hua', { status: 'syncing', sync: run(), access: 'all' }),
-    account('dad', { status: 'error', access: 'all' }),
+    account('hua', { status: 'syncing', sync: run(), access: 'none' }),
+    account('dad', { status: 'error', access: 'none' }),
     account('old', { status: 'disabled' }),
     account('new', { status: 'new', lastSuccessAt: null }),
   ]

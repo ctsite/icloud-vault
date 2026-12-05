@@ -1,7 +1,6 @@
 import { useRef, useState, type SubmitEvent } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
-import { backupFolderOf } from './draft'
 import { FlowFrame } from './flow-frame'
 import {
   frequencyOf,
@@ -233,7 +232,7 @@ export function OptionsStep({ frame, draft, update, next }: StepProps) {
   }
   const [editing, setEditing] = useState(false)
   const parsed = parseTemplate(draft.template)
-  const folder = backupFolderOf(draft) ?? ''
+  const folder = draft.accountFolder ?? ''
   // The examples come from the server, so they show exactly where it will put files.
   const asked = useDebounced(parsed.ok ? draft.template.trim() : null, 250)
   const preview = useLayoutPreview(asked, folder)

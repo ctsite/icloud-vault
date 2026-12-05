@@ -6,7 +6,14 @@
  * `Schedule`, `Counters`, `Phase`) hold; fields the engine cannot supply yet
  * are marked "server addition" there.
  */
-import type { AccountAccess, MessageArgs, UserSummary } from '../types'
+import type {
+  AccountAccess,
+  FolderMoveCause,
+  FolderMoveReasonCode,
+  FolderMoveState,
+  MessageArgs,
+  UserSummary,
+} from '../types'
 
 import type { AccountFiles, FileCounts, FilesProgress } from './files'
 
@@ -210,6 +217,91 @@ export interface HeldDeletions {
   notified: UserSummary[]
 }
 
+/**
+ * Where an account keeps what it backs up (docs/api/accounts.md, "The
+ * account folder"): one account folder with `photos/`, `files/` and
+ * `shared-albums/`, or the older layout (a photos folder and a files folder
+ * of its own) until it moves after an upgrade.
+ */
+export interface AccountFolder {
+  /** The account folder; null with the older layout. */
+  path: string | null
+  layout: 'account' | 'older'
+  /** A person chose it (not the owner's default): it stays where it is when the owner changes. */
+  custom: boolean
+  photos: string
+  /** Also while files are off; the older layout's files folder, null before files were turned on. */
+  files: string | null
+  /** Null with the older layout. */
+  sharedAlbums: string | null
+}
+
+/** One folder a move takes: `folder` is the whole account folder. */
+export interface FolderMoveRow {
+  what: 'photos' | 'files' | 'folder'
+  /** Null: nothing to move (it is made new). */
+  from: string | null
+  to: string
+  /** The entries of `from` move, not the folder itself (`from/*`): the old folder stays. */
+  entries: boolean
+}
+
+/** The account's folders moving: the last move while it is not finished, or a finished one until its notice is put away. */
+export interface FolderMove {
+  id: string
+  cause: FolderMoveCause
+  state: FolderMoveState
+  /** Waiting: not before this time. */
+  notBefore: string | null
+  /** Waiting: an upgrade could still be rolled back, or one is under way. */
+  waitsForUpgrade: boolean
+  startedAt: string | null
+  finishedAt: string | null
+  /** Done: how long it took. */
+  durationMs: number | null
+  rows: FolderMoveRow[]
+  /** In place: the old photos folder that stays, as the owner's folder or the account folder. */
+  stays: string | null
+  /** The new account folder; null when moving back to the older layout. */
+  to: string | null
+  /** Why it did not move (`failed`, `stuck`), with `path`, `name` or `error` in `args`. */
+  reason: { code: FolderMoveReasonCode; args: MessageArgs } | null
+  ownerBefore: UserSummary | null
+  ownerAfter: UserSummary | null
+}
+
+/** `GET /accounts/{id}/owner/preview?userId=`: what giving the account to that user does to its folder. */
+export interface OwnerPreview {
+  /** The account folder moves to the new owner's folder. */
+  moves: boolean
+  /** A person chose the account folder: it stays. */
+  custom: boolean
+  /** The older layout: it moves to the new owner's folder when its move after the upgrade runs. */
+  older: boolean
+  from: string | null
+  /** The new owner's default; null when `custom`. */
+  to: string | null
+}
+
+/**
+ * The account's shared albums (docs/api/shared-albums.md); the website does
+ * not show them yet, the mock keeps them right.
+ */
+export interface SharedAlbumsSettings {
+  enabled: boolean
+  follow: boolean
+  followSince: string | null
+  blocked: Message | null
+  albums: number
+  owned: number
+  subscribed: number
+  notShared: number
+  items: number
+  bytes: number
+  failing: number
+  held: { id: string; name: string | null; since: string; count: number; whole: boolean }[]
+}
+
 /** An account in full, for its detail page. */
 export interface AccountDetail {
   id: string
@@ -240,7 +332,11 @@ export interface AccountDetail {
   versions: Versions
   filters: Filters
   signIn: AppleSignIn
+  /** The photos folder (the account folder's `photos/`, or the older layout's own). */
   backupFolder: BackupFolder
+  folder: AccountFolder
+  /** The account's folders moving, in full (null when there is nothing to show). */
+  folderMove: FolderMove | null
   /** What this account has given back to iCloud and keeps only here. */
   vault: { freedBytes: number; onlyInVaultCount: number }
   freeSpace: FreeSpaceAllowance
@@ -252,6 +348,7 @@ export interface AccountDetail {
   files: AccountFiles | null
   /** Ids of the viewers who see the files too. */
   fileViewers: string[]
+  sharedAlbums: SharedAlbumsSettings
 }
 
 export interface SyncRunList {
@@ -312,6 +409,8 @@ export interface RemovalResult {
 /** `GET /accounts/{id}/removal`: what removing would take away. */
 export interface RemovalPreview {
   name: string
+  /** The account folder; null with the older layout. */
+  accountFolder: string | null
   backupFolder: string
   items: number
   /** Files this service wrote into the backup folder. */
@@ -382,6 +481,54 @@ export const accountMessages = {
   tooSoonMinute: msg(
     'Apple asked to slow down. Wait {minutes} minute before syncing this account again; trying sooner only makes the wait longer.',
   ),
+} as const
+
+/** Messages the server sends about account folders and their moves (docs/api/accounts.md, "The account folder"). */
+export const folderMessages = {
+  /** `409 account.folder_moving` */
+  moving: msg(
+    "This account's folders are moving. It syncs again when they are in their new place.",
+  ),
+  /** `409 upgrade.folders_moving` */
+  upgradeWaits: msg("An iCloud account's folders are moving. Try again in a minute."),
+  /** `422 fields.folder` `folder.unchanged` */
+  unchanged: msg('The account already uses this folder.'),
+  /** `409 folder.nothing_to_retry` */
+  nothingToRetry: msg(
+    "No move of this account's folders failed, so there is nothing to try again.",
+  ),
+  movedTitle: msg('The folders of {account} moved'),
+  movedBody: msg(
+    'They are now in {folder}. Update backup jobs or other programs that used the old place.',
+  ),
+  failedTitle: msg('The folders of {account} did not move'),
+  /** Why a move did not happen, by `reason.code` (the notification's body). */
+  target_exists: msg(
+    "{path} already exists and is not this account's folder, so nothing moved. The account syncs in its old place. Rename or move that folder, or choose another account folder.",
+  ),
+  cross_device: msg(
+    'The folders are not on the same volume, so they cannot just be renamed. Nothing moved; the account syncs in its old place. Choose an account folder on the same volume as the photos.',
+  ),
+  symlink: msg(
+    'There is a symbolic link on the path ({path}), so the real place is not certain. Nothing moved; the account syncs in its old place. Use the real path for the account folder.',
+  ),
+  name_taken: msg(
+    'The old folder already holds {name}, the name the move needs, so nothing moved. The account syncs in its old place. Rename that entry, or choose another account folder.',
+  ),
+  source_missing: msg(
+    '{path} is not there, so nothing moved. Check that its volume is mounted, then try again.',
+  ),
+  target_in_use: msg(
+    "{path} overlaps another account's folders, so nothing moved. The account syncs in its old place. Choose another account folder.",
+  ),
+  io: msg(
+    'The file system refused a step of the move, so nothing moved. The account syncs in its old place. Try again, or choose another account folder.',
+  ),
+  undo_failed: msg(
+    "Moving the folders stopped half way and could not be undone. The account does not sync until its folders are put right; see the account's page.",
+  ),
+  auditMoved: msg('{actor} moved the folders of {target} to {folder}.'),
+  auditFailed: msg('The folders of {target} did not move to {folder}.'),
 } as const
 
 /** Messages for fields of `PATCH /accounts/{id}` (`422 validation.failed`). */

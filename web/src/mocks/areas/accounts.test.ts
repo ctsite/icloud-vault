@@ -357,7 +357,11 @@ describe('turning an account off and on, and removing it', () => {
   it('deletes the files too only with the name typed again, and says what it did', async () => {
     mock.reset('admin')
     const preview = await call<RemovalPreview>('GET', '/accounts/a_dad/removal')
-    expect(preview.body).toMatchObject({ name: "Dad's iCloud", backupFolder: '/icloud-2/dad' })
+    expect(preview.body).toMatchObject({
+      name: "Dad's iCloud",
+      backupFolder: '/icloud-2/dad/photos',
+      accountFolder: '/icloud-2/dad',
+    })
     const refused = await call<{ fields: object }>('DELETE', '/accounts/a_dad', {
       files: 'erase',
       confirmName: 'dad',
@@ -422,15 +426,18 @@ describe('the owner', () => {
 
   it('may be nobody: the account still lists, and an administrator gives it one', async () => {
     mock.reset('super-admin', 'ming-no-owner')
-    const list = await call<AccountList>('GET', '/accounts')
+    const list = await call<AccountList>('GET', '/accounts?scope=manage')
     expect(list.body.items.find((a) => a.id === 'a_ming')?.owner).toBeNull()
     const detail = await call<AccountDetail>('GET', '/accounts/a_ming')
     expect(detail.body.freeSpace.reason).toMatchObject({
       code: 'free_space.not_owner',
       args: { owner: '?' },
     })
-    const given = await call<AccountDetail>('PUT', '/accounts/a_ming/owner', { userId: 'u_ming' })
-    expect(given.body.owner?.id).toBe('u_ming')
+    // Not to themself: nobody gives themself access.
+    const self = await call<{ code: string }>('PUT', '/accounts/a_ming/owner', { userId: 'u_ming' })
+    expect(self).toMatchObject({ status: 403, body: { code: 'access.self_grant_forbidden' } })
+    const given = await call<AccountDetail>('PUT', '/accounts/a_ming/owner', { userId: 'u_hua' })
+    expect(given.body.owner?.id).toBe('u_hua')
     expect(lastAudit()?.action).toBe('account.owner_change')
   })
 })
@@ -485,16 +492,24 @@ describe('viewers', () => {
     expect((await call('PUT', '/accounts/a_ming/viewers/u_hua')).status).toBe(404)
   })
 
-  it('records an administrator giving themself access', async () => {
+  it('refuses an administrator giving themself access; removing themself still works', async () => {
     mock.reset('admin')
-    const answer = await call<AccountDetail>('PUT', '/accounts/a_hua/viewers/u_meiling')
-    expect(answer.body.viewers.map((v) => v.id)).toEqual(['u_meiling'])
-    expect(answer.body.access).toBe('viewer')
-    expect(lastAudit()).toMatchObject({
-      action: 'access.self_grant',
-      message: '{actor} gave themself access to an iCloud account.',
+    const before = mock.db.audit.length
+    const answer = await call<{ code: string; message: string }>(
+      'PUT',
+      '/accounts/a_hua/viewers/u_meiling',
+    )
+    expect(answer).toMatchObject({
+      status: 403,
+      body: {
+        code: 'access.self_grant_forbidden',
+        message:
+          "You can't give yourself access to an iCloud account. Its owner can share it with you.",
+      },
     })
-    await call('DELETE', '/accounts/a_hua/viewers/u_meiling')
+    expect(mock.db.audit.length).toBe(before)
+    // Meiling is a viewer of Ming's account: she may leave it.
+    await call('DELETE', '/accounts/a_ming/viewers/u_meiling')
     expect(lastAudit()?.action).toBe('access.revoke')
   })
 })

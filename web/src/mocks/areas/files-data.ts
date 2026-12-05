@@ -285,7 +285,7 @@ function huaDrive(b: TreeBuilder): void {
 
 /** The drives as the mock starts: Ming's and Hua's are backed up, the others are not turned on. */
 export function seedDrives(
-  accounts: readonly { id: string; backupPath: string }[],
+  accounts: readonly { id: string; filesFolder: string }[],
   now: number,
 ): { drives: Record<string, MockDrive>; nodes: MockFileNode[] } {
   const drives: Record<string, MockDrive> = {}
@@ -303,7 +303,7 @@ export function seedDrives(
       accountId: account.id,
       enabled: on,
       adp: false,
-      folder: on ? `${account.backupPath}-files` : null,
+      folder: on ? account.filesFolder : null,
       selection: everyFolder,
       fileViewers: [],
       firstSyncAt: on ? now - 40 * day : null,

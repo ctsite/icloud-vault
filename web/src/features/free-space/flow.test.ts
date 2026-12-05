@@ -66,6 +66,7 @@ function account(partial: Partial<AccountSummary> & { id: string }): AccountSumm
     heldCount: null,
     files: null,
     fileViewers: [],
+    folderMove: null,
     ...partial,
   }
 }

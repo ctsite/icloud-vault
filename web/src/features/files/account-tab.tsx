@@ -437,7 +437,7 @@ function TurnedOn({ account, settings }: { account: AccountDetail; settings: Fil
         </ul>
         <p className="text-cap text-muted-foreground">
           {t(
-            'Files are shared per iCloud account, like photos, but given apart: a viewer of the photos does not see the files unless given them. The super administrator sees every account’s files; other administrators add themselves as viewers first, which is audited.',
+            'Files are shared per iCloud account, like photos, but given apart: a viewer of the photos does not see the files unless given them. Administrators and the super administrator who are not the owner or a viewer see neither the files nor their names.',
           )}
         </p>
       </CardSection>

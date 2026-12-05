@@ -18,7 +18,6 @@ import { filterLabel, nextLine } from './text'
 
 import { useManagedAccounts, useSyncControl, useUpdateAccount } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
-import { useSuperAdministrator } from '@/api/queries'
 import type { AccountSummary } from '@/api/types'
 import {
   IdCardIcon,
@@ -377,7 +376,6 @@ export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
   const accounts = useManagedAccounts()
-  const superAdmin = useSuperAdministrator()
   const [params, setParams] = useSearchParams()
   const filterParam = params.get('filter')
   const filter: AccountFilter = accountFilters.includes(filterParam as AccountFilter)
@@ -520,16 +518,14 @@ export function Component() {
           ) : (
             <AccountCards accounts={shown} onError={setActionError} />
           )}
-          {superAdmin ? (
-            <p className="flex items-start gap-1.5 text-cap text-muted-foreground">
-              <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
-              <span>
-                {t('The super administrator, {name}, can see the photos of every iCloud account.', {
-                  name: superAdmin.displayName,
-                })}
-              </span>
-            </p>
-          ) : null}
+          <p className="flex items-start gap-1.5 text-cap text-muted-foreground">
+            <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
+            <span>
+              {t(
+                "This lists every iCloud account's status and figures; photos and files are seen only by each account's owner and viewers, administrators too.",
+              )}
+            </span>
+          </p>
         </>
       )}
     </PageBody>

@@ -248,7 +248,7 @@ export interface ListQuery {
   }
 }
 
-/** The accounts whose photos the user sees: owned, shared with them, or all for the super administrator. */
+/** The accounts whose photos the user sees: owned or shared with them. */
 export function visibleAccounts(kit: MockKit, db: MockDb, user: MockUser): MockAccount[] {
   return db.accounts.filter((a) => kit.canSee(user, a))
 }

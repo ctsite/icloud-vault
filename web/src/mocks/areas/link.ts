@@ -36,8 +36,10 @@ import { mockPassword, type MockAccount, type MockDb, type MockUser } from '../d
 import type { MockKit } from '../kit'
 import { areaState } from '../kit'
 import { nextScheduled } from '../sync-sim'
+import { checkAccountFolder, defaultAccountFolder, overlaps } from '../folders'
 
 import { detailBody, startRun } from './accounts'
+import { filesFolderOf } from './files'
 
 import type {
   AppleSession,
@@ -45,11 +47,13 @@ import type {
   LayoutPreviewRequest,
   LinkContext,
   LinkFolder,
+  LinkFolderCheck,
   NewAccountRequest,
   Realm,
   SignInAgainRequest,
   StartLinkRequest,
 } from '@/api/types'
+import { userMessages } from '@/api/types'
 import { accountFieldMessages } from '@/api/model/accounts'
 import { linkAuditMessages, linkMessages } from '@/api/model/link'
 import {
@@ -204,11 +208,6 @@ const emailOrPhone = /^(\S+@\S+\.\S+|\+?[0-9][0-9 ()-]{6,})$/
 
 function sameAppleId(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase()
-}
-
-/** Folder paths overlap when one equals or lies inside the other. */
-function overlaps(a: string, b: string): boolean {
-  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
 }
 
 /** The server's example files for a layout preview (local times, as the engine takes them). */
@@ -577,6 +576,49 @@ export function handlers(kit: MockKit): HttpHandler[] {
       }),
     ),
 
+    // The owner's default account folder for the Apple ID signed in, and the check of a folder.
+    http.get(
+      `${base}/link/folder`,
+      route(({ request }) => {
+        const db = kit.store.get()
+        const user = kit.signedIn(db)
+        if (!user) return kit.problem(401, 'auth.unauthenticated')
+        const params = new URL(request.url).searchParams
+        const session = findSession(db, user, params.get('session') ?? '')
+        if (session?.purpose !== 'link') return expired()
+        if (session.state !== 'verified') {
+          return kit.problem(409, 'link.session_not_verified', {
+            message: linkMessages.sessionNotVerified,
+          })
+        }
+        const ownerId = params.get('ownerId') ?? user.id
+        if (!kit.isAdmin(user) && ownerId !== user.id) return kit.problem(403, 'auth.forbidden')
+        const owner = db.users.find((u) => u.id === ownerId && !u.disabled)
+        if (!owner) {
+          return kit.validation({
+            ownerId: { code: 'owner.required', message: linkMessages.ownerRequired },
+          })
+        }
+        const fallback = defaultAccountFolder(db, owner.username, session.appleId, session.realm)
+        const asked = params.get('folder')
+        const path = (asked ?? fallback ?? '').trim().replace(/\/+$/, '')
+        const checked = checkAccountFolder(db, path, (a) => filesFolderOf(db, a))
+        const root = db.roots.find((r) => path.startsWith(`${r.path}/`)) ?? db.roots[0]
+        const usable = checked.ok && !!path
+        return HttpResponse.json<LinkFolderCheck>({
+          default: fallback,
+          path: path || null,
+          custom: path !== fallback,
+          new: usable && !checked.exists,
+          photos: usable ? `${path}/photos` : null,
+          files: usable ? `${path}/files` : null,
+          sharedAlbums: usable ? `${path}/shared-albums` : null,
+          freeBytes: root?.freeBytes ?? 0,
+          error: checked.ok ? null : { code: checked.code, message: checked.message, args: {} },
+        })
+      }),
+    ),
+
     // A new Apple ID: sign in to Apple, which shows a code on the trusted devices.
     http.post(
       `${base}/apple/sessions`,
@@ -835,7 +877,10 @@ export function handlers(kit: MockKit): HttpHandler[] {
             template: { code: 'template.invalid', message: linkMessages.templateInvalid },
           })
         }
-        const prefix = body.backupFolder?.trim().replace(/\/+$/, '')
+        const accountFolder = body.accountFolder?.trim().replace(/\/+$/, '')
+        const prefix = accountFolder
+          ? `${accountFolder}/photos`
+          : body.backupFolder?.trim().replace(/\/+$/, '')
         const examples: string[] = []
         for (const [i, sample] of layoutSamples.entries()) {
           const id = await shortId(`example-${i}`)
@@ -874,22 +919,26 @@ export function handlers(kit: MockKit): HttpHandler[] {
         } else if (owner.id !== user.id && !admin) {
           return kit.problem(403, 'auth.forbidden')
         }
-        const folder = (body.backupFolder ?? '').trim().replace(/\/+$/, '')
-        const root = db.roots.find((r) => folder.startsWith(`${r.path}/`))
-        const relative = root ? folder.slice(root.path.length + 1) : ''
-        if (!root || !relative) {
+        // The field of earlier versions is refused, not taken.
+        if ((body as { backupFolder?: unknown }).backupFolder !== undefined) {
           fields.backupFolder = {
-            code: 'folder.outside_roots',
-            message: linkMessages.folderOutsideRoots,
+            code: 'folder.field_replaced',
+            message: linkMessages.folderFieldReplaced,
           }
-        } else if (
-          relative.split('/').some((part) => part.replace(/[. ]/g, '') === '') ||
-          relative.includes('\\')
-        ) {
-          fields.backupFolder = {
-            code: 'folder.name_invalid',
-            message: linkMessages.folderNameInvalid,
-          }
+        }
+        const asked =
+          typeof body.accountFolder === 'string'
+            ? body.accountFolder
+            : owner
+              ? (defaultAccountFolder(db, owner.username, session.appleId, session.realm) ?? '')
+              : ''
+        const checked = checkAccountFolder(db, asked, (a) => filesFolderOf(db, a))
+        const folder = checked.ok ? checked.path : ''
+        const defaultFolder = owner
+          ? defaultAccountFolder(db, owner.username, session.appleId, session.realm)
+          : null
+        if (!checked.ok) {
+          fields.accountFolder = { code: checked.code, message: checked.message }
         }
         const template = body.template === undefined ? defaultTemplate : body.template.trim()
         if (!parseTemplate(template).ok) {
@@ -913,16 +962,17 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const viewerIds = [...new Set(body.viewerIds ?? [])]
         if (!viewerIds.every((v) => db.users.some((u) => u.id === v && !u.disabled))) {
           fields.viewerIds = { code: 'value.invalid', message: linkMessages.valueInvalid }
+        } else if (owner && owner.id !== user.id && viewerIds.includes(user.id)) {
+          // Nobody gives themself access to someone else's account.
+          fields.viewerIds = {
+            code: 'access.self_grant_forbidden',
+            message: userMessages.selfGrantForbidden,
+          }
         }
         if (Object.keys(fields).length > 0 || !owner) return kit.validation(fields)
         if (db.accounts.some((a) => sameAppleId(a.appleId, session.appleId))) {
           return kit.problem(409, 'apple.already_linked', {
             message: linkMessages.alreadyLinkedElsewhere,
-          })
-        }
-        if (db.accounts.some((a) => overlaps(a.detail.backupPath, folder))) {
-          return kit.validation({
-            backupFolder: { code: 'folder.in_use', message: linkMessages.folderInUse },
           })
         }
 
@@ -937,7 +987,10 @@ export function handlers(kit: MockKit): HttpHandler[] {
           realm: session.realm,
           passwordStored: session.keepPassword,
           lastVerifiedAt: now,
-          backupPath: folder,
+          accountFolder: folder,
+          customFolder: folder !== defaultFolder,
+          backupPath: `${folder}/photos`,
+          sharedAlbums: body.sharedAlbums !== false,
           usedBytes: 0,
           template,
           policy: {
@@ -999,7 +1052,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
           accountId: id,
           targetType: 'account',
           targetId: id,
-          detail: { owner: owner.id, backup_dir: folder },
+          detail: { owner: owner.id, account_folder: folder },
         })
         // The sync mode is set as its own change, as the catalog does.
         kit.audit(db, {
@@ -1015,13 +1068,10 @@ export function handlers(kit: MockKit): HttpHandler[] {
         for (const viewerId of viewers) {
           const viewer = db.users.find((u) => u.id === viewerId)
           if (!viewer) continue
-          const self = viewer.id === user.id
           kit.audit(db, {
             actor: user,
-            action: self ? 'access.self_grant' : 'access.grant',
-            message: self
-              ? '{actor} gave themself access to an iCloud account.'
-              : '{actor} gave {target} access to an iCloud account.',
+            action: 'access.grant',
+            message: '{actor} gave {target} access to an iCloud account.',
             args: { actor: user.displayName, target: viewer.displayName },
             accountId: id,
             targetType: 'user',

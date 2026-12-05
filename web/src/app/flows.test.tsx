@@ -115,11 +115,13 @@ describe('navigation by role', () => {
     )
   })
 
-  it('tells others that the super administrator sees their account', async () => {
+  it('tells others that the super administrator can sign in as them', async () => {
     mock.reset('user')
     await renderAt('/settings/accounts')
     expect(
-      await screen.findByText("The super administrator, Ming Wang, can see this account's photos."),
+      await screen.findByText(
+        'The super administrator, Ming Wang, can sign in as you and then sees it too; each time is written to the audit log.',
+      ),
     ).toBeInTheDocument()
   })
 
@@ -127,7 +129,7 @@ describe('navigation by role', () => {
     mock.reset('super-admin')
     await renderAt('/settings/accounts')
     await screen.findAllByText("Ming's iCloud")
-    expect(screen.queryByText(/can see this account's photos/)).toBeNull()
+    expect(screen.queryByText(/can sign in as you/)).toBeNull()
   })
 })
 
@@ -149,7 +151,9 @@ describe('first-run setup', () => {
     expect(
       await screen.findByRole('heading', { name: 'Create the super administrator' }),
     ).toBeInTheDocument()
-    expect(screen.getByText("This account sees everyone's photos")).toBeInTheDocument()
+    expect(
+      screen.getByText('This account manages every user and iCloud account'),
+    ).toBeInTheDocument()
     await user.type(screen.getByLabelText('User name'), 'ming')
     await user.type(screen.getByLabelText('Display name'), 'Ming Wang')
     // Any password that is not empty is accepted; the meter only advises.
