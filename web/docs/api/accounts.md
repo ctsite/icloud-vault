@@ -393,11 +393,13 @@ otherwise.
 - `waiting`: the account syncs as before. `moving`: it does not sync (a sync
   that runs ends first; `POST …/sync`, `PUT …/files` and `PUT …/folder`
   answer `409 account.folder_moving`, "This account's folders are moving. It
-  syncs again when they are in their new place."). `done`: it syncs in the
-  new place. `failed`: nothing changed, it syncs in the old place. `stuck`:
-  undoing a move that failed half way failed too; it does not sync until a
-  person puts the folders right (the command line's `account folders list`
-  shows the paths).
+  syncs again when they are in their new place."). A move that failed half
+  way and is being undone reads `moving` too: the server keeps that state
+  for itself and never sends `undoing`. `done`: it syncs in the new place.
+  `failed`: nothing changed, it syncs in the old place. `stuck`: undoing a
+  move that failed half way failed too; it does not sync until a person
+  puts the folders right (the command line's `account folders list` shows
+  the paths).
 - `reason.code`: `target_exists` (the new folder exists and is not this
   account's; `path`), `cross_device` (another volume: renaming cannot move
   it; `path`), `symlink` (a symbolic link on the way; `path`), `name_taken`
@@ -637,7 +639,8 @@ ID>` (a move with `cause: 'owner'`, see "The account folder"); one a person
 chose (`folder.custom`) stays. An account of the older layout whose move
 after the upgrade still waits will move to the new owner's folder instead,
 and so does a waiting move to the previous owner's folder. While the
-account's folders move (`moving`, `undoing`, `stuck`) the owner stays:
+account's folders move or are stuck (`moving`, which includes undoing a
+failed move, and `stuck`) the owner stays:
 `409 account.folder_moving`. The dialog asks `GET …/owner/preview` first to
 say which.
 
