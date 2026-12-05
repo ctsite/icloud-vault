@@ -2975,5 +2975,6 @@
   "Albums others share with this account, and those it shares. They are in \"Shared albums\" in Albums, not in the timeline.": "別人分享給這個帳號的相簿，和它分享出去的。放在「相簿」的「共享的相簿」，不進時間軸。",
   "Shared albums synced": "同步共享的相簿",
   "Shared albums not synced": "不同步共享的相簿",
-  "Followed iCloud": "跟著 iCloud 刪除"
+  "Followed iCloud": "跟著 iCloud 刪除",
+  "Not a backup this way: what others delete is deleted here too.": "這樣就不是備份：別人刪掉的，這裡也會跟著刪。"
 }

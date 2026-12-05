@@ -13,12 +13,18 @@ function album(): Step {
   }
 }
 
-/** Opens the first item of a shared album with the info panel. */
-function viewer(): Step {
+/** Opens an item of a shared album with its info: the panel, or on phones the sheet. */
+function viewer(tr: Translate): Step {
   return async (page: Page) => {
     await album()(page)
     await page.locator('main a[href^="/photo/"]').nth(4).click()
     await expect(page.getByTestId('viewer')).toBeVisible()
+    if ((page.viewportSize()?.width ?? 0) < 768) {
+      await page.getByRole('button', { name: tr('Info') }).click()
+      await expect(
+        page.getByRole('region', { name: tr('A photo in a shared album') }),
+      ).toBeVisible()
+    }
     await page.waitForLoadState('networkidle')
   }
 }
@@ -53,7 +59,7 @@ function shots(tr: Translate): ShotTuple[] {
       album(),
     ],
     ['shared-album-error', `${grandma}?tweak=shared-error`, 'super-admin', album()],
-    ['shared-viewer', grandma, 'super-admin', viewer()],
+    ['shared-viewer', grandma, 'super-admin', viewer(tr)],
     ['shared-account-photos', '/settings/accounts/a_ming/photos', 'super-admin', account(tr)],
     [
       'shared-account-follow',

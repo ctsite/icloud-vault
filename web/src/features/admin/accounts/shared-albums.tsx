@@ -214,6 +214,10 @@ export function SharedAlbumsCard({ account }: { account: AccountDetail }) {
                   { days: trashDays },
                 )}
               </p>
+              <p className="flex items-start gap-1.5 text-cap font-semibold text-st-warn">
+                <AlertCircleIcon size={14} className="mt-[3px] shrink-0" />
+                {t('Not a backup this way: what others delete is deleted here too.')}
+              </p>
               {shared.followSince ? (
                 <p className={hintClass}>
                   {t(
