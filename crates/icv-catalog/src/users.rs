@@ -881,9 +881,9 @@ impl Reader<'_> {
         self.snapshot(|c| Ok(enabled_admins(c)? > 0))
     }
 
-    /// Who the super administrator is: the one user who sees every
-    /// account's photos, which the website tells everyone. `None` until
-    /// first-time setup. Needs no viewer: it reveals no photos.
+    /// Who the super administrator is: the one user who may sign in as
+    /// others, which the website tells everyone. `None` until first-time
+    /// setup. Needs no viewer: it reveals no photos.
     pub fn super_admin(&self) -> Result<Option<SuperAdministrator>> {
         self.snapshot(|c| {
             Ok(c.prepare_cached(

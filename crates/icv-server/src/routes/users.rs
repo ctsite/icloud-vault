@@ -672,8 +672,8 @@ pub struct TransferRequest {
     pub passkey: Option<crate::webauthn::AssertionResponse>,
 }
 
-/// Hands the super administrator role (and the view of every account's
-/// photos) to another user; the caller becomes an administrator. Only the
+/// Hands the super administrator role (and with it signing in as other
+/// users) to another user; the caller becomes an administrator. Only the
 /// current holder, with their password or a passkey.
 #[utoipa::path(post, path = "/api/v1/super-admin/transfer", tag = "users", request_body = TransferRequest,
     responses(
