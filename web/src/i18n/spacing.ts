@@ -45,31 +45,46 @@ export function spacesBesideLatin(language: string): boolean {
 }
 
 /**
+ * The tags of a translation's elements (`<b>`, `</strong>`, `<0>`): no text
+ * of their own, so the spacing looks past them to the characters around.
+ */
+const leadingTags = /^(?:<\/?[A-Za-z0-9]+>)+/
+const trailingTags = /(?:<\/?[A-Za-z0-9]+>)+$/
+
+/**
  * Removes the value marks. In Chinese (`spaced`), a mark becomes a space when
  * the value meets Chinese text on one side and a Latin word or number on the
- * other, unless a space is already there.
+ * other, unless a space is already there. An element around the value (a
+ * name in bold) doesn't hide what is on its other side.
  */
 export function resolveValueMarks(text: string, spaced: boolean): string {
   if (!text.includes(valueStart) && !text.includes(valueEnd)) return text
   if (!spaced) return text.replaceAll(valueStart, '').replaceAll(valueEnd, '')
-  const chars = Array.from(text)
-  const visible = (index: number, step: 1 | -1): string | undefined => {
-    for (let i = index; i >= 0 && i < chars.length; i += step) {
-      const char = chars[i]
-      if (char !== valueStart && char !== valueEnd) return char
-    }
-    return undefined
-  }
+  const marks = new RegExp(`[${valueStart}${valueEnd}]`, 'g')
   let out = ''
-  chars.forEach((char, index) => {
+  let index = 0
+  while (index < text.length) {
+    const char = text[index] ?? ''
     if (char !== valueStart && char !== valueEnd) {
       out += char
-      return
+      index += 1
+      continue
     }
-    const before = out.at(-1)
-    const after = visible(index + 1, 1)
-    if (before !== ' ' && after !== ' ' && wantsSpace(before, after)) out += ' '
-  })
+    const before = Array.from(out.replace(trailingTags, '')).at(-1)
+    const rest = text.slice(index + 1).replace(marks, '')
+    const after = Array.from(rest.replace(leadingTags, ''))[0]
+    index += 1
+    if (before === ' ' || after === ' ' || !wantsSpace(before, after)) continue
+    // The space goes outside the element: before its opening tag, after its closing one.
+    if (char === valueStart) {
+      const tags = trailingTags.exec(out)?.[0] ?? ''
+      out = `${out.slice(0, out.length - tags.length)} ${tags}`
+    } else {
+      const tags = leadingTags.exec(text.slice(index))?.[0] ?? ''
+      out += `${tags} `
+      index += tags.length
+    }
+  }
   return out
 }
 

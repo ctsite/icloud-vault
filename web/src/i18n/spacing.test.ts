@@ -37,6 +37,21 @@ describe('spacing around filled-in values', () => {
     expect(fillPlaceholders(`${han} {name}`, { name: 'Ming' }, 'zh-TW')).toBe(`${han} Ming`)
   })
 
+  it('looks past an element around the value, and puts the space outside it', () => {
+    expect(fillPlaceholders(`${han}<b>{name}</b>${han}`, { name: 'Ming Wang' }, 'zh-TW')).toBe(
+      `${han} <b>Ming Wang</b> ${han}`,
+    )
+    expect(fillPlaceholders(`${han}<b>{name}</b>${han}`, { name: chineseName }, 'zh-TW')).toBe(
+      `${han}<b>${chineseName}</b>${han}`,
+    )
+    expect(fillPlaceholders(`${han} <0>{path}</0> ${han}`, { path: '/icloud/ming' }, 'zh-TW')).toBe(
+      `${han} <0>/icloud/ming</0> ${han}`,
+    )
+    expect(fillPlaceholders(`<big>{used}</big>${han}`, { used: '1.2 TB' }, 'zh-TW')).toBe(
+      `<big>1.2 TB</big> ${han}`,
+    )
+  })
+
   it('leaves English alone and removes every mark', () => {
     expect(fillPlaceholders('Hello {name}.', { name: chineseName }, 'en')).toBe(
       `Hello ${chineseName}.`,

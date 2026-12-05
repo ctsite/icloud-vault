@@ -107,11 +107,12 @@ export function ActingBar() {
           className="shadow-[0_0_0_1.5px_var(--background)]"
         />
       </span>
-      <p className="flex min-w-0 max-md:flex-1 max-md:flex-wrap max-md:content-center max-md:text-[13.5px] max-md:leading-[17px] md:whitespace-nowrap">
+      {/* Inline text, not flex items: the spaces the translation puts beside a Latin name stay. */}
+      <p className="min-w-0 break-words max-md:flex-1 max-md:text-[13.5px] max-md:leading-[17px] md:truncate">
         <Trans
           i18nKey="Using the site as <b>{name}</b>"
           values={{ name: acting.person.displayName }}
-          components={{ b: <b className="min-w-0 truncate font-bold max-md:max-w-full" /> }}
+          components={{ b: <b className="font-bold" /> }}
         />
       </p>
       <Button
