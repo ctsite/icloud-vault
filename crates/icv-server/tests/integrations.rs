@@ -588,6 +588,26 @@ async fn deliveries(c: &Client, hook: &str) -> Vec<Value> {
     r.body["items"].as_array().unwrap().clone()
 }
 
+/// The log once it has `n` deliveries and none is still on its way. A
+/// receiver can act on a request (record it, write labels) before its
+/// answer reaches the service and the delivery is marked.
+async fn settled_deliveries(c: &Client, hook: &str, n: usize) -> Vec<Value> {
+    let settled = || async {
+        let log = deliveries(c, hook).await;
+        let done = log.len() == n
+            && log
+                .iter()
+                .all(|d| d["state"] != "pending" && d["state"] != "delivering");
+        done.then_some(log)
+    };
+    assert!(
+        eventually(PATIENCE, || async { settled().await.is_some() }).await,
+        "{:?}",
+        deliveries(c, hook).await
+    );
+    settled().await.unwrap()
+}
+
 async fn hook_status(c: &Client, hook: &str) -> String {
     let r = c.get("/api/v1/webhooks").await;
     r.body["items"]
@@ -761,12 +781,14 @@ async fn webhooks_are_signed_scoped_retried_and_logged() {
     );
 
     // The log and the status.
-    let log = deliveries(root, &hook).await;
-    assert_eq!(log.len(), ann_photos.len() + 1);
-    assert!(log.iter().all(|d| d["state"] == "delivered"
-        && d["attempts"] == 1
-        && d["lastStatus"] == 200
-        && d["durationMs"].is_number()));
+    let log = settled_deliveries(root, &hook, ann_photos.len() + 1).await;
+    assert!(
+        log.iter().all(|d| d["state"] == "delivered"
+            && d["attempts"] == 1
+            && d["lastStatus"] == 200
+            && d["durationMs"].is_number()),
+        "{log:?}"
+    );
     assert_eq!(hook_status(root, &hook).await, "ok");
 
     // A failing receiver: the test is tried once; a real event again
@@ -1131,11 +1153,12 @@ async fn new_photos_reach_the_example_tagger_and_its_labels_are_searchable() {
     assert!(!ann_items.contains(&new));
     let sug = s.ann.get("/api/v1/search/suggestions?q=2020").await;
     assert_eq!(sug.body["labels"][0]["name"], "2020", "{}", sug.text);
-    // Every delivery went through once.
-    let log = deliveries(root, &hook).await;
-    assert_eq!(log.len(), ann_items.len() + 1);
+    // Every delivery went through once (the tagger writes its labels
+    // before it answers: the last may still be on its way).
+    let log = settled_deliveries(root, &hook, ann_items.len() + 1).await;
     assert!(
         log.iter()
-            .all(|d| d["state"] == "delivered" && d["attempts"] == 1)
+            .all(|d| d["state"] == "delivered" && d["attempts"] == 1),
+        "{log:?}"
     );
 }
