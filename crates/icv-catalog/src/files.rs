@@ -31,14 +31,17 @@ use crate::time::Day;
 
 /// A shared album's files (its renditions too) are downloaded only while
 /// the account syncs its shared albums and has its account folder, the
-/// album has a folder and is shared with the account now (the older
-/// kind's links cannot be looked up again once it is not).
+/// album has a folder and is shared with the account now; the older
+/// kind's, only while the links of its last listing work (they cannot be
+/// looked up one by one). `?2` is the time now.
 const SHARED_READY: &str = "(f.library_id NOT IN (SELECT id FROM libraries
                                WHERE kind IN ('shared_collection', 'shared_stream'))
      OR EXISTS (SELECT 1 FROM accounts acc JOIN shared_albums s ON s.library_id = f.library_id
+                     JOIN libraries sl ON sl.id = s.library_id
                 WHERE acc.id = f.account_id AND acc.shared_albums = 1
                   AND acc.base_dir IS NOT NULL AND s.folder IS NOT NULL
-                  AND s.unshared_at IS NULL))";
+                  AND s.unshared_at IS NULL
+                  AND (sl.kind <> 'shared_stream' OR s.urls_until > ?2)))";
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Owner {
@@ -722,13 +725,14 @@ impl Writer<'_> {
             // The renditions first, then (only when they run out) the
             // backup files whose place is known.
             let mut ids: Vec<FileId> = tx
-                .prepare_cached(
-                    "SELECT id FROM asset_files
-                     WHERE account_id = ?1 AND destination = 'cache'
-                       AND ((state = 'pending' AND coalesce(next_attempt_at, 0) <= ?2)
-                         OR (state = 'downloading' AND lease_until <= ?2))
-                     ORDER BY id LIMIT ?3",
-                )?
+                .prepare_cached(&format!(
+                    "SELECT f.id FROM asset_files f
+                     WHERE f.account_id = ?1 AND f.destination = 'cache'
+                       AND ((f.state = 'pending' AND coalesce(f.next_attempt_at, 0) <= ?2)
+                         OR (f.state = 'downloading' AND f.lease_until <= ?2))
+                       AND {SHARED_READY}
+                     ORDER BY f.id LIMIT ?3"
+                ))?
                 .query_map(params![account, now, crate::audit::limit(limit)], |r| {
                     r.get(0)
                 })?

@@ -100,6 +100,8 @@ pub struct SharedAlbumRow {
     pub held_at: Option<i64>,
     pub kept_at: Option<i64>,
     pub members: Vec<SharedMember>,
+    /// Why its last sync failed (a code); `None` when it did not.
+    pub error: Option<String>,
 }
 
 /// Following iCloud's deletions: what one album has to follow.
@@ -114,6 +116,16 @@ pub struct FollowAlbum {
     /// following was turned on, and not kept).
     pub whole: bool,
     pub held_at: Option<i64>,
+}
+
+/// What deciding about a shared album that waited did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedHoldResolved {
+    pub account: AccountId,
+    /// It waited because the whole album was no longer shared.
+    pub whole: bool,
+    /// Items kept for good (when kept).
+    pub kept: usize,
 }
 
 /// A shared album as the album list shows it: one card per album, for
@@ -296,7 +308,7 @@ pub(crate) fn search_text(
 
 const ROW_COLUMNS: &str = "s.library_id, s.account_id, l.kind, l.ck_database, s.album_key,
      l.zone_owner, s.name, s.owned, l.sync_token, s.folder, s.unshared_at, s.held_at,
-     s.kept_at, s.members";
+     s.kept_at, s.members, s.error";
 
 fn row_from(r: &rusqlite::Row<'_>) -> rusqlite::Result<SharedAlbumRow> {
     let kind: String = r.get(2)?;
@@ -317,6 +329,7 @@ fn row_from(r: &rusqlite::Row<'_>) -> rusqlite::Result<SharedAlbumRow> {
         held_at: r.get(11)?,
         kept_at: r.get(12)?,
         members: parse_members(members.as_deref()),
+        error: r.get(14)?,
     })
 }
 
@@ -431,6 +444,17 @@ impl Writer<'_> {
         Ok(library)
     }
 
+    /// The older kind: until when the download links of the album's last
+    /// listing work (`None`: they do not; its files wait for the next
+    /// listing).
+    pub fn set_shared_urls(&mut self, library: LibraryId, until: Option<i64>) -> Result<()> {
+        self.conn().execute(
+            "UPDATE shared_albums SET urls_until = ?2 WHERE library_id = ?1",
+            params![library, until],
+        )?;
+        Ok(())
+    }
+
     /// Records why the last run could not sync a shared album (`None`: it
     /// could).
     pub fn set_shared_album_error(
@@ -501,7 +525,7 @@ impl Writer<'_> {
         library: LibraryId,
         keep: bool,
         now: i64,
-    ) -> Result<usize> {
+    ) -> Result<SharedHoldResolved> {
         let tx = self.tx()?;
         let row: Option<(AccountId, Option<i64>, bool)> = tx
             .query_row(
@@ -553,7 +577,11 @@ impl Writer<'_> {
             now,
         )?;
         tx.commit()?;
-        Ok(kept)
+        Ok(SharedHoldResolved {
+            account,
+            whole,
+            kept,
+        })
     }
 
     /// Following iCloud's deletions: items of a shared album due for the
@@ -705,6 +733,18 @@ impl Reader<'_> {
                 failing,
                 held,
             })
+        })
+    }
+
+    /// A shared album's items in the vault (not in the trash), whoever
+    /// asks: for removing the album from the vault.
+    pub fn shared_album_items_kept(&self, library: LibraryId) -> Result<Vec<AssetId>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(
+                "SELECT id FROM assets WHERE library_id = ?1 AND area <> 2 ORDER BY id",
+            )?
+            .query_map([library], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
         })
     }
 
@@ -1076,6 +1116,8 @@ pub fn strip_share_secrets(v: &mut Value) {
         "emailAddress",
         "phoneNumber",
         "publicurl",
+        "albumlocation",
+        "ownerdsid",
         "downloadURL",
         "wrappingKey",
         "referenceSignature",

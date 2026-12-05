@@ -140,8 +140,8 @@ pub use scope::{Narrowing, Principal, Session, Viewer};
 pub use server::{AccountFigures, AppleSignIn, ChannelDelivery, FailureDetail, Subscription};
 pub use shared_albums::{
     FollowAlbum, HeldAlbum, SHARED_ALBUM_HELD, SharedAlbumCard, SharedAlbumDetail,
-    SharedAlbumFacts, SharedAlbumRow, SharedAlbumsFigures, SharedBatch, SharedItemInfo,
-    SharedMember, strip_share_secrets,
+    SharedAlbumFacts, SharedAlbumRow, SharedAlbumsFigures, SharedBatch, SharedHoldResolved,
+    SharedItemInfo, SharedMember, strip_share_secrets,
 };
 pub use site::{
     AlbumPlace, AnnotationSource, AssetView, LabelSuggestion, MediaFileRef, MediaItem, Rendition,

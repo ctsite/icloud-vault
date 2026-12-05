@@ -31,7 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use icv_catalog::{
-    Account, Destination, DownloadTask, Downloaded, FileId, FileKind, MediaKind, SyncRunId,
+    Account, Destination, DownloadTask, Downloaded, FileId, FileKind, LibraryKind, MediaKind,
+    SyncRunId,
 };
 use icv_icloud::photos::{ByteRange, ChecksumVerifier, FileChecksum, PhotosError, ZoneId};
 use icv_media::{FileType, sniff};
@@ -549,6 +550,11 @@ impl Downloader {
         let min = self.inner.config.url_min_validity;
         let mut need: HashMap<(icv_catalog::CkDatabase, String), Vec<String>> = HashMap::new();
         for t in tasks {
+            // The older kind of shared albums: links come only with a
+            // listing of the album.
+            if t.library_kind == LibraryKind::SharedStream {
+                continue;
+            }
             if self.urls.get(&t.record_name, t.kind, min).is_none() {
                 let names = need.entry((t.database, t.zone_name.clone())).or_default();
                 if !names.contains(&t.record_name) {
@@ -625,6 +631,16 @@ impl Downloader {
                 Ok(()) => {
                     self.failures_in_row.store(0, Ordering::SeqCst);
                     return Ok(());
+                }
+                // The older kind of shared albums: its links come only
+                // with a listing; the file waits for the next one.
+                Err(Fail::UrlExpired) if task.library_kind == LibraryKind::SharedStream => {
+                    self.urls.forget(&task.record_name, task.kind);
+                    let library = task.library;
+                    self.inner
+                        .db(move |c| c.writer()?.set_shared_urls(library, None))
+                        .await?;
+                    return self.give_back(task, None).await;
                 }
                 Err(Fail::UrlExpired) if url_refreshes < 2 => {
                     url_refreshes += 1;

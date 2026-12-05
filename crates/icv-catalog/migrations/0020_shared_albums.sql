@@ -50,6 +50,10 @@ CREATE TABLE shared_albums (
     unshared_at   INTEGER,
     -- The last listing that saw it shared with the account.
     seen_at       INTEGER,
+    -- The older kind: until when the download links of its last listing
+    -- work (its files wait for a listing after that; the links cannot be
+    -- looked up one by one).
+    urls_until    INTEGER,
     -- Why the last run could not sync it: a code; NULL when it could.
     error         TEXT,
     error_at      INTEGER,

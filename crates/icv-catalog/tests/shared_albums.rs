@@ -480,7 +480,8 @@ fn following_deletions_waits_for_a_person_and_keeping_sticks() {
     assert_eq!(figures.held.len(), 1);
     assert_eq!(
         wr.resolve_shared_hold(&Actor::user(w.alice), lib, true, T0 + 4 * DAY)
-            .unwrap(),
+            .unwrap()
+            .kept,
         2
     );
     drop(wr);

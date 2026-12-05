@@ -47,6 +47,7 @@ pub mod rearrange;
 pub mod schedule;
 pub mod scheduler;
 pub mod session;
+pub mod shared;
 pub mod sync;
 pub mod verify;
 

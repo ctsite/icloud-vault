@@ -287,6 +287,10 @@ pub enum Endpoint {
     SharedAssetCount,
     /// `sharedstreams` `webgetassets`.
     SharedAssets,
+    /// `sharedstreams` `webgetalbumview`.
+    SharedAlbumView,
+    /// `sharedstreams` `getchanges`.
+    SharedChanges,
     /// The download host, for shared albums' files.
     SharedDownload,
 }
@@ -450,7 +454,7 @@ impl State {
         file_checksum(&self.files[key])
     }
 
-    fn asset_json(&self, it: &Item, base: &str) -> Value {
+    pub(crate) fn asset_json(&self, it: &Item, base: &str) -> Value {
         let mut f = json!({
             "masterRef": t("REFERENCE", json!({"recordName": it.master, "action": "DELETE_SELF",
                 "zoneID": {"zoneName": "PrimarySync", "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"}})),
@@ -554,7 +558,7 @@ impl State {
         f[format!("{prefix}FileSize")] = t("INT64", json!(bytes.len()));
     }
 
-    fn master_json(&self, it: &Item, base: &str) -> Value {
+    pub(crate) fn master_json(&self, it: &Item, base: &str) -> Value {
         let mut f = json!({
             "filenameEnc": b64(&it.filename),
             "itemType": t("STRING", json!(it.uti)),
@@ -722,6 +726,58 @@ impl NewItem {
     }
 }
 
+impl State {
+    /// A new item (its files stored), in no zone yet.
+    pub(crate) fn make_item(&mut self, n: u64, new: NewItem) -> Item {
+        let original = match new.content {
+            Some(bytes) => self.put_file(new.uti, bytes),
+            None => self.add_file(new.uti, new.size),
+        };
+        let thumb_size = new.thumb_content.as_ref().map_or((480, 360), |(_, wh)| *wh);
+        let thumb = match new.thumb_content {
+            Some((bytes, _)) => Some(self.put_file("public.jpeg", bytes)),
+            None => new.thumb.then(|| self.add_file("public.jpeg", 600)),
+        };
+        let video_rendition = new
+            .video_rendition
+            .map(|bytes| self.put_file("com.apple.quicktime-movie", bytes));
+        let live = match new.live_content {
+            Some(bytes) => Some(self.put_file("com.apple.quicktime-movie", bytes)),
+            None => new
+                .live
+                .then(|| self.add_file("com.apple.quicktime-movie", 1500)),
+        };
+        let master = self.checksum_of(&original);
+        let asset = uuid(n + 1);
+        Item {
+            asset: asset.clone(),
+            master: master.clone(),
+            filename: new.filename,
+            uti: new.uti.to_owned(),
+            taken_ms: new.taken_ms,
+            tz: 3600,
+            favorite: new.favorite,
+            hidden: new.hidden,
+            state: ItemState::Live,
+            original,
+            thumb,
+            live,
+            edited: None,
+            video: new.video,
+            asset_tag: 1,
+            master_tag: 1,
+            title: new.title,
+            keywords: new.keywords,
+            location: new.location,
+            screenshot: new.screenshot,
+            original_size: new.original_size,
+            thumb_size,
+            video_rendition,
+            faces: None,
+        }
+    }
+}
+
 impl Fake {
     pub fn start() -> Self {
         let state = Arc::new(Mutex::new(State {
@@ -821,52 +877,8 @@ impl Fake {
 
     pub fn add(&self, n: u64, new: NewItem) -> String {
         let mut s = self.state.lock().unwrap();
-        let original = match new.content {
-            Some(bytes) => s.put_file(new.uti, bytes),
-            None => s.add_file(new.uti, new.size),
-        };
-        let thumb_size = new.thumb_content.as_ref().map_or((480, 360), |(_, wh)| *wh);
-        let thumb = match new.thumb_content {
-            Some((bytes, _)) => Some(s.put_file("public.jpeg", bytes)),
-            None => new.thumb.then(|| s.add_file("public.jpeg", 600)),
-        };
-        let video_rendition = new
-            .video_rendition
-            .map(|bytes| s.put_file("com.apple.quicktime-movie", bytes));
-        let live = match new.live_content {
-            Some(bytes) => Some(s.put_file("com.apple.quicktime-movie", bytes)),
-            None => new
-                .live
-                .then(|| s.add_file("com.apple.quicktime-movie", 1500)),
-        };
-        let master = s.checksum_of(&original);
-        let asset = uuid(n + 1);
-        let item = Item {
-            asset: asset.clone(),
-            master: master.clone(),
-            filename: new.filename,
-            uti: new.uti.to_owned(),
-            taken_ms: new.taken_ms,
-            tz: 3600,
-            favorite: new.favorite,
-            hidden: new.hidden,
-            state: ItemState::Live,
-            original,
-            thumb,
-            live,
-            edited: None,
-            video: new.video,
-            asset_tag: 1,
-            master_tag: 1,
-            title: new.title,
-            keywords: new.keywords,
-            location: new.location,
-            screenshot: new.screenshot,
-            original_size: new.original_size,
-            thumb_size,
-            video_rendition,
-            faces: None,
-        };
+        let item = s.make_item(n, new);
+        let (asset, master) = (item.asset.clone(), item.master.clone());
         s.items.insert(asset.clone(), item);
         s.touch(&master, RecKind::Master(asset.clone()));
         s.touch(&asset, RecKind::Asset(asset.clone()));
@@ -1425,7 +1437,9 @@ async fn handle_icloud(
         Endpoint::ZoneChanges | Endpoint::Query | Endpoint::Lookup
     ) && let Some(zone) = crate::shared_albums::names_collection(&body)
     {
-        return crate::shared_albums::collection_answer(&s, &counters, endpoint, &zone);
+        return crate::shared_albums::collection_answer(
+            &s, &counters, endpoint, &zone, shared, &base, &body,
+        );
     }
     match endpoint {
         Endpoint::Validate => {
@@ -1448,19 +1462,23 @@ async fn handle_icloud(
             )
         }
         Endpoint::Zones => {
-            let zones: Vec<Value> = if shared {
+            let mut zones: Vec<Value> = if shared {
                 vec![]
             } else {
-                let mut z = vec![json!({
+                vec![json!({
                     "zoneID": {"zoneName": "PrimarySync", "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"},
                     "syncToken": token(s.token_generation, s.seq), "atomic": true,
-                })];
-                z.extend(s.shared.collection_zones.iter().map(|(name, _)| json!({
-                    "zoneID": {"zoneName": name, "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"},
-                    "syncToken": "tok:collection", "atomic": true,
-                })));
-                z
+                })]
             };
+            // Shared albums of the newer kind: the owner's private
+            // database, a member's shared one.
+            zones.extend(
+                s.shared
+                    .collections
+                    .iter()
+                    .filter(|c| c.listed && c.owned != shared)
+                    .map(|c| json!({"zoneID": c.zone_id(), "atomic": true})),
+            );
             json_response(200, json!({"zones": zones}))
         }
         Endpoint::DbChanges => {
@@ -1492,15 +1510,13 @@ async fn handle_icloud(
             } else {
                 vec![]
             };
-            if !shared {
-                zones.extend(
-                    s.shared
-                        .collection_zones
-                        .iter()
-                        .filter(|(_, at)| *at > since)
-                        .map(|(name, _)| json!({"zoneID": {"zoneName": name, "ownerRecordName": OWNER, "zoneType": "REGULAR_CUSTOM_ZONE"}})),
-                );
-            }
+            zones.extend(
+                s.shared
+                    .collections
+                    .iter()
+                    .filter(|c| c.owned != shared && c.changed_at > since)
+                    .map(|c| json!({"zoneID": c.zone_id()})),
+            );
             json_response(
                 200,
                 json!({"syncToken": format!("db:{}:{}:{}", s.token_generation, s.db_seq, NONCE.fetch_add(1, Ordering::Relaxed)),
@@ -1674,6 +1690,8 @@ async fn handle_icloud(
         Endpoint::SharedAlbums
         | Endpoint::SharedAssetCount
         | Endpoint::SharedAssets
+        | Endpoint::SharedAlbumView
+        | Endpoint::SharedChanges
         | Endpoint::SharedDownload => unreachable!("routed to the shared albums"),
     }
 }

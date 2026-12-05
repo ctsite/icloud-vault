@@ -25,6 +25,7 @@ use crate::hooks::{HookPoint, reach};
 use crate::layout::FileFacts;
 use crate::mapping::{EXTRACT_VERSION, Mapped, map_record};
 use crate::progress::{Cancel, Counters, EngineEvent, Phase};
+pub use crate::shared::SharedAlbumsReport;
 use crate::{Engine, Inner};
 
 /// The code of a run that stopped because the session ended (the account
@@ -142,6 +143,9 @@ pub struct SyncReport {
     pub media_error: Option<String>,
     /// The backup of iCloud Drive (when the account has it on).
     pub files: Option<crate::drive::FilesReport>,
+    /// The shared albums (when the account syncs them). Not in the run's
+    /// saved counts: those reach integrations, shared albums never do.
+    pub shared_albums: Option<SharedAlbumsReport>,
     /// The files phase failed (recorded with the run's failures; the
     /// photos' part succeeded).
     pub files_error: Option<String>,
@@ -173,7 +177,7 @@ impl SyncReport {
     }
 }
 
-fn add_stats(t: &mut ApplyStats, a: &ApplyStats) {
+pub(crate) fn add_stats(t: &mut ApplyStats, a: &ApplyStats) {
     t.assets_new += a.assets_new;
     t.assets_changed += a.assets_changed;
     t.assets_unchanged += a.assets_unchanged;
@@ -205,8 +209,25 @@ fn ck_of(db: Database) -> CkDatabase {
     }
 }
 
+/// What [`Engine::discover`] found.
+struct Discovered {
+    libraries: Vec<(Library, ZoneId)>,
+    /// Shared albums of the newer kind.
+    collections: Vec<(Library, ZoneId)>,
+    /// The databases whose zones were listed.
+    listed: HashSet<CkDatabase>,
+}
+
+/// Whether a run takes in the account's shared albums: they are on and the
+/// account has its account folder (their files go to its
+/// `shared-albums/`).
+pub(crate) fn shares_albums(acct: &Account) -> bool {
+    acct.shared_albums && acct.base_dir.is_some()
+}
+
 struct Body {
     libraries: Vec<LibraryReport>,
+    shared_albums: Option<SharedAlbumsReport>,
     downloads: DownloadReport,
     deletions: DeletionReport,
     dry_run: Option<DryRunPlan>,
@@ -216,7 +237,7 @@ struct Body {
     files_error: Option<String>,
 }
 
-enum Walk {
+pub(crate) enum Walk {
     Incremental(Option<String>),
     Full,
     Resume {
@@ -372,6 +393,7 @@ impl Engine {
             media_error: None,
             files: None,
             files_error: None,
+            shared_albums: None,
             elapsed_ms,
         };
         if let Some(b) = body {
@@ -383,6 +405,7 @@ impl Engine {
             report.media_error = b.media_error;
             report.files = b.files;
             report.files_error = b.files_error;
+            report.shared_albums = b.shared_albums;
         }
         if needs_reauth {
             let now = icv_catalog::time::now_ms();
@@ -529,6 +552,15 @@ impl Engine {
         } else {
             None
         };
+        // The older kind of shared albums, when the account syncs them (it
+        // needs its account folder for their files).
+        let shared = if shares_albums(acct) && req.mode != SyncMode::DryRun {
+            auth.shared_albums_client(&login)
+                .ok()
+                .map(|c| c.with_observer(counter.observer()))
+        } else {
+            None
+        };
         let concurrency = settings
             .options
             .concurrency
@@ -550,6 +582,7 @@ impl Engine {
             )
             .counting(requests)
             .with_drive(drive)
+            .with_shared_albums(shared)
             .on_wait({
                 let engine = self.clone();
                 let account = acct.id;
@@ -587,12 +620,19 @@ impl Engine {
             self.date_undated_quietly(acct, settings).await?;
         }
         self.progress(account, run, Phase::Listing, Counters::default());
-        let libraries = self.discover(api, account).await?;
+        let found = self
+            .discover(api, account, shares_albums(acct) && !dry)
+            .await?;
+        let libraries = found.libraries;
 
         // Which zones changed, per database.
         let mut changed: HashMap<CkDatabase, Option<HashSet<String>>> = HashMap::new();
         let mut db_tokens: Vec<(CkDatabase, Option<String>)> = Vec::new();
-        let dbs: HashSet<CkDatabase> = libraries.iter().map(|(l, _)| l.database).collect();
+        let dbs: HashSet<CkDatabase> = libraries
+            .iter()
+            .chain(&found.collections)
+            .map(|(l, _)| l.database)
+            .collect();
         for db in dbs {
             let stored = inner
                 .db(move |c| c.reader()?.database_token(account, db))
@@ -644,6 +684,7 @@ impl Engine {
             );
             d.zones = libraries
                 .iter()
+                .chain(&found.collections)
                 .map(|(l, z)| ((l.database, l.zone_name.clone()), z.clone()))
                 .collect();
             Some(Arc::new(d))
@@ -686,6 +727,37 @@ impl Engine {
                     break;
                 }
             }
+        }
+        // The shared albums, after the libraries: a problem with one album
+        // is recorded with it; only a stop (session, throttling,
+        // cancelling) stops the run.
+        let mut shared_albums = None;
+        if walk_error.is_none() && !dry && shares_albums(acct) {
+            let mut rep = SharedAlbumsReport::default();
+            match self
+                .sync_shared_albums(
+                    api,
+                    acct,
+                    settings,
+                    run,
+                    req.mode,
+                    &urls,
+                    downloader.as_ref(),
+                    &changed,
+                    &found.collections,
+                    &found.listed,
+                    &mut rep,
+                )
+                .await
+            {
+                Ok(()) => shared_albums = Some(rep),
+                Err(e) => walk_error = Some(e),
+            }
+        } else if !dry && acct.shared_albums && acct.base_dir.is_none() {
+            shared_albums = Some(SharedAlbumsReport {
+                blocked: Some(crate::shared::NEEDS_ACCOUNT_FOLDER.to_owned()),
+                ..SharedAlbumsReport::default()
+            });
         }
         // A listing that failed stops the downloads first: the end of the
         // listing lets the originals of items not listed yet go, undated.
@@ -880,6 +952,7 @@ impl Engine {
         };
         Ok(Body {
             libraries: reports,
+            shared_albums,
             downloads,
             deletions,
             dry_run: plan,
@@ -904,10 +977,13 @@ impl Engine {
         }
     }
 
-    /// Lists the account's zones and records its photo libraries.
-    async fn discover(&self, api: &Api, account: AccountId) -> Result<Vec<(Library, ZoneId)>> {
+    /// Lists the account's zones and records its photo libraries, and
+    /// (with `shared`) its shared albums of the newer kind.
+    async fn discover(&self, api: &Api, account: AccountId, shared: bool) -> Result<Discovered> {
         let inner = &self.inner;
         let mut out = Vec::new();
+        let mut collections = Vec::new();
+        let mut listed = HashSet::new();
         let mut seen: HashSet<(CkDatabase, String)> = HashSet::new();
         for database in [Database::Private, Database::Shared] {
             let zones = match api
@@ -927,14 +1003,22 @@ impl Engine {
                 }
                 Err(e) => return Err(e),
             };
+            listed.insert(ck_of(database));
             for z in zones {
                 let kind = match z.zone_id.kind() {
                     ZoneKind::PrimaryLibrary => LibraryKind::Primary,
                     ZoneKind::SharedLibrary => LibraryKind::Shared,
-                    // Comes with shared albums; it is not a photo library
-                    // (library queries fail in it) and shared albums are
-                    // not synced from it.
-                    ZoneKind::SharedCollection => continue,
+                    // A shared album of the newer kind: not a photo library
+                    // (library queries fail in it), walked as an album.
+                    ZoneKind::SharedCollection => {
+                        if shared && !z.deleted {
+                            let lib = self
+                                .record_collection(account, ck_of(database), &z.zone_id)
+                                .await?;
+                            collections.push((lib, z.zone_id.clone()));
+                        }
+                        continue;
+                    }
                     ZoneKind::Other => continue,
                 };
                 if z.deleted {
@@ -969,20 +1053,28 @@ impl Engine {
                 out.push((lib, zid));
             }
         }
-        // Libraries no longer listed keep their photos.
+        // Libraries no longer listed keep their photos. (Shared albums
+        // that are not shared any more are marked by their own sync.)
         let known = inner.db(move |c| c.reader()?.libraries(account)).await?;
         for l in known {
-            if l.removed_at.is_none() && !seen.contains(&(l.database, l.zone_name.clone())) {
+            if l.removed_at.is_none()
+                && !l.kind.is_shared_album()
+                && !seen.contains(&(l.database, l.zone_name.clone()))
+            {
                 let (id, now) = (l.id, icv_catalog::time::now_ms());
                 inner
                     .db(move |c| c.writer()?.mark_library_removed(id, now))
                     .await?;
             }
         }
-        Ok(out)
+        Ok(Discovered {
+            libraries: out,
+            collections,
+            listed,
+        })
     }
 
-    fn choose_walk(
+    pub(crate) fn choose_walk(
         &self,
         lib: &Library,
         acct: &Account,
@@ -1016,7 +1108,7 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn walk_library(
+    pub(crate) async fn walk_library(
         &self,
         api: &Api,
         acct: &Account,
@@ -1173,12 +1265,25 @@ impl Engine {
                 .await?;
             let records = cursor.apply(page)?;
             let mut changes = Vec::with_capacity(records.len());
+            let mut share = None;
             for r in &records {
                 urls.add_record(r);
+                if lib.kind == LibraryKind::SharedCollection {
+                    match crate::shared::map_collection_record(r, &settings.options.versions) {
+                        crate::shared::CollectionMapped::Change(c) => changes.push(c),
+                        crate::shared::CollectionMapped::Share(f) => share = Some(f),
+                        crate::shared::CollectionMapped::Ignored => report.ignored += 1,
+                    }
+                    continue;
+                }
                 match map_record(r, &settings.options.versions) {
                     Mapped::Change(c) => changes.push(c),
                     Mapped::Ignored | Mapped::Unavailable => report.ignored += 1,
                 }
+            }
+            // A shared album's own record: its name, members and folder.
+            if let Some(f) = share {
+                self.record_share(lib, &f).await?;
             }
             report.pages += 1;
             report.records += records.len() as u64;

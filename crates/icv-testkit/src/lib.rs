@@ -12,6 +12,7 @@
 
 pub mod apple;
 pub mod capture;
+pub mod collections;
 pub mod docker;
 pub mod drive;
 pub mod github;
@@ -23,4 +24,5 @@ pub mod webauthn;
 
 pub use apple::{AppleAccount, AppleStats, AuthFault, AuthStep};
 pub use capture::{Capture, Captured};
+pub use collections::{Collection, CollectionItem, CollectionMember};
 pub use icloud::*;

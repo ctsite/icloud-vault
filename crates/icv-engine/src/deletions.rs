@@ -33,6 +33,11 @@ pub struct DeletionReport {
     pub mirrored: u64,
     /// Mirror mode: the account waits for a confirmation.
     pub awaiting_confirmation: bool,
+    /// Following iCloud's deletions in shared albums: items moved to the
+    /// trash.
+    pub shared_followed: u64,
+    /// Shared albums waiting for a person to confirm.
+    pub shared_awaiting: usize,
     /// Purged from the trash.
     pub purged: u64,
     pub files_removed: u64,
@@ -63,6 +68,12 @@ pub(crate) async fn after_sync(
     let mut report = DeletionReport::default();
     if acct.policy.mode == VaultMode::Mirror {
         mirror(engine, acct, settings, run, &mut report).await?;
+    }
+    if acct.shared_albums
+        && acct.shared_follow
+        && let Some(since) = acct.shared_follow_since
+    {
+        follow_shared(engine, acct, settings, since, &mut report).await?;
     }
     let (purged, files) = purge_expired(engine, acct).await?;
     report.purged = purged;
@@ -126,6 +137,99 @@ async fn mirror(
     }
     report.mirrored = mirror_now(engine, account, before).await?;
     Ok(())
+}
+
+/// Following iCloud's deletions in shared albums (turned on at `since`;
+/// what left before stays): a whole album that is no longer shared always
+/// waits for a person, as do unusually many items of one album at once;
+/// the rest goes to the trash.
+async fn follow_shared(
+    engine: &Engine,
+    acct: &Account,
+    settings: &AccountSettings,
+    since: i64,
+    report: &mut DeletionReport,
+) -> Result<()> {
+    let inner = &engine.inner;
+    let account = acct.id;
+    let plan = inner
+        .db(move |c| c.reader()?.shared_follow_plan(account, since))
+        .await?;
+    let guard = settings.options.mass_deletion;
+    for album in plan {
+        let library = album.library;
+        if album.held_at.is_some() {
+            report.shared_awaiting += 1;
+            continue;
+        }
+        let due = u64::try_from(album.due).unwrap_or(0);
+        let items = u64::try_from(album.items).unwrap_or(0);
+        if album.whole || guard.trips(due, items) {
+            let (n, whole) = (album.due, album.whole);
+            let now = icv_catalog::time::now_ms();
+            if inner
+                .db(move |c| c.writer()?.hold_shared_album(library, n, whole, now))
+                .await?
+            {
+                tracing::warn!(
+                    account = account.get(),
+                    library = library.get(),
+                    due,
+                    whole,
+                    "shared album deletions held for confirmation"
+                );
+                engine.emit(EngineEvent::DeletionsHeld {
+                    account,
+                    held: album.due,
+                });
+            }
+            report.shared_awaiting += 1;
+            continue;
+        }
+        report.shared_followed += follow_now(engine, account, library, since, false).await?;
+    }
+    Ok(())
+}
+
+/// Moves a shared album's items due for the trash there (all of them, with
+/// `whole`).
+async fn follow_now(
+    engine: &Engine,
+    account: AccountId,
+    library: icv_catalog::LibraryId,
+    since: i64,
+    whole: bool,
+) -> Result<u64> {
+    let inner = &engine.inner;
+    let mut moved = 0u64;
+    let mut after = None;
+    loop {
+        let ids = inner
+            .db(move |c| {
+                c.writer()?
+                    .shared_follow_due(library, since, whole, after, BATCH)
+            })
+            .await?;
+        let Some(&last) = ids.last() else {
+            break;
+        };
+        after = Some(last);
+        let now = icv_catalog::time::now_ms();
+        let n = inner
+            .db(move |c| {
+                c.writer()?
+                    .trash_assets(&Actor::system(), account, &ids, TrashReason::Mirror, now)
+            })
+            .await?;
+        moved += n as u64;
+    }
+    if moved > 0 {
+        engine.emit(EngineEvent::LibraryChanged {
+            account,
+            reason: LibraryChange::Removed,
+        });
+    }
+    Ok(moved)
 }
 
 /// Moves every photo due for the mirror's trash there.
@@ -391,6 +495,48 @@ impl Engine {
             report.mirrored = mirror_now(self, account, before).await?;
         }
         Ok(report)
+    }
+
+    /// Following iCloud's deletions: lets what a shared album held go to
+    /// the trash now. Returns how many items went.
+    pub async fn confirm_shared_deletions(
+        &self,
+        actor: &Actor,
+        library: icv_catalog::LibraryId,
+    ) -> Result<u64> {
+        let account = self
+            .inner
+            .db(move |c| c.reader()?.shared_album_account(library))
+            .await?
+            .ok_or(EngineError::Catalog(icv_catalog::Error::NotFound(
+                "shared album",
+            )))?;
+        let _active = self.activate(account, Default::default())?;
+        let a = actor.clone();
+        let now = icv_catalog::time::now_ms();
+        let r = self
+            .inner
+            .db(move |c| c.writer()?.resolve_shared_hold(&a, library, false, now))
+            .await?;
+        let acct = self.account_of(account).await?;
+        let since = acct.shared_follow_since.unwrap_or(0);
+        follow_now(self, account, library, since, r.whole).await
+    }
+
+    /// Following iCloud's deletions: keeps what a shared album held for
+    /// good instead. Returns how many items were kept.
+    pub async fn dismiss_shared_deletions(
+        &self,
+        actor: &Actor,
+        library: icv_catalog::LibraryId,
+    ) -> Result<usize> {
+        let a = actor.clone();
+        let now = icv_catalog::time::now_ms();
+        let r = self
+            .inner
+            .db(move |c| c.writer()?.resolve_shared_hold(&a, library, true, now))
+            .await?;
+        Ok(r.kept)
     }
 
     /// Mirror mode: keeps the held photos for good instead.

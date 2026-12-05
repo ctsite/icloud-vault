@@ -142,12 +142,12 @@ async fn counts_and_reads_ranges_of_an_album() {
     assert_eq!((original.width, original.height), (Some(2048), Some(1536)));
     assert!(photo.resource(ResourceKind::JpegThumb).is_some());
     let c0 = photo.contribution();
-    assert_eq!(c0.contributed_by.as_deref(), Some("contributor-a"));
+    assert_eq!(c0.contributed_by.as_deref(), Some(CALLER_ID));
     assert_eq!(c0.asset_position, Some(0));
     assert!(c0.batch_group.is_some() && c0.like_count.is_some());
     assert_eq!(
         all[1].contribution().contributed_by.as_deref(),
-        Some("contributor-b")
+        Some(fake.shared_album_other(&sample.owned).as_str())
     );
     let video = &all[4];
     assert_eq!(video.asset_view().duration_ms, Some(4_000));
@@ -468,6 +468,84 @@ async fn shared_collection_zones_are_not_libraries() {
         )
         .await
         .unwrap();
-    assert!(page.records.is_empty());
+    // Its records: the share and the album's own records, no items yet.
+    let mut types: Vec<&str> = page
+        .records
+        .iter()
+        .filter_map(|r| r.record_type.as_deref())
+        .collect();
+    types.sort_unstable();
+    assert_eq!(types, vec!["CPLLibraryInfo", "CPLPost", "cloudkit.share"]);
+    assert!(!page.more_coming);
     assert_eq!(fake.collection_requests(), 2);
+
+    // A member sees the same kind of zone in its shared database.
+    let theirs = fake.shared_collection("From Kim", false);
+    let shared = photos.list_zones(Database::Shared).await.unwrap();
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].zone_id.zone_name, theirs);
+    assert_ne!(
+        shared[0].zone_id.owner_record_name.as_deref(),
+        Some(icv_testkit::collections::ME)
+    );
+    let private = photos.list_zones(Database::Private).await.unwrap();
+    assert!(private.iter().all(|z| z.zone_id.zone_name != theirs));
+}
+
+#[tokio::test]
+async fn album_view_and_changes_tell_the_people_and_what_changed() {
+    let fake = Fake::start();
+    let (_auth, c) = client(&fake).await;
+    let (sample, _, _) = albums(&fake, &c).await;
+    let list = c.albums().await.unwrap();
+
+    let view = c
+        .album_view_json(&[sample.subscribed.as_str()])
+        .await
+        .unwrap();
+    assert_eq!(view["callerId"], CALLER_ID);
+    let albums = view["albums"].as_array().unwrap();
+    assert_eq!(albums.len(), 1);
+    let people = albums[0]["sharinginfo"].as_array().unwrap();
+    let kinds: Vec<&str> = people
+        .iter()
+        .map(|p| p["sharingtype"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, vec!["owned", "subscribed", "subscribed", "unshared"]);
+    // The caller is among them, by its `callerId`; ids are 64 hex digits.
+    assert!(people.iter().any(|p| p["personid"] == CALLER_ID));
+    assert!(people.iter().all(|p| {
+        let id = p["personid"].as_str().unwrap();
+        id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+    }));
+    // The owner of a subscribed album added its items.
+    let items = read_all(
+        &c,
+        &list
+            .albums
+            .iter()
+            .find(|a| a.guid == sample.subscribed)
+            .unwrap()
+            .clone(),
+        10,
+    )
+    .await;
+    let owner = people.iter().find(|p| p["sharingtype"] == "owned").unwrap();
+    assert!(
+        items
+            .iter()
+            .all(|i| i.contribution().contributed_by.as_deref() == owner["personid"].as_str())
+    );
+
+    // Changes since a root change tag name the albums that changed since.
+    let all = c.changes_json(None).await.unwrap();
+    assert_eq!(all["albums"].as_array().unwrap().len(), 2);
+    assert_eq!(all["albumstatechanges"].as_array().unwrap().len(), 2);
+    let root = all["rootctag"].as_str().unwrap().to_owned();
+    let none = c.changes_json(Some(&root)).await.unwrap();
+    assert!(none["albumstatechanges"].as_array().unwrap().is_empty());
+    fake.shared_photo(&sample.owned, 9, CALLER_ID);
+    let one = c.changes_json(Some(&root)).await.unwrap();
+    assert_eq!(one["albumstatechanges"], serde_json::json!([sample.owned]));
+    assert!(one["sharinginfochanges"].as_array().unwrap().is_empty());
 }

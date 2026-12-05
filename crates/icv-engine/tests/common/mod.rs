@@ -42,9 +42,26 @@ impl Harness {
     }
 
     pub fn with_fake(fake: Fake) -> Self {
+        Self::build(fake, false)
+    }
+
+    /// An account with an account folder (its photos in `photos/`, its
+    /// shared albums in `shared-albums/`), as accounts are linked now.
+    pub fn with_account_folder(fake: Fake) -> Self {
+        Self::build(fake, true)
+    }
+
+    fn build(fake: Fake, account_folder: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let catalog_path = dir.path().join("catalog.sqlite3");
-        let backup = dir.path().join("photos").join("family");
+        let base = dir.path().join("icloud").join("family");
+        let base_text = base.to_str().unwrap().to_owned();
+        let backup = if account_folder {
+            base.join(icv_catalog::PHOTOS_SUBFOLDER)
+        } else {
+            dir.path().join("photos").join("family")
+        };
+        let backup_text = backup.to_str().unwrap().to_owned();
         let cache = dir.path().join("cache");
         let sessions = dir.path().join("sessions");
         let cat = Catalog::open(&catalog_path).unwrap();
@@ -57,7 +74,14 @@ impl Harness {
                     display_name: "Family",
                     apple_id: "someone@example.invalid",
                     realm: Realm::Global,
-                    folder: icv_catalog::AccountFolder::Photos(backup.to_str().unwrap()),
+                    folder: if account_folder {
+                        icv_catalog::AccountFolder::Account {
+                            dir: &base_text,
+                            custom: false,
+                        }
+                    } else {
+                        icv_catalog::AccountFolder::Photos(&backup_text)
+                    },
                     layout_template: icv_engine::DEFAULT_TEMPLATE,
                     schedule: serde_json::json!({}),
                     filters: serde_json::json!({}),
@@ -229,7 +253,20 @@ impl Harness {
                 "two rows share {path}"
             );
         }
-        for dest in [Destination::Backup, Destination::Cache] {
+        let shared = self
+            .catalog()
+            .reader()
+            .unwrap()
+            .account(self.account)
+            .unwrap()
+            .unwrap()
+            .shared_albums_dir()
+            .is_some();
+        let mut dests = vec![Destination::Backup, Destination::Cache];
+        if shared {
+            dests.push(Destination::SharedAlbums);
+        }
+        for dest in dests {
             let root = self.root(dest);
             for path in walk(&root) {
                 let rel = path

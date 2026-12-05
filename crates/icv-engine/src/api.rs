@@ -23,6 +23,7 @@ use icv_icloud::AuthClient;
 use icv_icloud::auth::{Exchange, Observer};
 use icv_icloud::drive::{DriveClient, DriveError, DriveRecordsClient};
 use icv_icloud::photos::{PhotosClient, PhotosError};
+use icv_icloud::shared_albums::{SharedAlbumsClient, SharedAlbumsError};
 use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -90,6 +91,9 @@ pub(crate) struct Api {
     /// account backs up its files (and the login offers them).
     pub drive: Option<DriveClient>,
     pub drive_records: Option<DriveRecordsClient>,
+    /// The older kind of shared albums (`sharedstreams`), when the account
+    /// syncs its shared albums (and the login offers the service).
+    pub shared: Option<SharedAlbumsClient>,
     auth: tokio::sync::Mutex<AuthClient>,
     permits: Arc<Semaphore>,
     limits: ApiLimits,
@@ -134,6 +138,7 @@ impl Api {
             client,
             drive: None,
             drive_records: None,
+            shared: None,
             auth: tokio::sync::Mutex::new(auth),
             permits: Arc::new(Semaphore::new(limits.concurrency.max(1))),
             limits,
@@ -170,6 +175,13 @@ impl Api {
             self.drive = Some(d);
             self.drive_records = Some(r);
         }
+        self
+    }
+
+    /// Adds the client of the older kind of shared albums: its requests
+    /// share the account's limits too.
+    pub fn with_shared_albums(mut self, shared: Option<SharedAlbumsClient>) -> Self {
+        self.shared = shared;
         self
     }
 
@@ -348,6 +360,36 @@ impl Api {
                 Err(e @ DriveError::ConsentRequired { .. }) => return Err(EngineError::Drive(e)),
                 Err(e) if e.is_session_problem() => self.on_session_rejected().await?,
                 Err(e) => return Err(EngineError::Drive(e)),
+            }
+        }
+    }
+
+    /// Runs one call to the older kind of shared albums with the account's
+    /// rules.
+    pub async fn call_shared<T: Send>(
+        &self,
+        f: impl for<'c> Fn(&'c SharedAlbumsClient) -> BoxFuture<'c, Result<T, SharedAlbumsError>>
+        + Send
+        + Sync,
+    ) -> Result<T> {
+        let client = self
+            .shared
+            .as_ref()
+            .ok_or(EngineError::SharedAlbums(SharedAlbumsError::NoService))?;
+        loop {
+            let permit = self.permit().await?;
+            let r = f(client).await;
+            drop(permit);
+            match r {
+                Ok(v) => {
+                    self.throttle_waits.store(0, Ordering::SeqCst);
+                    return Ok(v);
+                }
+                Err(SharedAlbumsError::Throttled { retry_after, .. }) => {
+                    self.on_throttle(retry_after)?;
+                }
+                Err(e) if e.is_session_problem() => self.on_session_rejected().await?,
+                Err(e) => return Err(EngineError::SharedAlbums(e)),
             }
         }
     }

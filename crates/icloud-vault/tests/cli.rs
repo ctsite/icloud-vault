@@ -391,8 +391,9 @@ fn accounts_get_an_account_folder_and_go_back_to_the_older_layout() {
     );
     drop(engine);
     assert!(base.join("photos/2026/05/01/IMG_0001.JPG").is_file());
-    // Something synced since goes back too.
+    // Something synced since goes back too; shared albums cannot.
     put(base.join("photos/2026/06/01/IMG_0002.JPG"), "new");
+    put(base.join("shared-albums/Trip/IMG_0009.JPG"), "shared");
     let listed = cli.json(&["account", "folders", "list"]);
     let ann = listed
         .as_array()
@@ -412,13 +413,24 @@ fn accounts_get_an_account_folder_and_go_back_to_the_older_layout() {
         text(&out)
     );
     assert!(text(&out).contains(old.to_str().unwrap()), "{}", text(&out));
+    assert!(
+        text(&out).contains("shared albums stay in"),
+        "{}",
+        text(&out)
+    );
     assert!(base.is_dir());
     let out = cli.run(&["account", "folders", "restore-old-layout"]);
     assert_eq!(code(&out), 0, "{}", text(&out));
     assert!(old.join("2026/05/01/IMG_0001.JPG").is_file());
     assert!(old.join("2026/06/01/IMG_0002.JPG").is_file());
     assert!(old.join(".icloud-vault/partial/9.part").is_file());
-    assert!(!base.exists());
+    // The account folder keeps only the shared albums.
+    let left: Vec<String> = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, vec!["shared-albums".to_owned()]);
+    assert!(base.join("shared-albums/Trip/IMG_0009.JPG").is_file());
     let listed = cli.json(&["account", "folders", "list"]);
     let ann = listed
         .as_array()

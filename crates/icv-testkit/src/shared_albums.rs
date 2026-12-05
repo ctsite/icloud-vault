@@ -27,17 +27,29 @@
 //! `X-APPLE-WEBAUTH-TOKEN` cookie. The photo container then has no
 //! `SharedCollection-` zone.
 //!
+//! Seen on a real account with shared albums, besides: subscribed albums
+//! served from another host than the account's; `webgetalbumview`
+//! (`{albumguids}`) answering `{albums, callerId, rootctag}`, each album as
+//! in the list plus `sharinginfo`, its people (`personid`, 64 hex digits;
+//! `sharingtype` `owned`, `subscribed` or `unshared`; first, last and full
+//! names; an e-mail address and an invitation id), the caller among them
+//! with `callerId` as its `personid`; `getchanges` (`{rootctag}`)
+//! answering `{albums: [{albumguid, albumlocation, personid,
+//! sharingtype}], albumstatechanges: [albumguid…], rootctag,
+//! sharinginfochanges}`; `contributedBy` holding the contributor's
+//! `personid`; the files being reduced copies, some of them JPEGs with the
+//! place and the time zone in their EXIF.
+//!
 //! Guessed: the error answers (throttling as 429 or 503 with a retry time,
 //! a wrong partition as 330 naming the right host), the requests needing
 //! the session's cookie, an expired URL answering 410, the field types,
-//! what `contributedBy` holds and the two record names' forms.
+//! the two record names' forms, which albums `albumstatechanges` names
+//! (here: those changed since the given `rootctag`) and what
+//! `sharinginfochanges` holds (here: always empty).
 //!
-//! A `SharedCollection-<UUID>` zone (other clients have seen accounts that
-//! own shared albums have one) shows in `zones/list` and
-//! `changes/database` of the private database. Library queries in it fail
-//! with `BAD_REQUEST` ("Index has invalid data", as another client
-//! reported); its changes are an empty page. Every request that names such
-//! a zone is counted ([`Counters::collection_requests`]).
+//! `SharedCollection-<UUID>` zones (shared albums of the newer kind) are in
+//! [`crate::collections`]. Every request that names such a zone is counted
+//! ([`Counters::collection_requests`]).
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -80,6 +92,30 @@ pub struct SharedAlbumItem {
     /// Videos: milliseconds.
     pub duration_ms: Option<i64>,
     pub likes: i64,
+    /// The original's EXIF: the place and the time with its offset.
+    pub exif: Option<ExifFacts>,
+}
+
+/// What a JPEG copy's EXIF says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExifFacts {
+    pub latitude: f64,
+    pub longitude: f64,
+    /// Local time, as `YYYY:MM:DD HH:MM:SS`.
+    pub local: &'static str,
+    /// As `+HH:MM`.
+    pub offset: &'static str,
+}
+
+/// A person of a shared album, as `sharinginfo` lists them.
+#[derive(Debug, Clone)]
+pub struct StreamPerson {
+    /// 64 lower case hex digits.
+    pub personid: String,
+    pub first: String,
+    pub last: String,
+    /// `owned`, `subscribed` or `unshared`.
+    pub sharingtype: &'static str,
 }
 
 /// A shared album of the fake.
@@ -98,6 +134,9 @@ pub struct SharedAlbumState {
     pub public: bool,
     pub ctag: u64,
     pub items: Vec<SharedAlbumItem>,
+    pub people: Vec<StreamPerson>,
+    /// The root change tag at its last change.
+    pub changed_at: u64,
 }
 
 /// Shared albums and `SharedCollection-` zones.
@@ -107,10 +146,9 @@ pub struct SharedAlbumsState {
     pub root_ctag: u64,
     /// Seconds a download URL works.
     pub url_ttl: i64,
-    /// `SharedCollection-` zones of the private database, with the
-    /// database change counter they were made at.
-    pub collection_zones: Vec<(String, u64)>,
-    next: u64,
+    /// Shared albums of the newer kind (`SharedCollection-` zones).
+    pub collections: Vec<crate::collections::Collection>,
+    pub(crate) next: u64,
 }
 
 impl SharedAlbumsState {
@@ -119,7 +157,7 @@ impl SharedAlbumsState {
             albums: Vec::new(),
             root_ctag: 1,
             url_ttl: 3 * 3600,
-            collection_zones: Vec::new(),
+            collections: Vec::new(),
             next: 0,
         }
     }
@@ -138,8 +176,14 @@ impl Default for SharedAlbumsState {
 /// The account id the fake's sign-in hands out when nothing else does.
 pub const OWN_DSID: &str = "1234567";
 
-/// What `callerId` holds for the account: 64 hex digits, not its dsid.
+/// What `callerId` holds for the account: 64 hex digits, not its dsid. It
+/// is also the account's `personid` in `sharinginfo` and `contributedBy`.
 pub const CALLER_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// Someone else's `personid`.
+pub fn person_id(n: u64) -> String {
+    format!("{:064x}", 0xfeed_0000_u64 + n)
+}
 
 /// A change tag shaped like the real ones.
 fn ctag(n: u64) -> String {
@@ -180,6 +224,26 @@ fn album_json(a: &SharedAlbumState, base: &str) -> Value {
             a.token
         ));
     }
+    v
+}
+
+fn album_view_json(a: &SharedAlbumState, base: &str) -> Value {
+    let mut v = album_json(a, base);
+    v["sharinginfo"] = a
+        .people
+        .iter()
+        .map(|p| {
+            json!({
+                "personid": p.personid,
+                "sharingtype": p.sharingtype,
+                "firstname": p.first,
+                "lastname": p.last,
+                "fullname": format!("{} {}", p.first, p.last),
+                "email": format!("{}@example.invalid", p.first.to_lowercase()),
+                "invitationguid": uuid(760_000 + p.personid.len() as u64),
+            })
+        })
+        .collect();
     v
 }
 
@@ -290,6 +354,10 @@ pub(crate) fn handle(
         Endpoint::SharedDownload
     } else if path.ends_with("/sharedstreams/webgetalbumslist") {
         Endpoint::SharedAlbums
+    } else if path.ends_with("/sharedstreams/webgetalbumview") {
+        Endpoint::SharedAlbumView
+    } else if path.ends_with("/sharedstreams/getchanges") {
+        Endpoint::SharedChanges
     } else if path.ends_with("/sharedstreams/webgetassetcount") {
         Endpoint::SharedAssetCount
     } else if path.ends_with("/sharedstreams/webgetassets") {
@@ -362,6 +430,65 @@ pub(crate) fn handle(
                        "albums": albums}),
             )
         }
+        Endpoint::SharedAlbumView => {
+            if segments.first().map(|p| format!("/{p}")).as_deref() != Some(SERVICE_PATH) {
+                return json_response(404, json!({}));
+            }
+            let Some(guids) = body["albumguids"].as_array() else {
+                return json_response(
+                    400,
+                    json!({"errorCode": "400", "errorReason": "Bad Request"}),
+                );
+            };
+            let albums: Vec<Value> = s
+                .shared
+                .albums
+                .iter()
+                .filter(|a| guids.iter().any(|g| g == &json!(a.guid)))
+                .map(|a| album_view_json(a, base))
+                .collect();
+            json_response(
+                200,
+                json!({"rootctag": ctag(s.shared.root_ctag), "callerId": CALLER_ID,
+                       "albums": albums}),
+            )
+        }
+        Endpoint::SharedChanges => {
+            if segments.first().map(|p| format!("/{p}")).as_deref() != Some(SERVICE_PATH) {
+                return json_response(404, json!({}));
+            }
+            let since = body["rootctag"]
+                .as_str()
+                .and_then(|t| t.rsplit("@S=").next())
+                .and_then(|n| n.parse::<u64>().ok())
+                .unwrap_or(0);
+            let albums: Vec<Value> = s
+                .shared
+                .albums
+                .iter()
+                .map(|a| {
+                    let owner = a.people.iter().find(|p| p.sharingtype == "owned");
+                    json!({
+                        "albumguid": a.guid,
+                        "albumlocation": format!("{base}{}/{}/sharedstreams/", a.host_path, a.token),
+                        "personid": owner.map(|p| p.personid.clone()),
+                        "sharingtype": if a.owned { "owned" } else { "subscribed" },
+                    })
+                })
+                .collect();
+            let changed: Vec<Value> = s
+                .shared
+                .albums
+                .iter()
+                .filter(|a| a.changed_at > since)
+                .map(|a| json!(a.guid))
+                .collect();
+            json_response(
+                200,
+                json!({"rootctag": ctag(s.shared.root_ctag), "albums": albums,
+                       "albumstatechanges": changed, "sharinginfochanges": []}),
+            )
+        }
         Endpoint::SharedAssetCount | Endpoint::SharedAssets => {
             let host_path = format!("/{}", segments.first().copied().unwrap_or_default());
             let token = segments.get(1).copied().unwrap_or_default();
@@ -423,27 +550,101 @@ pub(crate) fn names_collection(body: &Value) -> Option<String> {
         .then(|| name.to_owned())
 }
 
-/// How the fake answers a request about a `SharedCollection-` zone.
+/// How the fake answers a request about a `SharedCollection-` zone: its
+/// changes and lookups of its records in the database that has it (the
+/// owner's private one, a member's shared one); library queries fail.
 pub(crate) fn collection_answer(
     s: &State,
     counters: &Counters,
     endpoint: Endpoint,
     zone: &str,
+    shared_db: bool,
+    base: &str,
+    body: &Value,
 ) -> Response<Body> {
     counters.collection_requests.fetch_add(1, Ordering::Relaxed);
-    let zone_id = json!({"zoneName": zone, "ownerRecordName": crate::icloud::OWNER,
-                         "zoneType": "REGULAR_CUSTOM_ZONE"});
-    let known = s.shared.collection_zones.iter().any(|(z, _)| z == zone);
-    match endpoint {
-        Endpoint::ZoneChanges if known => json_response(
-            200,
-            json!({"zones": [{"zoneID": zone_id, "syncToken": "tok:collection", "moreComing": false,
-                              "records": []}]}),
-        ),
-        Endpoint::ZoneChanges => json_response(
+    let c = s
+        .shared
+        .collections
+        .iter()
+        .find(|c| c.zone == zone && c.listed && c.owned != shared_db);
+    let not_found = |zone_id: Value| {
+        json_response(
             200,
             json!({"zones": [{"zoneID": zone_id, "serverErrorCode": "ZONE_NOT_FOUND",
                               "reason": "Zone does not exist"}]}),
+        )
+    };
+    match (endpoint, c) {
+        (Endpoint::ZoneChanges, Some(c)) => {
+            let q = &body["zones"][0];
+            let since = match q.get("syncToken").and_then(Value::as_str) {
+                None => 0,
+                Some(tk) => match tk.strip_prefix("col:").and_then(|n| n.parse::<u64>().ok()) {
+                    Some(n) => n,
+                    None => {
+                        return json_response(
+                            200,
+                            json!({"zones": [{"zoneID": c.zone_id(),
+                                "serverErrorCode": "BAD_REQUEST",
+                                "reason": "Unknown sync continuation type"}]}),
+                        );
+                    }
+                },
+            };
+            let limit = q["resultsLimit"]
+                .as_u64()
+                .unwrap_or(200)
+                .min(s.page_limit as u64) as usize;
+            let mut changed: Vec<_> = c
+                .records
+                .iter()
+                .filter(|(_, (seq, _))| *seq > since)
+                .collect();
+            changed.sort_by_key(|(_, (seq, _))| *seq);
+            let page: Vec<_> = changed.iter().take(limit).copied().collect();
+            let more = changed.len() > page.len();
+            let next = if more {
+                page.last().map_or(since, |(_, (seq, _))| *seq)
+            } else {
+                c.seq
+            };
+            let records: Vec<Value> = page
+                .iter()
+                .map(|(name, (_, rec))| c.record_json(s, name, rec, base))
+                .collect();
+            json_response(
+                200,
+                json!({"zones": [{"zoneID": c.zone_id(), "syncToken": format!("col:{next}"),
+                                  "moreComing": more, "records": records}]}),
+            )
+        }
+        (Endpoint::ZoneChanges, None) => not_found(json!({"zoneName": zone})),
+        (Endpoint::Lookup, Some(c)) => {
+            let records: Vec<Value> = body["records"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|r| r["recordName"].as_str())
+                        .map(|n| match c.records.get(n) {
+                            Some((_, rec))
+                                if !matches!(rec, crate::collections::CollectionRec::Gone) =>
+                            {
+                                let mut v = c.record_json(s, n, rec, base);
+                                v["zoneID"] = c.zone_id();
+                                v
+                            }
+                            _ => json!({"recordName": n, "serverErrorCode": "NOT_FOUND",
+                                        "reason": "Record not found"}),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json_response(200, json!({ "records": records }))
+        }
+        (Endpoint::Lookup, None) => json_response(
+            200,
+            json!({"serverErrorCode": "ZONE_NOT_FOUND", "reason": "Zone does not exist"}),
         ),
         _ => json_response(
             400,
@@ -453,6 +654,100 @@ pub(crate) fn collection_answer(
 }
 
 /// A made-up MPEG-4 file: a signature, then bytes.
+/// A small JPEG whose EXIF holds the time (`DateTimeOriginal` with
+/// `OffsetTimeOriginal`) and the place (GPS), then made-up image data.
+pub fn jpeg_with_exif(e: &ExifFacts, seed: u64) -> Vec<u8> {
+    // A little-endian TIFF: IFD0 points to the Exif and the GPS IFDs.
+    fn rational(v: f64) -> [u32; 6] {
+        let v = v.abs();
+        let d = v.trunc();
+        let m = ((v - d) * 60.0).trunc();
+        let s = ((v - d) * 60.0 - m) * 60.0;
+        [d as u32, 1, m as u32, 1, (s * 1000.0).round() as u32, 1000]
+    }
+    let ascii = |text: &str| {
+        let mut b = text.as_bytes().to_vec();
+        b.push(0);
+        b
+    };
+    let dto = ascii(e.local);
+    let off = ascii(e.offset);
+    let lat_ref = ascii(if e.latitude >= 0.0 { "N" } else { "S" });
+    let lon_ref = ascii(if e.longitude >= 0.0 { "E" } else { "W" });
+    // Offsets: header 8, IFD0 at 8 (2 entries), Exif IFD, GPS IFD, data.
+    let ifd = |n: usize| 2 + n * 12 + 4;
+    let ifd0_at = 8;
+    let exif_at = ifd0_at + ifd(2);
+    let gps_at = exif_at + ifd(2);
+    let mut data_at = gps_at + ifd(4);
+    let mut data: Vec<u8> = Vec::new();
+    let mut place = |bytes: &[u8], data: &mut Vec<u8>| {
+        let at = data_at;
+        data.extend_from_slice(bytes);
+        data_at += bytes.len();
+        at as u32
+    };
+    let entry = |tag: u16, kind: u16, count: u32, value: u32| {
+        let mut b = Vec::with_capacity(12);
+        b.extend_from_slice(&tag.to_le_bytes());
+        b.extend_from_slice(&kind.to_le_bytes());
+        b.extend_from_slice(&count.to_le_bytes());
+        b.extend_from_slice(&value.to_le_bytes());
+        b
+    };
+    let inline = |bytes: &[u8]| {
+        let mut v = [0u8; 4];
+        v[..bytes.len()].copy_from_slice(bytes);
+        u32::from_le_bytes(v)
+    };
+    let dto_at = place(&dto, &mut data);
+    let off_at = place(&off, &mut data);
+    let to_bytes = |r: [u32; 6]| r.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let lat_at = place(&to_bytes(rational(e.latitude)), &mut data);
+    let lon_at = place(&to_bytes(rational(e.longitude)), &mut data);
+    let mut tiff = b"II*\0".to_vec();
+    tiff.extend_from_slice(&(ifd0_at as u32).to_le_bytes());
+    let dir = |entries: Vec<Vec<u8>>, tiff: &mut Vec<u8>| {
+        tiff.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for e in entries {
+            tiff.extend_from_slice(&e);
+        }
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+    };
+    dir(
+        vec![
+            entry(0x8769, 4, 1, exif_at as u32),
+            entry(0x8825, 4, 1, gps_at as u32),
+        ],
+        &mut tiff,
+    );
+    dir(
+        vec![
+            entry(0x9003, 2, dto.len() as u32, dto_at),
+            entry(0x9011, 2, off.len() as u32, off_at),
+        ],
+        &mut tiff,
+    );
+    dir(
+        vec![
+            entry(0x0001, 2, 2, inline(&lat_ref)),
+            entry(0x0002, 5, 3, lat_at),
+            entry(0x0003, 2, 2, inline(&lon_ref)),
+            entry(0x0004, 5, 3, lon_at),
+        ],
+        &mut tiff,
+    );
+    tiff.extend_from_slice(&data);
+    let mut payload = b"Exif\0\0".to_vec();
+    payload.extend_from_slice(&tiff);
+    let mut v = vec![0xff, 0xd8, 0xff, 0xe1];
+    v.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+    v.extend_from_slice(&payload);
+    v.extend(content("public.data", 20_000, seed));
+    v.extend_from_slice(&[0xff, 0xd9]);
+    v
+}
+
 fn mp4(size: usize, seed: u64) -> Vec<u8> {
     let mut v = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom".to_vec();
     v.extend(content("public.data", size.saturating_sub(v.len()), seed));
@@ -470,6 +765,27 @@ impl Fake {
         let n = s.shared.next;
         let guid = uuid(700_000 + n);
         let token = format!("B{}", short_id(800_000 + n)).replace('A', "x");
+        let person = |id: String, first: &str, last: &str, kind: &'static str| StreamPerson {
+            personid: id,
+            first: first.to_owned(),
+            last: last.to_owned(),
+            sharingtype: kind,
+        };
+        let people = if owned {
+            vec![
+                person(CALLER_ID.to_owned(), "Alex", "Doe", "owned"),
+                person(person_id(n), "Kim", "Lee", "subscribed"),
+            ]
+        } else {
+            vec![
+                person(person_id(n), "Kim", "Lee", "owned"),
+                person(CALLER_ID.to_owned(), "Alex", "Doe", "subscribed"),
+                person(person_id(n + 100), "Sam", "Roe", "subscribed"),
+                person(person_id(n + 200), "Jo", "Poe", "unshared"),
+            ]
+        };
+        s.shared.root_ctag += 1;
+        let changed_at = s.shared.root_ctag;
         s.shared.albums.push(SharedAlbumState {
             guid: guid.clone(),
             token,
@@ -490,9 +806,32 @@ impl Fake {
             public: false,
             ctag: 1,
             items: Vec::new(),
+            people,
+            changed_at,
         });
-        s.shared.root_ctag += 1;
         guid
+    }
+
+    /// Someone else's `personid` among an album's people (the owner of a
+    /// subscribed album, the first subscriber of an owned one).
+    pub fn shared_album_other(&self, album: &str) -> String {
+        let s = self.state.lock().unwrap();
+        let a = s
+            .shared
+            .albums
+            .iter()
+            .find(|a| a.guid == album)
+            .expect("no such shared album");
+        a.people
+            .iter()
+            .find(|p| p.personid != CALLER_ID)
+            .map(|p| p.personid.clone())
+            .expect("someone else")
+    }
+
+    /// Renames a shared album (its ctag changes).
+    pub fn shared_album_rename(&self, album: &str, name: &str) {
+        self.with_shared_album(album, |a| a.name = name.to_owned());
     }
 
     /// Makes an album public (it gets a public URL).
@@ -503,15 +842,34 @@ impl Fake {
     /// Adds a photo (a reduced JPEG copy, 2048 px on the long edge) to a
     /// shared album; returns the asset's record name.
     pub fn shared_photo(&self, album: &str, n: u64, contributor: &str) -> String {
-        self.shared_item(album, n, contributor, false)
+        self.shared_item(album, n, contributor, false, None)
+    }
+
+    /// Adds a photo whose JPEG copy carries `exif` (the record itself has
+    /// no place; the time it has is the file's, without its offset).
+    pub fn shared_photo_with_exif(
+        &self,
+        album: &str,
+        n: u64,
+        contributor: &str,
+        exif: ExifFacts,
+    ) -> String {
+        self.shared_item(album, n, contributor, false, Some(exif))
     }
 
     /// Adds a video (an MPEG-4 copy, 1280×720, with a medium rendition).
     pub fn shared_video(&self, album: &str, n: u64, contributor: &str) -> String {
-        self.shared_item(album, n, contributor, true)
+        self.shared_item(album, n, contributor, true, None)
     }
 
-    fn shared_item(&self, album: &str, n: u64, contributor: &str, video: bool) -> String {
+    fn shared_item(
+        &self,
+        album: &str,
+        n: u64,
+        contributor: &str,
+        video: bool,
+        exif: Option<ExifFacts>,
+    ) -> String {
         let mut s = self.state.lock().unwrap();
         let (uti, filename, bytes, size) = if video {
             (
@@ -524,7 +882,10 @@ impl Fake {
             (
                 "public.jpeg",
                 format!("IMG_{n:04}.JPG"),
-                content("public.jpeg", 40_000 + (n as usize % 7) * 1000, 600_000 + n),
+                match &exif {
+                    Some(e) => jpeg_with_exif(e, 600_000 + n),
+                    None => content("public.jpeg", 40_000 + (n as usize % 7) * 1000, 600_000 + n),
+                },
                 (2048, 1536),
             )
         };
@@ -548,6 +909,7 @@ impl Fake {
             batch: uuid(730_000 + n / 3),
             duration_ms: video.then_some(4_000),
             likes: (n % 3) as i64,
+            exif,
         };
         let asset = item.asset.clone();
         let a = s
@@ -559,6 +921,10 @@ impl Fake {
         a.items.push(item);
         a.ctag += 1;
         s.shared.root_ctag += 1;
+        let at = s.shared.root_ctag;
+        if let Some(a) = s.shared.albums.iter_mut().find(|a| a.guid == album) {
+            a.changed_at = at;
+        }
         asset
     }
 
@@ -601,15 +967,11 @@ impl Fake {
         self.state.lock().unwrap().shared.url_ttl = seconds;
     }
 
-    /// Adds a `SharedCollection-<UUID>` zone to the private database and
-    /// returns its name.
+    /// Adds an empty shared album of the newer kind that the account owns
+    /// (a `SharedCollection-<UUID>` zone of its private database) and
+    /// returns the zone's name.
     pub fn shared_collection_zone(&self) -> String {
-        let mut s = self.state.lock().unwrap();
-        s.shared.next += 1;
-        let name = format!("SharedCollection-{}", uuid(740_000 + s.shared.next));
-        let at = s.bump_db();
-        s.shared.collection_zones.push((name.clone(), at));
-        name
+        self.shared_collection("Collection", true)
     }
 
     /// Requests that named a `SharedCollection-` zone.
@@ -619,15 +981,17 @@ impl Fake {
 
     fn with_shared_album(&self, album: &str, f: impl FnOnce(&mut SharedAlbumState)) {
         let mut s = self.state.lock().unwrap();
-        let a = s
-            .shared
+        let shared = &mut s.shared;
+        shared.root_ctag += 1;
+        let at = shared.root_ctag;
+        let a = shared
             .albums
             .iter_mut()
             .find(|a| a.guid == album)
             .expect("no such shared album");
         f(a);
         a.ctag += 1;
-        s.shared.root_ctag += 1;
+        a.changed_at = at;
     }
 
     /// The sample of the stand-in: an album the account shares (two
@@ -636,19 +1000,21 @@ impl Fake {
     /// `SharedCollection-` zone.
     pub fn shared_albums_sample(&self) -> SampleSharedAlbums {
         let owned = self.shared_album("Garden party", true, false);
+        let guest = self.shared_album_other(&owned);
         let mut owned_items = Vec::new();
         for n in 1..=4 {
             let who = if n % 2 == 0 {
-                "contributor-b"
+                guest.as_str()
             } else {
-                "contributor-a"
+                CALLER_ID
             };
             owned_items.push(self.shared_photo(&owned, n, who));
         }
-        owned_items.push(self.shared_video(&owned, 5, "contributor-a"));
+        owned_items.push(self.shared_video(&owned, 5, CALLER_ID));
         let subscribed = self.shared_album("Mountain trip", false, true);
+        let owner = self.shared_album_other(&subscribed);
         let subscribed_items = (11..=13)
-            .map(|n| self.shared_photo(&subscribed, n, "contributor-b"))
+            .map(|n| self.shared_photo(&subscribed, n, &owner))
             .collect();
         let zone = self.shared_collection_zone();
         SampleSharedAlbums {

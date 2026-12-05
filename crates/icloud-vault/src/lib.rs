@@ -904,6 +904,18 @@ async fn restore_old_layout(ctx: &Ctx, account: Option<&str>, dry_run: bool) -> 
                 .map(|f| format!(", files {f}"))
                 .unwrap_or_default()
         );
+        // Shared albums have no place in the older layout: their folder
+        // stays where it is, and an earlier version does not know it.
+        if let Some(dir) = a.shared_albums_dir()
+            && std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some())
+        {
+            println!(
+                "{:>4}  {:<16} shared albums stay in {dir}; earlier versions do not know them, \
+                 and this version syncs them again only once the account has an account folder",
+                a.id.get(),
+                a.display_name,
+            );
+        }
     }
     if dry_run || plans.is_empty() {
         return Ok(0);
