@@ -110,13 +110,25 @@ for (const [name, schema] of Object.entries(schemas).sort(([a], [b]) => a.locale
   lines.push('')
 }
 const operations = []
+const unavailableWhileActing = []
 for (const [path, methods] of Object.entries(doc.paths ?? {}).sort(([a], [b]) =>
   a.localeCompare(b),
 )) {
-  for (const method of Object.keys(methods)) operations.push(`${method.toUpperCase()} ${path}`)
+  for (const [method, operation] of Object.entries(methods)) {
+    const name = `${method.toUpperCase()} ${path}`
+    operations.push(name)
+    if (operation?.['x-while-impersonating'] === 'unavailable') unavailableWhileActing.push(name)
+  }
 }
 lines.push('/** Every method and path the server answers. */')
 lines.push(`export const serverOperations = ${JSON.stringify(operations, null, 2)} as const`)
+lines.push('')
+lines.push(
+  '/** What answers `403 auth.impersonating` while the super administrator is signed in as someone else (`x-while-impersonating`). */',
+)
+lines.push(
+  `export const unavailableWhileImpersonating = ${JSON.stringify(unavailableWhileActing, null, 2)} as const`,
+)
 lines.push('')
 writeFileSync(out, lines.join('\n'))
 console.log(`wrote ${out}: ${Object.keys(schemas).length} types, ${operations.length} operations`)

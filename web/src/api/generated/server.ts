@@ -24,6 +24,12 @@ export type AccountChange = {
   /** `false` forgets the stored Apple ID password (addition). To keep
    * one, sign in again with it. */
   savePassword?: boolean | null
+  /** The switch for the account's shared albums (addition). Off: they
+   * are no longer synced; what was synced stays. */
+  sharedAlbums?: boolean | null
+  /** Shared albums follow iCloud's deletions to the vault's trash, from
+   * now on (addition). */
+  sharedAlbumsFollow?: boolean | null
 }
 
 /** An account in full. */
@@ -37,10 +43,17 @@ export type AccountDetail = AccountSummary & {
   /** Requests to iCloud at a time for this account (null: the default). */
   concurrency?: number | null
   signIn: SignInView
+  /** The photos folder (`folder.photos`), its use and template. */
   backupFolder: BackupFolderView
+  /** Where the account keeps what it backs up. */
+  folder: AccountFolderView
+  folderMove?: null | FolderMoveView
   vault: VaultFigures
   freeSpace: FreeSpaceView
   held?: null | HeldView
+  /** The account's shared albums: the switch, following iCloud's
+   * deletions, figures (no names) and what waits for a person. */
+  sharedAlbums: SharedAlbumsSettingsView
   /** Administrators and the owner. */
   canManage: boolean
 }
@@ -55,6 +68,26 @@ export type AccountFilesView = {
   onlyInVaultCount: number
   /** Mirror mode: files waiting for a decision since then (null when none). */
   heldAt?: string | null
+}
+
+/** Where an account keeps what it backs up. */
+export type AccountFolderView = {
+  /** The account folder; null while the account still has the older
+   * layout (it moves after an upgrade). */
+  path?: string | null
+  /** `account` (photos, files and shared albums in the account folder's
+   * fixed subfolders) or `older` (a photos folder and a files folder of
+   * its own). */
+  layout: string
+  /** A person chose the folder (not `<root>/<owner's user
+   * name>/<Apple ID>`): it stays where it is when the owner changes. */
+  custom: boolean
+  photos: string
+  /** The files folder (null: the older layout before files were turned
+   * on). */
+  files?: string | null
+  /** Null with the older layout. */
+  sharedAlbums?: string | null
 }
 
 /** A list of accounts. */
@@ -100,13 +133,15 @@ export type AccountSummary = {
   files?: null | AccountFilesView
   /** The ids of the viewers who see the files too. */
   fileViewers: string[]
+  folderMove?: null | FolderMoveBrief
 }
 
 /** One account's share of the vault. */
 export type AccountVault = {
   id: string
   name: string
-  /** `owner`, `viewer` or `all`. */
+  /** `owner` or `viewer` (`all` is no longer sent: nobody sees an
+   * account without a grant). */
   access: string
   freedBytes: number
   onlyInVaultCount: number
@@ -326,6 +361,7 @@ export type AssetDetailView = {
   renditions: RenditionsView
   downloads: DownloadOption[]
   archive: ArchiveLink
+  sharedAlbum?: null | SharedAlbumItemView
 }
 
 /** A file of the item. */
@@ -413,6 +449,9 @@ export type Attention = {
   /** Accounts the user may act on whose deletions are held in mirror
    * mode. */
   held: HeldAccount[]
+  /** Accounts the user may act on whose folders did not move (until the
+   * notice is put away) or stopped half way. */
+  folders: FolderAttention[]
 }
 
 /** An account that needs attention. */
@@ -441,8 +480,15 @@ export type AuditEntryView = {
   at: string
   actorUserId?: string | null
   actorTokenId?: string | null
-  /** The actor's name when it was written (`system` for the service). */
+  /** The actor's name when it was written (`system` for the service).
+   * What the super administrator did signed in as someone else names
+   * the super administrator here and the person in `actingAs*`. */
   actorName?: string | null
+  /** The user it was done as, while the super administrator was signed
+   * in as them; null otherwise. */
+  actingAsUserId?: string | null
+  /** Their user name when it was written. */
+  actingAsName?: string | null
   /** What happened, for example `user.create`. */
   action: string
   targetType?: string | null
@@ -957,7 +1003,7 @@ export type EmptyRequest = {
 /** Which trash to empty. */
 export type EmptyTrash = {
   /** Only these accounts' trash; without it, every account the user may
-   * clear (owned; every account for the super administrator). */
+   * clear (those they own). */
   accounts?: string[] | null
 }
 
@@ -1162,8 +1208,15 @@ export type FilesSelectionView = {
 export type FilesSettingsView = {
   enabled: boolean
   state: string
+  /** The files folder: the account folder's `files/` (null: an account
+   * of the older layout before files were turned on). */
   folder?: string | null
+  /** Where the files go when turned on: the account folder's `files/`
+   * (an account of the older layout: `<photos folder>-files`, until its
+   * folders move to an account folder). */
   defaultFolder: string
+  /** The folder is the account folder's and cannot be chosen. */
+  folderFixed: boolean
   selection: FilesSelectionView
   figures: FilesFiguresView
   lastSyncAt?: string | null
@@ -1211,6 +1264,25 @@ export type FiltersView = {
   recent?: number | null
 }
 
+/** An account whose folders did not move (or stopped half way). */
+export type FolderAttention = {
+  id: string
+  name: string
+  /** `failed` (it syncs in its old place) or `stuck` (it does not sync
+   * until a person looks). */
+  state: string
+  /** Why: `target_exists`, `cross_device`, `symlink`, `name_taken`,
+   * `source_missing`, `target_in_use`, `io` or `undo_failed`. */
+  reason?: string | null
+}
+
+/** Another account folder. */
+export type FolderChoice = {
+  /** Absolute, strictly inside a backup root, not another account's; may
+   * exist only empty. Made when missing. */
+  folder: string
+}
+
 /** A folder a backup may go in. */
 export type FolderEntry = {
   path: string
@@ -1225,6 +1297,75 @@ export type FolderList = {
   /** The folder listed; null for the roots. */
   path?: string | null
   items: FolderEntry[]
+}
+
+/** A move of an account's folders, in brief. */
+export type FolderMoveBrief = {
+  /** `upgrade`, `owner`, `choose` or `restore`. */
+  cause: string
+  /** `waiting`, `moving`, `done`, `failed` or `stuck`. */
+  state: string
+  /** Why it did not move (`failed`, `stuck`). */
+  reason?: string | null
+}
+
+/** Why a move did not happen, as a code and its arguments (paths). */
+export type FolderMoveReason = {
+  /** `target_exists` (the new folder exists and is not this account's;
+   * `path`), `cross_device` (not on the same volume; `path`), `symlink`
+   * (a symbolic link on the path; `path`), `name_taken` (the old folder
+   * holds an entry with the name the move needs; `name`, `path`),
+   * `source_missing` (the old folder is not there; `path`),
+   * `target_in_use` (another account's folders are there; `path`), `io`
+   * (`path`, `error`), `undo_failed` (stuck: undoing failed too). */
+  code: string
+  args: Record<string, unknown>
+}
+
+/** One line of a move: what moves from where to where. */
+export type FolderMoveRow = {
+  /** `photos`, `files`, or `folder` (the whole account folder). */
+  what: string
+  /** Null: nothing to move (it is made new). */
+  from?: string | null
+  to: string
+  /** The entries of `from` move, not the folder itself (`from/*`): the
+   * old photos folder stays, as the owner's folder or the account
+   * folder. */
+  entries: boolean
+}
+
+/** A move of an account's folders: the last one, while it is not finished
+ * or until a person puts its notice away. */
+export type FolderMoveView = {
+  id: string
+  /** `upgrade` (to the account folder after an upgrade), `owner` (to the
+   * new owner's folder), `choose` (to a folder a person chose),
+   * `restore` (back to the older layout). */
+  cause: string
+  /** `waiting` (the account syncs as before), `moving` (it does not sync;
+   * it may wait for a sync to end first), `done`, `failed` (nothing
+   * changed; it syncs as before), `stuck` (undoing failed: it does not
+   * sync until a person looks). */
+  state: string
+  /** Waiting: not before this time (and only once an upgrade can no
+   * longer be rolled back: see `waitsForUpgrade`). */
+  notBefore?: string | null
+  /** Waiting: an upgrade could still be rolled back, or one is under way. */
+  waitsForUpgrade: boolean
+  startedAt?: string | null
+  finishedAt?: string | null
+  /** Done: how long it took. */
+  durationMs?: number | null
+  rows: FolderMoveRow[]
+  /** In place: the old photos folder that stays, as the owner's folder
+   * (or the account folder). */
+  stays?: string | null
+  /** The new account folder; null when moving back to the older layout. */
+  to?: string | null
+  reason?: null | FolderMoveReason
+  ownerBefore?: null | UserSummary
+  ownerAfter?: null | UserSummary
 }
 
 export type FolderPageView = {
@@ -1375,8 +1516,11 @@ export type LayoutPreview = {
 /** A layout to preview. */
 export type LayoutPreviewRequest = {
   template: string
-  /** Shown in front of the examples when given. */
+  /** The photos folder: shown in front of the examples when given. */
   backupFolder?: string | null
+  /** An account folder: its `photos/` is shown in front of the examples
+   * (instead of `backupFolder`; addition). */
+  accountFolder?: string | null
   /** The account's name as typed (linking, or changing it): fills
    * `{account}` (addition). */
   accountName?: string | null
@@ -1472,6 +1616,26 @@ export type LinkFolder = {
   name: string
   /** Equals, contains or lies inside an account's backup folder. */
   inUse: boolean
+}
+
+/** The account folder of a new account, checked. */
+export type LinkFolderCheck = {
+  /** The default: `<root>/<owner's user name>/<Apple ID>` in the first
+   * backup root (null: no backup root). */
+  default?: string | null
+  /** The folder checked (the default when none was given). */
+  path?: string | null
+  /** Not the default: it stays where it is when the owner changes. */
+  custom: boolean
+  /** It is not there yet (it is made when the account is linked). */
+  new: boolean
+  /** The fixed subfolders it will hold. */
+  photos?: string | null
+  files?: string | null
+  sharedAlbums?: string | null
+  /** Free on its disk. */
+  freeBytes: number
+  error?: null | FieldError
 }
 
 /** A folder backups may go under, with its disk. */
@@ -1655,8 +1819,13 @@ export type NewAccountRequest = {
   /** Users: themselves. */
   ownerId: string
   viewerIds?: string[]
-  /** Absolute, strictly inside an allowed root; made when missing. */
-  backupFolder: string
+  /** The account folder: absolute, strictly inside a backup root, not
+   * overlapping another account's folders; it may exist only empty.
+   * Made when missing, with its `photos`, `files` and `shared-albums`
+   * subfolders. Without it: the default (`GET /api/v1/link/folder`). */
+  accountFolder?: string | null
+  /** Replaced by `accountFolder`; refused (`folder.field_replaced`). */
+  backupFolder?: string | null
   template?: string | null
   policy?: null | NewPolicy
   schedule?: null | ScheduleView
@@ -1664,6 +1833,8 @@ export type NewAccountRequest = {
   filters?: null | FiltersView
   /** `sync` (default) or `dry_run`; `none` (addition): no run now. */
   firstRun?: string | null
+  /** Sync the account's shared albums (addition; default on). */
+  sharedAlbums?: boolean | null
 }
 
 /** A new channel. */
@@ -1828,6 +1999,19 @@ export type Outcome = 'running' | 'succeeded' | 'rolled_back'
 /** The new owner of an account. */
 export type OwnerChange = {
   userId: string
+}
+
+/** What an owner change would do to the account's folder. */
+export type OwnerPreview = {
+  /** The account folder moves to the new owner's folder. */
+  moves: boolean
+  /** The account folder was chosen by a person: it stays. */
+  custom: boolean
+  /** The account still has the older layout: it moves to the new owner's
+   * folder when its move after the upgrade runs. */
+  older: boolean
+  from?: string | null
+  to?: string | null
 }
 
 /** `GET /settings/network/package`. */
@@ -2247,6 +2431,9 @@ export type ReleaseNotes = {
 /** What removing an account would do. */
 export type RemovalPreview = {
   name: string
+  /** The account folder (null: the older layout). */
+  accountFolder?: string | null
+  /** The photos folder. */
   backupFolder: string
   items: number
   files: number
@@ -2509,6 +2696,16 @@ export type SessionView = {
   /** Until when the hidden area is open (password confirmed again). */
   elevatedUntil?: string | null
   expiresAt?: string | null
+  impersonator?: null | SuperAdministratorRef
+  /** While signed in as `user`: since when. */
+  actingSince?: string | null
+  /** When the session's own user (the super administrator, while signed
+   * in as someone) last proved it was them, while that still counts (15
+   * minutes): signing in, `POST /session/elevate`, or a confirmation
+   * when beginning to sign in as someone. Null otherwise. */
+  confirmedAt?: string | null
+  /** How: `password` or `passkey`. Null with `confirmedAt`. */
+  confirmedWith?: string | null
 }
 
 /** The setup code. */
@@ -2524,6 +2721,166 @@ export type SetupStatus = {
 /** Which step of setup the browser is on. */
 export type SetupStep = 'code' | 'admin' | 'done'
 
+/** One copy of a shared album: the album as one account sees it. */
+export type SharedAlbumCopy = {
+  /** The copy's id (any of them opens the album). */
+  id: string
+  accountId: string
+}
+
+/** A shared album's page. */
+export type SharedAlbumDetailView = SharedAlbumView & {
+  members: SharedMemberView[]
+  allowContributions?: boolean | null
+  public?: boolean | null
+  /** When it was made in iCloud. */
+  createdAt?: string | null
+  /** Where its files are, from the account folder
+   * (`shared-albums/<folder>`). */
+  folder?: string | null
+  /** Newest first. */
+  batches: SharedBatchView[]
+  error?: null | MessageView
+  held?: null | SharedHeldView
+}
+
+/** What deciding did. */
+export type SharedAlbumHeldResult = {
+  /** Items moved to the vault's trash (confirming). */
+  removed: number
+  /** Items kept for good (keeping). */
+  kept: number
+}
+
+/** A shared album whose deletions wait for someone. */
+export type SharedAlbumHeldView = {
+  /** The shared album's id. */
+  id: string
+  /** Its name, for those who see the account's photos; null otherwise. */
+  name?: string | null
+  since: string
+  /** Items that would go to the trash. */
+  count: number
+  /** The whole album is no longer shared with the account. */
+  whole: boolean
+}
+
+/** What the viewer says about an item of a shared album. */
+export type SharedAlbumItemView = {
+  /** The shared album (the copy the item is in). */
+  id: string
+  name?: string | null
+  /** The account shares the album (else it subscribed). */
+  owned: boolean
+  ownerName?: string | null
+  /** Who added it, when known. */
+  addedBy?: string | null
+  /** The account itself added it. */
+  addedByAccount: boolean
+  addedAt?: string | null
+  /** Items added with it (itself included). */
+  batchCount: number
+  /** Its place in the album (from 1) and the album's size. */
+  index?: number | null
+  total: number
+  /** Its file is a reduced copy (iCloud keeps no original for the older
+   * kind of shared album); else the original. */
+  reduced: boolean
+  /** The album is no longer shared with the account (the website marks
+   * it as not shared now). */
+  notSharedSince?: string | null
+  /** Other accounts of the caller's that have it too. */
+  otherAccountIds: string[]
+  /** Where its file is, from the account folder
+   * (`shared-albums/<album>/<file>`); null until it is written. */
+  path?: string | null
+}
+
+export type SharedAlbumList = {
+  /** The most recently added to first. */
+  items: SharedAlbumView[]
+}
+
+/** An account's shared albums in its settings. */
+export type SharedAlbumsSettingsView = {
+  /** The switch: the account's shared albums are synced (default on). */
+  enabled: boolean
+  /** Their items follow iCloud's deletions to the vault's trash (from
+   * `followSince` on; default off). */
+  follow: boolean
+  followSince?: string | null
+  blocked?: null | MessageView
+  /** Albums shared with the account or by it, kept in the vault. */
+  albums: number
+  owned: number
+  subscribed: number
+  /** Albums no longer shared with the account (their items stay). */
+  notShared: number
+  /** Their items in the vault (not in the trash). */
+  items: number
+  /** Bytes of their files in the account's `shared-albums/` folder. */
+  bytes: number
+  /** Albums the last run could not sync. */
+  failing: number
+  /** Albums whose deletions wait for someone to confirm or keep them
+   * (`/shared-albums/{id}/held/confirm`, `…/keep`). */
+  held: SharedAlbumHeldView[]
+}
+
+/** A shared album in the album list. */
+export type SharedAlbumView = {
+  /** The copy that opens: one still shared, else the owner's, else that
+   * of the account linked first. */
+  id: string
+  accountId: string
+  /** Every copy the caller sees (the album is in several of their
+   * accounts), the one that opens first. */
+  copies: SharedAlbumCopy[]
+  /** As in iCloud. */
+  name?: string | null
+  /** The opening copy's account shares the album (else it subscribed). */
+  owned: boolean
+  /** Who shares it, when known. */
+  ownerName?: string | null
+  /** No copy the caller sees is shared with its account now (the website
+   * marks it as not shared now); its items stay. Null while one is. */
+  notSharedSince?: string | null
+  /** Items in the vault (the opening copy's, not in the trash). */
+  count: number
+  videos: number
+  lastAddedAt?: string | null
+  /** The capture days of its first and last items. */
+  firstDay?: string | null
+  lastDay?: string | null
+  /** The newest items, up to five. */
+  covers: AlbumCover[]
+  /** The files are reduced copies (iCloud keeps the originals only in
+   * the newer kind of shared album). */
+  reduced: boolean
+}
+
+/** Items added together. */
+export type SharedBatchView = {
+  /** Who added them, when known. */
+  addedBy?: string | null
+  /** The account itself added them. */
+  byAccount: boolean
+  addedAt?: string | null
+  count: number
+  /** `after` for `/library/assets?sharedAlbum=<id>`: the page that
+   * begins with the batch. */
+  after: string
+}
+
+/** What waits for someone in a shared album that follows iCloud's
+ * deletions. */
+export type SharedHeldView = {
+  since: string
+  count: number
+  /** The whole album is no longer shared with the account. */
+  whole: boolean
+}
+
 /** An iCloud Shared Library. */
 export type SharedLibraryView = {
   id: string
@@ -2536,6 +2893,25 @@ export type SharedLibraryView = {
   lastAddedAt?: string | null
   /** Its newest items, up to five. */
   covers: AlbumCover[]
+}
+
+/** A person of a shared album. */
+export type SharedMemberView = {
+  name?: string | null
+  /** Shares the album. */
+  owner: boolean
+  /** Accepted the invitation (or shares it). */
+  accepted: boolean
+  /** The account itself. */
+  isAccount: boolean
+}
+
+/** What a removal did. */
+export type SharedRemoveResult = {
+  /** Items moved to the vault's trash, over every copy. */
+  removed: number
+  /** Copies the album was removed from. */
+  copies: number
 }
 
 /** Signing in to Apple again. */
@@ -2669,7 +3045,7 @@ export type SuperAdministratorRef = {
 }
 
 /** Who the super administrator is. Everyone signed in may know: this user
- * sees every account's photos. */
+ * may sign in as them. */
 export type SuperAdminView = {
   id: string
   username: string
@@ -2995,6 +3371,11 @@ export type UserView = {
   disabled: boolean
   totpEnabled: boolean
   lastLoginAt?: string | null
+  /** When they last used the website: the later of the last sign-in and
+   * the last use of one of their browsers (counted at most once a
+   * minute). API tokens and the super administrator signed in as them
+   * do not count. */
+  lastActiveAt?: string | null
   createdAt: string
 }
 
@@ -3210,6 +3591,9 @@ export const serverOperations = [
   'GET /api/v1/accounts/{id}/files/estimate',
   'POST /api/v1/accounts/{id}/files/held/confirm',
   'POST /api/v1/accounts/{id}/files/held/keep',
+  'PUT /api/v1/accounts/{id}/folder',
+  'POST /api/v1/accounts/{id}/folder/dismiss',
+  'POST /api/v1/accounts/{id}/folder/retry',
   'GET /api/v1/accounts/{id}/free-space/candidates',
   'POST /api/v1/accounts/{id}/free-space/dry-run',
   'POST /api/v1/accounts/{id}/free-space/runs',
@@ -3217,6 +3601,7 @@ export const serverOperations = [
   'GET /api/v1/accounts/{id}/held/items',
   'POST /api/v1/accounts/{id}/held/keep',
   'PUT /api/v1/accounts/{id}/owner',
+  'GET /api/v1/accounts/{id}/owner/preview',
   'GET /api/v1/accounts/{id}/removal',
   'GET /api/v1/accounts/{id}/runs',
   'GET /api/v1/accounts/{id}/runs/{runId}',
@@ -3294,6 +3679,7 @@ export const serverOperations = [
   'POST /api/v1/library/remove',
   'POST /api/v1/library/restore',
   'GET /api/v1/link',
+  'GET /api/v1/link/folder',
   'GET /api/v1/me',
   'PATCH /api/v1/me',
   'GET /api/v1/me/notification-channels',
@@ -3328,6 +3714,7 @@ export const serverOperations = [
   'DELETE /api/v1/session',
   'POST /api/v1/session/elevate',
   'POST /api/v1/session/elevate/options',
+  'DELETE /api/v1/session/impersonation',
   'POST /api/v1/session/passkey',
   'POST /api/v1/session/passkey/options',
   'POST /api/v1/session/totp',
@@ -3355,6 +3742,11 @@ export const serverOperations = [
   'GET /api/v1/setup',
   'POST /api/v1/setup/admin',
   'POST /api/v1/setup/code',
+  'GET /api/v1/shared-albums',
+  'GET /api/v1/shared-albums/{id}',
+  'POST /api/v1/shared-albums/{id}/held/confirm',
+  'POST /api/v1/shared-albums/{id}/held/keep',
+  'POST /api/v1/shared-albums/{id}/remove',
   'GET /api/v1/storage',
   'GET /api/v1/super-admin',
   'POST /api/v1/super-admin/transfer',
@@ -3375,6 +3767,7 @@ export const serverOperations = [
   'GET /api/v1/users/{id}',
   'DELETE /api/v1/users/{id}',
   'PATCH /api/v1/users/{id}',
+  'POST /api/v1/users/{id}/impersonate',
   'GET /api/v1/users/{id}/passkeys',
   'DELETE /api/v1/users/{id}/passkeys',
   'POST /api/v1/users/{id}/password',
@@ -3389,4 +3782,45 @@ export const serverOperations = [
   'POST /api/v1/webhooks/{id}/deliveries/{deliveryId}/resend',
   'POST /api/v1/webhooks/{id}/test',
   'GET /api/v1/whoami',
+] as const
+
+/** What answers `403 auth.impersonating` while the super administrator is signed in as someone else (`x-while-impersonating`). */
+export const unavailableWhileImpersonating = [
+  'GET /api/v1/accounts/{id}/free-space/candidates',
+  'POST /api/v1/accounts/{id}/free-space/dry-run',
+  'POST /api/v1/accounts/{id}/free-space/runs',
+  'GET /api/v1/free-space/limits',
+  'GET /api/v1/free-space/runs',
+  'GET /api/v1/free-space/runs/{runId}',
+  'POST /api/v1/free-space/runs/{runId}/cancel',
+  'POST /api/v1/free-space/runs/{runId}/dismiss',
+  'POST /api/v1/free-space/runs/{runId}/stop',
+  'POST /api/v1/me/notification-channels/{id}/test',
+  'GET /api/v1/me/passkeys',
+  'POST /api/v1/me/passkeys',
+  'DELETE /api/v1/me/passkeys/{id}',
+  'PATCH /api/v1/me/passkeys/{id}',
+  'POST /api/v1/me/passkeys/options',
+  'POST /api/v1/me/password',
+  'GET /api/v1/me/sessions',
+  'DELETE /api/v1/me/sessions',
+  'DELETE /api/v1/me/sessions/{id}',
+  'POST /api/v1/me/totp/disable',
+  'POST /api/v1/me/totp/enable',
+  'POST /api/v1/me/totp/recovery-codes',
+  'POST /api/v1/me/totp/setup',
+  'POST /api/v1/settings/notification-channels/{id}/test',
+  'POST /api/v1/tokens',
+  'DELETE /api/v1/tokens/{id}',
+  'POST /api/v1/users/{id}/impersonate',
+  'GET /api/v1/users/{id}/passkeys',
+  'DELETE /api/v1/users/{id}/passkeys',
+  'POST /api/v1/users/{id}/password',
+  'DELETE /api/v1/users/{id}/sessions',
+  'DELETE /api/v1/users/{id}/totp',
+  'POST /api/v1/webhooks',
+  'DELETE /api/v1/webhooks/{id}',
+  'PATCH /api/v1/webhooks/{id}',
+  'POST /api/v1/webhooks/{id}/deliveries/{deliveryId}/resend',
+  'POST /api/v1/webhooks/{id}/test',
 ] as const
