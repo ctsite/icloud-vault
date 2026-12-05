@@ -24,6 +24,7 @@ import {
 
 import { filesBytes, filesFolderOf, olderFilesFolder, runFileCounts, setFileViewer } from './files'
 import { activeRunFor } from './free-space'
+import { applySharedChange, sharedAlbumsBody } from './shared-albums'
 import { trashHeld } from './trash'
 
 import { accountFieldMessages, accountMessages, folderMessages } from '@/api/model/accounts'
@@ -135,35 +136,7 @@ export function detailBody(
     canManage: canManage(kit, user, account),
     folder: accountFolderBody(account, olderFilesFolder(db, account)),
     folderMove: moveBody(db, account),
-    sharedAlbums: sharedAlbumsBody(account),
-  }
-}
-
-/** The account's shared albums: none synced in the mock yet (docs/api/shared-albums.md). */
-function sharedAlbumsBody(account: MockAccount): AccountDetail['sharedAlbums'] {
-  const enabled = account.detail.sharedAlbums ?? true
-  return {
-    enabled,
-    follow: false,
-    followSince: null,
-    // On but not synced: shared albums are kept only in an account folder.
-    blocked:
-      enabled && !account.detail.accountFolder
-        ? {
-            code: 'shared_albums.needs_account_folder',
-            message:
-              "Shared albums are kept only in an account folder. Move this account's folders into one to sync them.",
-            args: {},
-          }
-        : null,
-    albums: 0,
-    owned: 0,
-    subscribed: 0,
-    notShared: 0,
-    items: 0,
-    bytes: 0,
-    failing: 0,
-    held: [],
+    sharedAlbums: sharedAlbumsBody(kit, db, user, account),
   }
 }
 
@@ -507,6 +480,11 @@ export function handlers(kit: MockKit): HttpHandler[] {
             message: accountFieldMessages.valueInvalid,
           }
         }
+        for (const name of ['sharedAlbums', 'sharedAlbumsFollow'] as const) {
+          if (body[name] !== undefined && typeof body[name] !== 'boolean') {
+            fields[name] = { code: 'value.invalid', message: accountFieldMessages.valueInvalid }
+          }
+        }
         if (Object.keys(fields).length > 0) return kit.validation(fields)
 
         const d = account.detail
@@ -564,6 +542,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
           d.passwordStored = false
           changedKeys.save_password = true
         }
+        Object.assign(changedKeys, applySharedChange(db, account, body, now))
         if (Object.keys(changedKeys).length > 0) {
           audited(
             db,

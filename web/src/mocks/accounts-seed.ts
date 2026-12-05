@@ -123,6 +123,9 @@ export interface MockAccountDetail {
   folderMove?: MockFolderMove | null
   /** The switch for the account's shared albums (default on). */
   sharedAlbums?: boolean
+  /** Shared albums follow iCloud's deletions (default off), since when. */
+  sharedFollow?: boolean
+  sharedFollowSince?: number | null
   /** The mock's: trying a failed move again fails the same way. */
   folderMoveFailsAgain?: boolean
   usedBytes: number

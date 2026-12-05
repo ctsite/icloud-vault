@@ -83,6 +83,19 @@ export const notificationMessages = {
       '{count} photos were deleted in iCloud at once, so mirror mode paused until you decide.',
     ),
   },
+  // A shared album following iCloud's deletions paused; by the payload's `whole`.
+  'shared_album.deletions_held': {
+    title: msg('{account} is on hold'),
+    body: msg(
+      '{count} items left a shared album in iCloud at once, so they stay in the vault until you decide.',
+    ),
+  },
+  'shared_album.deletions_held.whole': {
+    title: msg('{account} is on hold'),
+    body: msg(
+      'A shared album is no longer shared with this account. Its {count} items stay in the vault until you decide.',
+    ),
+  },
   'files.deletions_held': {
     title: msg('{account} is on hold'),
     body: msg(

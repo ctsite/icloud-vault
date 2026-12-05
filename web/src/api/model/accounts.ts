@@ -16,6 +16,7 @@ import type {
 } from '../types'
 
 import type { AccountFiles, FileCounts, FilesProgress } from './files'
+import type { SharedAlbumsSettings } from './shared-albums'
 
 import { msg } from '@/i18n/server-messages'
 
@@ -283,25 +284,6 @@ export interface OwnerPreview {
   to: string | null
 }
 
-/**
- * The account's shared albums (docs/api/shared-albums.md); the website does
- * not show them yet, the mock keeps them right.
- */
-export interface SharedAlbumsSettings {
-  enabled: boolean
-  follow: boolean
-  followSince: string | null
-  blocked: Message | null
-  albums: number
-  owned: number
-  subscribed: number
-  notShared: number
-  items: number
-  bytes: number
-  failing: number
-  held: { id: string; name: string | null; since: string; count: number; whole: boolean }[]
-}
-
 /** An account in full, for its detail page. */
 export interface AccountDetail {
   id: string
@@ -382,6 +364,10 @@ export interface AccountUpdate {
   concurrency?: number | null
   /** `false` forgets the stored Apple ID password; `true` only while one is kept. */
   savePassword?: boolean
+  /** The switch for the account's shared albums. */
+  sharedAlbums?: boolean
+  /** Shared albums follow iCloud's deletions, from now on. */
+  sharedAlbumsFollow?: boolean
 }
 
 /** `PUT /accounts/{id}/owner` (administrators): the owner before becomes a viewer. */

@@ -9,6 +9,7 @@
  */
 
 import type { AssetSummary, PlaceName } from './library'
+import type { SharedAlbumItem } from './shared-albums'
 
 /** Where a record is in iCloud (the catalog's `IcloudState`). */
 export type IcloudState = 'present' | 'recently_deleted' | 'gone'
@@ -41,8 +42,11 @@ export interface AssetFile {
   kind: FileKind
   /** Owned by the master (original, renditions) rather than the item (edited versions). */
   ofMaster: boolean
-  /** `backup`: in the account's backup folder; `cache`: renditions only the website uses. */
-  destination: 'backup' | 'cache'
+  /**
+   * `backup`: in the account's backup folder; `shared_albums`: in the
+   * account folder's `shared-albums/`; `cache`: renditions only the website uses.
+   */
+  destination: 'backup' | 'shared_albums' | 'cache'
   uti: string | null
   width: number | null
   height: number | null
@@ -213,6 +217,8 @@ export interface AssetDetail {
   annotations: Annotation[]
   /** The named people in it, in the order of their faces; left out by a server without people. */
   people?: PhotoPerson[]
+  /** The shared album it is in (docs/api/shared-albums.md); null for every other item. */
+  sharedAlbum?: SharedAlbumItem | null
   /** Server addition. */
   renditions: Renditions
   /** What can be downloaded, in menu order. Server addition. */

@@ -14,6 +14,7 @@ import * as files from './files'
 import * as library from './library'
 import * as link from './link'
 import * as passkeys from './passkeys'
+import * as sharedAlbums from './shared-albums'
 import * as users from './users'
 import * as integrations from './integrations'
 import * as audit from './audit'
@@ -29,6 +30,8 @@ import * as personal from './personal'
 const areas = [
   // Before accounts: its `/accounts/:id/files` sits beside the accounts area's paths.
   files,
+  // Before albums and the viewer: its list and item handlers answer shared albums' items, and pass the rest on.
+  sharedAlbums,
   // Before the library: its list handlers answer albums and searches, and pass the rest on.
   albums,
   library,

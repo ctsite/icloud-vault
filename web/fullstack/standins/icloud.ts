@@ -38,6 +38,13 @@ export interface ICloudOptions {
   png?: number
   /** iCloud Drive holds the stand-in's small sample (folders, files of several kinds, two apps). */
   drive?: boolean
+  /**
+   * Two shared albums (docs/testing-stand-in.md): "Garden party", which the
+   * account shares (the older kind: four photos by two people and a video),
+   * and "Mountain trip", shared with it (three photos), plus an empty album
+   * of the newer kind.
+   */
+  sharedAlbums?: boolean
 }
 
 export interface ICloudStandIn {
@@ -90,6 +97,7 @@ export function startICloud(options: ICloudOptions = {}): Promise<ICloudStandIn>
   if (options.gone) args.push('--gone', String(options.gone))
   if (options.png) args.push('--png', String(options.png))
   if (options.drive) args.push('--drive')
+  if (options.sharedAlbums) args.push('--shared-albums')
   for (const failure of options.failures ?? []) args.push('--failure', failure)
   const child = spawn(standInBinary(), args, { stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''

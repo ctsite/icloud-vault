@@ -62,7 +62,7 @@ const types: Record<string, [string, string]> = {
   MOV: ['com.apple.quicktime-movie', 'video/quicktime'],
 }
 
-function typeOf(name: string): [string, string] {
+export function typeOf(name: string): [string, string] {
   return types[name.split('.').pop() ?? ''] ?? ['public.data', 'application/octet-stream']
 }
 

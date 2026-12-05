@@ -11,6 +11,7 @@ import type * as Albums from '@/api/model/albums'
 import type * as Files from '@/api/model/files'
 import type * as FreeSpace from '@/api/model/free-space'
 import type * as Library from '@/api/model/library'
+import type * as Shared from '@/api/model/shared-albums'
 import type * as Trash from '@/api/model/trash'
 import type * as Viewer from '@/api/model/viewer'
 import type * as Web from '@/api/types'
@@ -138,6 +139,13 @@ export const responses: {
   fileLeftPage: Fits<Server.LeftPageView, Files.FileLeftPage>
   fileSearchPage: Fits<Server.SearchPageView, Files.FileSearchPage>
   filesSettings: Fits<Server.FilesSettingsView, Files.FilesSettings>
+  // iCloud's shared albums (docs/api/shared-albums.md).
+  sharedAlbumList: Fits<Server.SharedAlbumList, Shared.SharedAlbumList>
+  sharedAlbumDetail: Fits<Server.SharedAlbumDetailView, Shared.SharedAlbumDetail>
+  sharedAlbumItem: Fits<Server.SharedAlbumItemView, Shared.SharedAlbumItem>
+  sharedRemoveResult: Fits<Server.SharedRemoveResult, Shared.SharedRemoveResult>
+  sharedHeldResult: Fits<Server.SharedAlbumHeldResult, Shared.SharedHeldResult>
+  sharedAlbumsSettings: Fits<Server.SharedAlbumsSettingsView, Shared.SharedAlbumsSettings>
   filesEstimate: Fits<Server.FilesEstimateView, Files.FilesEstimate>
   // The storage overview with photos and files apart (docs/api/overview.md).
   storage: Fits<Server.StorageSummary, Web.StorageSummary>
@@ -224,6 +232,12 @@ export const responses: {
   fileLeftPage: true,
   fileSearchPage: true,
   filesSettings: true,
+  sharedAlbumList: true,
+  sharedAlbumDetail: true,
+  sharedAlbumItem: true,
+  sharedRemoveResult: true,
+  sharedHeldResult: true,
+  sharedAlbumsSettings: true,
   filesEstimate: true,
   storage: true,
 }

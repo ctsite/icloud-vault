@@ -86,10 +86,11 @@ export interface AssetSummary {
 /**
  * What a list is sorted by, newest first: capture time (`taken`, the
  * default), when items went to the trash (`removed`), when they left iCloud
- * (`left`). An album lists in the album's order. Server addition: the
- * catalog sorts by capture time only.
+ * (`left`), when they were added to a shared album (`added`, a shared
+ * album's default). An album lists in the album's order. Server addition:
+ * the catalog sorts by capture time only.
  */
-export type ListOrder = 'taken' | 'removed' | 'left'
+export type ListOrder = 'taken' | 'removed' | 'left' | 'added'
 
 /**
  * Days or months: how a list is grouped for the scrubber and headers, by

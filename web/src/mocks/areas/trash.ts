@@ -15,13 +15,15 @@ import { http, HttpResponse, type HttpHandler } from 'msw'
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { publish } from '../events'
 import type { AuditInput, MockKit } from '../kit'
-import { dayNumber, localEpoch, parseAssetId, type GeneratedItem } from '../library/generate'
+import { dayNumber, localEpoch, type GeneratedItem } from '../library/generate'
+import { accountOfId, parseSharedId } from '../library/shared-albums'
 
 import { vaultFiles } from './files'
 
 import {
   cachedDay,
   findItem,
+  itemById,
   libraryState,
   specOf,
   touch,
@@ -53,12 +55,9 @@ function accountOf(db: MockDb, accountId: string): MockAccount | undefined {
   return db.accounts.find((a) => a.id === accountId)
 }
 
-/** A generated item by id, whatever its area. */
+/** A generated item by id, whatever its area (shared albums' items too). */
 function itemOf(db: MockDb, state: LibraryState, id: string): GeneratedItem | null {
-  const parsed = parseAssetId(id)
-  const account = parsed ? accountOf(db, parsed.accountId) : undefined
-  if (!parsed || !account) return null
-  return cachedDay(specOf(state, account), parsed.day, state.today)[parsed.index] ?? null
+  return itemById(db, state, id)
 }
 
 /**
@@ -68,6 +67,8 @@ function itemOf(db: MockDb, state: LibraryState, id: string): GeneratedItem | nu
  * count (the catalog counts neither in the trash).
  */
 function moveFigures(db: MockDb, item: GeneratedItem, step: 1 | -1): void {
+  // A shared album's items are not in the account's figures.
+  if (parseSharedId(item.id)) return
   const account = accountOf(db, item.accountId)
   if (!account) return
   account.itemCount = Math.max(0, account.itemCount + step)
@@ -81,7 +82,7 @@ function trashCounts(db: MockDb, state: LibraryState): Map<string, number> {
   const open = db.session.elevatedUntil > Date.now()
   const counts = new Map<string, number>()
   for (const id of Object.keys(state.trashed)) {
-    const accountId = parseAssetId(id)?.accountId
+    const accountId = accountOfId(id)
     if (!accountId) continue
     if (!open && itemOf(db, state, id)?.hidden) continue
     counts.set(accountId, (counts.get(accountId) ?? 0) + 1)
@@ -121,7 +122,7 @@ function byAccount(db: MockDb, items: readonly GeneratedItem[]): [MockAccount, G
   })
 }
 
-type Audit = (db: MockDb, entry: AuditInput) => void
+export type Audit = (db: MockDb, entry: AuditInput) => void
 
 const auditWords = {
   'assets.trash': [trashAuditMessages.removedOne, trashAuditMessages.removed],
@@ -130,7 +131,7 @@ const auditWords = {
 } as const
 
 /** One audit entry per account, as the catalog writes them (`assets.trash`, `.restore`, `.purge`). */
-function auditPerAccount(
+export function auditPerAccount(
   audit: Audit,
   db: MockDb,
   actor: MockUser,
@@ -154,7 +155,7 @@ function auditPerAccount(
 }
 
 /** Puts items in the trash (skipping those already there) and keeps the figures in step. */
-function putInTrash(
+export function putInTrash(
   db: MockDb,
   state: LibraryState,
   items: readonly GeneratedItem[],
@@ -224,7 +225,7 @@ export function expireTrash(db: MockDb, now: number, audit: Audit): void {
   const days = new Map(db.accounts.map((a) => [a.id, a.detail.policy.trashDays]))
   const due: GeneratedItem[] = []
   for (const [id, entry] of Object.entries(state.trashed)) {
-    const accountId = parseAssetId(id)?.accountId ?? ''
+    const accountId = accountOfId(id) ?? ''
     if (entry.at + (days.get(accountId) ?? instanceTrashDays) * dayMs > now) continue
     const item = itemOf(db, state, id)
     if (item) due.push(item)
@@ -383,7 +384,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const state = libraryState(db)
         const ids = new Set(accounts.map((a) => a.id))
         const items = Object.keys(state.trashed).flatMap((id) => {
-          if (!ids.has(parseAssetId(id)?.accountId ?? '')) return []
+          if (!ids.has(accountOfId(id) ?? '')) return []
           const item = itemOf(db, state, id)
           return item ? [item] : []
         })

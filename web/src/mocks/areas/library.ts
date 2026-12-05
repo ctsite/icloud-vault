@@ -20,6 +20,7 @@ import { http, HttpResponse, type HttpHandler, type HttpResponseResolver } from 
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { areaState, type MockKit } from '../kit'
 import { dayPlace } from '../library/metadata'
+import { sharedItemById } from '../library/shared-albums'
 import {
   dayItems,
   dayNumber,
@@ -736,10 +737,10 @@ function sortedList(
   return new SortedList(state, entries, days)
 }
 
-/** A generated item by id, whatever its area (no permission check). */
+/** A generated item by id, whatever its area (no permission check); shared albums' items too. */
 export function itemById(db: MockDb, state: LibraryState, id: string): GeneratedItem | null {
   const parsed = parseAssetId(id)
-  if (!parsed) return null
+  if (!parsed) return sharedItemById(db, id)?.item ?? null
   const account = db.accounts.find((a) => a.id === parsed.accountId)
   if (!account) return null
   return cachedDay(specOf(state, account), parsed.day, state.today)[parsed.index] ?? null
