@@ -2720,7 +2720,7 @@
   "You can": "可以做",
   "You can't": "不能做",
   "More than 15 minutes have passed: enter your password, or use a passkey.": "已經超過 15 分鐘：請輸入密碼，或使用 Passkey。",
-  "Back in your own account. You were signed in as {name} for {minutes} minutes; the audit log has it.": "已回到自己的帳號。登入為{name}{minutes}分鐘，已記在稽核紀錄。",
+  "Back in your own account. You were signed in as {name} for {minutes} minutes; the audit log has it.": "已回到自己的帳號。剛才以{name}的身分使用了{minutes}分鐘，已記在稽核紀錄。",
   "Show it in the audit log": "在稽核紀錄裡查看",
   "Nothing was done for 60 minutes, so it ended by itself.": "超過 60 分鐘沒有操作，所以自動結束。",
   "{name} was disabled, so it ended.": "{name}已經被停用，所以結束。",
@@ -2857,5 +2857,8 @@
   "Move elsewhere…": "搬到別的位置…",
   "Move the account folder": "搬移帳號資料夾",
   "No sync is running: the folders are moving, and syncing goes on by itself afterwards.": "現在沒有在同步：正在搬資料夾，搬完會自動繼續。",
-  "Moving folders": "正在搬資料夾"
+  "Moving folders": "正在搬資料夾",
+  "This disk has {size} free.": "這個磁碟還有{size}。",
+  "View_audit": "查看",
+  "Syncing waits until the account's folders are put right.": "帳號的資料夾整理好之前不會同步。"
 }

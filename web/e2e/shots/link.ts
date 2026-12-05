@@ -108,8 +108,11 @@ export const linkShots: ShotList = {
       'user',
       async (page) => {
         await toFolder(page, tr)
-        await page.getByRole('radio', { name: /icloud-2/ }).check()
-        await expect(page.getByRole('status').first()).toBeVisible()
+        // Another location on the small disk: it warns.
+        await page.getByRole('button', { name: tr('Change location') }).click()
+        await page.locator('input[name="link-root"][value="/icloud-2"]').check()
+        await page.getByLabel(tr('Folder name')).fill('hua-family')
+        await expect(page.getByRole('status').filter({ hasText: '2.1 GB' })).toBeVisible()
       },
     ],
     ['link-options', '/link', 'user', (page) => toOptions(page, tr)],

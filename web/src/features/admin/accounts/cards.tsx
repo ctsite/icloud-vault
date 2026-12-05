@@ -240,7 +240,8 @@ export function ViewersCard({ account, onAdd }: { account: AccountDetail; onAdd?
 /**
  * Where the account backs up: its account folder and the three fixed
  * subfolders in it (or, with the older layout, its photos and files
- * folders). There is no general "move": a failed move offers another folder.
+ * folders). The owner and administrators can move the whole account folder
+ * elsewhere (`PUT …/folder`).
  */
 export function BackupCard({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
@@ -280,10 +281,13 @@ export function BackupCard({ account }: { account: AccountDetail }) {
                 </Button>
               ) : null}
             </div>
-            <p className="text-cap text-muted-foreground">
+            <p className="text-cap text-muted-foreground tabular-nums">
               {t(
                 "This account's photos, files and shared albums are all in this folder; the subfolders' names are fixed.",
               )}
+              {photos.freeBytes ? (
+                <> {t('This disk has {size} free.', { size: formatBytes(photos.freeBytes) })}</>
+              ) : null}
             </p>
           </div>
         ) : (

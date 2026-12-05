@@ -96,15 +96,17 @@ function Idle({ account }: { account: AccountDetail }) {
     (account.status === 'ok' || account.status === 'new')
   const line = moving
     ? t('No sync is running: the folders are moving, and syncing goes on by itself afterwards.')
-    : account.status === 'disabled'
-      ? t('Nothing syncs while the account is turned off.')
-      : account.status === 'needs_reauth'
-        ? t("Syncing waits until Apple's sign-in is renewed.")
-        : account.status === 'error'
-          ? t('Syncing stopped after repeated failures.')
-          : account.schedule.enabled && account.nextRunAt
-            ? t('No sync is running. Next run: {when}.', { when: next })
-            : t('No sync is running, and none is scheduled.')
+    : move?.state === 'stuck'
+      ? t("Syncing waits until the account's folders are put right.")
+      : account.status === 'disabled'
+        ? t('Nothing syncs while the account is turned off.')
+        : account.status === 'needs_reauth'
+          ? t("Syncing waits until Apple's sign-in is renewed.")
+          : account.status === 'error'
+            ? t('Syncing stopped after repeated failures.')
+            : account.schedule.enabled && account.nextRunAt
+              ? t('No sync is running. Next run: {when}.', { when: next })
+              : t('No sync is running, and none is scheduled.')
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">

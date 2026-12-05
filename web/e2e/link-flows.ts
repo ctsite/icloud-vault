@@ -102,6 +102,10 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
   // Another location: a small disk warns.
   await page.getByRole('button', { name: tr('Change location') }).click()
   await page.locator('input[name="link-root"][value="/icloud-2"]').check()
+  // The space beside it is that root's, even before a name is typed.
+  await expect(page.getByRole('complementary', { name: tr('Space on the NAS') })).toContainText(
+    '2.1 GB',
+  )
   await page.getByLabel(tr('Folder name')).fill('hua-family')
   await expect(
     page.getByText(

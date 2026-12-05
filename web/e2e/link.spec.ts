@@ -100,6 +100,48 @@ for (const scheme of ['light', 'dark'] as const) {
       )
     })
 
+    test('a refusal Apple gives with a code the site does not know: the code to copy', async ({
+      page,
+    }) => {
+      await open(page, '/link', 'user')
+      await toSignIn(page, zhT)
+      await fillSignIn(page, zhT, 'odd@example.com')
+      await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
+      const refused = page.getByRole('alert')
+      await expect(refused).toContainText(
+        zhT(
+          "Apple refused this sign-in with code {appleCode}, which Vault for iCloud doesn't know. Sign in at icloud.com to see why, then try again.",
+          { appleCode: '-20999' },
+        ),
+      )
+      await expect(refused.getByRole('link', { name: zhT('Open icloud.com') })).toHaveAttribute(
+        'href',
+        'https://www.icloud.com/',
+      )
+      await scan(page)
+      await refused
+        .getByRole('button', { name: zhT('Copy the code {code}', { code: '-20999' }) })
+        .click()
+      await expect(
+        page.getByText(zhT('Copied the code {code}.', { code: '-20999' }), { exact: true }).first(),
+      ).toBeVisible()
+      // It counts as a refused sign-in: after the second the server pauses for a day.
+      await fillSignIn(page, zhT, 'odd@example.com')
+      const again = page.waitForResponse(
+        (r) => r.url().endsWith('/api/v1/apple/sessions') && r.request().method() === 'POST',
+      )
+      await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
+      expect((await again).status()).toBe(409)
+      await expect(page.getByRole('alert')).toContainText('-20999')
+      await fillSignIn(page, zhT, 'odd@example.com')
+      await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
+      await expect(page.getByRole('alert')).toContainText(
+        zhT('You can try again after {time}.', { time: '' })
+          .replace(/[。.]$/, '')
+          .trim(),
+      )
+    })
+
     test('Advanced Data Protection is found after the code, and the flow starts over', async ({
       page,
     }) => {

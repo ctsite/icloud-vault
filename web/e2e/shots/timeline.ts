@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 
 import { expect, type Translate } from '../fixtures'
-import { photos, settled, tile } from '../timeline-flows'
+import { frames, photos, settled, tile } from '../timeline-flows'
 
 import type { ShotList, ShotTuple } from './types'
 
@@ -14,8 +14,19 @@ async function select(page: Page, tr: Translate) {
     for (const i of [0, 1, 2, 4, 5]) await tile(page, tr, i).click()
   } else {
     await photos(page, tr).getByRole('checkbox').first().check()
-    const day = await photos(page, tr).locator('[aria-pressed="true"]').count()
-    for (const i of [day, day + 2, day + 3]) await tile(page, tr, i).click()
+    // Then three of the tiles after it; a long first day (the mock's days follow the
+    // date) needs a scroll before they are drawn.
+    const free = photos(page, tr).locator('[data-index][aria-pressed="false"]')
+    const box = await photos(page, tr).boundingBox()
+    if (box) await page.mouse.move(box.x + box.width / 2, box.y + 200)
+    for (let tries = 0; (await free.count()) < 4 && tries < 20; tries += 1) {
+      await page.mouse.wheel(0, 600)
+      await frames(page)
+    }
+    const next = await free.evaluateAll((els) =>
+      els.map((el) => Number(el.getAttribute('data-index'))).sort((a, b) => a - b),
+    )
+    for (const i of [next[0], next[2], next[3]]) await tile(page, tr, i ?? 0).click()
   }
   await expect(page.getByText(tr('Deselect all'))).toBeVisible()
 }

@@ -50,7 +50,13 @@ function Rows({ move }: { move: FolderMove }) {
           className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5 py-2.5 [&+&]:border-t [&+&]:border-border"
         >
           <span className="min-w-16 shrink-0 font-semibold whitespace-nowrap">{what(row)}</span>
-          <span className="mono min-w-0 break-all text-muted-foreground">
+          <span
+            className={cn(
+              'mono min-w-0 break-all text-muted-foreground',
+              // Moved: the old place is gone (as drawn).
+              move.state === 'done' && 'line-through',
+            )}
+          >
             {row.from ? `${row.from}${row.entries ? '/*' : ''}` : '—'}
           </span>
           <ArrowRightIcon size={14} className="shrink-0 text-muted-foreground" />
@@ -341,13 +347,17 @@ export function FolderMoveNotice({ account }: { account: AccountDetail }) {
             : t("This account's folders moved")
         }
         actions={
-          <Button
-            className="shrink-0 rounded-full max-md:h-11"
-            disabled={dismiss.isPending}
-            onClick={() => dismiss.mutate()}
-          >
-            {t('Got it')}
-          </Button>
+          // Putting the notice away, trying again and choosing are the owner's and the
+          // administrators' (a viewer reads the notice only).
+          account.canManage ? (
+            <Button
+              className="shrink-0 rounded-full max-md:h-11"
+              disabled={dismiss.isPending}
+              onClick={() => dismiss.mutate()}
+            >
+              {t('Got it')}
+            </Button>
+          ) : null
         }
       >
         <p>
@@ -395,7 +405,7 @@ export function FolderMoveNotice({ account }: { account: AccountDetail }) {
             : t("This account's folders didn't move")
       }
       actions={
-        stuck ? null : (
+        stuck || !account.canManage ? null : (
           <div className="flex w-full flex-wrap justify-end gap-2 pt-1.5">
             <Button
               variant="ghost"

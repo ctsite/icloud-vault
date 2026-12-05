@@ -89,6 +89,10 @@ test.describe("an account's folders", () => {
       .filter({ hasText: zhT("This account's folders stopped moving half way") })
     await expect(stuck).toContainText('icloud-vault account folders list')
     await expect(stuck.getByRole('button')).toHaveCount(0)
+    await expect(
+      page.getByText(zhT("Syncing waits until the account's folders are put right.")),
+    ).toBeVisible()
+    await expect(page.getByRole('button', { name: zhT('Sync now') })).toHaveCount(0)
     await scan(page)
   })
 
@@ -137,6 +141,26 @@ test.describe("an account's folders", () => {
     const dialog = page.getByRole('dialog', { name: zhT('Move the account folder') })
     await dialog.getByRole('button', { name: zhT('Move here') }).click()
     await expect(dialog.getByText(zhT('The account already uses this folder.'))).toBeVisible()
+  })
+
+  test('a viewer reads the notices, but the folders are the owner’s and the administrators’', async ({
+    page,
+  }) => {
+    await open(page, account, 'user', 'hua-views-ming', 'move-failed')
+    const failed = page
+      .getByRole('alert')
+      .filter({ hasText: zhT("Didn't move into the account folder") })
+    await expect(failed).toContainText(accountFolder)
+    await expect(failed.getByRole('button')).toHaveCount(0)
+    await scan(page)
+    await open(page, account, 'user', 'hua-views-ming', 'move-done')
+    const done = notice(page, zhT, 'Moved into the account folder')
+    await expect(done).toBeVisible()
+    await expect(done.getByRole('button')).toHaveCount(0)
+    await open(page, `${account}/photos`, 'user', 'hua-views-ming')
+    const where = page.getByRole('region', { name: zhT('Where it backs up') })
+    await expect(where).toContainText(accountFolder)
+    await expect(where.getByRole('button', { name: zhT('Move elsewhere…') })).toHaveCount(0)
   })
 
   test('an administrator who does not see the account is told so', async ({ page }) => {

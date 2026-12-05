@@ -10,7 +10,6 @@ import { useDebounced } from './use-debounced'
 import { serverText } from '@/api/errors'
 import { linkFolderQuery, useLinkFolder } from '@/api/link'
 import { useCurrentUser } from '@/api/queries'
-import type { LinkFolderCheck } from '@/api/types'
 import {
   AlbumIcon,
   CheckIcon,
@@ -84,11 +83,12 @@ function Subfolders() {
 
 /** The free space beside the folder, and what the library needs. */
 function SpaceAside({
-  check,
+  freeBytes,
   root,
   library,
 }: {
-  check: LinkFolderCheck | undefined
+  /** Free on the disk of `root`; undefined while it isn't known yet. */
+  freeBytes: number | undefined
   root: string | null
   library: { itemCount: number | null; approxBytes: number | null } | null
 }) {
@@ -96,9 +96,9 @@ function SpaceAside({
   return (
     <aside className="flex min-w-0 flex-col gap-3" aria-label={t('Space on the NAS')}>
       <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-        {check ? (
+        {freeBytes !== undefined ? (
           <div>
-            <p className="text-figure tabular-nums">{formatBytes(check.freeBytes)}</p>
+            <p className="text-figure tabular-nums">{formatBytes(freeBytes)}</p>
             <p className="text-cap text-muted-foreground">
               <Trans
                 i18nKey="Free in <path>{path}</path>"
@@ -396,7 +396,17 @@ export function FolderStep({ frame, context, draft, update, next }: StepProps) {
             ) : null}
             <Subfolders />
           </div>
-          <SpaceAside check={check ?? fallback.data} root={root} library={library} />
+          <SpaceAside
+            freeBytes={
+              check?.freeBytes ??
+              // Before a typed name is checked: the chosen root's own figure, not the default's.
+              (editing
+                ? context.roots.find((option) => option.path === root)?.freeBytes
+                : fallback.data?.freeBytes)
+            }
+            root={root}
+            library={library}
+          />
         </div>
       </form>
     </FlowFrame>

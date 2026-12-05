@@ -36,7 +36,7 @@ export function useGoBack() {
             },
           ),
           action: {
-            label: t('View'),
+            label: t('View', { context: 'audit' }),
             altText: t('Show it in the audit log'),
             onClick: () => void navigate(`${paths.audit}?kind=acting`),
           },

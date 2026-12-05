@@ -380,6 +380,6 @@ test('a viewer sees the photos only until given the files too', async ({
   await page.getByRole('button', { name: zhT('Select'), exact: true }).click()
   const bar = page.getByRole('toolbar', { name: zhT('Selection') })
   await expect(bar.getByRole('button', { name: zhT('Download ZIP') })).toBeVisible()
-  // Only the owner and the super administrator remove.
+  // Only the owner removes.
   await expect(bar.getByRole('button', { name: zhT('Remove from the vault') })).toHaveCount(0)
 })
