@@ -61,13 +61,15 @@ export function fileStateLabel(
 export function downloadLabel(
   t: TFunction,
   option: Pick<DownloadOption, 'variant' | 'name'>,
+  /** The item's file is a shared album's reduced copy, not an original. */
+  reduced = false,
 ): string {
   const type = fileType(option.name)
   switch (option.variant) {
     case 'web':
       return t('Web version ({type})', { type })
     case 'original':
-      return t('Original ({type})', { type })
+      return reduced ? t('Reduced copy ({type})', { type }) : t('Original ({type})', { type })
     case 'alternate':
       return t('Paired file ({type})', { type })
     case 'edited':

@@ -26,9 +26,19 @@ import {
 import { fileKindLabel, fileStateLabel } from './labels'
 
 import { saveDownload } from '@/api/downloads'
-import type { AccountSummary, AlbumRef, AssetDetail, AssetFile, PhotoPerson } from '@/api/types'
+import type {
+  AccountSummary,
+  AlbumRef,
+  AssetDetail,
+  AssetFile,
+  PhotoPerson,
+  SharedAlbumItem,
+} from '@/api/types'
 import { paths } from '@/app/paths'
 import { PersonFace } from '@/features/photos/person-face'
+import { AccountMarks, SharedPerson } from '@/features/photos/shared-parts'
+import { accountNames, addedByName, sharedAlbumHref } from '@/features/photos/shared-text'
+import { useAccountMap } from '@/features/photos/use-account-map'
 import { CloseIcon, DownloadIcon, HeartIcon } from '@/components/icons/icons'
 import { PersonAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -377,6 +387,208 @@ function useTakenLines(detail: AssetDetail): { date: string; zone: string | null
   return { date, zone: name ? t('{offset}, {zone}', { offset, zone: name }) : offset }
 }
 
+/** A shared album's item has its one file in the account folder's `shared-albums/`. */
+function sharedFile(detail: AssetDetail): AssetFile | undefined {
+  return detail.files.find((f) => f.destination === 'shared_albums' && f.kind === 'original')
+}
+
+/**
+ * The facts of an item of a shared album: the album and whose it is, who
+ * added it and when, when it was taken, what kind of file it is, the
+ * account and where it is stored. No place, camera, keywords or
+ * integrations: shared albums' items have none.
+ */
+function SharedFacts({
+  detail,
+  shared,
+  account,
+  compact = false,
+}: {
+  detail: AssetDetail
+  shared: SharedAlbumItem
+  account: AccountSummary | undefined
+  compact?: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const join = useJoin()
+  const storedText = useStoredText()
+  const accounts = useAccountMap()
+  const others = shared.otherAccountIds.map((id) => accounts.get(id)).filter((a) => a !== undefined)
+  const file = sharedFile(detail)
+  const kind = shared.reduced ? t('Reduced copy') : t('Original')
+  const taken = formatTaken(detail.summary.localTime, i18n.language, {
+    weekday: !compact,
+    year: 'always',
+  })
+  const fileLine = join([
+    dimensionsText(detail.summary.width, detail.summary.height),
+    file?.name ? fileType(file.name) : null,
+  ])
+  const muted = 'text-cap text-muted-foreground'
+  return (
+    <dl
+      className={cn(
+        'grid gap-x-4 gap-y-2.5 text-sm',
+        compact
+          ? 'grid-cols-[76px_minmax(0,1fr)]'
+          : 'grid-cols-[minmax(96px,max-content)_minmax(0,1fr)]',
+      )}
+    >
+      <dt className="text-muted-foreground">{t('Album')}</dt>
+      <dd className="flex flex-col items-start gap-1.5">
+        <Link
+          to={sharedAlbumHref(shared.id)}
+          className="rounded-full hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          <Badge variant="brand">{shared.name ?? t('Untitled album')}</Badge>
+        </Link>
+        <span className={cn('flex min-w-0 items-center gap-1.5', muted)}>
+          {shared.owned ? (
+            <>
+              <AccountMarks
+                accounts={account ? [account] : []}
+                className="size-[18px] text-[10px]"
+              />
+              <span>{t('Shared from {account}', { account: account?.name ?? '' })}</span>
+            </>
+          ) : (
+            <>
+              <SharedPerson name={shared.ownerName} size="xs" />
+              <span>
+                {shared.ownerName
+                  ? t("{owner}'s album", { owner: shared.ownerName })
+                  : t("Someone else's album")}
+              </span>
+            </>
+          )}
+        </span>
+      </dd>
+      <dt className="text-muted-foreground">{t('Added by', { context: 'viewer' })}</dt>
+      <dd className="flex min-w-0 items-center gap-1.5">
+        {shared.addedByAccount && account ? (
+          <AccountMarks accounts={[account]} className="size-[18px] text-[10px]" />
+        ) : (
+          <SharedPerson name={shared.addedBy} size="xs" />
+        )}
+        <span className="min-w-0 break-words">
+          {addedByName(t, shared.addedBy, shared.addedByAccount, account)}
+        </span>
+      </dd>
+      {shared.addedAt ? (
+        <>
+          <dt className="text-muted-foreground">{t('Added', { context: 'shared' })}</dt>
+          <dd className="tabular-nums">
+            {compact && shared.batchCount > 1 ? (
+              t('{date}, {n} added together', {
+                date: formatDateTime(shared.addedAt),
+                n: formatNumber(shared.batchCount),
+              })
+            ) : (
+              <>
+                {formatDateTime(shared.addedAt)}
+                {shared.batchCount > 1 ? (
+                  <span className={cn('block', muted)}>
+                    {t('{n} added together', { n: formatNumber(shared.batchCount) })}
+                  </span>
+                ) : null}
+              </>
+            )}
+          </dd>
+        </>
+      ) : null}
+      <dt className="text-muted-foreground">{t('Date')}</dt>
+      <dd className="tabular-nums">
+        {compact ? (
+          t('Taken {date}', { date: taken })
+        ) : (
+          <>
+            {taken}
+            <span className={cn('block', muted)}>{t('When it was taken')}</span>
+          </>
+        )}
+      </dd>
+      <dt className="text-muted-foreground">{t('File', { context: 'shared' })}</dt>
+      <dd>
+        {kind}
+        <span className={cn('block tabular-nums', muted)}>
+          {compact
+            ? join([fileLine, file?.size != null ? formatBytes(file.size, i18n.language) : null])
+            : shared.reduced
+              ? t(
+                  '{file}. iCloud keeps shared albums in the smaller versions made when they were shared.',
+                  { file: fileLine },
+                )
+              : fileLine}
+        </span>
+      </dd>
+      <dt className="text-muted-foreground">{compact ? t('Account') : t('iCloud account')}</dt>
+      <dd>
+        <AccountValue account={account} fallback={detail.summary.accountId} />
+        {others.length && account ? (
+          <span className={cn('mt-1 block', muted)}>
+            {compact
+              ? t('{others} has it too', { others: accountNames(i18n.language, others) })
+              : t('{others} has it too; this is the copy in {account}', {
+                  others: accountNames(i18n.language, others),
+                  account: account.name,
+                })}
+          </span>
+        ) : null}
+      </dd>
+      <dt className="text-muted-foreground">{t('Stored')}</dt>
+      <dd data-testid="viewer-stored">{storedText(detail.summary.inIcloud)}</dd>
+    </dl>
+  )
+}
+
+/** A shared album item's one file: its kind, name and size, verification and download; what it lacks. */
+function SharedFile({ detail, shared }: { detail: AssetDetail; shared: SharedAlbumItem }) {
+  const { t, i18n } = useTranslation()
+  const file = sharedFile(detail)
+  const kind = shared.reduced ? t('Reduced copy') : t('Original')
+  const state = file ? fileStateLabel(t, file) : null
+  return (
+    <Section title={t('File', { context: 'shared' })}>
+      {file ? (
+        <div className="flex items-center gap-2.5 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm">{kind}</p>
+            <p className="text-cap break-words text-muted-foreground tabular-nums">
+              {file.size !== null
+                ? t('{name}, {size}', {
+                    name: file.name ?? '',
+                    size: formatBytes(file.size, i18n.language),
+                  })
+                : file.name}
+            </p>
+          </div>
+          {state ? <Pill tone={state.tone}>{state.text}</Pill> : null}
+          {file.url ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('Download {version}', { version: kind })}
+              onClick={() => saveDownload({ url: file.url ?? '' })}
+            >
+              <DownloadIcon size={18} />
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      <p className="text-cap text-muted-foreground">
+        {shared.reduced
+          ? t('Reduced copies have no place, favourite, unedited version or Live Photo video.')
+          : t('Photos in shared albums have no place or favourite.')}
+      </p>
+      {shared.path ? (
+        <p className="text-cap break-words text-muted-foreground">
+          {t('Location in the account folder: {path}', { path: shared.path })}
+        </p>
+      ) : null}
+    </Section>
+  )
+}
+
 /** The panel beside the photo (wider screens). */
 export function InfoPanel({
   detail,
@@ -398,6 +610,7 @@ export function InfoPanel({
   const place = placeText(detail.placeName, 'full', i18n.language) ?? detail.place
   const annotations = detail.annotations.map(readAnnotation)
   const original = backupFiles(detail).find((f) => f.kind === 'original')
+  const shared = detail.sharedAlbum ?? null
   return (
     <aside
       aria-labelledby={headingId}
@@ -409,108 +622,132 @@ export function InfoPanel({
       )}
       data-testid="viewer-info"
     >
-      <div className="flex items-center justify-between pt-4 pr-3 pb-2 pl-5">
-        <h2 id={headingId} className="text-md">
-          {t('Info')}
-        </h2>
+      <div
+        className={cn(
+          'flex justify-between pt-4 pr-3 pb-2 pl-5',
+          shared ? 'items-start' : 'items-center',
+        )}
+      >
+        {shared ? (
+          <div className="flex flex-col gap-0.5">
+            <h2 id={headingId} className="text-lg">
+              {t('A photo in a shared album')}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {t('Not in the library or the timeline.')}
+            </p>
+          </div>
+        ) : (
+          <h2 id={headingId} className="text-md">
+            {t('Info')}
+          </h2>
+        )}
         <Button variant="ghost" size="icon" aria-label={t('Close info')} onClick={onClose}>
           <CloseIcon />
         </Button>
       </div>
-      <div className="flex flex-col gap-[22px] px-5 pt-1 pb-7">
-        {detail.title || detail.description ? (
-          <div className="flex flex-col gap-1">
-            {detail.title ? (
-              <p className="text-md font-semibold break-words">{detail.title}</p>
-            ) : null}
-            {detail.description ? (
-              <p className="text-sm break-words text-muted-foreground">{detail.description}</p>
-            ) : null}
-          </div>
-        ) : null}
-        <dl className="grid grid-cols-[minmax(96px,max-content)_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm">
-          <dt className="text-muted-foreground">{t('Date')}</dt>
-          <dd className="tabular-nums">
-            {taken.date}
-            {taken.zone ? (
+      {shared ? (
+        <div className="flex flex-col gap-[22px] px-5 pt-1 pb-7">
+          <SharedFacts detail={detail} shared={shared} account={account} />
+          <hr className="border-0 border-t border-border" />
+          <SharedFile detail={detail} shared={shared} />
+        </div>
+      ) : (
+        <div className="flex flex-col gap-[22px] px-5 pt-1 pb-7">
+          {detail.title || detail.description ? (
+            <div className="flex flex-col gap-1">
+              {detail.title ? (
+                <p className="text-md font-semibold break-words">{detail.title}</p>
+              ) : null}
+              {detail.description ? (
+                <p className="text-sm break-words text-muted-foreground">{detail.description}</p>
+              ) : null}
+            </div>
+          ) : null}
+          <dl className="grid grid-cols-[minmax(96px,max-content)_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm">
+            <dt className="text-muted-foreground">{t('Date')}</dt>
+            <dd className="tabular-nums">
+              {taken.date}
+              {taken.zone ? (
+                <>
+                  <br />
+                  <span className="text-muted-foreground">{taken.zone}</span>
+                </>
+              ) : null}
+            </dd>
+            {place ? (
               <>
-                <br />
-                <span className="text-muted-foreground">{taken.zone}</span>
+                <dt className="text-muted-foreground">{t('Place')}</dt>
+                <dd className="break-words">{place}</dd>
               </>
             ) : null}
-          </dd>
-          {place ? (
+            {camera.first || camera.second ? (
+              <>
+                <dt className="text-muted-foreground">{t('Camera')}</dt>
+                <dd className="tabular-nums">
+                  {camera.first}
+                  {camera.first && camera.second ? <br /> : null}
+                  {camera.second ? (
+                    <span className="text-muted-foreground">{camera.second}</span>
+                  ) : null}
+                </dd>
+              </>
+            ) : (
+              <>
+                <dt className="text-muted-foreground">{t('Size')}</dt>
+                <dd className="tabular-nums">
+                  {original?.size
+                    ? t('{name}, {size}', {
+                        name: dimensionsText(detail.summary.width, detail.summary.height),
+                        size: formatBytes(original.size, i18n.language),
+                      })
+                    : dimensionsText(detail.summary.width, detail.summary.height)}
+                </dd>
+              </>
+            )}
+            <dt className="text-muted-foreground">{t('iCloud account')}</dt>
+            <dd>
+              <AccountValue account={account} fallback={detail.summary.accountId} />
+            </dd>
+            <dt className="text-muted-foreground">{t('Stored')}</dt>
+            <dd data-testid="viewer-stored">{storedText(detail.summary.inIcloud)}</dd>
+          </dl>
+          {detail.keywords.length > 0 || detail.albums.length > 0 ? (
             <>
-              <dt className="text-muted-foreground">{t('Place')}</dt>
-              <dd className="break-words">{place}</dd>
+              <hr className="border-0 border-t border-border" />
+              {detail.keywords.length > 0 ? (
+                <Section title={t('Keywords')}>
+                  <Labels labels={detail.keywords} />
+                </Section>
+              ) : null}
+              {detail.albums.length > 0 ? (
+                <Section title={t('In albums')}>
+                  <Albums albums={detail.albums} />
+                </Section>
+              ) : null}
             </>
           ) : null}
-          {camera.first || camera.second ? (
+          {detail.people?.length ? (
             <>
-              <dt className="text-muted-foreground">{t('Camera')}</dt>
-              <dd className="tabular-nums">
-                {camera.first}
-                {camera.first && camera.second ? <br /> : null}
-                {camera.second ? (
-                  <span className="text-muted-foreground">{camera.second}</span>
-                ) : null}
-              </dd>
+              <hr className="border-0 border-t border-border" />
+              <People detail={detail} shownBoxes={shownBoxes} onShowBoxes={onShowBoxes} />
             </>
-          ) : (
+          ) : null}
+          {annotations.length > 0 ? (
             <>
-              <dt className="text-muted-foreground">{t('Size')}</dt>
-              <dd className="tabular-nums">
-                {original?.size
-                  ? t('{name}, {size}', {
-                      name: dimensionsText(detail.summary.width, detail.summary.height),
-                      size: formatBytes(original.size, i18n.language),
-                    })
-                  : dimensionsText(detail.summary.width, detail.summary.height)}
-              </dd>
+              <hr className="border-0 border-t border-border" />
+              <Integrations
+                detail={detail}
+                annotations={annotations}
+                shownBoxes={shownBoxes}
+                onShowBoxes={onShowBoxes}
+              />
             </>
-          )}
-          <dt className="text-muted-foreground">{t('iCloud account')}</dt>
-          <dd>
-            <AccountValue account={account} fallback={detail.summary.accountId} />
-          </dd>
-          <dt className="text-muted-foreground">{t('Stored')}</dt>
-          <dd data-testid="viewer-stored">{storedText(detail.summary.inIcloud)}</dd>
-        </dl>
-        {detail.keywords.length > 0 || detail.albums.length > 0 ? (
-          <>
-            <hr className="border-0 border-t border-border" />
-            {detail.keywords.length > 0 ? (
-              <Section title={t('Keywords')}>
-                <Labels labels={detail.keywords} />
-              </Section>
-            ) : null}
-            {detail.albums.length > 0 ? (
-              <Section title={t('In albums')}>
-                <Albums albums={detail.albums} />
-              </Section>
-            ) : null}
-          </>
-        ) : null}
-        {detail.people?.length ? (
-          <>
-            <hr className="border-0 border-t border-border" />
-            <People detail={detail} shownBoxes={shownBoxes} onShowBoxes={onShowBoxes} />
-          </>
-        ) : null}
-        {annotations.length > 0 ? (
-          <>
-            <hr className="border-0 border-t border-border" />
-            <Integrations
-              detail={detail}
-              annotations={annotations}
-              shownBoxes={shownBoxes}
-              onShowBoxes={onShowBoxes}
-            />
-          </>
-        ) : null}
-        <hr className="border-0 border-t border-border" />
-        <Files detail={detail} account={account} />
-      </div>
+          ) : null}
+          <hr className="border-0 border-t border-border" />
+          <Files detail={detail} account={account} />
+        </div>
+      )}
     </aside>
   )
 }
@@ -552,6 +789,7 @@ export function InfoSheet({
   const web = detail.downloads.find((d) => d.variant === 'web')
   const original = detail.downloads.find((d) => d.variant === 'original')
   const drag = useRef<number | null>(null)
+  const shared = detail.sharedAlbum ?? null
   return (
     <section
       aria-labelledby={headingId}
@@ -573,100 +811,124 @@ export function InfoSheet({
       >
         <span aria-hidden="true" className="mt-2 h-[5px] w-9 rounded-full bg-muted-2" />
       </div>
-      <h2 id={headingId} className="sr-only">
-        {t('Info')}
-      </h2>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pt-2 pb-4">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            {detail.title ? (
-              <p className="text-md font-semibold break-words">{detail.title}</p>
-            ) : null}
-            {detail.description ? (
-              <p className="text-sm break-words text-muted-foreground">{detail.description}</p>
-            ) : null}
-          </div>
-          {detail.summary.favorite ? (
-            <span
-              role="img"
-              aria-label={t('A favourite in iCloud')}
-              className="inline-grid size-8 shrink-0 place-items-center text-foreground"
-            >
-              <HeartIcon className="fill-current" />
-            </span>
-          ) : null}
+      {shared ? (
+        <div className="flex shrink-0 flex-col gap-0.5 px-5 pt-1">
+          <h2 id={headingId} className="text-md font-semibold">
+            {t('A photo in a shared album')}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {t('Not in the library or the timeline.')}
+          </p>
         </div>
-        <dl className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm">
-          <dt className="text-muted-foreground">{t('Date')}</dt>
-          <dd className="tabular-nums">
-            {detail.tzOffset !== null
-              ? t('{before}, {after}', { before: date, after: formatOffset(detail.tzOffset) })
-              : date}
-          </dd>
-          {place ? (
-            <>
-              <dt className="text-muted-foreground">{t('Place')}</dt>
-              <dd className="break-words">{place}</dd>
-            </>
-          ) : null}
-          {camera ? (
-            <>
-              <dt className="text-muted-foreground">{t('Camera')}</dt>
-              <dd className="tabular-nums">{camera}</dd>
-            </>
-          ) : null}
-          {detail.albums.length > 0 ? (
-            <>
-              <dt className="text-muted-foreground">{t('Albums')}</dt>
-              <dd className="break-words">
-                {detail.albums.map((album) => (
-                  <Link
-                    key={album.id}
-                    className="block hover:underline"
-                    to={`/albums/${encodeURIComponent(album.id)}`}
-                  >
-                    {albumPath(album, t('Untitled album'))}
-                  </Link>
-                ))}
-              </dd>
-            </>
-          ) : null}
-          {detail.keywords.length > 0 ? (
-            <>
-              <dt className="text-muted-foreground">{t('Keywords')}</dt>
-              <dd className="break-words">{join(detail.keywords)}</dd>
-            </>
-          ) : null}
-          <dt className="text-muted-foreground">{t('Account')}</dt>
-          <dd>
-            <AccountValue account={account} fallback={detail.summary.accountId} />
-          </dd>
-          <dt className="text-muted-foreground">{t('Stored')}</dt>
-          <dd data-testid="viewer-stored">{storedText(detail.summary.inIcloud)}</dd>
-        </dl>
-        {detail.people?.length ? (
-          <People detail={detail} shownBoxes={shownBoxes} onShowBoxes={onShowBoxes} />
-        ) : null}
-        {labelled ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {labelled.labels.map((label) => (
-              <Badge key={label}>{label}</Badge>
-            ))}
-            <span className="text-cap text-muted-foreground">
-              {t('From {source}', { source: labelled.source })}
-            </span>
+      ) : (
+        <h2 id={headingId} className="sr-only">
+          {t('Info')}
+        </h2>
+      )}
+      {shared ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pt-3 pb-4">
+          <SharedFacts detail={detail} shared={shared} account={account} compact />
+          <p className="text-cap text-muted-foreground">
+            {shared.reduced
+              ? t(
+                  'iCloud keeps shared albums in the smaller versions made when they were shared, without the place or the Live Photo video.',
+                )
+              : t('Photos in shared albums have no place or favourite.')}
+          </p>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pt-2 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              {detail.title ? (
+                <p className="text-md font-semibold break-words">{detail.title}</p>
+              ) : null}
+              {detail.description ? (
+                <p className="text-sm break-words text-muted-foreground">{detail.description}</p>
+              ) : null}
+            </div>
+            {detail.summary.favorite ? (
+              <span
+                role="img"
+                aria-label={t('A favourite in iCloud')}
+                className="inline-grid size-8 shrink-0 place-items-center text-foreground"
+              >
+                <HeartIcon className="fill-current" />
+              </span>
+            ) : null}
           </div>
-        ) : null}
-        {rest.length > 0 ? (
-          <Integrations
-            detail={detail}
-            annotations={rest}
-            shownBoxes={shownBoxes}
-            onShowBoxes={onShowBoxes}
-          />
-        ) : null}
-        <Files detail={detail} account={account} />
-      </div>
+          <dl className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-sm">
+            <dt className="text-muted-foreground">{t('Date')}</dt>
+            <dd className="tabular-nums">
+              {detail.tzOffset !== null
+                ? t('{before}, {after}', { before: date, after: formatOffset(detail.tzOffset) })
+                : date}
+            </dd>
+            {place ? (
+              <>
+                <dt className="text-muted-foreground">{t('Place')}</dt>
+                <dd className="break-words">{place}</dd>
+              </>
+            ) : null}
+            {camera ? (
+              <>
+                <dt className="text-muted-foreground">{t('Camera')}</dt>
+                <dd className="tabular-nums">{camera}</dd>
+              </>
+            ) : null}
+            {detail.albums.length > 0 ? (
+              <>
+                <dt className="text-muted-foreground">{t('Albums')}</dt>
+                <dd className="break-words">
+                  {detail.albums.map((album) => (
+                    <Link
+                      key={album.id}
+                      className="block hover:underline"
+                      to={`/albums/${encodeURIComponent(album.id)}`}
+                    >
+                      {albumPath(album, t('Untitled album'))}
+                    </Link>
+                  ))}
+                </dd>
+              </>
+            ) : null}
+            {detail.keywords.length > 0 ? (
+              <>
+                <dt className="text-muted-foreground">{t('Keywords')}</dt>
+                <dd className="break-words">{join(detail.keywords)}</dd>
+              </>
+            ) : null}
+            <dt className="text-muted-foreground">{t('Account')}</dt>
+            <dd>
+              <AccountValue account={account} fallback={detail.summary.accountId} />
+            </dd>
+            <dt className="text-muted-foreground">{t('Stored')}</dt>
+            <dd data-testid="viewer-stored">{storedText(detail.summary.inIcloud)}</dd>
+          </dl>
+          {detail.people?.length ? (
+            <People detail={detail} shownBoxes={shownBoxes} onShowBoxes={onShowBoxes} />
+          ) : null}
+          {labelled ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {labelled.labels.map((label) => (
+                <Badge key={label}>{label}</Badge>
+              ))}
+              <span className="text-cap text-muted-foreground">
+                {t('From {source}', { source: labelled.source })}
+              </span>
+            </div>
+          ) : null}
+          {rest.length > 0 ? (
+            <Integrations
+              detail={detail}
+              annotations={rest}
+              shownBoxes={shownBoxes}
+              onShowBoxes={onShowBoxes}
+            />
+          ) : null}
+          <Files detail={detail} account={account} />
+        </div>
+      )}
       <div className="grid shrink-0 grid-cols-2 gap-2.5 border-t border-border px-4 pt-3.5 pb-[max(30px,env(safe-area-inset-bottom))]">
         {web ? (
           <Button size="lg" className="bg-transparent" onClick={() => saveDownload(web)}>
@@ -675,9 +937,16 @@ export function InfoSheet({
           </Button>
         ) : null}
         {original ? (
-          <Button variant="primary" size="lg" onClick={() => saveDownload(original)}>
+          <Button
+            variant="primary"
+            size="lg"
+            className={cn(shared && !web && 'col-span-2')}
+            onClick={() => saveDownload(original)}
+          >
             <DownloadIcon />
-            {t('Original {type}', { type: fileType(original.name) })}
+            {shared
+              ? t('Download {type}', { type: fileType(original.name) })
+              : t('Original {type}', { type: fileType(original.name) })}
           </Button>
         ) : null}
       </div>

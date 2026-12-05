@@ -39,7 +39,9 @@ function DownloadItems({ detail }: { detail: AssetDetail }) {
           onSelect={() => saveDownload(option)}
         >
           <DownloadIcon />
-          <span className="flex-1">{downloadLabel(t, option)}</span>
+          <span className="flex-1">
+            {downloadLabel(t, option, detail.sharedAlbum?.reduced ?? false)}
+          </span>
           {option.size !== null ? (
             <span className="text-cap text-muted-foreground tabular-nums">
               {formatBytes(option.size, i18n.language)}

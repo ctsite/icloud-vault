@@ -323,8 +323,11 @@ export function Component() {
     : ''
   usePageTitle(title || t('Photos'))
 
-  const place =
-    placeText(detail.data?.placeName, 'short', i18n.language) ?? detail.data?.place ?? null
+  // A shared album's item has no place: its album stands there.
+  const shared = detail.data?.sharedAlbum ?? null
+  const place = shared
+    ? (shared.name ?? t('Untitled album'))
+    : (placeText(detail.data?.placeName, 'short', i18n.language) ?? detail.data?.place ?? null)
   const subtitle =
     place && position
       ? t('{place}, item {n} of {total}', {
