@@ -8,8 +8,9 @@ section of the album list. Conventions, errors and events are in
 [library.md](library.md) with the parameters below, and an item opens in the
 viewer ([viewer.md](viewer.md)) like any other.
 
-The server has everything on this page (OpenAPI: the `library` tag). The
-website's types, calls and mock are still to be written.
+The server has everything on this page (OpenAPI: the `library` tag); the
+website's types and calls are in `src/api/shared-albums.ts`, its mock in
+`src/mocks/areas/shared-albums.ts`.
 
 ## What is kept
 

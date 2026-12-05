@@ -51,6 +51,7 @@ const iconByCode: Record<string, ReactNode> = {
   'account.needs_reauth': <KeyIcon size={18} />,
   'account.deletions_held': <PauseCircleIcon size={18} />,
   'files.deletions_held': <PauseCircleIcon size={18} />,
+  'shared_album.deletions_held': <PauseCircleIcon size={18} />,
   'sync.failed': <AlertCircleIcon size={18} />,
   'sync.completed': <CheckIcon size={18} />,
   'sync.started': <SyncIcon size={18} />,

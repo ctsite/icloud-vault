@@ -93,8 +93,9 @@ export function accountNames(
 
 /**
  * Under a day of the trash: who removed its items, then from which iCloud
- * accounts ("Ming Wang, Ming's iCloud"). Mirror mode stands in for a person
- * when the account's mirror mode put items there.
+ * accounts ("Ming Wang, Ming's iCloud"). "Followed iCloud" stands in for a
+ * person when following iCloud's deletions put items there: the account's
+ * mirror mode, or its shared albums following theirs.
  */
 export function removedByLine(
   t: TFunction,
@@ -104,16 +105,16 @@ export function removedByLine(
 ): string {
   const people: string[] = []
   const seen = new Set<string>()
-  let mirror = false
+  let followed = false
   for (const item of items) {
     if (item.trashedBy) {
       if (!seen.has(item.trashedBy.id)) {
         seen.add(item.trashedBy.id)
         people.push(item.trashedBy.displayName)
       }
-    } else if (item.trashedBy === null) mirror = true
+    } else if (item.trashedBy === null) followed = true
   }
-  if (mirror) people.push(t('Mirror mode'))
+  if (followed) people.push(t('Followed iCloud'))
   const names = joinNames(language, accountNames(items, accounts))
   if (people.length === 0) return names
   return t('{people}, {accounts}', { people: joinNames(language, people), accounts: names })

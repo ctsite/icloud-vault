@@ -62,13 +62,14 @@ mirror mode). They are restored, cleared and purged like the others.
 Items in the trash carry, besides `trashedAt` (server additions):
 
 ```ts
-trashedBy: UserSummary | null // who removed it; null when the account's mirror mode put it there
+trashedBy: UserSummary | null // who removed it; null when following iCloud's deletions put it there
 purgeAt: string // when it will be deleted from the NAS: trashedAt + the account's trashDays
 ```
 
 The page groups by the day of `trashedAt`, names who removed the day's
-items and from which accounts ("Ming Wang, Ming's iCloud"; "Mirror mode"
-for `trashedBy: null`), and labels each item with the whole calendar days
+items and from which accounts ("Ming Wang, Ming's iCloud"; "Followed
+iCloud" for `trashedBy: null`, as mirror mode and a shared album's
+following both put items there), and labels each item with the whole calendar days
 until the day of `purgeAt` ("17 days left"; "Last day" on that day).
 
 ## Remove

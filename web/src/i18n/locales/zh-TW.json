@@ -892,7 +892,6 @@
   "Mirror is not a backup: photos deleted by mistake in iCloud are deleted here too. When many are deleted at once, it stops first and waits for you.": "鏡像不是備份：iCloud 上誤刪的照片，這裡也會跟著刪。一次刪很多時會先暫停，等你確認。",
   "Mirror isn't a backup: photos deleted in iCloud by mistake are deleted here too.": "鏡像不是備份：iCloud 上誤刪的照片，這裡也會跟著刪。",
   "Mirror isn't a backup: photos deleted in iCloud by mistake are deleted here too. When many are deleted at once, it pauses until you confirm.": "鏡像不是備份：iCloud 上誤刪的照片，這裡也會跟著刪。一次刪很多時會先暫停，等你確認。",
-  "Mirror mode": "鏡像模式",
   "Mirror mode paused before many files that left iCloud went to the trash. They all stay here until someone decides.": "鏡像模式在大量離開 iCloud 的檔案移到垃圾桶之前先停下來了；有人決定之前，它們都留在這裡。",
   "Mirror mode, {when}": "鏡像模式，{when}",
   "Mirror, deleted here as soon as in iCloud": "鏡像，iCloud 刪除後立即跟著刪",
@@ -2975,5 +2974,6 @@
   "Delete these {n} items here too?": "這{n}項也要在這裡刪除嗎？",
   "Albums others share with this account, and those it shares. They are in \"Shared albums\" in Albums, not in the timeline.": "別人分享給這個帳號的相簿，和它分享出去的。放在「相簿」的「共享的相簿」，不進時間軸。",
   "Shared albums synced": "同步共享的相簿",
-  "Shared albums not synced": "不同步共享的相簿"
+  "Shared albums not synced": "不同步共享的相簿",
+  "Followed iCloud": "跟著 iCloud 刪除"
 }

@@ -316,7 +316,10 @@ test.describe('recently deleted in iCloud', () => {
     await expect(dayHeading(page, zhT('Removed today'))).toBeVisible()
     await expect(
       page.getByText(
-        zhT('{people}, {accounts}', { people: zhT('Mirror mode'), accounts: "Ming's iCloud" }),
+        zhT('{people}, {accounts}', {
+          people: zhT('Followed iCloud'),
+          accounts: "Ming's iCloud",
+        }),
       ),
     ).toBeVisible()
     // Hidden photos among them are listed only after the password: the page counts what it lists.

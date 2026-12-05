@@ -108,11 +108,15 @@ describe('the headings of a day', () => {
     )
   })
 
-  it('names mirror mode when the account put items there itself', () => {
-    const mirror = [{ accountId: 'a_ming', trashedBy: null }]
-    expect(removedByLine(t, 'en', mirror, accounts)).toBe("Mirror mode, Ming's iCloud")
-    expect(removedByLine(zh, 'zh-TW', mirror, accounts)).toBe(
-      zhText('{people}, {accounts}', { people: zhText('Mirror mode'), accounts: "Ming's iCloud" }),
+  it('says iCloud was followed when the account put items there itself', () => {
+    // Mirror mode, or shared albums following iCloud's deletions: no person either way.
+    const followed = [{ accountId: 'a_ming', trashedBy: null }]
+    expect(removedByLine(t, 'en', followed, accounts)).toBe("Followed iCloud, Ming's iCloud")
+    expect(removedByLine(zh, 'zh-TW', followed, accounts)).toBe(
+      zhText('{people}, {accounts}', {
+        people: zhText('Followed iCloud'),
+        accounts: "Ming's iCloud",
+      }),
     )
     // A server without the addition: only the accounts.
     expect(removedByLine(t, 'en', [{ accountId: 'a_ming' }], accounts)).toBe("Ming's iCloud")
