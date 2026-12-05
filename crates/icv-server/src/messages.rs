@@ -132,6 +132,15 @@ messages! {
     LINK_IN_PROGRESS = "Someone is already signing in to this Apple ID here. Finish or cancel that first.";
     LINK_TOO_MANY = "Too many sign-ins to Apple are under way. Try again in {minutes} minutes.";
     LINK_TOO_MANY_ONE = "Too many sign-ins to Apple are under way. Try again in {minutes} minute.";
+    // This service's own pauses, before Apple is asked (`link.paused`).
+    LINK_PAUSED_PASSWORDS = "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_PASSWORDS_MINUTE = "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minute. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_PASSWORDS_HOUR = "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hour. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_PASSWORDS_HOURS = "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_APPLE_ID = "Vault for iCloud paused signing in to this Apple ID after {count} sign-ins to it in the last hour. Try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_APPLE_ID_MINUTE = "Vault for iCloud paused signing in to this Apple ID after {count} sign-ins to it in the last hour. Try again in {minutes} minute. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_HOST = "Vault for iCloud paused signing in to Apple after {count} sign-ins in the last hour, for all Apple IDs together. Try again in {minutes} minutes. The wait keeps Apple from limiting sign-ins from here.";
+    LINK_PAUSED_HOST_MINUTE = "Vault for iCloud paused signing in to Apple after {count} sign-ins in the last hour, for all Apple IDs together. Try again in {minutes} minute. The wait keeps Apple from limiting sign-ins from here.";
     LINK_WRONG_STEP = "This step does not fit where the sign-in is now. Reload and continue.";
     LINK_RESEND_LIMIT = "No more codes can be sent for this sign-in. Cancel it and start again later.";
     LINK_NOT_ALLOWED = "Only administrators can link iCloud accounts on this site. Ask an administrator to add yours.";
@@ -158,6 +167,7 @@ messages! {
     APPLE_WRONG_REGION_CHINA = "This Apple ID uses iCloud in China mainland. Choose China mainland as the region and sign in again.";
     APPLE_WRONG_REGION_GLOBAL = "This Apple ID uses iCloud outside China mainland. Choose Global as the region and sign in again.";
     APPLE_UNAVAILABLE = "Apple's sign-in service didn't answer. Try again in a few minutes.";
+    APPLE_REFUSED = "Apple refused this sign-in with code {appleCode}, which Vault for iCloud doesn't know. Sign in at icloud.com to see why, then try again.";
     APPLE_CODE_WRONG = "That code is not right. Check the digits shown on the device and enter them again.";
     APPLE_TOO_MANY_CODES = "Too many wrong codes, so Apple stopped this sign-in. Wait a few minutes, then sign in again for a new code.";
     APPLE_CODE_TOO_SOON = "Wait {seconds} seconds before asking for another code.";
@@ -553,9 +563,9 @@ pub const ALL_TITLES: &[Key] = &[
 ];
 
 /// The message that says to wait `seconds` in the words of `key`'s family:
-/// a singular sentence for one (minute, second), and Apple's limits, which
-/// can last a day, in hours or days (`hours`, `days` are then set beside
-/// `minutes`). `None` when `key` reads well as it is.
+/// a singular sentence for one (minute, second), and the waits for Apple,
+/// which can last a day, in hours or days (`hours`, `days` are then set
+/// beside `minutes`). `None` when `key` reads well as it is.
 pub fn waiting(key: &str, seconds: u64) -> Option<(Key, Option<(&'static str, u64)>)> {
     let minutes = seconds.div_ceil(60);
     let one = |single: Key| (minutes == 1).then_some((single, None));
@@ -563,6 +573,8 @@ pub fn waiting(key: &str, seconds: u64) -> Option<(Key, Option<(&'static str, u6
         k if k == LOCKED.text() => one(LOCKED_ONE),
         k if k == RATE_LIMITED.text() => one(RATE_LIMITED_ONE),
         k if k == LINK_TOO_MANY.text() => one(LINK_TOO_MANY_ONE),
+        k if k == LINK_PAUSED_APPLE_ID.text() => one(LINK_PAUSED_APPLE_ID_MINUTE),
+        k if k == LINK_PAUSED_HOST.text() => one(LINK_PAUSED_HOST_MINUTE),
         k if k == APPLE_CODE_TOO_SOON.text() => {
             (seconds == 1).then_some((APPLE_CODE_TOO_SOON_ONE, None))
         }
@@ -572,8 +584,8 @@ pub fn waiting(key: &str, seconds: u64) -> Option<(Key, Option<(&'static str, u6
                 APPLE_THROTTLED_MINUTE,
                 APPLE_THROTTLED_HOUR,
                 APPLE_THROTTLED_HOURS,
-                APPLE_THROTTLED_DAYS,
             ],
+            Some(APPLE_THROTTLED_DAYS),
         ),
         k if k == SYNC_TOO_SOON.text() => long_wait(
             seconds,
@@ -581,29 +593,43 @@ pub fn waiting(key: &str, seconds: u64) -> Option<(Key, Option<(&'static str, u6
                 SYNC_TOO_SOON_MINUTE,
                 SYNC_TOO_SOON_HOUR,
                 SYNC_TOO_SOON_HOURS,
-                SYNC_TOO_SOON_DAYS,
             ],
+            Some(SYNC_TOO_SOON_DAYS),
+        ),
+        // A day at most, so always in hours.
+        k if k == LINK_PAUSED_PASSWORDS.text() => long_wait(
+            seconds,
+            [
+                LINK_PAUSED_PASSWORDS_MINUTE,
+                LINK_PAUSED_PASSWORDS_HOUR,
+                LINK_PAUSED_PASSWORDS_HOURS,
+            ],
+            None,
         ),
         _ => None,
     }
 }
 
-/// A wait Apple asked for, which can last a day: one minute, minutes (the
-/// family's own key, `None`), hours or days. `keys` are the family's
-/// minute, hour, hours and days sentences.
-fn long_wait(seconds: u64, keys: [Key; 4]) -> Option<(Key, Option<(&'static str, u64)>)> {
-    let [minute, hour, hours_key, days] = keys;
+/// A wait which can last a day: one minute, minutes (the family's own
+/// key, `None`), hours, or days from two days when the family has them.
+/// `keys` are the family's minute, hour and hours sentences.
+fn long_wait(
+    seconds: u64,
+    keys: [Key; 3],
+    days: Option<Key>,
+) -> Option<(Key, Option<(&'static str, u64)>)> {
+    let [minute, hour, hours_key] = keys;
     let minutes = seconds.div_ceil(60);
     let hours = seconds.div_ceil(3600);
     if minutes < 60 {
         (minutes == 1).then_some((minute, None))
     } else if minutes == 60 {
         None
-    } else if hours < 48 {
+    } else if let Some(days) = days.filter(|_| hours >= 48) {
+        Some((days, Some(("days", seconds.div_ceil(86_400)))))
+    } else {
         let key = if hours == 1 { hour } else { hours_key };
         Some((key, Some(("hours", hours))))
-    } else {
-        Some((days, Some(("days", seconds.div_ceil(86_400)))))
     }
 }
 
@@ -870,6 +896,37 @@ mod tests {
         let days = e("sync.too_soon", 2 * 86_400);
         assert_eq!(days.message.message, SYNC_TOO_SOON_DAYS.text());
         assert_eq!(days.message.args["days"], 2);
+        // This service's own pauses: the wrong passwords' lasts up to a
+        // day (minutes, then hours); the others an hour at most.
+        let paused = |key: Key, s| {
+            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.paused")
+                .with_message(Message::new(key))
+                .retry_after(s)
+        };
+        assert_eq!(
+            e("link.paused", 30).message.message,
+            LINK_PAUSED_PASSWORDS_MINUTE.text()
+        );
+        assert_eq!(
+            e("link.paused", 1_800).message.message,
+            LINK_PAUSED_PASSWORDS.text()
+        );
+        let day = e("link.paused", 86_400);
+        assert_eq!(day.message.message, LINK_PAUSED_PASSWORDS_HOURS.text());
+        assert_eq!(day.message.args["hours"], 24);
+        // Never in days.
+        let longer = e("link.paused", 3 * 86_400);
+        assert_eq!(longer.message.message, LINK_PAUSED_PASSWORDS_HOURS.text());
+        assert_eq!(longer.message.args["hours"], 72);
+        for (key, minute) in [
+            (LINK_PAUSED_APPLE_ID, LINK_PAUSED_APPLE_ID_MINUTE),
+            (LINK_PAUSED_HOST, LINK_PAUSED_HOST_MINUTE),
+        ] {
+            assert_eq!(paused(key, 45).message.message, minute.text());
+            let hour = paused(key, 3_600);
+            assert_eq!(hour.message.message, key.text());
+            assert_eq!(hour.message.args["minutes"], 60);
+        }
         assert_eq!(tls_expiry_title(30), NOTE_TLS_EXPIRING_TITLE);
         assert_eq!(tls_expiry_title(1), NOTE_TLS_EXPIRING_ONE_TITLE);
         assert_eq!(tls_expiry_title(0), NOTE_TLS_EXPIRING_TODAY_TITLE);

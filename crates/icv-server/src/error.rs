@@ -154,6 +154,8 @@ pub fn key_of(code: &str) -> Key {
         "passkey.unavailable" => m::PASSKEY_UNAVAILABLE,
         "link.in_progress" => m::LINK_IN_PROGRESS,
         "link.too_many" => m::LINK_TOO_MANY,
+        // One sentence per reason (see `apple_limits`); this is the first.
+        "link.paused" => m::LINK_PAUSED_PASSWORDS,
         "link.wrong_step" => m::LINK_WRONG_STEP,
         "link.resend_limit" => m::LINK_RESEND_LIMIT,
         "link.not_allowed" => m::LINK_NOT_ALLOWED,
@@ -174,6 +176,7 @@ pub fn key_of(code: &str) -> Key {
         "apple.repair_needed" => m::APPLE_REPAIR_NEEDED,
         "apple.wrong_region" => m::APPLE_WRONG_REGION_GLOBAL,
         "apple.unavailable" => m::APPLE_UNAVAILABLE,
+        "apple.refused" => m::APPLE_REFUSED,
         "apple.code_wrong" => m::APPLE_CODE_WRONG,
         "apple.too_many_codes" => m::APPLE_TOO_MANY_CODES,
         "apple.code_too_soon" => m::APPLE_CODE_TOO_SOON,

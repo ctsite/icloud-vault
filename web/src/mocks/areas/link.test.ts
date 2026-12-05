@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/api/client'
+import type { ApiError } from '@/api/errors'
 import { linkApi } from '@/api/link'
+import { linkMessages } from '@/api/model/link'
 import type { NewAccountRequest } from '@/api/types'
 import { mockPassword } from '@/mocks/db'
 import { setupMockApi } from '@/test/server'
@@ -113,13 +115,34 @@ describe('the link mock', () => {
       code: 'apple.already_linked',
       args: { account: "Hua's iCloud" },
     })
-    // Two wrong passwords within a day: the server itself refuses more for a day.
+    // Two wrong passwords within a day: the server itself pauses for a day, and says so.
     await start('b@example.com', 'nope')
     await start('b@example.com', 'nope')
-    await expect(start('b@example.com')).resolves.toMatchObject({
+    const pausedAnswer = await start('b@example.com')
+    expect(pausedAnswer).toMatchObject({
       status: 429,
-      code: 'apple.throttled',
-      args: { minutes: 1440, count: 2 },
+      code: 'link.paused',
+      serverMessage: linkMessages.pausedPasswordsHours,
+      args: { reason: 'wrong_passwords', count: 2, minutes: 1440, hours: 24 },
+    })
+    expect(Date.parse((pausedAnswer as ApiError).args.retryAt as string)).toBeGreaterThan(
+      Date.now(),
+    )
+    // A refusal with a code the server does not know is not a wrong password.
+    await expect(start('odd@example.com')).resolves.toMatchObject({
+      status: 409,
+      code: 'apple.refused',
+      args: { appleCode: '-20999' },
+    })
+    for (let i = 0; i < 4; i += 1) {
+      await expect(start('odd@example.com')).resolves.toMatchObject({ code: 'apple.refused' })
+    }
+    // Every sign-in counts towards five an hour for the Apple ID.
+    await expect(start('odd@example.com')).resolves.toMatchObject({
+      status: 429,
+      code: 'link.paused',
+      serverMessage: linkMessages.pausedAppleId,
+      args: { reason: 'apple_id_sign_ins', count: 5 },
     })
     // Apple said it is locked: the server answers that itself for a day, without asking.
     await expect(start('locked@example.com')).resolves.toMatchObject({

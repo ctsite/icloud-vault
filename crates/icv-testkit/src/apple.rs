@@ -124,6 +124,8 @@ pub enum AuthFault {
     Throttled(u64),
     /// Any status with an empty JSON body.
     Status(u16),
+    /// Any status with one service error code (and a made-up message).
+    ServiceError(u16, String),
 }
 
 struct Pending {
@@ -413,6 +415,9 @@ impl Identity {
                 AuthFault::Throttled(s) => Answer::json(503, json!({"serviceErrors": []}))
                     .header("retry-after", s.to_string()),
                 AuthFault::Status(s) => Answer::json(s, json!({})),
+                AuthFault::ServiceError(s, code) => {
+                    Answer::service_error(s, &code, "A made-up message.")
+                }
             });
         }
         Some(match step {

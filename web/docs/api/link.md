@@ -21,8 +21,9 @@ Both flows run an **Apple sign-in session** on the server, in the order
 1. **Start** (`POST /apple/sessions` for a new Apple ID, `POST
 /accounts/{id}/sign-in` for an existing account). The server runs SRP with
    the Apple ID and password (`sign_in`). Apple answers with one of:
-   - a refusal: wrong password, account locked, throttled (the answer comes
-     back as an error; nothing is kept);
+   - a refusal: wrong password, account locked, throttled, or a refusal with
+     a code the server does not know (the answer comes back as an error;
+     nothing is kept);
    - a second factor: the server refuses security keys, asks the trusted
      devices for a code (`request_device_code`) and refuses accounts without
      a trusted device (codes only by text message). The session is
@@ -69,17 +70,32 @@ Apple ID). So the server records every sign-in it sends (also across
 restarts) and refuses a new one itself, without asking Apple
 (`apple_limits`):
 
-| When                                                                | Answer                                       |
-| ------------------------------------------------------------------- | -------------------------------------------- |
-| Apple said the Apple ID is locked, within the last 24 hours         | `409 apple.account_locked` until 24 h passed |
-| Apple asked to slow down, within the last 15 minutes                | `429 apple.throttled`                        |
-| Two wrong passwords for the Apple ID within 24 hours                | `429 apple.throttled` (`args.count`)         |
-| Five sign-ins for the Apple ID within an hour (twenty for the host) | `429 apple.throttled`                        |
+| When                                                        | Answer                                          |
+| ----------------------------------------------------------- | ----------------------------------------------- |
+| Apple said the Apple ID is locked, within the last 24 hours | `409 apple.account_locked` until 24 h passed    |
+| Apple asked to slow down, within the last 15 minutes        | `429 apple.throttled`                           |
+| Apple refused the password twice within 24 hours            | `429 link.paused` (`reason: wrong_passwords`)   |
+| Five sign-ins for the Apple ID within an hour               | `429 link.paused` (`reason: apple_id_sign_ins`) |
+| Twenty sign-ins of the host within an hour                  | `429 link.paused` (`reason: host_sign_ins`)     |
+
+The first two repeat what Apple said, in Apple's name. `link.paused` is the
+server's own pause and says so (**changed** 2026-12-05: these were
+`apple.throttled`, which made it look as if Apple had locked the Apple ID):
+its message names Vault for iCloud, why it paused and when to try again.
 
 Each carries `args.minutes` and `args.retryAfterSeconds` until it may go
-(also `Retry-After`). So a person gets two tries at a password, then waits a
-day: the website shows the server's message as it is ("Wait 1,440
-minutes…").
+(also `Retry-After`). `link.paused` also carries `args.reason` (above),
+`args.count` (the wrong passwords or sign-ins counted) and `args.retryAt`
+(RFC 3339, when another sign-in may go). Its message is worded for the time:
+for wrong passwords "{minutes} minute" for one and "{hours} hours" over an
+hour (`hours` is then set too); for the other two "{minutes} minute" for one.
+So a person gets two tries at a password, then waits a day.
+
+Only a wrong password counts towards the two: a 401 from Apple's
+`signin/complete` without a reason or with Apple's `-20101`. With `-20209` it
+is a locked Apple ID; with any other code it is `409 apple.refused`, which is
+recorded as an error and uses up no try. The server logs Apple's codes (not
+its messages) with each refusal.
 
 At most one sign-in per Apple ID runs at a time (`409 link.in_progress`), two
 per person and 32 in all (`429 link.too_many`).
@@ -183,25 +199,29 @@ left out) → `201 AppleSession` (`purpose: 'sign_in_again'`). Without
 decides whether it replaces the sealed one or the account stops keeping a
 password.
 
-| Status | Code                   | When                                                                                              | Message                                                                                                                                                                   | `args`        |
-| ------ | ---------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| 422    | `validation.failed`    | `fields.appleId`: `apple_id.required`, `apple_id.invalid`                                         | Enter the Apple ID. / Enter the Apple ID as an email address or a phone number.                                                                                           |               |
-| 422    | `validation.failed`    | `fields.password`: `apple.password_required` (also signing in again when no password is stored)   | Enter the Apple ID's password.                                                                                                                                            |               |
-| 422    | `validation.failed`    | `fields.password`: `apple.wrong_password` (SRP answered 401)                                      | Apple didn't accept this Apple ID and password. Check them by signing in at icloud.com, then try again.                                                                   |               |
-| 422    | `validation.failed`    | `fields.password`: `apple.stored_password_wrong` (signing in again with the sealed one)           | Apple didn't accept the stored password; it may have been changed. Enter the current password.                                                                            |               |
-| 409    | `apple.already_linked` | The Apple ID belongs to an account the user can see                                               | This Apple ID is already linked as {account}.                                                                                                                             | `account`     |
-| 409    | `apple.already_linked` | … to one the user can't see                                                                       | This Apple ID is already linked to Vault for iCloud. Ask an administrator about it.                                                                                       |               |
-| 422    | `validation.failed`    | `fields.password` or `fields.realm`: `value.invalid` (a password over 1,024 bytes, another realm) | This value is not valid.                                                                                                                                                  |               |
-| 409    | `link.in_progress`     | Another sign-in to this Apple ID is under way here (anyone's)                                     | Someone is already signing in to this Apple ID here. Finish or cancel that first.                                                                                         |               |
-| 429    | `link.too_many`        | This user has two sign-ins under way, or the host 32                                              | Too many sign-ins to Apple are under way. Try again in {minutes} minutes.                                                                                                 | `minutes` (1) |
-| 409    | `apple.account_locked` | Apple's `-20209`, or Apple said so within the last 24 hours                                       | Apple has locked this Apple ID for security. Unlock it at iforgot.apple.com, then try again.                                                                              |               |
-| 409    | `apple.security_key`   | The second factor is a security key                                                               | This Apple ID signs in with a security key, which Vault for iCloud can't use yet, so it can't be linked.                                                                  |               |
-| 409    | `apple.sms_only`       | No trusted device: codes only by text message                                                     | This Apple ID gets its codes only by text message, which Vault for iCloud can't use yet. Sign in to it on an iPhone, iPad or Mac first, so that device can show the code. |               |
-| 429    | `apple.throttled`      | Apple's `THROTTLED` / `retryAfter`, or one of the server's limits above                           | Apple is limiting sign-ins for this Apple ID. Wait {minutes} minutes before trying again; trying sooner can lock it.                                                      | `minutes`     |
-| 502    | `apple.unavailable`    | Apple answered something else, or not at all                                                      | Apple's sign-in service didn't answer. Try again in a few minutes.                                                                                                        |               |
-| 403    | `link.not_allowed`     | A user while linking is off (linking only)                                                        | Only administrators can link iCloud accounts on this site. Ask an administrator to add yours.                                                                             |               |
-| 403    | `auth.forbidden`       | A viewer signing in again                                                                         | (core)                                                                                                                                                                    |               |
-| 404    | `not_found`            | Signing in again an account the user can't see                                                    | (core)                                                                                                                                                                    |               |
+| Status | Code                   | When                                                                                              | Message                                                                                                                                                                                                                                                       | `args`                        |
+| ------ | ---------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| 422    | `validation.failed`    | `fields.appleId`: `apple_id.required`, `apple_id.invalid`                                         | Enter the Apple ID. / Enter the Apple ID as an email address or a phone number.                                                                                                                                                                               |                               |
+| 422    | `validation.failed`    | `fields.password`: `apple.password_required` (also signing in again when no password is stored)   | Enter the Apple ID's password.                                                                                                                                                                                                                                |                               |
+| 422    | `validation.failed`    | `fields.password`: `apple.wrong_password` (SRP answered 401 without a reason, or with `-20101`)   | Apple didn't accept this Apple ID and password. Check them by signing in at icloud.com, then try again.                                                                                                                                                       |                               |
+| 422    | `validation.failed`    | `fields.password`: `apple.stored_password_wrong` (signing in again with the sealed one)           | Apple didn't accept the stored password; it may have been changed. Enter the current password.                                                                                                                                                                |                               |
+| 409    | `apple.already_linked` | The Apple ID belongs to an account the user can see                                               | This Apple ID is already linked as {account}.                                                                                                                                                                                                                 | `account`                     |
+| 409    | `apple.already_linked` | … to one the user can't see                                                                       | This Apple ID is already linked to Vault for iCloud. Ask an administrator about it.                                                                                                                                                                           |                               |
+| 422    | `validation.failed`    | `fields.password` or `fields.realm`: `value.invalid` (a password over 1,024 bytes, another realm) | This value is not valid.                                                                                                                                                                                                                                      |                               |
+| 409    | `link.in_progress`     | Another sign-in to this Apple ID is under way here (anyone's)                                     | Someone is already signing in to this Apple ID here. Finish or cancel that first.                                                                                                                                                                             |                               |
+| 429    | `link.too_many`        | This user has two sign-ins under way, or the host 32                                              | Too many sign-ins to Apple are under way. Try again in {minutes} minutes.                                                                                                                                                                                     | `minutes` (1)                 |
+| 409    | `apple.account_locked` | Apple's `-20209` (also with a 401), or Apple said so within the last 24 hours                     | Apple has locked this Apple ID for security. Unlock it at iforgot.apple.com, then try again.                                                                                                                                                                  |                               |
+| 409    | `apple.security_key`   | The second factor is a security key                                                               | This Apple ID signs in with a security key, which Vault for iCloud can't use yet, so it can't be linked.                                                                                                                                                      |                               |
+| 409    | `apple.sms_only`       | No trusted device: codes only by text message                                                     | This Apple ID gets its codes only by text message, which Vault for iCloud can't use yet. Sign in to it on an iPhone, iPad or Mac first, so that device can show the code.                                                                                     |                               |
+| 429    | `apple.throttled`      | Apple's `THROTTLED` / `retryAfter`, or Apple asked so within the last 15 minutes                  | Apple is limiting sign-ins for this Apple ID. Wait {minutes} minutes before trying again; trying sooner can lock it.                                                                                                                                          | `minutes`                     |
+| 429    | `link.paused`          | `args.reason` `wrong_passwords`: Apple refused the password twice within 24 hours                 | Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID. | `count`, `minutes`, `retryAt` |
+| 429    | `link.paused`          | `args.reason` `apple_id_sign_ins`: five sign-ins for the Apple ID within an hour                  | Vault for iCloud paused signing in to this Apple ID after {count} sign-ins to it in the last hour. Try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID.                                                                            | `count`, `minutes`, `retryAt` |
+| 429    | `link.paused`          | `args.reason` `host_sign_ins`: twenty sign-ins of the host within an hour                         | Vault for iCloud paused signing in to Apple after {count} sign-ins in the last hour, for all Apple IDs together. Try again in {minutes} minutes. The wait keeps Apple from limiting sign-ins from here.                                                       | `count`, `minutes`, `retryAt` |
+| 409    | `apple.refused`        | SRP answered 401 with a code the server does not know; not counted as a wrong password            | Apple refused this sign-in with code {appleCode}, which Vault for iCloud doesn't know. Sign in at icloud.com to see why, then try again.                                                                                                                      | `appleCode`                   |
+| 502    | `apple.unavailable`    | Apple answered something else, or not at all                                                      | Apple's sign-in service didn't answer. Try again in a few minutes.                                                                                                                                                                                            |                               |
+| 403    | `link.not_allowed`     | A user while linking is off (linking only)                                                        | Only administrators can link iCloud accounts on this site. Ask an administrator to add yours.                                                                                                                                                                 |                               |
+| 403    | `auth.forbidden`       | A viewer signing in again                                                                         | (core)                                                                                                                                                                                                                                                        |                               |
+| 404    | `not_found`            | Signing in again an account the user can't see                                                    | (core)                                                                                                                                                                                                                                                        |                               |
 
 ## The code
 
@@ -225,7 +245,7 @@ answers the session again. Signing in again: the account is renewed now
 | 502    | `apple.unavailable`    | Apple answered something else; the session ends                 | Apple's sign-in service didn't answer. Try again in a few minutes.                                                                                                                                     |
 
 Any other refusal after the code ends the session too (`apple.account_locked`
-from the escrow proof). The website reads the session again after an answer
+from the escrow proof, or `link.paused` before it). The website reads the session again after an answer
 it did not expect, and starts over when it is gone.
 
 `POST /apple/sessions/{id}/code` → `200 AppleSession` with a new `codeSentAt`

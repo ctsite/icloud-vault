@@ -438,7 +438,7 @@ fn fail(inner: &mut SessionInner, e: ApiError) -> ApiError {
 /// Apple's answer as an error of ours, and how to record it.
 fn auth_error(e: &AuthError, typed: bool) -> (ApiError, Outcome) {
     match e {
-        AuthError::WrongPassword => (
+        AuthError::WrongPassword { .. } => (
             ApiError::validation(
                 "password",
                 if typed {
@@ -449,7 +449,7 @@ fn auth_error(e: &AuthError, typed: bool) -> (ApiError, Outcome) {
             ),
             Outcome::WrongPassword,
         ),
-        AuthError::AccountLocked => (
+        AuthError::AccountLocked { .. } => (
             ApiError::new(StatusCode::CONFLICT, "apple.account_locked"),
             Outcome::Locked,
         ),
@@ -457,6 +457,13 @@ fn auth_error(e: &AuthError, typed: bool) -> (ApiError, Outcome) {
             ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.throttled")
                 .retry_after(retry_after.unwrap_or(900)),
             Outcome::Throttled,
+        ),
+        // Not counted as a wrong password: the two tries stay.
+        AuthError::SignInRefused { codes, .. } => (
+            ApiError::new(StatusCode::CONFLICT, "apple.refused")
+                .arg("appleCode", codes.join(", "))
+                .detail(e.to_string()),
+            Outcome::Error,
         ),
         other => (
             ApiError::new(StatusCode::BAD_GATEWAY, "apple.unavailable").detail(other.to_string()),
@@ -514,14 +521,29 @@ async fn step_sign_in(state: &AppState, session: &Arc<AppleSession>) -> Result<(
         Err(e) => {
             let (err, outcome) = auth_error(&e, typed);
             apple_limits::finish(state, attempt, outcome).await;
-            tracing::info!(
-                step = "sign-in",
-                outcome = outcome.as_str(),
-                "Apple sign-in"
-            );
+            log_refusal("sign-in", account, &e, &err, outcome);
             Err(fail(&mut inner, err))
         }
     }
+}
+
+/// Logs how Apple refused a sign-in: what was recorded, the answer, and
+/// Apple's error codes, never Apple's messages (they may name the person).
+fn log_refusal(
+    step: &'static str,
+    account: Option<AccountId>,
+    e: &AuthError,
+    err: &ApiError,
+    outcome: Outcome,
+) {
+    tracing::info!(
+        step,
+        account = account.map(AccountId::get),
+        outcome = outcome.as_str(),
+        code = err.code,
+        apple_codes = %e.apple_codes().join(","),
+        "Apple sign-in"
+    );
 }
 
 /// Asks Apple to show a code on the trusted devices.
@@ -593,6 +615,7 @@ async fn escrow(
         Err(e) => {
             let (err, outcome) = auth_error(&e, typed);
             apple_limits::finish(state, attempt, outcome).await;
+            log_refusal("escrow", account, &e, &err, outcome);
             Err(fail(inner, err))
         }
     }
@@ -1079,8 +1102,9 @@ pub async fn after_session_ended(state: &AppState, account: AccountId) {
             false
         }
         Err(e) => {
-            let (_, o) = auth_error(&e, false);
+            let (err, o) = auth_error(&e, false);
             apple_limits::finish(state, attempt, o).await;
+            log_refusal("sign-in", Some(account), &e, &err, o);
             false
         }
     };

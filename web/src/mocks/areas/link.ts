@@ -8,6 +8,8 @@
  *
  * - `locked@example.com`: Apple has locked it.
  * - `busy@example.com`: Apple is limiting sign-ins.
+ * - `odd@example.com`: Apple refuses the sign-in with a code the server does
+ *   not know.
  * - `key@example.com`: signs in with a security key.
  * - `sms@example.com`: gets codes only by text message.
  * - `adp@example.com`: Advanced Data Protection (found after the code).
@@ -17,10 +19,11 @@
  *   China mainland: the wrong region (after the code).
  *
  * Like the server (`apple_limits`), it records every sign-in it sends to
- * Apple and refuses one itself after two wrong passwords within 24 hours,
- * for 24 hours after Apple said the Apple ID is locked, for 15 minutes after
- * Apple asked to slow down, and beyond five sign-ins per Apple ID (twenty in
- * all) within an hour.
+ * Apple and refuses one itself: in Apple's name for 24 hours after Apple
+ * said the Apple ID is locked and for 15 minutes after Apple asked to slow
+ * down, and as its own pause (`link.paused`) after two wrong passwords
+ * within 24 hours and beyond five sign-ins per Apple ID (twenty in all)
+ * within an hour.
  *
  * The password is checked and forgotten: nothing here keeps it, since the
  * state is saved in the tab's storage.
@@ -105,7 +108,7 @@ interface MockAppleSession {
 }
 
 /** How a sign-in sent to Apple ended, as the server records it. */
-type SignInOutcome = 'ok' | 'second_factor' | 'wrong_password' | 'locked' | 'throttled'
+type SignInOutcome = 'ok' | 'second_factor' | 'wrong_password' | 'locked' | 'throttled' | 'error'
 
 interface LinkArea {
   sessions: MockAppleSession[]
@@ -221,6 +224,9 @@ async function shortId(item: string): Promise<string> {
   ).join('')
 }
 
+/** Why the server pauses signing in by itself (`link.paused`, `args.reason`). */
+type PauseReason = 'wrong_passwords' | 'apple_id_sign_ins' | 'host_sign_ins'
+
 /** Whole seconds until `at`, at least one, and the minutes a message names. */
 function wait(at: number, now: number) {
   const seconds = Math.max(1, Math.floor(Math.max(at - now, 1000) / 1000))
@@ -252,6 +258,32 @@ export function handlers(kit: MockKit): HttpHandler[] {
 
   function locked(args: Record<string, number> = {}) {
     return kit.problem(409, 'apple.account_locked', { message: linkMessages.accountLocked, args })
+  }
+
+  /** The server's own pause (`link.paused`), worded for the time left as the server does. */
+  function paused(reason: PauseReason, count: number, until: number, now: number) {
+    const left = wait(until, now)
+    const args: Record<string, number | string> = {
+      reason,
+      count,
+      ...left,
+      retryAt: new Date(until).toISOString(),
+    }
+    const one = left.minutes === 1
+    let message: string
+    if (reason === 'wrong_passwords') {
+      if (left.minutes > 60) {
+        args.hours = Math.ceil(left.retryAfterSeconds / 3600)
+        message = linkMessages.pausedPasswordsHours
+      } else {
+        message = one ? linkMessages.pausedPasswordsMinute : linkMessages.pausedPasswords
+      }
+    } else if (reason === 'apple_id_sign_ins') {
+      message = one ? linkMessages.pausedAppleIdMinute : linkMessages.pausedAppleId
+    } else {
+      message = one ? linkMessages.pausedHostMinute : linkMessages.pausedHost
+    }
+    return kit.problem(429, 'link.paused', { message, args })
   }
 
   function invalid(field: string) {
@@ -333,14 +365,16 @@ export function handlers(kit: MockKit): HttpHandler[] {
     )
     const decisive = wrong[wrongPasswords - 1]
     if (decisive) {
-      return throttled({ ...wait(decisive.at + wrongPasswordWindow, now), count: wrong.length })
+      return paused('wrong_passwords', wrong.length, decisive.at + wrongPasswordWindow, now)
     }
     const recent = mine.filter((s) => s.at > now - limitWindow)
     const oldestMine = recent[perAppleId - 1]
-    if (oldestMine) return throttled(wait(oldestMine.at + limitWindow, now))
+    if (oldestMine) {
+      return paused('apple_id_sign_ins', recent.length, oldestMine.at + limitWindow, now)
+    }
     const everyone = state.signIns.filter((s) => s.at > now - limitWindow)
     const oldest = everyone[perInstance - 1]
-    if (oldest) return throttled(wait(oldest.at + limitWindow, now))
+    if (oldest) return paused('host_sign_ins', everyone.length, oldest.at + limitWindow, now)
     return null
   }
 
@@ -361,6 +395,14 @@ export function handlers(kit: MockKit): HttpHandler[] {
     if (key === 'locked@example.com') {
       record(db, appleId, 'locked')
       return locked()
+    }
+    if (key === 'odd@example.com') {
+      // Not a wrong password: it uses up none of the two tries.
+      record(db, appleId, 'error')
+      return kit.problem(409, 'apple.refused', {
+        message: linkMessages.refused,
+        args: { appleCode: '-20999' },
+      })
     }
     if (!passwordRight) {
       record(db, appleId, 'wrong_password')

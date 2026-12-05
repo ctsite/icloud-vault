@@ -82,10 +82,20 @@ pub enum AuthError {
     Http(#[from] reqwest::Error),
     #[error(transparent)]
     Srp(#[from] SrpError),
+    /// `codes` are Apple's service error codes in the answer (often
+    /// `-20101`, or none).
     #[error("Apple rejected the password")]
-    WrongPassword,
+    WrongPassword { codes: Vec<String> },
     #[error("the Apple account is locked; it has to be unlocked at iforgot.apple.com")]
-    AccountLocked,
+    AccountLocked { codes: Vec<String> },
+    /// The sign-in was refused with service error codes whose meaning is
+    /// not known; not a wrong password.
+    #[error("{step}: Apple refused the sign-in (HTTP {status}, service errors {codes:?})")]
+    SignInRefused {
+        step: &'static str,
+        status: u16,
+        codes: Vec<String>,
+    },
     #[error("Apple is throttling requests (retry after {retry_after:?} s)")]
     Throttled { retry_after: Option<u64> },
     #[error("the session has expired")]
@@ -101,6 +111,20 @@ pub enum AuthError {
     },
     #[error("{step}: {detail}")]
     Protocol { step: &'static str, detail: String },
+}
+
+impl AuthError {
+    /// Apple's service error codes in the answer, if any. Unlike Apple's
+    /// messages they name nothing personal, so they may be logged.
+    pub fn apple_codes(&self) -> &[String] {
+        match self {
+            Self::WrongPassword { codes }
+            | Self::AccountLocked { codes }
+            | Self::SignInRefused { codes, .. }
+            | Self::Rejected { codes, .. } => codes,
+            _ => &[],
+        }
+    }
 }
 
 /// Result of [`AuthClient::sign_in`].
@@ -367,7 +391,7 @@ impl AuthClient {
                     security_keys: uses_security_keys(&body),
                 })
             }
-            401 => Err(AuthError::WrongPassword),
+            401 => Err(sign_in_refused(&complete)),
             _ => Err(classify("signin/complete", &complete)),
         }
     }
@@ -985,14 +1009,32 @@ fn service_error_codes(body: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A 401 from `signin/complete`: a wrong password when the body says so or
+/// names no reason, locked for `-20209`, and otherwise a refusal that
+/// carries Apple's codes (so it is not counted as a wrong password).
+fn sign_in_refused(resp: &Response) -> AuthError {
+    let codes = service_error_codes(&resp.json().unwrap_or(Value::Null));
+    if codes.iter().any(|c| c == ERR_ACCOUNT_LOCKED) {
+        AuthError::AccountLocked { codes }
+    } else if codes.is_empty() || codes.iter().any(|c| c == ERR_CREDENTIALS_REJECTED) {
+        AuthError::WrongPassword { codes }
+    } else {
+        AuthError::SignInRefused {
+            step: "signin/complete",
+            status: resp.status.as_u16(),
+            codes,
+        }
+    }
+}
+
 fn classify(step: &'static str, resp: &Response) -> AuthError {
     let body = resp.json().unwrap_or(Value::Null);
     let codes = service_error_codes(&body);
     if codes.iter().any(|c| c == ERR_ACCOUNT_LOCKED) {
-        return AuthError::AccountLocked;
+        return AuthError::AccountLocked { codes };
     }
     if codes.iter().any(|c| c == ERR_CREDENTIALS_REJECTED) {
-        return AuthError::WrongPassword;
+        return AuthError::WrongPassword { codes };
     }
     if matches!(resp.status.as_u16(), 429 | 503) {
         return AuthError::Throttled {
@@ -1116,5 +1158,82 @@ mod tests {
         assert_eq!(service_error_codes(&b), vec!["-21669"]);
         assert!(has_error(&a));
         assert!(!has_error(&json!({"authType": "hsa2"})));
+    }
+
+    fn answer(status: u16, body: &str) -> Response {
+        Response {
+            status: StatusCode::from_u16(status).unwrap(),
+            headers: HeaderMap::new(),
+            body: body.to_owned(),
+        }
+    }
+
+    fn refused_401(body: &str) -> AuthError {
+        sign_in_refused(&answer(401, body))
+    }
+
+    #[test]
+    fn a_401_without_a_reason_is_a_wrong_password() {
+        for body in ["", "{}", "not json", r#"{"serviceErrors": []}"#] {
+            let e = refused_401(body);
+            assert!(
+                matches!(&e, AuthError::WrongPassword { codes } if codes.is_empty()),
+                "{body:?}: {e:?}"
+            );
+        }
+        let e = refused_401(
+            r#"{"serviceErrors": [{"code": "-20101", "message": "made up", "suppressDismissal": false}]}"#,
+        );
+        assert!(matches!(e, AuthError::WrongPassword { .. }), "{e:?}");
+        assert_eq!(e.apple_codes(), ["-20101"]);
+    }
+
+    #[test]
+    fn a_401_that_says_locked_is_locked() {
+        let e = refused_401(r#"{"serviceErrors": [{"code": "-20209", "message": "made up"}]}"#);
+        assert!(matches!(e, AuthError::AccountLocked { .. }), "{e:?}");
+        assert_eq!(e.apple_codes(), ["-20209"]);
+        // Also among other codes, and as a number in the other spelling.
+        let e = refused_401(r#"{"service_errors": [{"code": -20101}, {"code": -20209}]}"#);
+        assert!(matches!(e, AuthError::AccountLocked { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn a_401_with_an_unknown_code_keeps_the_code_and_not_the_message() {
+        let e = refused_401(
+            r#"{"serviceErrors": [{"code": "-20999", "message": "a message naming someone@example.invalid"}]}"#,
+        );
+        match &e {
+            AuthError::SignInRefused {
+                step,
+                status,
+                codes,
+            } => {
+                assert_eq!((*step, *status), ("signin/complete", 401));
+                assert_eq!(codes, &["-20999"]);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(e.apple_codes(), ["-20999"]);
+        assert!(!e.to_string().contains("someone"), "{e}");
+    }
+
+    #[test]
+    fn other_answers_are_classified_as_before() {
+        let e = classify(
+            "escrow/complete",
+            &answer(403, r#"{"serviceErrors": [{"code": "-20209"}]}"#),
+        );
+        assert!(matches!(e, AuthError::AccountLocked { .. }), "{e:?}");
+        let e = classify(
+            "signin/complete",
+            &answer(403, r#"{"serviceErrors": [{"code": "-20999"}]}"#),
+        );
+        assert!(
+            matches!(e, AuthError::Rejected { status: 403, .. }),
+            "{e:?}"
+        );
+        assert_eq!(e.apple_codes(), ["-20999"]);
+        assert!(AuthError::NoSession.apple_codes().is_empty());
     }
 }

@@ -13,6 +13,10 @@
 //!   within [`AppleLimits::wrong_password_window`];
 //! * Apple said it is locked, or asked to slow down, recently.
 //!
+//! The first two are this service's own pauses and say so (`429
+//! link.paused`, with the reason); only the last answers in Apple's name
+//! (`apple.account_locked`, `apple.throttled`), as Apple did.
+//!
 //! Apple IDs are recorded as a hash of their lower-case form, so any user
 //! typing the same Apple ID counts against the same limit.
 
@@ -22,8 +26,9 @@ use http::StatusCode;
 use icv_catalog::{AccountId, AppleSignIn, UserId};
 
 use crate::error::ApiError;
+use crate::messages::{self as m, Key, Message};
 use crate::state::AppState;
-use crate::util::{hex, sha256_labelled};
+use crate::util::{hex, rfc3339, sha256_labelled};
 
 /// How a sign-in ended, as recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,13 +73,64 @@ fn seconds_until(at: i64, now: i64) -> u64 {
     u64::try_from((at - now).max(1000) / 1000).unwrap_or(1)
 }
 
-/// The technical details of this service's own refusals (all answered as
-/// `apple.throttled`, as Apple's own limit is).
+/// The technical details of the refusals: this service's own pauses
+/// (`link.paused`), then Apple's recorded answers.
 pub const PASSWORD_LIMIT: &str = "the password of this Apple ID was refused too often recently";
 pub const APPLE_ID_LIMIT: &str = "this Apple ID was signed in to too often recently";
 pub const INSTANCE_LIMIT: &str = "this service signed in to Apple too often recently";
 pub const RECENTLY_LOCKED: &str = "Apple said this Apple ID is locked";
 pub const RECENTLY_THROTTLED: &str = "Apple asked to slow down";
+
+/// Why this service pauses signing in to Apple by itself (`args.reason`
+/// of `429 link.paused`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pause {
+    /// Apple refused the Apple ID's password too often recently.
+    WrongPasswords,
+    /// The Apple ID was signed in to too often within the window.
+    AppleIdSignIns,
+    /// The whole service signed in to Apple too often within the window.
+    HostSignIns,
+}
+
+impl Pause {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WrongPasswords => "wrong_passwords",
+            Self::AppleIdSignIns => "apple_id_sign_ins",
+            Self::HostSignIns => "host_sign_ins",
+        }
+    }
+
+    fn key(self) -> Key {
+        match self {
+            Self::WrongPasswords => m::LINK_PAUSED_PASSWORDS,
+            Self::AppleIdSignIns => m::LINK_PAUSED_APPLE_ID,
+            Self::HostSignIns => m::LINK_PAUSED_HOST,
+        }
+    }
+
+    fn detail(self) -> &'static str {
+        match self {
+            Self::WrongPasswords => PASSWORD_LIMIT,
+            Self::AppleIdSignIns => APPLE_ID_LIMIT,
+            Self::HostSignIns => INSTANCE_LIMIT,
+        }
+    }
+}
+
+/// `429 link.paused`: why (`reason`, and `count`, the refusals or
+/// sign-ins counted), and until when (`retryAt`, with `minutes` and
+/// `retryAfterSeconds`).
+fn paused(reason: Pause, count: usize, until: i64, now: i64) -> ApiError {
+    ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.paused")
+        .with_message(Message::new(reason.key()))
+        .detail(reason.detail())
+        .arg("reason", reason.as_str())
+        .arg("count", count)
+        .arg("retryAt", rfc3339(until))
+        .retry_after(seconds_until(until, now))
+}
 
 /// A sign-in under way.
 #[derive(Debug, Clone, Copy)]
@@ -119,33 +175,32 @@ pub fn decide(
     if wrong.len() >= limits.wrong_passwords as usize {
         // The oldest of the last ones decides when another may go.
         let oldest = wrong[limits.wrong_passwords as usize - 1].at;
-        return Err(
-            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.throttled")
-                .detail(PASSWORD_LIMIT)
-                .arg("count", wrong.len())
-                .retry_after(seconds_until(
-                    oldest + ms(limits.wrong_password_window),
-                    now,
-                )),
-        );
+        return Err(paused(
+            Pause::WrongPasswords,
+            wrong.len(),
+            oldest + ms(limits.wrong_password_window),
+            now,
+        ));
     }
     let recent: Vec<&&AppleSignIn> = mine.iter().filter(|s| s.at > window_start).collect();
     if recent.len() >= limits.per_apple_id as usize {
         let oldest = recent[limits.per_apple_id as usize - 1].at;
-        return Err(
-            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.throttled")
-                .detail(APPLE_ID_LIMIT)
-                .retry_after(seconds_until(oldest + ms(limits.window), now)),
-        );
+        return Err(paused(
+            Pause::AppleIdSignIns,
+            recent.len(),
+            oldest + ms(limits.window),
+            now,
+        ));
     }
     let everyone: Vec<&AppleSignIn> = all.iter().filter(|s| s.at > window_start).collect();
     if everyone.len() >= limits.per_instance as usize {
         let oldest = everyone[limits.per_instance as usize - 1].at;
-        return Err(
-            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "apple.throttled")
-                .detail(INSTANCE_LIMIT)
-                .retry_after(seconds_until(oldest + ms(limits.window), now)),
-        );
+        return Err(paused(
+            Pause::HostSignIns,
+            everyone.len(),
+            oldest + ms(limits.window),
+            now,
+        ));
     }
     Ok(())
 }
@@ -264,15 +319,39 @@ mod tests {
             .collect();
         let e = decide(&l, "a", &five, now).unwrap_err();
         assert_eq!(e.detail.as_deref(), Some(APPLE_ID_LIMIT));
+        // This service's own pause, not Apple's: said as such, with why
+        // and until when.
+        assert_eq!(
+            (e.status, e.code),
+            (StatusCode::TOO_MANY_REQUESTS, "link.paused")
+        );
+        assert_eq!(e.message.message, m::LINK_PAUSED_APPLE_ID.text());
+        assert_eq!(e.message.args["reason"], "apple_id_sign_ins");
+        assert_eq!(e.message.args["count"], 5);
+        // The oldest of the five went 5 minutes ago: 55 minutes left.
+        assert_eq!(e.message.args["minutes"], 55);
+        assert_eq!(e.message.args["retryAfterSeconds"], 55 * 60);
+        assert_eq!(e.message.args["retryAt"], rfc3339(now + 55 * min));
+        assert!(e.message.missing().is_empty());
         // Another Apple ID is not affected, until the whole service is.
         assert!(decide(&l, "b", &five, now).is_ok());
         let many: Vec<_> = (0..20)
             .map(|i| s(&format!("k{i}"), now - min, Some(Outcome::Ok)))
             .collect();
-        assert_eq!(
-            decide(&l, "b", &many, now).unwrap_err().code,
-            "apple.throttled"
-        );
+        let e = decide(&l, "b", &many, now).unwrap_err();
+        assert_eq!(e.code, "link.paused");
+        assert_eq!(e.detail.as_deref(), Some(INSTANCE_LIMIT));
+        assert_eq!(e.message.message, m::LINK_PAUSED_HOST.text());
+        assert_eq!(e.message.args["reason"], "host_sign_ins");
+        assert_eq!(e.message.args["count"], 20);
+        assert!(e.message.missing().is_empty());
+        // A minute left is said as one.
+        let last: Vec<_> = (0..5)
+            .map(|i| s("a", now - 59 * min - i, Some(Outcome::Ok)))
+            .collect();
+        let e = decide(&l, "a", &last, now).unwrap_err();
+        assert_eq!(e.message.message, m::LINK_PAUSED_APPLE_ID_MINUTE.text());
+        assert_eq!(e.message.args["minutes"], 1);
         // Outside the window they no longer count.
         let old: Vec<_> = (0..5)
             .map(|i| s("a", now - 2 * 3_600_000 - i, Some(Outcome::Ok)))
@@ -284,24 +363,54 @@ mod tests {
     fn refused_passwords_locks_and_throttling_stop_further_tries() {
         let l = AppleLimits::default();
         let now = 10_000_000_000;
+        // Newest first, as the catalog lists them.
         let two = [
-            s("a", now - 10 * 3_600_000, Some(Outcome::WrongPassword)),
             s("a", now - 9 * 3_600_000, Some(Outcome::WrongPassword)),
+            s("a", now - 10 * 3_600_000, Some(Outcome::WrongPassword)),
         ];
         let e = decide(&l, "a", &two, now).unwrap_err();
         assert_eq!(e.detail.as_deref(), Some(PASSWORD_LIMIT));
-        assert_eq!(e.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            (e.status, e.code),
+            (StatusCode::TOO_MANY_REQUESTS, "link.paused")
+        );
+        assert_eq!(e.message.args["reason"], "wrong_passwords");
+        assert_eq!(e.message.args["count"], 2);
+        // The first went 10 hours ago: 14 hours left, said in hours.
+        assert_eq!(e.message.message, m::LINK_PAUSED_PASSWORDS_HOURS.text());
+        assert_eq!(e.message.args["hours"], 14);
+        assert_eq!(e.message.args["retryAt"], rfc3339(now + 14 * 3_600_000));
+        assert!(e.message.missing().is_empty());
         assert!(decide(&l, "a", &two[..1], now).is_ok());
+        // Nearly a day later: minutes.
+        let old = [
+            s("a", now - 23 * 3_600_000, Some(Outcome::WrongPassword)),
+            s(
+                "a",
+                now - 24 * 3_600_000 + 30 * 60_000,
+                Some(Outcome::WrongPassword),
+            ),
+        ];
+        let e = decide(&l, "a", &old, now).unwrap_err();
+        assert_eq!(e.message.message, m::LINK_PAUSED_PASSWORDS.text());
+        assert_eq!(e.message.args["minutes"], 30);
+        // Apple's own answers, as Apple gave them.
         let locked = [s("a", now - 3_600_000, Some(Outcome::Locked))];
         assert_eq!(
             decide(&l, "a", &locked, now).unwrap_err().code,
             "apple.account_locked"
         );
         let throttled = [s("a", now - 60_000, Some(Outcome::Throttled))];
-        assert_eq!(
-            decide(&l, "a", &throttled, now).unwrap_err().code,
-            "apple.throttled"
-        );
+        let e = decide(&l, "a", &throttled, now).unwrap_err();
+        assert_eq!(e.code, "apple.throttled");
+        assert_eq!(e.detail.as_deref(), Some(RECENTLY_THROTTLED));
+        // Refusals that were neither a wrong password nor Apple's limit
+        // (an unknown answer, no connection) use up no tries.
+        let errors = [
+            s("a", now - 2 * 3_600_000, Some(Outcome::Error)),
+            s("a", now - 3 * 3_600_000, Some(Outcome::Error)),
+        ];
+        assert!(decide(&l, "a", &errors, now).is_ok());
         // A sign-in still under way counts too.
         let running: Vec<_> = (0..5).map(|i| s("a", now - i, None)).collect();
         assert!(decide(&l, "a", &running, now).is_err());

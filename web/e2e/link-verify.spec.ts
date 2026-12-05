@@ -162,7 +162,7 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(later).toEqual([])
     })
 
-    test('two wrong passwords: the server refuses more for a day', async ({ page }) => {
+    test('two wrong passwords: the server pauses for a day, and says so', async ({ page }) => {
       await open(page, '/accounts/a_meiling/verify?tweak=password-not-stored', 'admin')
       const password = page.getByLabel(zhT('Apple ID password'))
       for (let i = 0; i < 2; i += 1) {
@@ -180,8 +180,8 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
       await expect(page.getByRole('alert')).toHaveText(
         zhT(
-          'Apple is limiting sign-ins for this Apple ID. Wait {minutes} minutes before trying again; trying sooner can lock it.',
-          { minutes: '1,440' },
+          'Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID.',
+          { count: 2, hours: 24 },
         ),
       )
       await scan(page)

@@ -173,6 +173,34 @@ export const linkMessages = {
   throttled: msg(
     'Apple is limiting sign-ins for this Apple ID. Wait {minutes} minutes before trying again; trying sooner can lock it.',
   ),
+  /** `link.paused`: the server's own pauses, by `args.reason` and the time left. */
+  pausedPasswords: msg(
+    'Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID.',
+  ),
+  pausedPasswordsMinute: msg(
+    'Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minute. The wait keeps Apple from locking the Apple ID.',
+  ),
+  pausedPasswordsHour: msg(
+    'Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hour. The wait keeps Apple from locking the Apple ID.',
+  ),
+  pausedPasswordsHours: msg(
+    'Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID.',
+  ),
+  pausedAppleId: msg(
+    'Vault for iCloud paused signing in to this Apple ID after {count} sign-ins to it in the last hour. Try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID.',
+  ),
+  pausedAppleIdMinute: msg(
+    'Vault for iCloud paused signing in to this Apple ID after {count} sign-ins to it in the last hour. Try again in {minutes} minute. The wait keeps Apple from locking the Apple ID.',
+  ),
+  pausedHost: msg(
+    'Vault for iCloud paused signing in to Apple after {count} sign-ins in the last hour, for all Apple IDs together. Try again in {minutes} minutes. The wait keeps Apple from limiting sign-ins from here.',
+  ),
+  pausedHostMinute: msg(
+    'Vault for iCloud paused signing in to Apple after {count} sign-ins in the last hour, for all Apple IDs together. Try again in {minutes} minute. The wait keeps Apple from limiting sign-ins from here.',
+  ),
+  refused: msg(
+    "Apple refused this sign-in with code {appleCode}, which Vault for iCloud doesn't know. Sign in at icloud.com to see why, then try again.",
+  ),
   codeWrong: msg(
     'That code is not right. Check the digits shown on the device and enter them again.',
   ),
