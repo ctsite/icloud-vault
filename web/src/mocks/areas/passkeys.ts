@@ -278,7 +278,7 @@ async function recordUse(
 }
 
 /** The password given as proof, checked as the server does: a lock first, a wrong one counts. */
-function confirmPassword(
+export function confirmPassword(
   kit: Pick<MockKit, 'problem' | 'audit' | 'validation'>,
   db: MockDb,
   user: MockUser,
@@ -414,10 +414,15 @@ export function handlers(kit: MockKit): HttpHandler[] {
         // A complete sign-in: user verification is a second factor, so no TOTP step.
         // The password's failure count and lock stay as they are.
         const now = Date.now()
+        // A new sign-in ends signing in as someone else.
+        if (kit.actingAs(db)) kit.endActing(db, 'signed_out')
         db.session.userId = user.id
         db.session.state = 'authenticated'
         db.session.signedInAt = now
         db.session.elevatedUntil = 0
+        db.session.confirmedAt = now
+        db.session.confirmedWith = 'passkey'
+        db.session.lastActiveAt = now
         user.lastLoginAt = now
         kit.rotate(db)
         kit.audit(db, {
@@ -433,13 +438,14 @@ export function handlers(kit: MockKit): HttpHandler[] {
       }),
     ),
 
-    // Confirming it's the signed-in user: a challenge with their passkeys for this host.
+    // Confirming it's the signed-in user: a challenge with their passkeys for this host
+    // (the super administrator's own while signed in as someone).
     http.post(
       `${base}/session/elevate/options`,
       route(({ request }) => {
-        const found = signedIn()
-        if ('error' in found) return found.error
-        const { db, user } = found
+        const db = kit.store.get()
+        const user = kit.self(db)
+        if (!user) return kit.problem(401, 'auth.unauthenticated')
         const state = passkeysState(db)
         const { rpId } = party(request)
         const mine = state.passkeys.filter((p) => p.userId === user.id && p.rpId === rpId)

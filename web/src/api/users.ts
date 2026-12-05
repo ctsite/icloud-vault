@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 
 import { accountKeys, accountsApi, invalidateAccounts } from './accounts'
 import { auditKeys } from './audit'
-import { apiRequest, setCsrfToken, type RequestOptions } from './client'
+import { apiRequest, applySession, type RequestOptions } from './client'
 import { queryKeys } from './queries'
 import type {
   Count,
@@ -175,7 +175,7 @@ export function useTransferSuperAdmin() {
   return useMutation({
     mutationFn: (body: TransferWith) => usersApi.transfer(body),
     onSuccess: (session) => {
-      setCsrfToken(session.csrfToken)
+      applySession(session)
       client.setQueryData(queryKeys.session, session)
       invalidateUsers(client)
       invalidateAccounts(client)

@@ -1,7 +1,7 @@
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 
-import { api, onUnauthenticated, setCsrfToken } from './client'
+import { api, onUnauthenticated, onUserChanged, setCsrfToken } from './client'
 import { ApiError, errorMessage, fieldMessage } from './errors'
 
 import i18n from '@/i18n'
@@ -107,6 +107,36 @@ describe('the API client against the mock API', () => {
     expect(broken).toMatchObject({ status: 500, code: 'server.error' })
   })
 
+  it("sends the page's user and reports once when the session is someone else", async () => {
+    mock.reset('super-admin', 'acting-meiling')
+    const session = await api.session.get()
+    expect(session.user?.id).toBe('u_meiling')
+    let seen: Request | undefined
+    mock.server.events.on('request:start', ({ request }) => {
+      if (new URL(request.url).pathname === '/api/v1/accounts') seen ??= request
+    })
+    await api.accounts.list()
+    expect(seen?.headers.get('X-Session-User')).toBe('u_meiling')
+
+    const listener = vi.fn()
+    const stop = onUserChanged(listener)
+    // It ended after an hour without activity: every request after that is refused, told once.
+    mock.tweak('acting-ends-idle')
+    await expect(api.accounts.list()).rejects.toMatchObject({
+      status: 409,
+      code: 'auth.user_changed',
+    })
+    await expect(api.attention.get()).rejects.toMatchObject({ code: 'auth.user_changed' })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledWith({ name: 'Ming Wang', reason: 'idle' })
+    // Once the page reads the session, requests go through as Ming.
+    const mine = await api.session.get()
+    expect(mine.user?.id).toBe('u_ming')
+    expect(mine.impersonator ?? null).toBeNull()
+    await expect(api.accounts.list()).resolves.toBeTruthy()
+    stop()
+  })
+
   it('narrows accounts to what the user may see', async () => {
     mock.reset('user')
     await api.session.get()
@@ -114,6 +144,12 @@ describe('the API client against the mock API', () => {
     expect(mine.items.map((a) => a.id)).toEqual(['a_hua'])
     // The super administrator too sees only what is theirs or shared with them.
     mock.reset('super-admin')
+    // The page reads the session again: requests made for the user before are refused.
+    await expect(api.accounts.list()).rejects.toMatchObject({
+      status: 409,
+      code: 'auth.user_changed',
+    })
+    await api.session.get()
     const seen = await api.accounts.list()
     expect(seen.items.map((a) => a.id)).not.toContain('a_dad')
     expect(seen.items.find((a) => a.id === 'a_meiling')?.access).toBe('viewer')

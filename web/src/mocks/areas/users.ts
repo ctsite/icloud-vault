@@ -7,6 +7,7 @@
  */
 import { http, HttpResponse, type HttpHandler } from 'msw'
 
+import { actingAs, beginActing, endActing } from '../acting'
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { areaState, type MockKit } from '../kit'
 
@@ -68,8 +69,16 @@ function seed(db: MockDb): UsersState {
     // Made with a temporary password and never used.
     u_qiang: null,
   }
+  // The last use (any request but the website's polls), as the Users mockup draws it.
+  const lastActive: Record<string, number | null> = {
+    u_ming: now - minute,
+    u_meiling: past(0, 8, 15, now),
+    u_hua: past(0, 2, 36, now),
+    u_qiang: null,
+  }
   for (const user of db.users) {
     if (user.lastLoginAt === undefined) user.lastLoginAt = lastLogin[user.id] ?? null
+    if (user.lastActiveAt === undefined) user.lastActiveAt = lastActive[user.id] ?? null
   }
   return {
     createdAt: {
@@ -640,6 +649,20 @@ export function handlers(kit: MockKit): HttpHandler[] {
 }
 
 /** Named changes to a fresh state, for screenshots and tests (`?mock=admin&tweak=<name>`). */
+/** Ming, the super administrator, signed in as `personId` `minutesAgo` minutes ago. */
+function actAs(db: MockDb, personId: string, minutesAgo: number) {
+  const admin = db.users.find((u) => u.role === 'super_admin')
+  const person = db.users.find((u) => u.id === personId)
+  if (!admin || !person || db.session.state !== 'authenticated') return
+  if (actingAs(db)) return
+  const at = Date.now() - minutesAgo * minute
+  db.session.userId = admin.id
+  db.session.confirmedAt = at
+  db.session.confirmedWith = 'password'
+  beginActing(db, admin, person, at)
+  db.session.lastActiveAt = Date.now()
+}
+
 export const tweaks: Record<string, (db: MockDb) => void> = {
   /**
    * As the Users mockup draws it: Meiling also sees Hua's iCloud (Hua gave her
@@ -656,9 +679,45 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     const qiang = db.users.find((u) => u.id === 'u_qiang')
     if (qiang) {
       qiang.lastLoginAt = past(12, 19, 30, now)
+      qiang.lastActiveAt = past(12, 19, 42, now)
       qiang.mustChangePassword = false
     }
   },
+  /** The super administrator (Ming) signed in as Meiling, an administrator, ten minutes ago. */
+  'acting-meiling': (db) => actAs(db, 'u_meiling', 10),
+  /** The super administrator (Ming) signed in as Hua, a user, ten minutes ago. */
+  'acting-hua': (db) => actAs(db, 'u_hua', 10),
+  /** Ming confirmed his password three minutes ago: beginning asks for nothing. */
+  'confirmed-recently': (db) => {
+    db.session.confirmedAt = Date.now() - 3 * minute
+    db.session.confirmedWith = 'password'
+  },
+  /** No confirmation counts any more: beginning asks for the password or a passkey. */
+  'not-confirmed': (db) => {
+    db.session.confirmedAt = 0
+    db.session.confirmedWith = null
+  },
+  /** Ming went back to his own account in another tab. */
+  'acting-ends-stopped': (db) => endActing(db, 'stopped'),
+  /** Signing in as someone ended after an hour without activity. */
+  'acting-ends-idle': (db) => endActing(db, 'idle'),
+  /** The super administrator role moved to someone else meanwhile. */
+  'acting-ends-role': (db) => endActing(db, 'role_transferred'),
+  /** The person was disabled by another administrator. */
+  'acting-ends-disabled': (db) => {
+    const person = db.users.find((u) => u.id === db.session.userId)
+    if (person && actingAs(db)) person.disabled = true
+    endActing(db, 'user_disabled')
+  },
+  /** The person was deleted by another administrator. */
+  'acting-ends-deleted': (db) => {
+    const id = db.session.userId
+    if (!actingAs(db)) return
+    endActing(db, 'user_deleted')
+    db.users = db.users.filter((u) => u.id !== id)
+  },
+  /** In another tab, Ming began signing in as Meiling. */
+  'acting-starts': (db) => actAs(db, 'u_meiling', 0),
   /** Hua is disabled. */
   'hua-disabled': (db) => {
     const hua = db.users.find((u) => u.id === 'u_hua')

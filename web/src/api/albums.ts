@@ -5,7 +5,7 @@
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { apiRequest, setCsrfToken, type RequestOptions } from './client'
+import { apiRequest, applySession, type RequestOptions } from './client'
 import { libraryKeys } from './library'
 import { queryKeys } from './queries'
 import type {
@@ -97,7 +97,7 @@ export const albumsApi = {
     const body = typeof proof === 'string' ? { password: proof } : proof
     const session = await apiRequest<Session>('POST', '/session/elevate', body)
     // The server renews the session, and with it the CSRF token.
-    setCsrfToken(session.csrfToken)
+    applySession(session)
     return session
   },
 }

@@ -6,7 +6,7 @@
 import { http, HttpResponse, sse, type HttpResponseResolver } from 'msw'
 
 import { areaHandlers } from './areas'
-import { confirmPasskey, passkeyCount } from './areas/passkeys'
+import { confirmPasskey, confirmPassword, passkeyCount } from './areas/passkeys'
 import { preferencesRefusal } from './areas/personal'
 import { validChat, validEmail } from './areas/system'
 import { accountFiles, filesProgress } from './areas/files'
@@ -24,6 +24,14 @@ import {
   type MockUser,
 } from './db'
 import { publish, subscribe } from './events'
+import {
+  actingAs,
+  actingIdleMs,
+  beginActing,
+  confirmation,
+  endActing,
+  unavailableWhileActing,
+} from './acting'
 import { moveBrief, tickFolders } from './folders'
 import { progressBody, tick } from './sync-sim'
 import type { AuditInput, MockKit, MockStore } from './kit'
@@ -44,8 +52,7 @@ import type {
   SetupStatus,
   UserSummary,
 } from '@/api/types'
-import { actingAuditMessages, userMessages, type ActingEndReason } from '@/api/types'
-import { unavailableWhileImpersonating } from '@/api/generated/server'
+import { userMessages } from '@/api/types'
 import { errorMessages, notificationMessages } from '@/i18n/server-messages'
 
 export type { MockStore } from './kit'
@@ -182,71 +189,6 @@ function sessionBody(db: MockDb): Session {
     superAdministrator: null,
     pendingUsername: null,
   }
-}
-
-/** The super administrator while signed in as someone else (the session's own user); null otherwise. */
-export function actingAs(db: MockDb): MockUser | null {
-  const id = db.session.impersonatorId
-  if (!id || db.session.state !== 'authenticated') return null
-  return db.users.find((u) => u.id === id) ?? null
-}
-
-/** How long a confirmation counts (a sign-in, `POST /session/elevate`, a start's confirmation). */
-export const confirmationMs = 15 * 60_000
-/** Signing in as someone ends after this long without activity. */
-export const actingIdleMs = 60 * 60_000
-
-/** The session's own user's last proof that still counts, if any. */
-export function confirmation(db: MockDb): { at: number; with: 'password' | 'passkey' } | null {
-  const now = Date.now()
-  const at = db.session.confirmedAt ?? 0
-  if (at > now - confirmationMs) return { at, with: db.session.confirmedWith ?? 'password' }
-  return null
-}
-
-/**
- * Ends signing in as someone else: the session is the super administrator's
- * again, the hidden area closes, and the end is audited with its reason.
- */
-export function endActing(db: MockDb, reason: ActingEndReason) {
-  const admin = actingAs(db)
-  const person = db.users.find((u) => u.id === db.session.userId)
-  if (!admin) return
-  const since = db.session.actingSince ?? Date.now()
-  db.nextId += 1
-  db.audit.push({
-    id: `au_${db.nextId}`,
-    at: Date.now(),
-    actorUserId: admin.id,
-    actorName: admin.username,
-    action: 'auth.impersonation_end',
-    message: actingAuditMessages[reason],
-    args: {
-      actor: admin.username,
-      target: person?.username ?? '',
-      ...(reason === 'idle' ? { minutes: actingIdleMs / 60_000 } : {}),
-    },
-    accountId: null,
-    targetType: 'user',
-    targetId: person?.id ?? null,
-    detail: { reason, since, ...(reason === 'idle' ? { minutes: actingIdleMs / 60_000 } : {}) },
-  })
-  db.session.userId = admin.id
-  db.session.impersonatorId = null
-  db.session.actingSince = 0
-  db.session.elevatedUntil = 0
-  db.session.changeReason = reason
-}
-
-/** Whether `METHOD /api/v1/path` answers `403 auth.impersonating` while signed in as someone else. */
-const blockedWhileActing = unavailableWhileImpersonating.map((operation) => {
-  const [method = '', path = ''] = operation.split(' ')
-  const pattern = path.replace(/\{[^}]+\}/g, '[^/]+')
-  return { method, path: new RegExp(`^${pattern}$`) }
-})
-
-export function unavailableWhileActing(method: string, pathname: string): boolean {
-  return blockedWhileActing.some((b) => b.method === method && b.path.test(pathname))
 }
 
 /** What a signed-in user must do first, as the server decides it. */
@@ -564,8 +506,10 @@ export function createHandlers(store: MockStore) {
       const poll = ['GET /session', 'GET /events', 'GET /attention', 'GET /notifications'].includes(
         operation,
       )
+      let endedNow = false
       if (actingAs(db) && !poll && now - (db.session.lastActiveAt ?? now) > actingIdleMs) {
         endActing(db, 'idle')
+        endedNow = true
         store.save()
       }
       const exempt = ['GET /session', 'DELETE /session', 'DELETE /session/impersonation'].includes(
@@ -573,7 +517,8 @@ export function createHandlers(store: MockStore) {
       )
       const pageUser = request.headers.get('X-Session-User')
       const user = signedIn(db)
-      if (!exempt && pageUser && user && pageUser !== user.id) {
+      // The request that finds it over by itself is refused as if it carried the header.
+      if (!exempt && user && (endedNow || (pageUser && pageUser !== user.id))) {
         return problem(409, 'auth.user_changed', {
           message: userMessages.userChanged,
           args: { name: user.displayName, reason: db.session.changeReason ?? null },
@@ -581,6 +526,8 @@ export function createHandlers(store: MockStore) {
       }
       if (!poll) {
         db.session.lastActiveAt = now
+        // The person's own last use; the super administrator signed in as them doesn't count.
+        if (user && !actingAs(db)) user.lastActiveAt = now
         store.save()
       }
       if (actingAs(db) && user && unavailableWhileActing(request.method, path)) {
@@ -725,6 +672,73 @@ export function createHandlers(store: MockStore) {
         db.session.changeReason = null
         rotate(db)
         return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    // The super administrator signs in as someone else (docs/api/users.md).
+    http.post(
+      `${base}/users/:id/impersonate`,
+      route(async ({ request, params }) => {
+        const db = store.get()
+        const user = signedIn(db)
+        if (!user) return problem(401, 'auth.unauthenticated')
+        // While signed in as someone, the caller is the person.
+        const own = actingAs(db) ?? user
+        if (own.role !== 'super_admin') return problem(403, 'auth.forbidden')
+        const person = db.users.find((u) => u.id === params.id)
+        if (!person) return problem(404, 'not_found')
+        if (person.id === own.id) {
+          return problem(409, 'user.impersonate_self', { message: userMessages.impersonateSelf })
+        }
+        if (person.disabled) {
+          return problem(409, 'user.impersonate_disabled', {
+            message: userMessages.impersonateDisabled,
+          })
+        }
+        if (actingAs(db)) {
+          return problem(403, 'auth.impersonating', {
+            message: userMessages.impersonating,
+            args: { name: user.displayName },
+          })
+        }
+        const body = await readJson<{ password: string; passkey: unknown }>(request)
+        const now = Date.now()
+        if (body.passkey !== undefined) {
+          const refused = await confirmPasskey({ problem, audit }, db, own, body.passkey)
+          if (refused) return refused
+          db.session.confirmedAt = now
+          db.session.confirmedWith = 'passkey'
+        } else if (body.password !== undefined) {
+          // Counted towards the super administrator's sign-in lock, as every confirmation.
+          const refused = confirmPassword(kit, db, own, body.password)
+          if (refused) return refused
+          audit(db, {
+            actor: own,
+            action: 'auth.elevate',
+            message: '{actor} confirmed their password.',
+            args: { actor: own.username },
+            targetType: 'user',
+            targetId: own.id,
+            detail: { method: 'password' },
+          })
+          db.session.confirmedAt = now
+          db.session.confirmedWith = 'password'
+        } else if (!confirmation(db)) {
+          return problem(403, 'auth.reauth_required')
+        }
+        beginActing(db, own, person, now)
+        return HttpResponse.json(sessionBody(db))
+      }),
+    ),
+
+    // Back to the super administrator's own account; nothing to do when not signed in as anyone.
+    http.delete(
+      `${base}/session/impersonation`,
+      route(() => {
+        const db = store.get()
+        if (!signedIn(db)) return problem(401, 'auth.unauthenticated')
+        if (actingAs(db)) endActing(db, 'stopped')
+        return HttpResponse.json(sessionBody(db))
       }),
     ),
 

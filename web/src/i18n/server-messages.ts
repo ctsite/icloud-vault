@@ -149,4 +149,59 @@ export const notificationMessages = {
       "{moved} of {total} photos are in Recently Deleted in iCloud. Try the rest again on the account's page.",
     ),
   },
+  // An account's folders moved, or did not (the body by `params.reason`).
+  'account.folder_moved': {
+    title: msg('The folders of {account} moved'),
+    body: msg(
+      'They are now in {folder}. Update backup jobs or other programs that used the old place.',
+    ),
+  },
+  'account.folder_move_failed': {
+    title: msg('The folders of {account} did not move'),
+    body: msg(
+      'The file system refused a step of the move, so nothing moved. The account syncs in its old place. Try again, or choose another account folder.',
+    ),
+  },
+  'account.folder_move_failed.target_exists': {
+    title: msg('The folders of {account} did not move'),
+    body: msg(
+      "{path} already exists and is not this account's folder, so nothing moved. The account syncs in its old place. Rename or move that folder, or choose another account folder.",
+    ),
+  },
+  'account.folder_move_failed.cross_device': {
+    title: msg('The folders of {account} did not move'),
+    body: msg(
+      'The folders are not on the same volume, so they cannot just be renamed. Nothing moved; the account syncs in its old place. Choose an account folder on the same volume as the photos.',
+    ),
+  },
+  'account.folder_move_failed.symlink': {
+    title: msg('The folders of {account} did not move'),
+    body: msg(
+      'There is a symbolic link on the path ({path}), so the real place is not certain. Nothing moved; the account syncs in its old place. Use the real path for the account folder.',
+    ),
+  },
+  'account.folder_move_failed.name_taken': {
+    title: msg('The folders of {account} did not move'),
+    body: msg(
+      'The old folder already holds {name}, the name the move needs, so nothing moved. The account syncs in its old place. Rename that entry, or choose another account folder.',
+    ),
+  },
+  'account.folder_move_failed.source_missing': {
+    title: msg('The folders of {account} did not move'),
+    body: msg(
+      '{path} is not there, so nothing moved. Check that its volume is mounted, then try again.',
+    ),
+  },
+  'account.folder_move_failed.target_in_use': {
+    title: msg('The folders of {account} did not move'),
+    body: msg(
+      "{path} overlaps another account's folders, so nothing moved. The account syncs in its old place. Choose another account folder.",
+    ),
+  },
+  'account.folder_move_failed.undo_failed': {
+    title: msg('The folders of {account} did not move'),
+    body: msg(
+      "Moving the folders stopped half way and could not be undone. The account does not sync until its folders are put right; see the account's page.",
+    ),
+  },
 } as const

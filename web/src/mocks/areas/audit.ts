@@ -391,6 +391,91 @@ function history(now: number): MockAuditEntry[] {
     targetId: 'u_ming',
     detail: { second_factor: null },
   })
+  // Ming signed in as Hua yesterday evening, and it ended after an hour without activity.
+  const huaSince = past(1, 19, 58, now)
+  add({
+    ...ming,
+    at: huaSince,
+    action: 'auth.impersonation_start',
+    message: '{actor} signed in as {target}.',
+    args: { actor: 'ming', target: 'hua' },
+    targetType: 'user',
+    targetId: 'u_hua',
+  })
+  add({
+    ...ming,
+    actingAsUserId: 'u_hua',
+    actingAsName: 'hua',
+    at: past(1, 20, 7, now),
+    action: 'account.sign_in',
+    message: '{actor} signed in to Apple for an iCloud account.',
+    args: { actor: 'ming' },
+    accountId: 'a_hua',
+  })
+  add({
+    ...ming,
+    at: past(1, 21, 12, now),
+    action: 'auth.impersonation_end',
+    message: '{actor} stopped signing in as {target} after {minutes} minutes without activity.',
+    args: { actor: 'ming', target: 'hua', minutes: 60 },
+    targetType: 'user',
+    targetId: 'u_hua',
+    detail: { reason: 'idle', minutes: 60, since: huaSince },
+  })
+  // This morning Ming signed in as Meiling for 23 minutes, and went back himself.
+  const meilingSince = Math.min(past(0, 10, 18, now), now - 3 * hour)
+  add({
+    ...ming,
+    at: meilingSince,
+    action: 'auth.impersonation_start',
+    message: '{actor} signed in as {target}.',
+    args: { actor: 'ming', target: 'meiling' },
+    targetType: 'user',
+    targetId: 'u_meiling',
+  })
+  add({
+    ...ming,
+    actingAsUserId: 'u_meiling',
+    actingAsName: 'meiling',
+    at: meilingSince + 4 * minute,
+    action: 'assets.trash',
+    message: '{actor} removed {count} items of {account} from the vault.',
+    args: { actor: 'ming', count: 3, account: "Meiling's iCloud" },
+    accountId: 'a_meiling',
+    detail: { count: 3 },
+  })
+  add({
+    ...ming,
+    actingAsUserId: 'u_meiling',
+    actingAsName: 'meiling',
+    at: meilingSince + 11 * minute,
+    action: 'account.sign_in',
+    message: '{actor} signed in to Apple for an iCloud account.',
+    args: { actor: 'ming' },
+    accountId: 'a_meiling',
+  })
+  add({
+    ...ming,
+    at: meilingSince + 23 * minute,
+    action: 'auth.impersonation_end',
+    message: '{actor} stopped signing in as {target}.',
+    args: { actor: 'ming', target: 'meiling' },
+    targetType: 'user',
+    targetId: 'u_meiling',
+    detail: { reason: 'stopped', since: meilingSince },
+  })
+  // Meiling let Ming see Hua's iCloud (the users area's grant).
+  add({
+    ...meiling,
+    at: past(0, 1, 40, now),
+    action: 'access.grant',
+    message: '{actor} gave {target} access to an iCloud account.',
+    args: { actor: 'meiling', target: 'ming' },
+    accountId: 'a_hua',
+    targetType: 'user',
+    targetId: 'u_ming',
+    detail: { files: false },
+  })
   return drafts
     .sort((a, b) => a.at - b.at)
     .map((draft, index) => ({
@@ -418,6 +503,11 @@ const serverAction: Record<string, string> = {
   'account.viewer_grant': 'access.grant',
   'account.viewer_self_grant': 'access.self_grant',
   'account.viewer_revoke': 'access.revoke',
+}
+
+/** The beginning and end of signing in as someone. */
+function isActingMark(action: string): boolean {
+  return action === 'auth.impersonation_start' || action === 'auth.impersonation_end'
 }
 
 function sequence(id: string): number {
@@ -469,6 +559,12 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const params = new URL(request.url).searchParams
         const account = params.get('account')
         const actor = params.get('actor')
+        const actingAsParam = params.get('actingAs')
+        const person = params.get('person')
+        const acting = params.get('acting')
+        if (acting !== null && acting !== 'true' && acting !== 'false') {
+          return kit.problem(422, 'validation.failed')
+        }
         const action = params.get('action')
         const since = params.get('since')
         const before = params.get('before')
@@ -480,6 +576,19 @@ export function handlers(kit: MockKit): HttpHandler[] {
         const items = all
           .filter((e) => !account || e.accountId === account)
           .filter((e) => !actor || e.actorUserId === actor)
+          .filter((e) => !actingAsParam || e.actingAsUserId === actingAsParam)
+          .filter(
+            (e) =>
+              !person ||
+              e.actorUserId === person ||
+              e.actingAsUserId === person ||
+              (isActingMark(e.action) && e.targetId === person),
+          )
+          .filter(
+            (e) =>
+              acting === null ||
+              (acting === 'true') === (e.actingAsName !== null || isActingMark(e.action)),
+          )
           .filter((e) => !action || matchesAction(e.action, action))
           .filter((e) => sinceMs === null || Date.parse(e.at) >= sinceMs)
           .filter((e) => !before || sequence(e.id) < sequence(before))

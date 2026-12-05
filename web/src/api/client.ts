@@ -37,6 +37,46 @@ export function setCsrfToken(token: string | null): void {
   csrfToken = token
 }
 
+/**
+ * The user the page was made for (the `user.id` of the session it last
+ * read), sent as `X-Session-User` with every request, so a request made for
+ * someone the session no longer is gets `409 auth.user_changed` instead of
+ * acting as someone else.
+ */
+let pageUser: string | null = null
+
+/** Takes in a session the server answered: its CSRF token and its user. */
+export function applySession(session: Session): Session {
+  setCsrfToken(session.csrfToken)
+  pageUser = session.user?.id ?? null
+  changeReported = false
+  return session
+}
+
+/** Forgets the session the page knew (tests, between cases). */
+export function forgetSession(): void {
+  csrfToken = null
+  pageUser = null
+  changeReported = false
+}
+
+/** The session became someone else: `args.name` is who it is now, `args.reason` why. */
+export interface UserChange {
+  name: string
+  reason: string | null
+}
+
+type UserChangeListener = (change: UserChange) => void
+const userChangeListeners = new Set<UserChangeListener>()
+/** Reported once until the next session is taken in, however many requests find it. */
+let changeReported = false
+
+/** Called (once) when a request finds the session is someone else by now. */
+export function onUserChanged(listener: UserChangeListener): () => void {
+  userChangeListeners.add(listener)
+  return () => userChangeListeners.delete(listener)
+}
+
 type Listener = (error: ApiError) => void
 const restrictionCodes = new Set(['auth.password_change_required', 'auth.totp_enrollment_required'])
 const unauthenticatedListeners = new Set<Listener>()
@@ -115,6 +155,7 @@ async function send<T>(
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (isUnsafe(method) && csrfToken) headers['X-CSRF-Token'] = csrfToken
+  if (pageUser) headers['X-Session-User'] = pageUser
 
   let response: Response
   try {
@@ -140,6 +181,19 @@ async function send<T>(
       // The session changed under us (signed in elsewhere, expired): fetch a fresh token once.
       await getSession(options)
       return send<T>(method, path, body, options, true)
+    }
+    if (error.status === 409 && error.code === 'auth.user_changed') {
+      // Nothing was done; the page is someone else's by now. Not retried.
+      if (!changeReported) {
+        changeReported = true
+        const args = error.args as { name?: unknown; reason?: unknown }
+        const change = {
+          name: typeof args.name === 'string' ? args.name : '',
+          reason: typeof args.reason === 'string' ? args.reason : null,
+        }
+        for (const listener of userChangeListeners) listener(change)
+      }
+      throw error
     }
     if (
       (error.status === 401 && error.code === 'auth.unauthenticated') ||
@@ -171,8 +225,7 @@ export function apiRequest<T>(
 }
 
 function remember(session: Session): Session {
-  setCsrfToken(session.csrfToken)
-  return session
+  return applySession(session)
 }
 
 async function getSession(options?: RequestOptions): Promise<Session> {

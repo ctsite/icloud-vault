@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { auditKeys } from './audit'
-import { apiRequest, setCsrfToken, type RequestOptions } from './client'
+import { apiRequest, applySession, type RequestOptions } from './client'
 import { hasCode } from './errors'
 import { queryKeys } from './queries'
 import type {
@@ -35,7 +35,7 @@ export const passkeyKeys = {
 async function renewed(session: Promise<Session>): Promise<Session> {
   const value = await session
   // The server renews the session, and with it the CSRF token.
-  setCsrfToken(value.csrfToken)
+  applySession(value)
   return value
 }
 
