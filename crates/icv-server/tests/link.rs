@@ -590,7 +590,7 @@ async fn sign_ins_are_limited_also_across_restarts() {
     // This service pauses, not Apple; it says so, why and until when.
     assert_eq!((r.status, r.code()), (429, "link.paused"), "{}", r.text);
     assert!(r.header("retry-after").is_some());
-    assert_eq!(r.body["args"]["reason"], "wrong_passwords");
+    assert_eq!(r.body["args"]["reason"], "refused_sign_ins");
     assert_eq!(r.body["args"]["count"], 2);
     assert!(r.body["args"]["minutes"].as_u64().unwrap() > 60);
     assert!(r.body["args"]["retryAt"].as_str().unwrap().ends_with('Z'));
@@ -598,7 +598,7 @@ async fn sign_ins_are_limited_also_across_restarts() {
     assert_eq!(r.body["args"]["hours"], 24, "{}", r.text);
     assert_eq!(
         r.body["message"],
-        "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID."
+        "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID."
     );
     assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, 2);
     // The Apple ID counts in any case of letters.
@@ -661,38 +661,82 @@ async fn apples_refusals_are_read_from_its_answer() {
     let fake = fake_with(|_| {});
     let t = TestServer::with_fake(&fake, |_| {}).await;
     let root = t.setup().await;
-    // An unknown code: neither a wrong password nor locked. It carries the
-    // code and uses up none of the two tries.
-    for _ in 0..3 {
+    let refuse = |status: u16, code: Option<&str>| {
         fake.apple(|i| {
             i.fail_next(
                 AuthStep::SignInComplete,
-                AuthFault::ServiceError(401, "-20999".into()),
+                match code {
+                    Some(c) => AuthFault::ServiceError(status, c.into()),
+                    None => AuthFault::Status(status),
+                },
             );
         });
+    };
+    // An unknown code: the answer carries it (not Apple's message), and it
+    // counts as a wrong password does, since Apple's code for one may be
+    // this. After two, the next is paused here without asking Apple.
+    for _ in 0..2 {
+        refuse(401, Some("-20999"));
         let r = start(&root, link_body()).await;
         assert_eq!((r.status, r.code()), (409, "apple.refused"), "{}", r.text);
         assert_eq!(r.body["args"]["appleCode"], "-20999");
         assert!(!r.text.contains("made-up"), "{}", r.text);
     }
-    assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, 3);
-    // So the right password still reaches Apple.
     let r = start(&root, link_body()).await;
-    assert_eq!(r.status, 201, "{}", r.text);
-    assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, 4);
-    let session = r.body["id"].as_str().unwrap().to_owned();
-    root.delete(&session_path(&session)).await;
+    assert_eq!((r.status, r.code()), (429, "link.paused"), "{}", r.text);
+    assert_eq!(r.body["args"]["reason"], "refused_sign_ins");
+    assert_eq!(r.body["args"]["count"], 2);
+    assert_eq!(
+        r.body["message"],
+        "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID."
+    );
+    assert_eq!(fake.apple_stats(APPLE_ID).sign_ins, 2);
+
+    // One unknown code and one 401 without a reason: paused too.
+    let mixed = "mixed@example.invalid";
+    fake.add_apple_account(AppleAccount::new(mixed, APPLE_PASSWORD));
+    let body = json!({"appleId": mixed, "password": APPLE_PASSWORD});
+    refuse(401, Some("-20999"));
+    let r = start(&root, body.clone()).await;
+    assert_eq!(r.code(), "apple.refused", "{}", r.text);
+    refuse(401, None);
+    let r = start(&root, body.clone()).await;
+    assert_eq!(
+        r.body["fields"]["password"]["code"], "apple.wrong_password",
+        "{}",
+        r.text
+    );
+    let r = start(&root, body).await;
+    assert_eq!((r.status, r.code()), (429, "link.paused"), "{}", r.text);
+    assert_eq!(fake.apple_stats(mixed).sign_ins, 2);
+
+    // Apple's -20101 and a 401 without a reason: wrong passwords, paused.
+    let third = "third@example.invalid";
+    fake.add_apple_account(AppleAccount::new(third, APPLE_PASSWORD));
+    let body = json!({"appleId": third, "password": APPLE_PASSWORD});
+    refuse(401, Some("-20101"));
+    let r = start(&root, body.clone()).await;
+    assert_eq!(
+        r.body["fields"]["password"]["code"], "apple.wrong_password",
+        "{}",
+        r.text
+    );
+    refuse(401, None);
+    let r = start(&root, body.clone()).await;
+    assert_eq!(
+        r.body["fields"]["password"]["code"], "apple.wrong_password",
+        "{}",
+        r.text
+    );
+    let r = start(&root, body).await;
+    assert_eq!((r.status, r.code()), (429, "link.paused"), "{}", r.text);
+    assert_eq!(fake.apple_stats(third).sign_ins, 2);
 
     // A 401 saying locked is locked, and Apple is not asked again for a day.
     let other = "other@example.invalid";
     fake.add_apple_account(AppleAccount::new(other, APPLE_PASSWORD));
-    fake.apple(|i| {
-        i.fail_next(
-            AuthStep::SignInComplete,
-            AuthFault::ServiceError(401, "-20209".into()),
-        );
-    });
     let body = json!({"appleId": other, "password": APPLE_PASSWORD});
+    refuse(401, Some("-20209"));
     let r = start(&root, body.clone()).await;
     assert_eq!(
         (r.status, r.code()),
@@ -709,34 +753,6 @@ async fn apples_refusals_are_read_from_its_answer() {
     );
     assert!(r.header("retry-after").is_some());
     assert_eq!(fake.apple_stats(other).sign_ins, 1);
-
-    // A 401 without a reason is a wrong password, as is Apple's -20101.
-    let third = "third@example.invalid";
-    fake.add_apple_account(AppleAccount::new(third, APPLE_PASSWORD));
-    fake.apple(|i| i.fail_next(AuthStep::SignInComplete, AuthFault::Status(401)));
-    let body = json!({"appleId": third, "password": APPLE_PASSWORD});
-    let r = start(&root, body.clone()).await;
-    assert_eq!(
-        r.body["fields"]["password"]["code"], "apple.wrong_password",
-        "{}",
-        r.text
-    );
-    fake.apple(|i| {
-        i.fail_next(
-            AuthStep::SignInComplete,
-            AuthFault::ServiceError(401, "-20101".into()),
-        );
-    });
-    let r = start(&root, body.clone()).await;
-    assert_eq!(
-        r.body["fields"]["password"]["code"], "apple.wrong_password",
-        "{}",
-        r.text
-    );
-    // Those two count: the next is paused here.
-    let r = start(&root, body).await;
-    assert_eq!((r.status, r.code()), (429, "link.paused"), "{}", r.text);
-    assert_eq!(fake.apple_stats(third).sign_ins, 2);
 }
 
 #[tokio::test]

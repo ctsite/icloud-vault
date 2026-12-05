@@ -122,27 +122,25 @@ describe('the link mock', () => {
     expect(pausedAnswer).toMatchObject({
       status: 429,
       code: 'link.paused',
-      serverMessage: linkMessages.pausedPasswordsHours,
-      args: { reason: 'wrong_passwords', count: 2, minutes: 1440, hours: 24 },
+      serverMessage: linkMessages.pausedRefusedHours,
+      args: { reason: 'refused_sign_ins', count: 2, minutes: 1440, hours: 24 },
     })
     expect(Date.parse((pausedAnswer as ApiError).args.retryAt as string)).toBeGreaterThan(
       Date.now(),
     )
-    // A refusal with a code the server does not know is not a wrong password.
-    await expect(start('odd@example.com')).resolves.toMatchObject({
-      status: 409,
-      code: 'apple.refused',
-      args: { appleCode: '-20999' },
-    })
-    for (let i = 0; i < 4; i += 1) {
-      await expect(start('odd@example.com')).resolves.toMatchObject({ code: 'apple.refused' })
+    // A refusal with a code the server does not know says so, and counts as
+    // a wrong password does: after two, the server pauses.
+    for (let i = 0; i < 2; i += 1) {
+      await expect(start('odd@example.com')).resolves.toMatchObject({
+        status: 409,
+        code: 'apple.refused',
+        args: { appleCode: '-20999' },
+      })
     }
-    // Every sign-in counts towards five an hour for the Apple ID.
     await expect(start('odd@example.com')).resolves.toMatchObject({
       status: 429,
       code: 'link.paused',
-      serverMessage: linkMessages.pausedAppleId,
-      args: { reason: 'apple_id_sign_ins', count: 5 },
+      args: { reason: 'refused_sign_ins', count: 2 },
     })
     // Apple said it is locked: the server answers that itself for a day, without asking.
     await expect(start('locked@example.com')).resolves.toMatchObject({

@@ -155,7 +155,7 @@ pub fn key_of(code: &str) -> Key {
         "link.in_progress" => m::LINK_IN_PROGRESS,
         "link.too_many" => m::LINK_TOO_MANY,
         // One sentence per reason (see `apple_limits`); this is the first.
-        "link.paused" => m::LINK_PAUSED_PASSWORDS,
+        "link.paused" => m::LINK_PAUSED_REFUSED,
         "link.wrong_step" => m::LINK_WRONG_STEP,
         "link.resend_limit" => m::LINK_RESEND_LIMIT,
         "link.not_allowed" => m::LINK_NOT_ALLOWED,

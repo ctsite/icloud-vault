@@ -458,12 +458,12 @@ fn auth_error(e: &AuthError, typed: bool) -> (ApiError, Outcome) {
                 .retry_after(retry_after.unwrap_or(900)),
             Outcome::Throttled,
         ),
-        // Not counted as a wrong password: the two tries stay.
+        // Counted with wrong passwords: Apple's code for one may be this.
         AuthError::SignInRefused { codes, .. } => (
             ApiError::new(StatusCode::CONFLICT, "apple.refused")
                 .arg("appleCode", codes.join(", "))
                 .detail(e.to_string()),
-            Outcome::Error,
+            Outcome::Refused,
         ),
         other => (
             ApiError::new(StatusCode::BAD_GATEWAY, "apple.unavailable").detail(other.to_string()),
@@ -1047,7 +1047,7 @@ pub async fn finish_link(state: &AppState, session: &Arc<AppleSession>) {
 /// Signing in again without a person: the account's session ended and its
 /// password is stored. One sign-in with the stored password and the trust
 /// token; it never asks for a code (nobody would be there to type it),
-/// never runs again after a refused password, and runs at most once per
+/// never runs again after a refused sign-in, and runs at most once per
 /// [`crate::AppleLimits::unattended_every`]. Otherwise the account stays
 /// "needs signing in", and its owner was told.
 pub async fn after_session_ended(state: &AppState, account: AccountId) {

@@ -9,8 +9,10 @@
 //!
 //! * the Apple ID had [`AppleLimits::per_apple_id`] sign-ins within the
 //!   window, or the service as a whole [`AppleLimits::per_instance`];
-//! * its password was refused [`AppleLimits::wrong_passwords`] times
-//!   within [`AppleLimits::wrong_password_window`];
+//! * Apple refused signing in to it [`AppleLimits::wrong_passwords`]
+//!   times within [`AppleLimits::wrong_password_window`]: a wrong password,
+//!   or a refusal with a code whose meaning is not known (Apple's code for
+//!   a wrong password may be one of those);
 //! * Apple said it is locked, or asked to slow down, recently.
 //!
 //! The first two are this service's own pauses and say so (`429
@@ -38,6 +40,9 @@ pub enum Outcome {
     /// The password was right; a code is due.
     SecondFactor,
     WrongPassword,
+    /// The password check was refused with a code whose meaning is not
+    /// known; counted with wrong passwords, as it may be one.
+    Refused,
     Locked,
     Throttled,
     /// Anything else (an unexpected answer, no connection).
@@ -50,11 +55,22 @@ impl Outcome {
             Self::Ok => "ok",
             Self::SecondFactor => "second_factor",
             Self::WrongPassword => "wrong_password",
+            Self::Refused => "refused",
             Self::Locked => "locked",
             Self::Throttled => "throttled",
             Self::Error => "error",
         }
     }
+}
+
+/// Whether a recorded sign-in counts towards
+/// [`AppleLimits::wrong_passwords`]: Apple refused the password, or refused
+/// the sign-in with a code whose meaning is not known.
+fn refused(s: &AppleSignIn) -> bool {
+    matches!(
+        s.outcome.as_deref(),
+        Some(o) if o == Outcome::WrongPassword.as_str() || o == Outcome::Refused.as_str()
+    )
 }
 
 /// The key an Apple ID is counted under.
@@ -75,7 +91,7 @@ fn seconds_until(at: i64, now: i64) -> u64 {
 
 /// The technical details of the refusals: this service's own pauses
 /// (`link.paused`), then Apple's recorded answers.
-pub const PASSWORD_LIMIT: &str = "the password of this Apple ID was refused too often recently";
+pub const REFUSED_LIMIT: &str = "Apple refused signing in to this Apple ID too often recently";
 pub const APPLE_ID_LIMIT: &str = "this Apple ID was signed in to too often recently";
 pub const INSTANCE_LIMIT: &str = "this service signed in to Apple too often recently";
 pub const RECENTLY_LOCKED: &str = "Apple said this Apple ID is locked";
@@ -85,8 +101,9 @@ pub const RECENTLY_THROTTLED: &str = "Apple asked to slow down";
 /// of `429 link.paused`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pause {
-    /// Apple refused the Apple ID's password too often recently.
-    WrongPasswords,
+    /// Apple refused signing in to the Apple ID too often recently (wrong
+    /// passwords, or refusals it did not explain).
+    RefusedSignIns,
     /// The Apple ID was signed in to too often within the window.
     AppleIdSignIns,
     /// The whole service signed in to Apple too often within the window.
@@ -96,7 +113,7 @@ pub enum Pause {
 impl Pause {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::WrongPasswords => "wrong_passwords",
+            Self::RefusedSignIns => "refused_sign_ins",
             Self::AppleIdSignIns => "apple_id_sign_ins",
             Self::HostSignIns => "host_sign_ins",
         }
@@ -104,7 +121,7 @@ impl Pause {
 
     fn key(self) -> Key {
         match self {
-            Self::WrongPasswords => m::LINK_PAUSED_PASSWORDS,
+            Self::RefusedSignIns => m::LINK_PAUSED_REFUSED,
             Self::AppleIdSignIns => m::LINK_PAUSED_APPLE_ID,
             Self::HostSignIns => m::LINK_PAUSED_HOST,
         }
@@ -112,7 +129,7 @@ impl Pause {
 
     fn detail(self) -> &'static str {
         match self {
-            Self::WrongPasswords => PASSWORD_LIMIT,
+            Self::RefusedSignIns => REFUSED_LIMIT,
             Self::AppleIdSignIns => APPLE_ID_LIMIT,
             Self::HostSignIns => INSTANCE_LIMIT,
         }
@@ -169,14 +186,14 @@ pub fn decide(
     }
     let wrong: Vec<&&AppleSignIn> = mine
         .iter()
-        .filter(|s| s.outcome.as_deref() == Some(Outcome::WrongPassword.as_str()))
+        .filter(|s| refused(s))
         .filter(|s| s.at > now - ms(limits.wrong_password_window))
         .collect();
     if wrong.len() >= limits.wrong_passwords as usize {
         // The oldest of the last ones decides when another may go.
         let oldest = wrong[limits.wrong_passwords as usize - 1].at;
         return Err(paused(
-            Pause::WrongPasswords,
+            Pause::RefusedSignIns,
             wrong.len(),
             oldest + ms(limits.wrong_password_window),
             now,
@@ -251,7 +268,8 @@ pub async fn finish(state: &AppState, attempt: Attempt, outcome: Outcome) {
 
 /// Whether the service may sign in to Apple by itself for an account
 /// (once per [`AppleLimits::unattended_every`], never after a refused
-/// password within the window), besides the limits above.
+/// sign-in within the window, whatever Apple's code), besides the limits
+/// above.
 pub async fn unattended_allowed(state: &AppState, apple_id: &str, account: AccountId) -> bool {
     let limits = state.options().apple_limits;
     let now = state.now_ms();
@@ -263,13 +281,23 @@ pub async fn unattended_allowed(state: &AppState, apple_id: &str, account: Accou
     else {
         return false;
     };
-    let recent_auto = all.iter().any(|s| {
+    unattended_decide(&limits, account, &all, now)
+}
+
+/// [`unattended_allowed`] from the Apple ID's recorded sign-ins.
+fn unattended_decide(
+    limits: &crate::state::AppleLimits,
+    account: AccountId,
+    mine: &[AppleSignIn],
+    now: i64,
+) -> bool {
+    let recent_auto = mine.iter().any(|s| {
         s.account == Some(account) && s.user.is_none() && s.at > now - ms(limits.unattended_every)
     });
-    let refused = all
+    let refusals = mine
         .iter()
-        .any(|s| s.outcome.as_deref() == Some(Outcome::WrongPassword.as_str()));
-    !recent_auto && !refused
+        .any(|s| refused(s) && s.at > now - ms(limits.wrong_password_window));
+    !recent_auto && !refusals
 }
 
 /// Forgets sign-ins older than every window.
@@ -360,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn refused_passwords_locks_and_throttling_stop_further_tries() {
+    fn refused_sign_ins_locks_and_throttling_stop_further_tries() {
         let l = AppleLimits::default();
         let now = 10_000_000_000;
         // Newest first, as the catalog lists them.
@@ -369,15 +397,15 @@ mod tests {
             s("a", now - 10 * 3_600_000, Some(Outcome::WrongPassword)),
         ];
         let e = decide(&l, "a", &two, now).unwrap_err();
-        assert_eq!(e.detail.as_deref(), Some(PASSWORD_LIMIT));
+        assert_eq!(e.detail.as_deref(), Some(REFUSED_LIMIT));
         assert_eq!(
             (e.status, e.code),
             (StatusCode::TOO_MANY_REQUESTS, "link.paused")
         );
-        assert_eq!(e.message.args["reason"], "wrong_passwords");
+        assert_eq!(e.message.args["reason"], "refused_sign_ins");
         assert_eq!(e.message.args["count"], 2);
         // The first went 10 hours ago: 14 hours left, said in hours.
-        assert_eq!(e.message.message, m::LINK_PAUSED_PASSWORDS_HOURS.text());
+        assert_eq!(e.message.message, m::LINK_PAUSED_REFUSED_HOURS.text());
         assert_eq!(e.message.args["hours"], 14);
         assert_eq!(e.message.args["retryAt"], rfc3339(now + 14 * 3_600_000));
         assert!(e.message.missing().is_empty());
@@ -392,7 +420,7 @@ mod tests {
             ),
         ];
         let e = decide(&l, "a", &old, now).unwrap_err();
-        assert_eq!(e.message.message, m::LINK_PAUSED_PASSWORDS.text());
+        assert_eq!(e.message.message, m::LINK_PAUSED_REFUSED.text());
         assert_eq!(e.message.args["minutes"], 30);
         // Apple's own answers, as Apple gave them.
         let locked = [s("a", now - 3_600_000, Some(Outcome::Locked))];
@@ -404,8 +432,22 @@ mod tests {
         let e = decide(&l, "a", &throttled, now).unwrap_err();
         assert_eq!(e.code, "apple.throttled");
         assert_eq!(e.detail.as_deref(), Some(RECENTLY_THROTTLED));
-        // Refusals that were neither a wrong password nor Apple's limit
-        // (an unknown answer, no connection) use up no tries.
+        // Refusals with a code whose meaning is not known count as wrong
+        // passwords do, alone or together with one.
+        for pair in [
+            [Outcome::Refused, Outcome::Refused],
+            [Outcome::Refused, Outcome::WrongPassword],
+        ] {
+            let two = [
+                s("a", now - 2 * 3_600_000, Some(pair[0])),
+                s("a", now - 3 * 3_600_000, Some(pair[1])),
+            ];
+            let e = decide(&l, "a", &two, now).unwrap_err();
+            assert_eq!(e.message.args["reason"], "refused_sign_ins", "{pair:?}");
+            assert_eq!(e.message.args["count"], 2);
+        }
+        // Errors that were no refusal (an unexpected answer, no
+        // connection) use up no tries.
         let errors = [
             s("a", now - 2 * 3_600_000, Some(Outcome::Error)),
             s("a", now - 3 * 3_600_000, Some(Outcome::Error)),
@@ -414,6 +456,33 @@ mod tests {
         // A sign-in still under way counts too.
         let running: Vec<_> = (0..5).map(|i| s("a", now - i, None)).collect();
         assert!(decide(&l, "a", &running, now).is_err());
+    }
+
+    #[test]
+    fn signing_in_by_itself_stops_after_any_refusal() {
+        let l = AppleLimits::default();
+        let now = 10_000_000_000;
+        let account = AccountId::new(7);
+        let by_person = |at, o| AppleSignIn {
+            user: Some(UserId::new(1)),
+            ..s("a", at, o)
+        };
+        assert!(unattended_decide(&l, account, &[], now));
+        for o in [Outcome::WrongPassword, Outcome::Refused] {
+            let one = [by_person(now - 20 * 3_600_000, Some(o))];
+            assert!(!unattended_decide(&l, account, &one, now), "{o:?}");
+            // Not after the window.
+            let old = [by_person(now - 25 * 3_600_000, Some(o))];
+            assert!(unattended_decide(&l, account, &old, now), "{o:?}");
+        }
+        let other = [by_person(now - 3_600_000, Some(Outcome::Error))];
+        assert!(unattended_decide(&l, account, &other, now));
+        // Once per 12 hours by itself.
+        let auto = [AppleSignIn {
+            account: Some(account),
+            ..s("a", now - 3_600_000, Some(Outcome::Ok))
+        }];
+        assert!(!unattended_decide(&l, account, &auto, now));
     }
 
     #[test]

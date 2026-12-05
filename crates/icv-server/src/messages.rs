@@ -133,10 +133,10 @@ messages! {
     LINK_TOO_MANY = "Too many sign-ins to Apple are under way. Try again in {minutes} minutes.";
     LINK_TOO_MANY_ONE = "Too many sign-ins to Apple are under way. Try again in {minutes} minute.";
     // This service's own pauses, before Apple is asked (`link.paused`).
-    LINK_PAUSED_PASSWORDS = "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID.";
-    LINK_PAUSED_PASSWORDS_MINUTE = "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minute. The wait keeps Apple from locking the Apple ID.";
-    LINK_PAUSED_PASSWORDS_HOUR = "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hour. The wait keeps Apple from locking the Apple ID.";
-    LINK_PAUSED_PASSWORDS_HOURS = "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_REFUSED = "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_REFUSED_MINUTE = "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minute. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_REFUSED_HOUR = "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hour. The wait keeps Apple from locking the Apple ID.";
+    LINK_PAUSED_REFUSED_HOURS = "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID.";
     LINK_PAUSED_APPLE_ID = "Vault for iCloud paused signing in to this Apple ID after {count} sign-ins to it in the last hour. Try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID.";
     LINK_PAUSED_APPLE_ID_MINUTE = "Vault for iCloud paused signing in to this Apple ID after {count} sign-ins to it in the last hour. Try again in {minutes} minute. The wait keeps Apple from locking the Apple ID.";
     LINK_PAUSED_HOST = "Vault for iCloud paused signing in to Apple after {count} sign-ins in the last hour, for all Apple IDs together. Try again in {minutes} minutes. The wait keeps Apple from limiting sign-ins from here.";
@@ -597,12 +597,12 @@ pub fn waiting(key: &str, seconds: u64) -> Option<(Key, Option<(&'static str, u6
             Some(SYNC_TOO_SOON_DAYS),
         ),
         // A day at most, so always in hours.
-        k if k == LINK_PAUSED_PASSWORDS.text() => long_wait(
+        k if k == LINK_PAUSED_REFUSED.text() => long_wait(
             seconds,
             [
-                LINK_PAUSED_PASSWORDS_MINUTE,
-                LINK_PAUSED_PASSWORDS_HOUR,
-                LINK_PAUSED_PASSWORDS_HOURS,
+                LINK_PAUSED_REFUSED_MINUTE,
+                LINK_PAUSED_REFUSED_HOUR,
+                LINK_PAUSED_REFUSED_HOURS,
             ],
             None,
         ),
@@ -896,7 +896,7 @@ mod tests {
         let days = e("sync.too_soon", 2 * 86_400);
         assert_eq!(days.message.message, SYNC_TOO_SOON_DAYS.text());
         assert_eq!(days.message.args["days"], 2);
-        // This service's own pauses: the wrong passwords' lasts up to a
+        // This service's own pauses: the refused sign-ins' lasts up to a
         // day (minutes, then hours); the others an hour at most.
         let paused = |key: Key, s| {
             ApiError::new(StatusCode::TOO_MANY_REQUESTS, "link.paused")
@@ -905,18 +905,18 @@ mod tests {
         };
         assert_eq!(
             e("link.paused", 30).message.message,
-            LINK_PAUSED_PASSWORDS_MINUTE.text()
+            LINK_PAUSED_REFUSED_MINUTE.text()
         );
         assert_eq!(
             e("link.paused", 1_800).message.message,
-            LINK_PAUSED_PASSWORDS.text()
+            LINK_PAUSED_REFUSED.text()
         );
         let day = e("link.paused", 86_400);
-        assert_eq!(day.message.message, LINK_PAUSED_PASSWORDS_HOURS.text());
+        assert_eq!(day.message.message, LINK_PAUSED_REFUSED_HOURS.text());
         assert_eq!(day.message.args["hours"], 24);
         // Never in days.
         let longer = e("link.paused", 3 * 86_400);
-        assert_eq!(longer.message.message, LINK_PAUSED_PASSWORDS_HOURS.text());
+        assert_eq!(longer.message.message, LINK_PAUSED_REFUSED_HOURS.text());
         assert_eq!(longer.message.args["hours"], 72);
         for (key, minute) in [
             (LINK_PAUSED_APPLE_ID, LINK_PAUSED_APPLE_ID_MINUTE),

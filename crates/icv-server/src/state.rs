@@ -95,8 +95,9 @@ pub struct AppleLimits {
     /// Sign-ins of the whole service within `window`.
     pub per_instance: u32,
     pub window: Duration,
-    /// Wrong passwords per Apple ID within `wrong_password_window`; then
-    /// none until it has passed.
+    /// Refused sign-ins per Apple ID within `wrong_password_window` (wrong
+    /// passwords, and refusals with a code whose meaning is not known);
+    /// then none until it has passed.
     pub wrong_passwords: u32,
     pub wrong_password_window: Duration,
     /// After Apple said the Apple ID is locked, or asked to slow down.

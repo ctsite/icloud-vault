@@ -1344,28 +1344,28 @@
       "count",
       "hours"
     ],
-    "message": "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hour. The wait keeps Apple from locking the Apple ID."
+    "message": "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hour. The wait keeps Apple from locking the Apple ID."
   },
   {
     "args": [
       "count",
       "hours"
     ],
-    "message": "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID."
+    "message": "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID."
   },
   {
     "args": [
       "count",
       "minutes"
     ],
-    "message": "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minute. The wait keeps Apple from locking the Apple ID."
+    "message": "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minute. The wait keeps Apple from locking the Apple ID."
   },
   {
     "args": [
       "count",
       "minutes"
     ],
-    "message": "Vault for iCloud paused signing in to this Apple ID after Apple refused its password {count} times in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID."
+    "message": "Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {minutes} minutes. The wait keeps Apple from locking the Apple ID."
   },
   {
     "args": [

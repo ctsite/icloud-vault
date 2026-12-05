@@ -89,7 +89,7 @@ pub enum AuthError {
     #[error("the Apple account is locked; it has to be unlocked at iforgot.apple.com")]
     AccountLocked { codes: Vec<String> },
     /// The sign-in was refused with service error codes whose meaning is
-    /// not known; not a wrong password.
+    /// not known (it may still be a wrong password).
     #[error("{step}: Apple refused the sign-in (HTTP {status}, service errors {codes:?})")]
     SignInRefused {
         step: &'static str,
@@ -1011,7 +1011,7 @@ fn service_error_codes(body: &Value) -> Vec<String> {
 
 /// A 401 from `signin/complete`: a wrong password when the body says so or
 /// names no reason, locked for `-20209`, and otherwise a refusal that
-/// carries Apple's codes (so it is not counted as a wrong password).
+/// carries Apple's codes.
 fn sign_in_refused(resp: &Response) -> AuthError {
     let codes = service_error_codes(&resp.json().unwrap_or(Value::Null));
     if codes.iter().any(|c| c == ERR_ACCOUNT_LOCKED) {
