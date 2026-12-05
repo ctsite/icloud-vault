@@ -490,11 +490,12 @@ FilesSelectionUpdate = FilesSelection, except `folders?: string[] | null`   // l
 - Changing the folders (`selection.folders` other than they are) is for
   those who see the account's files: an administrator who doesn't (neither
   the owner nor a viewer of the files) gets `403 auth.forbidden`. Nobody
-  gives themself access (accounts.md, "Nobody gives themself access"): the
-  owner, or another administrator, makes them a viewer of the photos and
-  files first. They may change the rest of the selection: the folders left
-  out, or sent as they are, stay (the website leaves them out unless they
-  changed).
+  gives themself access ([accounts.md](accounts.md), "Nobody gives themself
+  access"): the owner, or another administrator, makes them a viewer with
+  the files first (`PUT /accounts/{id}/viewers/{userId}` with
+  `files: true`). They may change the rest of the selection: the folders
+  left out, or sent as they are, stay (the website leaves them out unless
+  they changed).
 - Errors: `422 validation.failed` with `folder`: a `backup.*` code of the
   folder check, as for the photos folder ([link.md](link.md); `backup.in_use`
   when it overlaps another backup), or `files.folder_fixed`;
