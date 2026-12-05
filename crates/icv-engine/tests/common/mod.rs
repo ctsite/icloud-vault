@@ -166,6 +166,16 @@ impl Harness {
                     .backup_dir,
             ),
             Destination::Cache => self.cache.clone(),
+            Destination::SharedAlbums => PathBuf::from(
+                self.catalog()
+                    .reader()
+                    .unwrap()
+                    .account(self.account)
+                    .unwrap()
+                    .unwrap()
+                    .shared_albums_dir()
+                    .expect("an account folder"),
+            ),
         }
     }
 

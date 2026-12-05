@@ -82,7 +82,21 @@ pub(crate) struct EventDraft<'a> {
     pub payload: Value,
 }
 
-pub(crate) fn emit(conn: &Connection, draft: &EventDraft<'_>, now: i64) -> Result<EventId> {
+/// Writes an event. Nothing about an item of a shared album is written:
+/// other people's photos are not given to third parties (`None` then).
+pub(crate) fn emit(conn: &Connection, draft: &EventDraft<'_>, now: i64) -> Result<Option<EventId>> {
+    if let Some(asset) = draft.asset {
+        let shared: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM assets a JOIN libraries l ON l.id = a.library_id
+                                WHERE a.id = ?1
+                                  AND l.kind IN ('shared_collection', 'shared_stream'))",
+            )?
+            .query_row([asset], |r| r.get(0))?;
+        if shared {
+            return Ok(None);
+        }
+    }
     let uid = format!("evt_{}", random_hex(16)?);
     conn.prepare_cached(
         "INSERT INTO events (uid, kind, account_id, asset_id, run_id, hidden, payload, created_at)
@@ -98,7 +112,7 @@ pub(crate) fn emit(conn: &Connection, draft: &EventDraft<'_>, now: i64) -> Resul
         draft.payload.to_string(),
         now
     ])?;
-    Ok(EventId::new(conn.last_insert_rowid()))
+    Ok(Some(EventId::new(conn.last_insert_rowid())))
 }
 
 /// An event.

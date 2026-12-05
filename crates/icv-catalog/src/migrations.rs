@@ -125,6 +125,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "account_folders",
         sql: include_str!("../migrations/0019_account_folders.sql"),
     },
+    Migration {
+        version: 20,
+        name: "shared_albums",
+        sql: include_str!("../migrations/0020_shared_albums.sql"),
+    },
 ];
 
 /// The schema version this build writes.

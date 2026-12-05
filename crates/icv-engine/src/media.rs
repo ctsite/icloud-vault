@@ -24,11 +24,11 @@
 //! message saying which ("missing tool: ..."), and such jobs are queued
 //! again when the engine starts with the tools present.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use icv_catalog::{
-    AccountId, AssetId, DerivativeInput, DerivativeSource, DerivativeState, Destination, Exif,
-    FileId, FileKind, FileState, MediaFlags, MediaInputs, MediaKind, NewJob, Purpose, RetryPolicy,
+    Account, AccountId, AssetId, DerivativeInput, DerivativeSource, DerivativeState, Exif, FileId,
+    FileKind, FileState, MediaFlags, MediaInputs, MediaKind, NewJob, Purpose, RetryPolicy,
 };
 use icv_media::policy::{
     self, AssetKind, AssetResources, Choice, Operation, PolicyOptions, Rendition, Resource,
@@ -244,11 +244,8 @@ fn file_of(inputs: &MediaInputs, r: Rendition) -> Option<&icv_catalog::MediaFile
 }
 
 impl Engine {
-    fn file_path(&self, backup_dir: &Path, f: &icv_catalog::MediaFile) -> Option<PathBuf> {
-        let root = match f.destination {
-            Destination::Backup => backup_dir.to_path_buf(),
-            Destination::Cache => self.inner.config.cache_dir.clone(),
-        };
+    fn file_path(&self, acct: &Account, f: &icv_catalog::MediaFile) -> Option<PathBuf> {
+        let root = self.inner.library_root(acct, f.destination)?;
         fsx::check_no_links(&root, f.local_path.as_deref()?).ok()
     }
 
@@ -292,7 +289,6 @@ impl Engine {
             .db(move |c| c.reader()?.account(account))
             .await?
             .ok_or_else(|| EngineError::Invalid("no such account".into()))?;
-        let backup = PathBuf::from(&acct.backup_dir);
         let opts = PolicyOptions {
             browser: processor.config().browser,
             ..PolicyOptions::default()
@@ -330,7 +326,7 @@ impl Engine {
                     break;
                 }
                 if let Err(e) = self
-                    .plan_asset(account, asset, &processor, &opts, &backup, &mut report)
+                    .plan_asset(account, asset, &processor, &opts, &acct, &mut report)
                     .await
                 {
                     outcome = Some(Err(e));
@@ -367,7 +363,7 @@ impl Engine {
         asset: AssetId,
         processor: &MediaProcessor,
         opts: &PolicyOptions,
-        backup: &Path,
+        acct: &Account,
         report: &mut MediaReport,
     ) -> Result<()> {
         let inner = &self.inner;
@@ -423,7 +419,7 @@ impl Engine {
                     let Some(f) = file_of(&inputs, from) else {
                         continue;
                     };
-                    let Some(input) = self.file_path(backup, f) else {
+                    let Some(input) = self.file_path(acct, f) else {
                         continue;
                     };
                     let job = match op {
@@ -466,7 +462,7 @@ impl Engine {
         // The original's own metadata.
         if !inputs.has_exif
             && let Some(f) = file_of(&inputs, Rendition::Original)
-            && let Some(input) = self.file_path(backup, f)
+            && let Some(input) = self.file_path(acct, f)
         {
             let job = MediaJob::Metadata {
                 input,
@@ -847,7 +843,7 @@ impl Drop for AbortOnDrop {
 
 #[cfg(test)]
 mod tests {
-    use icv_catalog::{Area, MediaFile};
+    use icv_catalog::{Area, Destination, MediaFile};
     use icv_media::{Capabilities, MediaConfig, ToolPaths};
 
     use super::*;

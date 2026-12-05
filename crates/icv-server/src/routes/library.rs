@@ -94,6 +94,8 @@ pub struct ListParams {
 /// A list's parameters, read and checked.
 #[derive(Debug, Clone)]
 pub struct OwnedList {
+    pub shared_album: Option<LibraryId>,
+    pub shared_albums: bool,
     pub area: Area,
     pub order: ListOrder,
     pub accounts: Option<Vec<AccountId>>,
@@ -122,6 +124,8 @@ impl OwnedList {
             order: self.order,
             accounts: self.accounts.as_deref(),
             library: self.library,
+            shared_album: self.shared_album,
+            shared_albums: self.shared_albums,
             album: self.album,
             kind: self.kind,
             flag: self.flag,
@@ -283,6 +287,8 @@ impl ListParams {
             }
         };
         Ok(OwnedList {
+            shared_album: None,
+            shared_albums: false,
             area,
             order,
             accounts: parse_accounts(&self.accounts, &self.account),

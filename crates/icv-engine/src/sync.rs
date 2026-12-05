@@ -1499,10 +1499,18 @@ impl Drop for AbortOnDrop {
 }
 
 impl Inner {
-    pub(crate) fn library_root(&self, acct: &Account, dest: Destination) -> std::path::PathBuf {
+    /// The folder a destination's paths are relative to. `None` for the
+    /// shared albums of an account without its account folder (the older
+    /// layout): their files are not where they can be found then.
+    pub(crate) fn library_root(
+        &self,
+        acct: &Account,
+        dest: Destination,
+    ) -> Option<std::path::PathBuf> {
         match dest {
-            Destination::Backup => std::path::PathBuf::from(&acct.backup_dir),
-            Destination::Cache => self.config.cache_dir.clone(),
+            Destination::Backup => Some(std::path::PathBuf::from(&acct.backup_dir)),
+            Destination::Cache => Some(self.config.cache_dir.clone()),
+            Destination::SharedAlbums => acct.shared_albums_dir().map(std::path::PathBuf::from),
         }
     }
 }

@@ -25,9 +25,20 @@ use crate::ids::{AccountId, AssetId, DerivativeId, FileId, LibraryId, SyncRunId}
 use crate::ingest::{ApplyStats, Ctx, RemoteFile};
 use crate::model::{
     Area, CkDatabase, DerivativeSource, DerivativeState, Destination, FileKind, FileState,
-    MediaKind, Purpose, RetryPolicy, parse_word,
+    LibraryKind, MediaKind, Purpose, RetryPolicy, parse_word,
 };
 use crate::time::Day;
+
+/// A shared album's files (its renditions too) are downloaded only while
+/// the account syncs its shared albums and has its account folder, the
+/// album has a folder and is shared with the account now (the older
+/// kind's links cannot be looked up again once it is not).
+const SHARED_READY: &str = "(f.library_id NOT IN (SELECT id FROM libraries
+                               WHERE kind IN ('shared_collection', 'shared_stream'))
+     OR EXISTS (SELECT 1 FROM accounts acc JOIN shared_albums s ON s.library_id = f.library_id
+                WHERE acc.id = f.account_id AND acc.shared_albums = 1
+                  AND acc.base_dir IS NOT NULL AND s.folder IS NOT NULL
+                  AND s.unshared_at IS NULL))";
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Owner {
@@ -359,6 +370,11 @@ pub struct DownloadTask {
     /// The name of an album that asset is in (the first by name), for
     /// layouts that sort by album.
     pub album: Option<String>,
+    /// What the file's library is (a shared album's files are placed in
+    /// its folder, without the account's layout and filters).
+    pub library_kind: LibraryKind,
+    /// For a shared album: its folder in the shared-albums folder.
+    pub shared_folder: Option<String>,
 }
 
 /// One file of an asset, for planning its media work.
@@ -720,18 +736,19 @@ impl Writer<'_> {
             if ids.len() < limit {
                 let rest = limit - ids.len();
                 let more: Vec<FileId> = tx
-                    .prepare_cached(
+                    .prepare_cached(&format!(
                         "SELECT f.id FROM asset_files f
-                         WHERE f.account_id = ?1 AND f.destination = 'backup'
+                         WHERE f.account_id = ?1 AND f.destination IN ('backup', 'shared_albums')
                            AND ((f.state = 'pending' AND coalesce(f.next_attempt_at, 0) <= ?2)
                              OR (f.state = 'downloading' AND f.lease_until <= ?2))
+                           AND {SHARED_READY}
                            AND (f.asset_id IS NOT NULL
                                 OR EXISTS (SELECT 1 FROM masters m
                                            JOIN assets x ON x.library_id = m.library_id
                                                         AND x.master_record = m.record_name
                                            WHERE m.id = f.master_id))
-                         ORDER BY f.id LIMIT ?3",
-                    )?
+                         ORDER BY f.id LIMIT ?3"
+                    ))?
                     .query_map(params![account, now, crate::audit::limit(rest)], |r| {
                         r.get(0)
                     })?
@@ -740,13 +757,14 @@ impl Writer<'_> {
             }
             ids
         } else {
-            tx.prepare_cached(
-                "SELECT id FROM asset_files
-                 WHERE account_id = ?1
-                   AND ((state = 'pending' AND coalesce(next_attempt_at, 0) <= ?2)
-                     OR (state = 'downloading' AND lease_until <= ?2))
-                 ORDER BY destination = 'cache' DESC, id LIMIT ?3",
-            )?
+            tx.prepare_cached(&format!(
+                "SELECT f.id FROM asset_files f
+                 WHERE f.account_id = ?1
+                   AND ((f.state = 'pending' AND coalesce(f.next_attempt_at, 0) <= ?2)
+                     OR (f.state = 'downloading' AND f.lease_until <= ?2))
+                   AND {SHARED_READY}
+                 ORDER BY f.destination = 'cache' DESC, f.id LIMIT ?3"
+            ))?
             .query_map(params![account, now, crate::audit::limit(limit)], |r| {
                 r.get(0)
             })?
@@ -769,7 +787,8 @@ impl Writer<'_> {
                             coalesce(a.id, (SELECT min(x.id) FROM assets x
                                             WHERE x.library_id = f.library_id
                                               AND x.master_record = m.record_name)),
-                            coalesce(m.filename, am.filename)
+                            coalesce(m.filename, am.filename), l.kind,
+                            (SELECT s.folder FROM shared_albums s WHERE s.library_id = l.id)
                      FROM asset_files f
                      JOIN libraries l ON l.id = f.library_id
                      LEFT JOIN assets a ON a.id = f.asset_id
@@ -809,6 +828,8 @@ impl Writer<'_> {
                         media_kind: MediaKind::Unknown,
                         live: false,
                         album: None,
+                        library_kind: parse_word(&r.get::<_, String>(20)?, LibraryKind::parse)?,
+                        shared_folder: r.get(21)?,
                     })
                 })?;
             tasks.push(task);
@@ -1370,10 +1391,12 @@ impl Writer<'_> {
         let offset = i64::try_from(n.saturating_sub(1)).unwrap_or(i64::MAX);
         Ok(self
             .conn()
-            .prepare_cached(
-                "SELECT sort_key FROM assets WHERE account_id = ?1 AND area IN (0, 1)
-                 ORDER BY sort_key DESC LIMIT 1 OFFSET ?2",
-            )?
+            .prepare_cached(concat!(
+                "SELECT a.sort_key FROM assets a WHERE a.account_id = ?1 AND a.area IN (0, 1)
+                   AND ",
+                crate::model::in_photo_library!(),
+                " ORDER BY a.sort_key DESC LIMIT 1 OFFSET ?2"
+            ))?
             .query_row(params![account, offset], |r| r.get(0))
             .optional()?)
     }
@@ -1667,6 +1690,7 @@ impl Writer<'_> {
 
     /// Records what was read from an asset's file.
     pub fn put_exif(&mut self, asset: AssetId, e: &Exif, now: i64) -> Result<()> {
+        let places = self.places.clone();
         let tx = self.tx()?;
         tx.execute(
             "INSERT INTO asset_exif (asset_id, file_id, camera_make, camera_model, lens,
@@ -1719,6 +1743,44 @@ impl Writer<'_> {
             }
             other => Error::Sqlite(other),
         })?;
+        // A shared album's item without a capture time, time zone or place
+        // in its record (the older kind) takes them from its file.
+        let shared: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM assets a JOIN libraries l ON l.id = a.library_id
+                            WHERE a.id = ?1 AND l.kind IN ('shared_collection', 'shared_stream'))",
+            [asset],
+            |r| r.get(0),
+        )?;
+        if shared {
+            if let Some(t) = e.taken_at {
+                tx.execute(
+                    "UPDATE assets SET taken_at = ?2, tz_offset = coalesce(?3, tz_offset),
+                         sort_key = ?2 + coalesce(?3, tz_offset, 0) * 1000, updated_at = ?4
+                     WHERE id = ?1 AND (taken_at IS NULL OR (tz_offset IS NULL AND ?3 IS NOT NULL))",
+                    params![asset, t, e.tz_offset, now],
+                )?;
+            }
+            let placed = match (e.latitude, e.longitude) {
+                (Some(lat), Some(lon)) => {
+                    tx.execute(
+                        "UPDATE assets SET latitude = ?2, longitude = ?3, altitude = ?4,
+                             place_id = NULL, place_version = NULL, updated_at = ?5
+                         WHERE id = ?1 AND latitude IS NULL",
+                        params![asset, lat, lon, e.altitude, now],
+                    )? > 0
+                }
+                _ => false,
+            };
+            if placed && let Some(resolver) = places {
+                crate::places::name_asset(
+                    &tx,
+                    resolver.as_ref(),
+                    asset.get(),
+                    &mut std::collections::HashMap::new(),
+                )?;
+                crate::fts::reindex_asset(&tx, asset.get())?;
+            }
+        }
         tx.commit()?;
         Ok(())
     }

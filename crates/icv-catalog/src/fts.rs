@@ -118,7 +118,22 @@ pub(crate) fn reindex_asset(conn: &Connection, asset: i64) -> Result<()> {
         .prepare_cached("SELECT group_concat(text, ' ') FROM annotations WHERE asset_id = ?1")?
         .query_row([asset], |r| r.get(0))?;
     let keywords = parse_strings(keywords.as_deref()).join(" ");
-    let people = crate::people::names_of(conn, asset)?;
+    let mut people = crate::people::names_of(conn, asset)?;
+    // An item of a shared album: found by the album's name and by who
+    // added it.
+    let albums = match crate::shared_albums::search_text(conn, library, asset)? {
+        None => albums,
+        Some((album, contributor)) => {
+            if let Some(c) = contributor {
+                people = if people.is_empty() {
+                    c
+                } else {
+                    format!("{people} {c}")
+                };
+            }
+            album.or(albums)
+        }
+    };
     let prep = |s: Option<&str>| s.map(index_text).unwrap_or_default();
     conn.prepare_cached(
         "INSERT INTO assets_fts (rowid, title, description, keywords, filename, albums, places,

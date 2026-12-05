@@ -656,10 +656,22 @@ pub struct VaultItem {
 }
 
 fn media_item_of(conn: &Connection, asset: AssetId) -> Result<Option<MediaItem>> {
-    let row: Option<(AccountId, LibraryId, i64, i64, i64, i64, bool, Option<String>, String)> = conn
+    type Row = (
+        AccountId,
+        LibraryId,
+        i64,
+        i64,
+        i64,
+        i64,
+        bool,
+        Option<String>,
+        String,
+        Option<String>,
+    );
+    let row: Option<Row> = conn
         .prepare_cached(
             "SELECT a.account_id, a.library_id, a.area, a.sort_key, a.media_kind, a.flags, a.edited,
-                    a.master_record, acc.backup_dir
+                    a.master_record, acc.backup_dir, acc.base_dir
              FROM assets a JOIN accounts acc ON acc.id = a.account_id WHERE a.id = ?1",
         )?
         .query_row([asset], |r| {
@@ -673,10 +685,12 @@ fn media_item_of(conn: &Connection, asset: AssetId) -> Result<Option<MediaItem>>
                 r.get(6)?,
                 r.get(7)?,
                 r.get(8)?,
+                r.get(9)?,
             ))
         })
         .optional()?;
-    let Some((account, library, area, local_ms, kind, flags, edited, master, backup_dir)) = row
+    let Some((account, library, area, local_ms, kind, flags, edited, master, backup_dir, base_dir)) =
+        row
     else {
         return Ok(None);
     };
@@ -690,11 +704,14 @@ fn media_item_of(conn: &Connection, asset: AssetId) -> Result<Option<MediaItem>>
             .unwrap_or((None, None)),
         None => (None, None),
     };
-    let root_of = |dest: Destination| -> String {
-        if dest == Destination::Backup {
-            backup_dir.clone()
-        } else {
-            String::new()
+    let shared_dir = crate::accounts::shared_albums_dir_of(base_dir.as_deref());
+    // `None` for a shared album's file while the account has no account
+    // folder (the older layout): it cannot be found then.
+    let root_of = |dest: Destination| -> Option<String> {
+        match dest {
+            Destination::Backup => Some(backup_dir.clone()),
+            Destination::SharedAlbums => shared_dir.clone(),
+            Destination::Cache => Some(String::new()),
         }
     };
     let files: Vec<MediaFileRef> = conn
@@ -720,20 +737,23 @@ fn media_item_of(conn: &Connection, asset: AssetId) -> Result<Option<MediaItem>>
                 r.get::<_, Option<Vec<u8>>>(7)?,
             ))
         })?
-        .map(|row| {
-            row.map(
-                |(file, kind, of_master, destination, path, size, uti, sha256)| MediaFileRef {
-                    file,
-                    kind,
-                    of_master,
-                    destination,
-                    root: root_of(destination),
-                    path,
-                    size,
-                    uti,
-                    sha256,
-                },
-            )
+        .filter_map(|row| match row {
+            Ok((file, kind, of_master, destination, path, size, uti, sha256)) => {
+                root_of(destination).map(|root| {
+                    Ok(MediaFileRef {
+                        file,
+                        kind,
+                        of_master,
+                        destination,
+                        root,
+                        path,
+                        size,
+                        uti,
+                        sha256,
+                    })
+                })
+            }
+            Err(e) => Some(Err(e)),
         })
         .collect::<rusqlite::Result<_>>()?;
     let mut renditions = Vec::new();

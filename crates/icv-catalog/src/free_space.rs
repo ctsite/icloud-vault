@@ -243,6 +243,7 @@ const ITEM_SQL: &str = "
            min(CASE WHEN f.state = 'verified' THEN f.verified_at END)
     FROM assets a
     JOIN libraries l ON l.id = a.library_id AND l.removed_at IS NULL
+                    AND l.kind NOT IN ('shared_collection', 'shared_stream')
     LEFT JOIN masters m ON m.library_id = a.library_id AND m.record_name = a.master_record
     LEFT JOIN asset_files f ON f.destination = 'backup'
          AND (f.asset_id = a.id OR f.master_id = m.id)

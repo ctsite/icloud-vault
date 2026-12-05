@@ -83,6 +83,10 @@ pub struct AccountUpdate<'a> {
     pub options: Option<Value>,
     pub save_password: Option<bool>,
     pub enabled: Option<bool>,
+    /// The switch for the account's shared albums.
+    pub shared_albums: Option<bool>,
+    /// Whether its shared albums follow iCloud's deletions (from now on).
+    pub shared_follow: Option<bool>,
 }
 
 /// An account as stored, for its owner and the administrators.
@@ -133,6 +137,25 @@ pub struct Account {
     /// The files folder: `<base_dir>/files` with an account folder; with
     /// the older layout, set once files are turned on.
     pub files_dir: Option<String>,
+    /// Its shared albums are synced (the account's switch).
+    pub shared_albums: bool,
+    /// Its shared albums follow iCloud's deletions, and since when.
+    pub shared_follow: bool,
+    pub shared_follow_since: Option<i64>,
+}
+
+impl Account {
+    /// The shared-albums folder: `<base_dir>/shared-albums`. `None` while
+    /// the account has the older layout (its shared albums are not synced
+    /// then).
+    pub fn shared_albums_dir(&self) -> Option<String> {
+        shared_albums_dir_of(self.base_dir.as_deref())
+    }
+}
+
+/// The shared-albums folder of an account folder.
+pub fn shared_albums_dir_of(base: Option<&str>) -> Option<String> {
+    base.map(|b| format!("{}/{SHARED_ALBUMS_SUBFOLDER}", b.trim_end_matches('/')))
 }
 
 /// An account as a viewer sees it in the album: no settings.
@@ -338,7 +361,8 @@ const ACCOUNT_COLUMNS: &str = "a.id, a.display_name, a.apple_id, a.realm, a.back
      (SELECT g.user_id FROM account_access g WHERE g.account_id = a.id AND g.role = 'owner'),
      a.created_at, a.vault_mode, a.mirror_after_days, a.trash_days, a.deletions_held_at,
      a.status_since, a.status_code, a.status_args, a.signed_in_at, a.trust_expires_at,
-     a.mirror_since, a.last_verified_at, a.base_dir, a.base_custom, a.files_dir";
+     a.mirror_since, a.last_verified_at, a.base_dir, a.base_custom, a.files_dir,
+     a.shared_albums, a.shared_follow, a.shared_follow_since";
 
 fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let realm: String = r.get(3)?;
@@ -381,6 +405,9 @@ fn account_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         base_dir: r.get(28)?,
         base_custom: r.get(29)?,
         files_dir: r.get(30)?,
+        shared_albums: r.get(31)?,
+        shared_follow: r.get(32)?,
+        shared_follow_since: r.get(33)?,
     })
 }
 
@@ -577,6 +604,13 @@ impl Writer<'_> {
                  options         = coalesce(?7, options),
                  save_password   = coalesce(?8, save_password),
                  enabled         = coalesce(?9, enabled),
+                 shared_albums   = coalesce(?11, shared_albums),
+                 shared_follow_since = CASE
+                     WHEN ?12 IS NULL THEN shared_follow_since
+                     WHEN ?12 = 0 THEN NULL
+                     WHEN shared_follow = 1 THEN shared_follow_since
+                     ELSE ?10 END,
+                 shared_follow   = coalesce(?12, shared_follow),
                  updated_at      = ?10
              WHERE id = ?1",
             params![
@@ -589,7 +623,9 @@ impl Writer<'_> {
                 update.options.as_ref().map(Value::to_string),
                 update.save_password,
                 update.enabled,
-                now
+                now,
+                update.shared_albums,
+                update.shared_follow
             ],
         )
         .map_err(|e| conflict_on_unique(e, "this backup folder is already used"))?;
@@ -597,6 +633,15 @@ impl Writer<'_> {
             tx.execute(
                 "DELETE FROM account_secrets WHERE account_id = ?1 AND kind = 'password'",
                 [account],
+            )?;
+        }
+        if update.shared_follow == Some(false) {
+            // Nothing waits to be followed any more.
+            tx.execute(
+                "UPDATE shared_albums SET held_at = NULL, held_items = NULL, held_whole = 0,
+                     updated_at = ?2
+                 WHERE account_id = ?1 AND held_at IS NOT NULL",
+                params![account, now],
             )?;
         }
         let mut changed = serde_json::Map::new();
@@ -610,6 +655,8 @@ impl Writer<'_> {
             ("options", update.options.is_some()),
             ("save_password", update.save_password.is_some()),
             ("enabled", update.enabled.is_some()),
+            ("shared_albums", update.shared_albums.is_some()),
+            ("shared_follow", update.shared_follow.is_some()),
         ] {
             if set {
                 changed.insert(k.into(), Value::Bool(true));

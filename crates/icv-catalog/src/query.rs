@@ -16,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::accounts::SHARED_ALBUMS_SUBFOLDER;
 use crate::db::Reader;
 use crate::error::Result;
 use crate::files::Exif;
@@ -379,11 +380,12 @@ pub(crate) fn visible_asset(
         .query_row([asset], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
     Ok(row.and_then(|(account, library, hidden)| {
-        (scope.has_account(account) && (!hidden || scope.hidden)).then_some(VisibleAsset {
-            account,
-            library,
-            hidden,
-        })
+        (scope.has_account(account) && scope.has_library(library) && (!hidden || scope.hidden))
+            .then_some(VisibleAsset {
+                account,
+                library,
+                hidden,
+            })
     }))
 }
 
@@ -786,12 +788,15 @@ fn file_location(
     file: FileId,
 ) -> Result<Option<FileLocation>> {
     let row = conn
-        .prepare_cached(
-            "SELECT f.id, f.kind, f.destination, acc.backup_dir, f.local_path, f.local_size,
-                    f.sha256, f.uti, f.state
+        .prepare_cached(&format!(
+            "SELECT f.id, f.kind, f.destination,
+                    CASE f.destination WHEN 'shared_albums'
+                         THEN rtrim(acc.base_dir, '/') || '/{SHARED_ALBUMS_SUBFOLDER}'
+                         ELSE acc.backup_dir END,
+                    f.local_path, f.local_size, f.sha256, f.uti, f.state
              FROM asset_files f JOIN accounts acc ON acc.id = f.account_id
-             WHERE f.id = ?1 AND (f.asset_id = ?2 OR f.master_id = ?3)",
-        )?
+             WHERE f.id = ?1 AND (f.asset_id = ?2 OR f.master_id = ?3)"
+        ))?
         .query_row(params![file, asset, master], |r| {
             let kind: String = r.get(1)?;
             let dest: String = r.get(2)?;
@@ -800,7 +805,7 @@ fn file_location(
                 FileId::new(r.get(0)?),
                 parse_word(&kind, FileKind::parse)?,
                 parse_word(&dest, Destination::parse)?,
-                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(3)?,
                 r.get::<_, Option<String>>(4)?,
                 r.get::<_, Option<i64>>(5)?,
                 r.get::<_, Option<Vec<u8>>>(6)?,
@@ -813,6 +818,11 @@ fn file_location(
         return Ok(None);
     };
     let Some(relative_path) = path else {
+        return Ok(None);
+    };
+    // A shared album's file while the account has no account folder (the
+    // older layout) cannot be found.
+    let Some(backup_dir) = backup_dir else {
         return Ok(None);
     };
     if !matches!(state.as_str(), "downloaded" | "verified") {
@@ -830,7 +840,7 @@ fn file_location(
         file: id,
         kind,
         destination,
-        root: if destination == Destination::Backup {
+        root: if destination.is_kept() {
             backup_dir
         } else {
             String::new()
@@ -1234,7 +1244,10 @@ impl Reader<'_> {
             let Some((library, account, record, internal)) = row else {
                 return Ok(None);
             };
-            if internal || !scope.has_account(account) {
+            if internal
+                || !scope.has_account(account)
+                || !scope.libraries.iter().any(|l| l.id == library)
+            {
                 return Ok(None);
             }
             let limit = crate::audit::limit(limit);
@@ -1639,6 +1652,7 @@ mod tests {
         let scope = Scope {
             accounts: vec![AccountId::new(1)],
             libraries: Vec::new(),
+            shared_albums: Vec::new(),
             hidden: false,
             catalog_read: true,
             files_read: true,

@@ -1267,6 +1267,7 @@ fn configure(ctx: &Ctx, a: ConfigureArgs) -> Result<u8> {
             options: Some(serde_json::to_value(&options)?),
             save_password: None,
             enabled: a.enabled,
+            ..AccountUpdate::default()
         },
         now,
     )?;

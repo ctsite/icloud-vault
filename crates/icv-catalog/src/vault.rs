@@ -29,7 +29,8 @@ use crate::files;
 use crate::ids::{AccountId, AssetId, FileId, LibraryId, SyncRunId, UserId};
 use crate::ingest::{area_word, tombstone};
 use crate::model::{
-    Area, Destination, IcloudState, TrashReason, VaultMode, VaultPolicy, parse_word,
+    Area, Destination, IN_PHOTO_LIBRARY, IcloudState, TrashReason, VaultMode, VaultPolicy,
+    in_photo_library, parse_word,
 };
 use crate::notifications;
 use crate::query::{AssetSummary, Page, SUMMARY_COLUMNS, summary_from_row};
@@ -101,7 +102,9 @@ pub struct VaultOnly {
 /// trash; `extra` narrows them further, on `a`) and the bytes of their
 /// backup files, each file counted once (two items may share an original).
 fn vault_only_figures(c: &Connection, account: AccountId, extra: &str) -> Result<(i64, i64)> {
-    let only = format!("a.account_id = ?1 AND a.icloud_state <> 0 AND a.area <> 2{extra}");
+    let only = format!(
+        "a.account_id = ?1 AND a.icloud_state <> 0 AND a.area <> 2 AND {IN_PHOTO_LIBRARY}{extra}"
+    );
     let items: i64 = c.query_row(
         &format!("SELECT count(*) FROM assets a WHERE {only}"),
         [account],
@@ -371,13 +374,15 @@ impl Writer<'_> {
     ) -> Result<Vec<AssetId>> {
         Ok(self
             .conn()
-            .prepare_cached(
-                "SELECT id FROM assets WHERE account_id = ?1 AND icloud_state <> 0 AND area <> 2
-                   AND mirror_keep = 0 AND left_icloud_at <= ?2 AND id > ?3
-                   AND left_icloud_at >= (SELECT coalesce(mirror_since, 0) FROM accounts
-                                          WHERE id = ?1)
-                 ORDER BY id LIMIT ?4",
-            )?
+            .prepare_cached(concat!(
+                "SELECT a.id FROM assets a WHERE a.account_id = ?1 AND a.icloud_state <> 0
+                   AND a.area <> 2 AND a.mirror_keep = 0 AND a.left_icloud_at <= ?2
+                   AND a.id > ?3 AND ",
+                in_photo_library!(),
+                " AND a.left_icloud_at >= (SELECT coalesce(mirror_since, 0) FROM accounts
+                                           WHERE id = ?1)
+                 ORDER BY a.id LIMIT ?4"
+            ))?
             .query_map(
                 params![
                     account,
@@ -465,8 +470,12 @@ impl Writer<'_> {
         crate::accounts::require_admin_or_owner(&tx, actor, account)?;
         let kept = if keep {
             tx.execute(
-                "UPDATE assets SET mirror_keep = 1, updated_at = ?2
-                 WHERE account_id = ?1 AND icloud_state <> 0 AND area <> 2 AND mirror_keep = 0",
+                concat!(
+                    "UPDATE assets AS a SET mirror_keep = 1, updated_at = ?2
+                     WHERE a.account_id = ?1 AND a.icloud_state <> 0 AND a.area <> 2
+                       AND a.mirror_keep = 0 AND ",
+                    in_photo_library!()
+                ),
                 params![account, now],
             )?
         } else {
@@ -722,15 +731,23 @@ impl Reader<'_> {
     pub fn mirror_summary(&self, account: AccountId, left_before: i64) -> Result<MirrorSummary> {
         self.snapshot(|c| {
             let due: i64 = c.query_row(
-                "SELECT count(*) FROM assets WHERE account_id = ?1 AND icloud_state <> 0
-                   AND area <> 2 AND mirror_keep = 0 AND left_icloud_at <= ?2
-                   AND left_icloud_at >= (SELECT coalesce(mirror_since, 0) FROM accounts
-                                          WHERE id = ?1)",
+                concat!(
+                    "SELECT count(*) FROM assets a WHERE a.account_id = ?1
+                       AND a.icloud_state <> 0 AND a.area <> 2 AND a.mirror_keep = 0
+                       AND a.left_icloud_at <= ?2 AND ",
+                    in_photo_library!(),
+                    " AND a.left_icloud_at >= (SELECT coalesce(mirror_since, 0) FROM accounts
+                                               WHERE id = ?1)"
+                ),
                 params![account, left_before],
                 |r| r.get(0),
             )?;
             let library_items: i64 = c.query_row(
-                "SELECT count(*) FROM assets WHERE account_id = ?1 AND area IN (0, 1)",
+                concat!(
+                    "SELECT count(*) FROM assets a WHERE a.account_id = ?1
+                       AND a.area IN (0, 1) AND ",
+                    in_photo_library!()
+                ),
                 [account],
                 |r| r.get(0),
             )?;
@@ -789,11 +806,13 @@ impl Reader<'_> {
         limit: usize,
     ) -> Result<Vec<(AssetId, String, i64, IcloudState)>> {
         self.snapshot(|c| {
-            let mut stmt = c.prepare_cached(
-                "SELECT id, record_name, left_icloud_at, icloud_state FROM assets
-                 WHERE account_id = ?1 AND icloud_state <> 0 AND area <> 2 AND left_icloud_at >= ?2
-                 ORDER BY left_icloud_at DESC, id DESC LIMIT ?3",
-            )?;
+            let mut stmt = c.prepare_cached(concat!(
+                "SELECT a.id, a.record_name, a.left_icloud_at, a.icloud_state FROM assets a
+                 WHERE a.account_id = ?1 AND a.icloud_state <> 0 AND a.area <> 2
+                   AND a.left_icloud_at >= ?2 AND ",
+                in_photo_library!(),
+                " ORDER BY a.left_icloud_at DESC, a.id DESC LIMIT ?3"
+            ))?;
             Ok(stmt
                 .query_map(params![account, since, crate::audit::limit(limit)], |r| {
                     Ok((
@@ -852,7 +871,7 @@ impl Reader<'_> {
             let sql = format!(
                 "SELECT {SUMMARY_COLUMNS}, a.left_icloud_at FROM assets a
                  WHERE a.account_id IN ({}) AND a.icloud_state <> 0 AND a.area <> 2
-                   AND a.left_icloud_at >= ?{hidden}
+                   AND {IN_PHOTO_LIBRARY} AND a.left_icloud_at >= ?{hidden}
                    AND (a.left_icloud_at < ? OR (a.left_icloud_at = ? AND a.id < ?))
                  ORDER BY a.left_icloud_at DESC, a.id DESC LIMIT ?",
                 placeholders(accounts.len())

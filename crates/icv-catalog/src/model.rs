@@ -118,8 +118,37 @@ word_enum! {
         Primary = "primary",
         /// An iCloud Shared Photo Library (`SharedSync-<UUID>`).
         Shared = "shared",
+        /// A shared album of the newer kind: a CloudKit
+        /// `SharedCollection-<UUID>` zone (in the private database for the
+        /// album the account owns, in the shared database for one it
+        /// subscribes to).
+        SharedCollection = "shared_collection",
+        /// A shared album of the older kind (`sharedstreams`): the zone name
+        /// is the album's guid.
+        SharedStream = "shared_stream",
     }
 }
+
+impl LibraryKind {
+    /// One of iCloud's shared albums (not a photo library): kept apart from
+    /// the timeline and never shown to third parties.
+    pub fn is_shared_album(self) -> bool {
+        matches!(self, Self::SharedCollection | Self::SharedStream)
+    }
+}
+
+/// SQL, on an assets table aliased `a`: the item is in a photo library, not
+/// in a shared album. A literal, for `concat!`.
+macro_rules! in_photo_library {
+    () => {
+        "a.library_id NOT IN (SELECT id FROM libraries
+                              WHERE kind IN ('shared_collection', 'shared_stream'))"
+    };
+}
+pub(crate) use in_photo_library;
+
+/// [`in_photo_library!`] as a constant.
+pub(crate) const IN_PHOTO_LIBRARY: &str = in_photo_library!();
 
 word_enum! {
     /// Which resource of an asset a file is. The word is stored; later
@@ -154,6 +183,16 @@ word_enum! {
         Backup = "backup",
         /// The cache: renditions used only by the website.
         Cache = "cache",
+        /// The account's shared-albums folder: the files of its shared
+        /// albums.
+        SharedAlbums = "shared_albums",
+    }
+}
+
+impl Destination {
+    /// A folder of the account's backup (not the cache).
+    pub fn is_kept(self) -> bool {
+        !matches!(self, Self::Cache)
     }
 }
 

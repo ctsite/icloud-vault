@@ -128,7 +128,11 @@ impl Session {
 pub(crate) struct Scope {
     /// Sorted.
     pub accounts: Vec<AccountId>,
+    /// The photo libraries of those accounts (not their shared albums).
     pub libraries: Vec<ScopeLibrary>,
+    /// The shared albums of those accounts; none for API tokens (other
+    /// people's photos are not given to third parties).
+    pub shared_albums: Vec<ScopeSharedAlbum>,
     pub hidden: bool,
     pub catalog_read: bool,
     pub files_read: bool,
@@ -147,6 +151,28 @@ pub(crate) struct ScopeLibrary {
     pub id: LibraryId,
     pub account: AccountId,
     pub kind: LibraryKind,
+}
+
+/// A copy of a shared album the viewer may see: the album of one of the
+/// viewer's accounts. Two accounts with the same album have a copy each,
+/// with the same key.
+#[derive(Debug, Clone)]
+pub(crate) struct ScopeSharedAlbum {
+    pub library: LibraryId,
+    pub account: AccountId,
+    pub key: String,
+    /// Shared with its account now.
+    pub shared_now: bool,
+    /// Its account owns the album.
+    pub owned: bool,
+}
+
+impl ScopeSharedAlbum {
+    /// The order in which copies of one album are preferred: one still
+    /// shared, then the owner's, then the account linked first.
+    fn rank(&self) -> (bool, bool, AccountId, LibraryId) {
+        (!self.shared_now, !self.owned, self.account, self.library)
+    }
 }
 
 /// Narrowing a scope further, as requested by the caller. Accounts or
@@ -172,6 +198,50 @@ impl Scope {
             .filter(|l| n.library_kind.is_none_or(|k| k == l.kind))
             .map(|l| l.id)
             .collect()
+    }
+
+    /// Whether the library is one the viewer sees: a photo library or a
+    /// copy of a shared album.
+    pub fn has_library(&self, id: LibraryId) -> bool {
+        self.libraries.iter().any(|l| l.id == id) || self.shared_album(id).is_some()
+    }
+
+    /// A copy of a shared album the viewer sees.
+    pub fn shared_album(&self, id: LibraryId) -> Option<&ScopeSharedAlbum> {
+        self.shared_albums.iter().find(|s| s.library == id)
+    }
+
+    /// The copies of the shared album `key` the viewer sees (of these
+    /// accounts), the preferred one first.
+    pub fn copies_of(&self, key: &str, accounts: Option<&[AccountId]>) -> Vec<&ScopeSharedAlbum> {
+        let mut v: Vec<&ScopeSharedAlbum> = self
+            .shared_albums
+            .iter()
+            .filter(|s| s.key == key && accounts.is_none_or(|a| a.contains(&s.account)))
+            .collect();
+        v.sort_by_key(|s| s.rank());
+        v
+    }
+
+    /// One copy of each shared album the viewer sees (of these accounts):
+    /// the one that opens. Two accounts with the same album show it once.
+    pub fn shared_album_choice(&self, accounts: Option<&[AccountId]>) -> Vec<&ScopeSharedAlbum> {
+        let mut best: std::collections::BTreeMap<&str, &ScopeSharedAlbum> =
+            std::collections::BTreeMap::new();
+        for s in &self.shared_albums {
+            if accounts.is_some_and(|a| !a.contains(&s.account)) {
+                continue;
+            }
+            match best.get(s.key.as_str()) {
+                Some(b) if b.rank() <= s.rank() => {}
+                _ => {
+                    best.insert(&s.key, s);
+                }
+            }
+        }
+        let mut out: Vec<&ScopeSharedAlbum> = best.into_values().collect();
+        out.sort_by_key(|s| s.library);
+        out
     }
 
     /// Reads of metadata need `catalog:read` (users always have it).
@@ -303,7 +373,7 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
             )
         }
     };
-    let libraries = if accounts.is_empty() {
+    let libraries: Vec<ScopeLibrary> = if accounts.is_empty() {
         Vec::new()
     } else {
         let sql = format!(
@@ -321,9 +391,34 @@ pub(crate) fn resolve(conn: &Connection, viewer: &Viewer, now: i64) -> Result<Sc
         })?
         .collect::<rusqlite::Result<_>>()?
     };
+    let (shared, libraries): (Vec<ScopeLibrary>, Vec<ScopeLibrary>) = libraries
+        .into_iter()
+        .partition(|l| l.kind.is_shared_album());
+    // Third parties never see shared albums.
+    let shared_albums = if shared.is_empty() || matches!(viewer.principal, Principal::ApiToken(_)) {
+        Vec::new()
+    } else {
+        let sql = format!(
+            "SELECT library_id, account_id, album_key, unshared_at IS NULL, owned
+             FROM shared_albums WHERE library_id IN ({}) ORDER BY library_id",
+            placeholders(shared.len())
+        );
+        let mut stmt = conn.prepare_cached(&sql)?;
+        stmt.query_map(params_from_iter(shared.iter().map(|l| l.id)), |r| {
+            Ok(ScopeSharedAlbum {
+                library: r.get(0)?,
+                account: r.get(1)?,
+                key: r.get(2)?,
+                shared_now: r.get(3)?,
+                owned: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
     Ok(Scope {
         accounts,
         libraries,
+        shared_albums,
         hidden,
         catalog_read: perms.0,
         files_read: perms.1,

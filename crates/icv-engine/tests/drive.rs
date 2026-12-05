@@ -371,6 +371,7 @@ fn mirror_mode(h: &Harness, guard: serde_json::Value) {
                 options: Some(serde_json::json!({ "mass_deletion": guard })),
                 save_password: None,
                 enabled: None,
+                ..Default::default()
             },
             0,
         )

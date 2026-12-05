@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use icv_catalog::{AccountId, Destination, FileId};
+use icv_catalog::{Account, AccountId, Destination, FileId};
 use serde::Serialize;
 
 use crate::Engine;
@@ -36,7 +36,7 @@ impl Engine {
     pub async fn verify(&self, account: Option<AccountId>, quick: bool) -> Result<VerifyReport> {
         let inner = &self.inner;
         let mut report = VerifyReport::default();
-        let mut roots: HashMap<AccountId, PathBuf> = HashMap::new();
+        let mut roots: HashMap<AccountId, Option<Account>> = HashMap::new();
         let mut after: Option<FileId> = None;
         // An account whose folders are moving (or stopped half way) is left
         // alone: its files are not where the catalog says yet.
@@ -56,7 +56,9 @@ impl Engine {
                 if moving.contains(&f.account) {
                     continue;
                 }
-                let root = self.root_of(&f, &mut roots).await?;
+                let Some(root) = self.root_of(&f, &mut roots).await? else {
+                    continue;
+                };
                 self.check_file(&f, &root, quick, &mut report).await?;
             }
         }
@@ -86,42 +88,41 @@ impl Engine {
                     .stale_backup_files(account, verified_before, max_files)
             })
             .await?;
-        let mut roots: HashMap<AccountId, PathBuf> = HashMap::new();
+        let mut roots: HashMap<AccountId, Option<Account>> = HashMap::new();
         let mut bytes = 0u64;
         for f in files {
             if bytes >= max_bytes {
                 break;
             }
             bytes += f.size.and_then(|s| u64::try_from(s).ok()).unwrap_or(0);
-            let root = self.root_of(&f, &mut roots).await?;
+            let Some(root) = self.root_of(&f, &mut roots).await? else {
+                continue;
+            };
             self.check_file(&f, &root, false, &mut report).await?;
         }
         Ok(report)
     }
 
+    /// The folder of a file's destination; `None` when it cannot be found
+    /// (see [`Inner::library_root`]).
     async fn root_of(
         &self,
         f: &icv_catalog::LocalFile,
-        roots: &mut HashMap<AccountId, PathBuf>,
-    ) -> Result<PathBuf> {
-        Ok(match f.destination {
-            Destination::Cache => self.inner.config.cache_dir.clone(),
-            Destination::Backup => {
-                if let Some(r) = roots.get(&f.account) {
-                    r.clone()
-                } else {
-                    let a = f.account;
-                    let dir = self
-                        .inner
-                        .db(move |c| c.reader()?.account(a))
-                        .await?
-                        .map(|x| PathBuf::from(x.backup_dir))
-                        .unwrap_or_default();
-                    roots.insert(a, dir.clone());
-                    dir
-                }
+        accounts: &mut HashMap<AccountId, Option<Account>>,
+    ) -> Result<Option<PathBuf>> {
+        if f.destination == Destination::Cache {
+            return Ok(Some(self.inner.config.cache_dir.clone()));
+        }
+        let acct = match accounts.get(&f.account) {
+            Some(a) => a.clone(),
+            None => {
+                let a = f.account;
+                let acct = self.inner.db(move |c| c.reader()?.account(a)).await?;
+                accounts.insert(a, acct.clone());
+                acct
             }
-        })
+        };
+        Ok(acct.and_then(|a| self.inner.library_root(&a, f.destination)))
     }
 
     /// Checks one written file and records the verdict.

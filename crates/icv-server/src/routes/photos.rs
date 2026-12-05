@@ -21,8 +21,8 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use icv_catalog::{
-    Area, AssetId, Destination, FileId, FileKind, IcloudState, MediaFlags, MediaItem, MediaKind,
-    Purpose, RenditionFile,
+    Area, AssetId, FileId, FileKind, IcloudState, MediaFlags, MediaItem, MediaKind, Purpose,
+    RenditionFile,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -472,7 +472,7 @@ pub(crate) struct ArchiveEntry {
 fn backup_entries(state: &AppState, item: &MediaItem, names: &mut Names) -> Vec<ArchiveEntry> {
     item.files
         .iter()
-        .filter(|f| f.destination == Destination::Backup)
+        .filter(|f| f.destination.is_kept())
         .map(|f| ArchiveEntry {
             root: root_of(state, &f.root),
             path: f.path.clone(),
@@ -748,7 +748,7 @@ fn downloads_of(item: &MediaItem) -> Vec<DownloadOption> {
     let mut files: Vec<DownloadOption> = item
         .files
         .iter()
-        .filter(|f| f.destination == Destination::Backup)
+        .filter(|f| f.destination.is_kept())
         .filter_map(|f| {
             let variant = match (f.kind, f.of_master) {
                 (FileKind::Original, _) => "original",
@@ -862,9 +862,7 @@ fn detail_view(
                 verified_at: rfc3339_opt(f.verified_at),
                 removed_from_icloud: f.removed_from_icloud,
                 name: path.map(|p| base_name(p).to_owned()),
-                path: path
-                    .filter(|_| f.destination == Destination::Backup)
-                    .cloned(),
+                path: path.filter(|_| f.destination.is_kept()).cloned(),
                 url,
             }
         })
@@ -1049,11 +1047,7 @@ pub(crate) fn estimate(items: &[MediaItem]) -> Estimate {
         live_videos: 0,
     };
     for item in items {
-        for f in item
-            .files
-            .iter()
-            .filter(|f| f.destination == Destination::Backup)
-        {
+        for f in item.files.iter().filter(|f| f.destination.is_kept()) {
             match f.kind {
                 FileKind::Original | FileKind::OriginalAlt => e.original += f.size.unwrap_or(0),
                 FileKind::LiveVideo => e.live_videos += f.size.unwrap_or(0),
@@ -1097,7 +1091,7 @@ pub(crate) fn selection_entries(
                 if let Some(f) = item
                     .files
                     .iter()
-                    .find(|f| f.kind == kind && f.destination == Destination::Backup)
+                    .find(|f| f.kind == kind && f.destination.is_kept())
                 {
                     add(sendable_file(f), &mut names);
                 }
@@ -1116,7 +1110,7 @@ pub(crate) fn selection_entries(
             .or_else(|| {
                 item.files
                     .iter()
-                    .find(|f| f.kind == FileKind::LiveVideo && f.destination == Destination::Backup)
+                    .find(|f| f.kind == FileKind::LiveVideo && f.destination.is_kept())
                     .map(sendable_file)
             });
             if let Some(s) = live {

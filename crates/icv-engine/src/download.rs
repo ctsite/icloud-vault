@@ -106,6 +106,13 @@ pub(crate) struct UrlCache {
 /// library would otherwise hold them all).
 const URL_CACHE_LIMIT: usize = 50_000;
 
+/// A shared album's files keep the names Apple gives them (cleaned like
+/// the library's), in the album's folder.
+static FILE_NAME_ONLY: std::sync::LazyLock<crate::layout::Template> =
+    std::sync::LazyLock::new(|| {
+        crate::layout::Template::parse("{filename}").expect("a valid template")
+    });
+
 impl UrlCache {
     pub fn add_record(&self, record: &icv_icloud::photos::Record) {
         let urls = urls_of(record);
@@ -315,10 +322,20 @@ impl Downloader {
         }
     }
 
-    fn root(&self, dest: Destination) -> PathBuf {
+    /// The folder a destination's paths are relative to. The shared
+    /// albums' files are claimed only while the account has its account
+    /// folder (the catalog sees to it); without one there is none.
+    fn root(&self, dest: Destination) -> Option<PathBuf> {
+        self.inner.library_root(&self.account, dest)
+    }
+
+    /// Where the partial files of a destination are written: the shared
+    /// albums' next to the photos' (the same account folder), so that the
+    /// shared-albums folder holds nothing but albums.
+    fn work_root(&self, dest: Destination) -> Option<PathBuf> {
         match dest {
-            Destination::Backup => PathBuf::from(&self.account.backup_dir),
-            Destination::Cache => self.inner.config.cache_dir.clone(),
+            Destination::SharedAlbums => self.root(Destination::Backup),
+            other => self.root(other),
         }
     }
 
@@ -690,37 +707,39 @@ impl Downloader {
         Err(e)
     }
 
-    /// Where a file goes: its root and its path below it.
-    fn target(&self, task: &DownloadTask) -> (PathBuf, String) {
-        match task.destination {
-            Destination::Cache => (
-                self.root(Destination::Cache),
-                cache_rendition_path(
-                    self.account.id.get(),
-                    task.file.get(),
-                    task.kind,
-                    task.uti.as_deref(),
-                ),
+    /// Where a file goes: its root and its path below it. `None` when
+    /// it has no place now (a shared album's while the account has no
+    /// account folder).
+    fn target(&self, task: &DownloadTask) -> Option<(PathBuf, String)> {
+        let root = self.root(task.destination)?;
+        let item = task.asset_record.as_deref().unwrap_or(&task.record_name);
+        let facts = FileFacts {
+            local_ms: task.local_ms,
+            filename: task.filename.as_deref(),
+            kind: task.kind,
+            uti: task.uti.as_deref(),
+            album: task.album.as_deref(),
+            account: &self.account.display_name,
+            media: task.media_kind,
+            live: task.live,
+            item,
+        };
+        let rel = match task.destination {
+            Destination::Cache => cache_rendition_path(
+                self.account.id.get(),
+                task.file.get(),
+                task.kind,
+                task.uti.as_deref(),
             ),
-            Destination::Backup => {
-                let item = task.asset_record.as_deref().unwrap_or(&task.record_name);
-                let facts = FileFacts {
-                    local_ms: task.local_ms,
-                    filename: task.filename.as_deref(),
-                    kind: task.kind,
-                    uti: task.uti.as_deref(),
-                    album: task.album.as_deref(),
-                    account: &self.account.display_name,
-                    media: task.media_kind,
-                    live: task.live,
-                    item,
-                };
-                (
-                    self.root(Destination::Backup),
-                    self.settings.template.render(&facts),
-                )
-            }
-        }
+            Destination::Backup => self.settings.template.render(&facts),
+            // The album's folder and the name Apple gives the file.
+            Destination::SharedAlbums => format!(
+                "{}/{}",
+                task.shared_folder.as_deref()?,
+                FILE_NAME_ONLY.render(&facts)
+            ),
+        };
+        Some((root, rel))
     }
 
     async fn try_once(
@@ -730,7 +749,12 @@ impl Downloader {
         step: &mut &'static str,
     ) -> Result<(), Fail> {
         let cfg = &self.inner.config;
-        let (root, rel) = self.target(task);
+        let Some((root, rel)) = self.target(task) else {
+            return Err(Fail::Local("the file has no folder now".into()));
+        };
+        let Some(work_root) = self.work_root(task.destination) else {
+            return Err(Fail::Local("the file has no folder now".into()));
+        };
         let item = task
             .asset_record
             .clone()
@@ -756,7 +780,7 @@ impl Downloader {
             None => return Err(Fail::UrlExpired),
         };
         *step = "prepare";
-        let work = fsx::ensure_dir(&root, Path::new(WORK_DIR).join("partial").as_path())
+        let work = fsx::ensure_dir(&work_root, Path::new(WORK_DIR).join("partial").as_path())
             .map_err(|e| Fail::Local(format!("cannot create the work folder: {e}")))?;
         let partial_rel = format!("{WORK_DIR}/partial/{}.part", task.file.get());
         let partial = work.join(format!("{}.part", task.file.get()));
@@ -1228,8 +1252,10 @@ impl Downloader {
                 .db(move |c| c.writer()?.path_in_use(account, dest, &o2, file))
                 .await
                 .unwrap_or(true);
-            let root = self.root(task.destination);
-            if !used && let Ok(full) = fsx::check_no_links(&root, old) {
+            if !used
+                && let Some(root) = self.root(task.destination)
+                && let Ok(full) = fsx::check_no_links(&root, old)
+            {
                 let _ = fsx::remove_if_exists(&full);
                 if let Some(dir) = full.parent() {
                     fsx::prune_empty_dirs(&root, dir);
@@ -1244,7 +1270,10 @@ impl Downloader {
     pub async fn sweep_partials(&self) -> Result<usize> {
         let mut removed = 0;
         for dest in [Destination::Backup, Destination::Cache] {
-            let dir = self.root(dest).join(WORK_DIR).join("partial");
+            let Some(root) = self.work_root(dest) else {
+                continue;
+            };
+            let dir = root.join(WORK_DIR).join("partial");
             let Ok(entries) = fs::read_dir(&dir) else {
                 continue;
             };

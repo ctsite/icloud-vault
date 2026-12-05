@@ -14,9 +14,7 @@
 //! ([`MassDeletionGuard`](crate::config::MassDeletionGuard)) the account
 //! waits instead; confirming lets them go, dismissing keeps them for good.
 
-use icv_catalog::{
-    Account, AccountId, Actor, AssetId, Destination, SyncRunId, TrashReason, VaultMode,
-};
+use icv_catalog::{Account, AccountId, Actor, AssetId, SyncRunId, TrashReason, VaultMode};
 use serde::Serialize;
 
 use crate::Engine;
@@ -216,7 +214,11 @@ async fn purge_ids(
             continue;
         };
         for f in &plan.files {
-            let root = inner.library_root(acct, f.destination);
+            // A shared album's file while the account has the older
+            // layout cannot be found: it stays where it is.
+            let Some(root) = inner.library_root(acct, f.destination) else {
+                continue;
+            };
             match fsx::check_no_links(&root, &f.local_path) {
                 Ok(path) => {
                     if fsx::remove_if_exists(&path).map_err(|e| EngineError::io(&path, e))? {
@@ -230,7 +232,7 @@ async fn purge_ids(
                 Err(e) => return Err(EngineError::io(root.join(&f.local_path), e)),
             }
         }
-        let cache = inner.library_root(acct, Destination::Cache);
+        let cache = inner.config.cache_dir.clone();
         for d in &plan.derivatives {
             if let Ok(path) = fsx::check_no_links(&cache, d) {
                 let _ = fsx::remove_if_exists(&path);

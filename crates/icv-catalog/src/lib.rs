@@ -62,6 +62,7 @@ mod query;
 mod scope;
 mod server;
 mod settings;
+mod shared_albums;
 mod site;
 mod sql;
 pub mod time;
@@ -73,7 +74,7 @@ mod work;
 pub use accounts::{
     Account, AccountFolder, AccountUpdate, FILES_SUBFOLDER, Grant, Library, NewAccount,
     PHOTOS_SUBFOLDER, SETTING_USERS_MAY_LINK, SHARED_ALBUMS_SUBFOLDER, SealedSecret,
-    VisibleAccount, ZoneInput, subfolders,
+    VisibleAccount, ZoneInput, shared_albums_dir_of, subfolders,
 };
 pub use audit::{Actor, AuditAction, AuditEntry, AuditFilter, AuditRecord};
 pub use db::{Catalog, CatalogOptions, Reader, Writer, latest_schema_version, schema_version_of};
@@ -112,8 +113,8 @@ pub use impersonation::{
 };
 pub use ingest::{
     AlbumRecord, ApplyStats, AssetRecord, ChangeBatch, EnumerationCoverage, FaceCropRecord,
-    FaceRecord, Location, MasterRecord, MembershipRecord, PersonRecord, RawRecord, RecordChange,
-    RecordState, RemoteFile,
+    FaceRecord, Location, MasterRecord, MembershipRecord, OtherRecord, PersonRecord, RawRecord,
+    RecordChange, RecordState, RemoteFile, SharedItemFacts,
 };
 pub use list::{
     BucketList, ListBucket, ListFacets, ListGranularity, ListItem, ListOrder, ListPage, ListQuery,
@@ -137,6 +138,11 @@ pub use query::{
 };
 pub use scope::{Narrowing, Principal, Session, Viewer};
 pub use server::{AccountFigures, AppleSignIn, ChannelDelivery, FailureDetail, Subscription};
+pub use shared_albums::{
+    FollowAlbum, HeldAlbum, SHARED_ALBUM_HELD, SharedAlbumCard, SharedAlbumDetail,
+    SharedAlbumFacts, SharedAlbumRow, SharedAlbumsFigures, SharedBatch, SharedItemInfo,
+    SharedMember, strip_share_secrets,
+};
 pub use site::{
     AlbumPlace, AnnotationSource, AssetView, LabelSuggestion, MediaFileRef, MediaItem, Rendition,
     RenditionFile, SearchOptions, SharedLibrarySummary, Suggestions, VaultItem,

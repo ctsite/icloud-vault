@@ -51,6 +51,9 @@ pub enum ListOrder {
     /// An album's own order (iCloud's), first to last. Needs
     /// [`ListQuery::album`]; without one it is [`ListOrder::Taken`].
     Album,
+    /// When the item was added (to a shared album, or to the library),
+    /// newest first.
+    Added,
 }
 
 /// Media types a search asks for: an item matches when it is any of them.
@@ -79,6 +82,12 @@ pub struct ListQuery<'a> {
     /// Only this library (a shared library); one the viewer does not see
     /// is not found.
     pub library: Option<LibraryId>,
+    /// Only the items of this shared album (the id of any copy the viewer
+    /// sees); one the viewer does not see is not found.
+    pub shared_album: Option<LibraryId>,
+    /// Only items of shared albums (one copy of each album the viewer
+    /// sees) instead of the photo libraries. Never for API tokens.
+    pub shared_albums: bool,
     /// Only the items of this album; with [`ListOrder::Album`], in its
     /// order. Albums show the library area only.
     pub album: Option<AlbumId>,
@@ -121,6 +130,8 @@ impl Default for ListQuery<'_> {
             order: ListOrder::Taken,
             accounts: None,
             library: None,
+            shared_album: None,
+            shared_albums: false,
             album: None,
             kind: None,
             flag: None,
@@ -346,6 +357,11 @@ fn plan(
     {
         return Err(Error::NotFound("library"));
     }
+    if let Some(l) = q.shared_album
+        && scope.shared_album(l).is_none()
+    {
+        return Err(Error::NotFound("shared album"));
+    }
     let only: Vec<LibraryId>;
     let narrowing = Narrowing {
         accounts: q.accounts,
@@ -358,7 +374,29 @@ fn plan(
         },
         library_kind: None,
     };
-    let mut libraries = scope.libraries(&narrowing);
+    // Shared albums are their own lists: an album, or the search's part.
+    let mut libraries = match (q.shared_album, q.shared_albums) {
+        (Some(l), _) => vec![l],
+        (None, true) => scope
+            .shared_album_choice(q.accounts)
+            .iter()
+            .map(|s| s.library)
+            .collect(),
+        (None, false) => {
+            let mut l = scope.libraries(&narrowing);
+            // The trash holds what left shared albums too: every copy.
+            if area == Area::Trash && q.library.is_none() {
+                l.extend(
+                    scope
+                        .shared_albums
+                        .iter()
+                        .filter(|s| q.accounts.is_none_or(|a| a.contains(&s.account)))
+                        .map(|s| s.library),
+                );
+            }
+            l
+        }
+    };
     let mut cond = Conditions::default();
     cond.push("a.area = ?", [Sql::Integer(area.code())]);
     if !scope.hidden {
@@ -379,7 +417,11 @@ fn plan(
             return Err(Error::NotFound("album"));
         };
         // Folders hold albums, not items.
-        if internal || kind == Some(3) || !scope.has_account(account) {
+        if internal
+            || kind == Some(3)
+            || !scope.has_account(account)
+            || !scope.libraries.iter().any(|l| l.id == library)
+        {
             return Err(Error::NotFound("album"));
         }
         libraries.retain(|l| *l == library);
@@ -402,6 +444,7 @@ fn plan(
     };
     let key = match order {
         ListOrder::Taken | ListOrder::Album => "a.sort_key",
+        ListOrder::Added => "coalesce(a.added_at, a.sort_key)",
         ListOrder::Removed => {
             cond.push("a.trashed_at IS NOT NULL", []);
             "a.trashed_at"
@@ -414,7 +457,7 @@ fn plan(
     // The range of days, in the order's own time.
     let bound = |day: Day| -> Result<i64> {
         match order {
-            ListOrder::Taken | ListOrder::Album => Ok(day.start_ms()),
+            ListOrder::Taken | ListOrder::Album | ListOrder::Added => Ok(day.start_ms()),
             ListOrder::Removed | ListOrder::Left => {
                 local_day_start_utc(conn, day, q.utc_offset_min)
             }
@@ -939,9 +982,14 @@ fn read_buckets(
     }
     let (from, args) = plan.aggregate_source();
     let days: Vec<DayRow> = match order {
-        ListOrder::Taken | ListOrder::Album => {
+        ListOrder::Taken | ListOrder::Album | ListOrder::Added => {
+            let day = if order == ListOrder::Added {
+                DAY_NUMBER.replace("a.sort_key", "coalesce(a.added_at, a.sort_key)")
+            } else {
+                DAY_NUMBER.to_owned()
+            };
             let mut stmt = conn.prepare_cached(&format!(
-                "SELECT {DAY_NUMBER} AS d, count(*) {from} GROUP BY d ORDER BY d DESC"
+                "SELECT {day} AS d, count(*) {from} GROUP BY d ORDER BY d DESC"
             ))?;
             stmt.query_map(params_from_iter(args.iter()), |r| {
                 let n: i64 = r.get(0)?;
@@ -1198,6 +1246,7 @@ mod tests {
                     kind: crate::model::LibraryKind::Shared,
                 },
             ],
+            shared_albums: Vec::new(),
             hidden: false,
             catalog_read: true,
             files_read: true,

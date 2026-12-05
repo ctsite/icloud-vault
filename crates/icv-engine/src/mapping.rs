@@ -297,6 +297,7 @@ pub fn asset(a: &Asset, raw: Option<String>, versions: &Versions) -> AssetRecord
             })
         }),
         contributors: a.contributors.clone(),
+        shared: None,
         files: files(&a.resources, true, versions, gone),
         faces: a.faces.as_ref().map(faces_of).unwrap_or_default(),
         faces_version: a.faces_version,

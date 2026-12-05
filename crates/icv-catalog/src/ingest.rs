@@ -108,6 +108,33 @@ pub struct AssetRecord {
     /// better left out: they expire within minutes, work without any other
     /// credential while they last, and make up much of a record's size.
     pub raw: Option<String>,
+    /// In a shared album: what the album says about the item.
+    pub shared: Option<SharedItemFacts>,
+}
+
+/// What a shared album says about one of its items.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SharedItemFacts {
+    /// Who added it, as Apple names them (a member's id).
+    pub contributor: Option<String>,
+    /// Items added together share a batch.
+    pub batch: Option<String>,
+    /// When the batch was made (ms since the epoch).
+    pub batch_at: Option<i64>,
+    /// Its place in the album.
+    pub position: Option<i64>,
+    pub likes: Option<i64>,
+}
+
+/// A record the catalog keeps as received without reading it (a shared
+/// album's posts, settings and quota, ...).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherRecord {
+    pub record_name: String,
+    pub record_type: String,
+    pub change_tag: Option<String>,
+    /// JSON text, without keys and links.
+    pub raw: String,
 }
 
 /// A face in a photo. Positions are fractions of the picture as shown (the
@@ -236,6 +263,8 @@ pub enum RecordChange {
     Gone {
         record_name: String,
     },
+    /// Kept as received.
+    Other(Box<OtherRecord>),
 }
 
 /// A batch of changes for one library.
@@ -624,6 +653,18 @@ fn write_asset(
         Some(o) if o.area == Area::Trash => Area::Trash,
         _ => Area::of(a.hidden),
     };
+    // A shared album's item whose record has no capture time or place
+    // (the older kind) keeps what its file said.
+    let filled;
+    let a = match (&a.shared, old) {
+        (Some(_), Some(o))
+            if a.taken_at.is_none() || a.tz_offset.is_none() || a.location.is_none() =>
+        {
+            filled = with_file_facts(conn, o.id, a)?;
+            &filled
+        }
+        _ => a,
+    };
     let first_seen = old.map_or(ctx.now, |o| o.first_seen_at);
     let key = sort_key(a.taken_at, a.tz_offset, a.added_at, first_seen);
     let hash = visible_hash(a)?;
@@ -740,6 +781,9 @@ fn write_asset(
     )?;
     files::sync_files(conn, ctx, Owner::Asset(id), &a.files)?;
     crate::people::write_faces(conn, ctx.library, id, a)?;
+    if let Some(sh) = &a.shared {
+        crate::shared_albums::put_item(conn, ctx.library, id, sh)?;
+    }
     ctx.fts.insert(id);
     ctx.announce.insert(id);
 
@@ -766,6 +810,46 @@ fn write_asset(
         )?;
     }
     Ok(())
+}
+
+/// `a` with the capture time, time zone and place its file gave (kept in
+/// `asset_exif`) where the record has none.
+fn with_file_facts(conn: &Connection, asset: i64, a: &AssetRecord) -> Result<AssetRecord> {
+    let row: Option<(
+        Option<i64>,
+        Option<i64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+    )> = conn
+        .prepare_cached(
+            "SELECT taken_at, tz_offset, latitude, longitude, altitude FROM asset_exif
+             WHERE asset_id = ?1",
+        )?
+        .query_row([asset], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .optional()?;
+    let mut out = a.clone();
+    if let Some((taken, tz, lat, lon, alt)) = row {
+        // The file's time when the record has none, or when the record's
+        // has no time zone and the file's does.
+        if taken.is_some() && (out.taken_at.is_none() || (out.tz_offset.is_none() && tz.is_some()))
+        {
+            out.taken_at = taken;
+            out.tz_offset = tz.or(out.tz_offset);
+        }
+        if out.location.is_none()
+            && let (Some(latitude), Some(longitude)) = (lat, lon)
+        {
+            out.location = Some(Location {
+                latitude,
+                longitude,
+                altitude: alt,
+            });
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn area_word(area: Area) -> &'static str {
@@ -1434,6 +1518,14 @@ impl Writer<'_> {
                     .execute(params![batch.library, info.to_string(), now])?;
                 }
                 RecordChange::Gone { record_name } => gone(&tx, &mut ctx, record_name)?,
+                RecordChange::Other(o) => put_raw(
+                    &tx,
+                    &ctx,
+                    &o.record_name,
+                    &o.record_type,
+                    o.change_tag.as_deref(),
+                    Some(&o.raw),
+                )?,
             }
         }
         // Masters a new asset of this batch took back from a tombstone may
@@ -1560,6 +1652,63 @@ impl Writer<'_> {
         )?;
         tx.commit()?;
         Ok(stats)
+    }
+
+    /// A shared album is no longer shared with the account (a complete
+    /// listing did not have it, or its share went): it is marked not
+    /// shared now, since `now`, and its items are no longer in iCloud for
+    /// the account (they stay in the vault). Its token is forgotten, so
+    /// that a share again lists it whole. Returns `false` when it was
+    /// marked already.
+    pub fn unshare_shared_album(
+        &mut self,
+        library: LibraryId,
+        run: Option<SyncRunId>,
+        now: i64,
+    ) -> Result<bool> {
+        let tx = self.tx()?;
+        let n = tx.execute(
+            "UPDATE shared_albums SET unshared_at = ?2, updated_at = ?2
+             WHERE library_id = ?1 AND unshared_at IS NULL",
+            params![library, now],
+        )?;
+        if n == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE libraries SET sync_token = NULL, enumerating = 0, updated_at = ?2
+             WHERE id = ?1",
+            params![library, now],
+        )?;
+        let account = library_account(&tx, library)?;
+        let mut stats = ApplyStats::default();
+        let mut ctx = Ctx {
+            library,
+            account,
+            run,
+            extract_version: 0,
+            enumeration: None,
+            now,
+            stats: &mut stats,
+            fts: BTreeSet::new(),
+            announce: BTreeSet::new(),
+            retake: BTreeSet::new(),
+            people: BTreeSet::new(),
+        };
+        let names: Vec<String> = tx
+            .prepare(
+                "SELECT record_name FROM assets WHERE library_id = ?1 AND icloud_state <> 2
+                 UNION ALL
+                 SELECT record_name FROM masters WHERE library_id = ?1 AND icloud_state <> 2",
+            )?
+            .query_map([library], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for name in &names {
+            gone(&tx, &mut ctx, name)?;
+        }
+        finish(&tx, &mut ctx)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Decides what iCloud's deletions of album relations mean, at the end

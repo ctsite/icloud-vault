@@ -485,8 +485,13 @@ impl Reader<'_> {
     /// An account's figures: items, bytes in the backup folder, the trash.
     pub fn account_figures(&self, account: AccountId) -> Result<AccountFigures> {
         self.snapshot(|c| {
+            // Shared albums have their own figures.
             let items: i64 = c.query_row(
-                "SELECT count(*) FROM assets WHERE account_id = ?1 AND area <> 2",
+                concat!(
+                    "SELECT count(*) FROM assets a WHERE a.account_id = ?1 AND a.area <> 2
+                       AND ",
+                    crate::model::in_photo_library!()
+                ),
                 [account],
                 |r| r.get(0),
             )?;
