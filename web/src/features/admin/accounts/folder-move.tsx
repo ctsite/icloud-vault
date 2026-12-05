@@ -32,13 +32,16 @@ function Rows({ move }: { move: FolderMove }) {
   // The server says how far the move is, not each folder: every row shows it. An owner
   // change moves at once, so its wait reads as moving too.
   const moving = move.state === 'moving' || (move.state === 'waiting' && move.cause === 'owner')
+  // Stuck half way: nobody knows which folder is where (no state per folder), so none is said.
   const state = moving
     ? t('Moving')
     : move.state === 'waiting'
       ? t('Waiting to move')
       : move.state === 'done'
         ? t('Moved')
-        : t('Not moved')
+        : move.state === 'stuck'
+          ? null
+          : t('Not moved')
   return (
     <ul
       aria-label={t('Folders to move')}
@@ -61,15 +64,17 @@ function Rows({ move }: { move: FolderMove }) {
           </span>
           <ArrowRightIcon size={14} className="shrink-0 text-muted-foreground" />
           <span className="mono min-w-0 break-all">{row.to}</span>
-          <span
-            className={cn(
-              'ml-auto shrink-0 text-muted-foreground',
-              move.state === 'done' && 'text-st-ok',
-              moving && 'text-st-sync',
-            )}
-          >
-            {state}
-          </span>
+          {state ? (
+            <span
+              className={cn(
+                'ml-auto shrink-0 text-muted-foreground',
+                move.state === 'done' && 'text-st-ok',
+                moving && 'text-st-sync',
+              )}
+            >
+              {state}
+            </span>
+          ) : null}
         </li>
       ))}
     </ul>
@@ -387,10 +392,13 @@ export function FolderMoveNotice({ account }: { account: AccountDetail }) {
 
   // Failed, or stuck half way (no mockup: the failed look, the reason, that it doesn't sync).
   const reason = move.reason
-  const why = reason
-    ? serverText(t, folderMessages[reason.code], { path: '', name: '', ...reason.args })
-    : null
   const stuck = move.state === 'stuck'
+  // A stuck move's reason is the notification's sentence (it points to this page and says
+  // again that it doesn't sync): here the page says it once in its own words.
+  const why =
+    reason && !stuck
+      ? serverText(t, folderMessages[reason.code], { path: '', name: '', ...reason.args })
+      : null
   return (
     <Frame
       move={move}
@@ -442,7 +450,7 @@ export function FolderMoveNotice({ account }: { account: AccountDetail }) {
         <>
           <p>
             {t(
-              "This account doesn't sync until its folders are put right; its photos and files stay in view on the site.",
+              "It couldn't be undone, so this account doesn't sync until its folders are put right. Its photos and files stay in view on the site.",
             )}
           </p>
           <p>

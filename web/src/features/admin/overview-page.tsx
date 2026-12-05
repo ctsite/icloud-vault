@@ -34,7 +34,8 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
-import { Dot, StatusPill } from '@/components/ui/status'
+import { Dot } from '@/components/ui/status'
+import { AccountPill } from '@/features/admin/accounts/account-pill'
 import { toast } from '@/components/ui/toast'
 import { adminDescription } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
@@ -376,7 +377,7 @@ function BackupRow({ account }: { account: AccountSummary }) {
         </span>
       ) : null}
       <span className="flex justify-end md:justify-start">
-        <StatusPill status={account.status} />
+        <AccountPill account={account} />
       </span>
       <span className="flex min-w-0 flex-col max-md:hidden">
         <span className={label}>{t('Last success', { context: 'card' })}</span>

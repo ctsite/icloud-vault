@@ -60,6 +60,10 @@ test.describe("an account's folders", () => {
     await expect(failed).toContainText(
       zhT('The photos and files stayed where they were, and it syncs as usual.'),
     )
+    await expect(failed.getByRole('list', { name: zhT('Folders to move') })).toContainText(
+      zhT('Not moved'),
+    )
+    await expect(page.getByText(zhT('OK', {}, 'status'), { exact: true }).first()).toBeVisible()
     await scan(page)
     await tabTo(page, failed.getByRole('button', { name: zhT('Try again') }))
     await page.keyboard.press('Enter')
@@ -89,6 +93,24 @@ test.describe("an account's folders", () => {
       .filter({ hasText: zhT("This account's folders stopped moving half way") })
     await expect(stuck).toContainText('icloud-vault account folders list')
     await expect(stuck.getByRole('button')).toHaveCount(0)
+    // Said once, in the page's words: not the notification's sentence, and no state per folder.
+    await expect(stuck).toContainText(
+      zhT(
+        "It couldn't be undone, so this account doesn't sync until its folders are put right. Its photos and files stay in view on the site.",
+      ),
+    )
+    await expect(stuck).not.toContainText(
+      zhT(
+        "Moving the folders stopped half way and could not be undone. The account does not sync until its folders are put right; see the account's page.",
+      ),
+    )
+    await expect(stuck.getByRole('list', { name: zhT('Folders to move') })).not.toContainText(
+      zhT('Not moved'),
+    )
+    // The status beside the name says it doesn't sync.
+    await expect(
+      page.getByRole('main').getByText(zhT('Not syncing', {}, 'folders'), { exact: true }),
+    ).toBeVisible()
     await expect(
       page.getByText(zhT("Syncing waits until the account's folders are put right.")),
     ).toBeVisible()

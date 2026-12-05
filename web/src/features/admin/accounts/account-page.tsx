@@ -46,12 +46,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
-import { Pill, StatusPill } from '@/components/ui/status'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { formatBytes, formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { AccountPill } from './account-pill'
 import { FolderMoveNotice } from './folder-move'
 import { foldersBusy } from './text'
 
@@ -215,14 +215,7 @@ function Header({ account, onDialog }: { account: AccountDetail; onDialog: OpenD
         <div className="min-w-0 flex-[1_1_280px]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h1 className="text-xl break-words">{account.name}</h1>
-            {account.folderMove?.state === 'moving' ||
-            (account.folderMove?.state === 'waiting' && account.folderMove.cause === 'owner') ? (
-              <Pill tone="sync" size="lg">
-                {t('Moving folders')}
-              </Pill>
-            ) : (
-              <StatusPill status={account.status} size="lg" />
-            )}
+            <AccountPill account={account} size="lg" />
           </div>
           <p className="text-sm break-words text-muted-foreground tabular-nums">
             {account.owner

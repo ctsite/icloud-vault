@@ -14,6 +14,7 @@ import {
 } from './format'
 import { useDialogs } from './hooks'
 import { LastVerified, RemoveAccountDialog, TurnOffDialog } from './shared'
+import { AccountPill } from './account-pill'
 import { filterLabel, foldersBusy, nextLine } from './text'
 
 import { useManagedAccounts, useSyncControl, useUpdateAccount } from '@/api/accounts'
@@ -40,7 +41,6 @@ import {
 import { Progress } from '@/components/ui/progress'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
-import { StatusPill } from '@/components/ui/status'
 import { Table, TableScroll, Td, Th } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
 import { adminDescription, joinNames, navLabel } from '@/i18n/labels'
@@ -77,7 +77,7 @@ function StatusCell({ account }: { account: AccountSummary }) {
   const percent = sync ? downloadPercent(sync) : null
   return (
     <span className="flex flex-col items-start gap-1.5">
-      <StatusPill status={account.status} />
+      <AccountPill account={account} />
       {sync ? (
         <Progress
           value={percent ?? 0}

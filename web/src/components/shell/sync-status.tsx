@@ -42,6 +42,7 @@ import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from '@/com
 import { Pill, StatusPill } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
 import { formatComing, formatPast } from '@/features/admin/accounts/format'
+import { AccountPill } from '@/features/admin/accounts/account-pill'
 import { foldersBusy } from '@/features/admin/accounts/text'
 import { formatDay, formatNumber, formatTime } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
@@ -744,16 +745,13 @@ function SyncRow({
     )
   }
 
-  const move = account.folderMove
   const pill =
     state === 'paused' ? (
       <Pill tone="off">{t('Paused', { context: 'sync' })}</Pill>
-    ) : move?.state === 'moving' || (move?.state === 'waiting' && move.cause === 'owner') ? (
-      <Pill tone="sync">{t('Moving folders')}</Pill>
     ) : state === 'syncing' ? (
       <StatusPill status="syncing" />
     ) : (
-      <StatusPill status={account.status} />
+      <AccountPill account={account} />
     )
 
   return (
