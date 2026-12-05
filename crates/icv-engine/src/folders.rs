@@ -443,6 +443,50 @@ fn taken(names: &[String], name: &str) -> bool {
     names.iter().any(|n| fold(n) == f)
 }
 
+/// Whether the account folder `base` holds a `shared-albums/` folder a
+/// move back to the older layout left there (it held shared albums): a
+/// real folder of exactly that name. It is the account's own, and stays
+/// where it is when the account moves there again.
+fn left_shared_albums(base: &Path) -> Result<bool, Refusal> {
+    let dir = base.join(SHARED_ALBUMS_SUBFOLDER);
+    if kind(base).map_err(|e| io_refusal(base, &e))? != Kind::Dir
+        || kind(&dir).map_err(|e| io_refusal(&dir, &e))? != Kind::Dir
+    {
+        return Ok(false);
+    }
+    // Exactly that name, not another spelling on a file system that
+    // ignores case.
+    Ok(entries(base)?.iter().any(|n| n == SHARED_ALBUMS_SUBFOLDER))
+}
+
+/// Whether `base` holds nothing but the shared albums left there, and
+/// each folder from `top` down to it nothing but the next one: what a
+/// move back to the older layout left of an account folder.
+fn only_left_shared_albums(top: &Path, base: &Path) -> Result<bool, Refusal> {
+    if entries(base)? != [SHARED_ALBUMS_SUBFOLDER] {
+        return Ok(false);
+    }
+    let mut child = base.to_path_buf();
+    while child != top {
+        let Some(parent) = child.parent().map(Path::to_path_buf) else {
+            return Ok(false);
+        };
+        if parent != top {
+            let name = child
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if kind(&parent).map_err(|e| io_refusal(&parent, &e))? != Kind::Dir
+                || entries(&parent)? != [name]
+            {
+                return Ok(false);
+            }
+        }
+        child = parent;
+    }
+    Ok(true)
+}
+
 /// From the older layout (photos folder `photos`, files folder `files`)
 /// to the account folder `base`.
 fn to_account_folder(
@@ -464,11 +508,28 @@ fn to_account_folder(
     let new_photos = base.join(PHOTOS_SUBFOLDER);
     let new_files = base.join(FILES_SUBFOLDER);
     let shared = base.join(SHARED_ALBUMS_SUBFOLDER);
+    // Shared albums a move back to the older layout left in the account
+    // folder: kept as they are (not made, not moved, not in the way).
+    let left = left_shared_albums(base)?;
     if let Some(rel) = within(base, photos) {
         // In place: the old photos folder is the account folder or holds
         // it. Its entries now go into photos/, but for the files folder
-        // when it is one of them: that goes to files/.
-        let all = entries(photos)?;
+        // when it is one of them (that goes to files/) and the shared
+        // albums left there.
+        let mut all = entries(photos)?;
+        if rel.as_os_str().is_empty() && left {
+            all.retain(|n| n != SHARED_ALBUMS_SUBFOLDER);
+        }
+        if !rel.as_os_str().is_empty() && left && only_left_shared_albums(photos, base)? {
+            // The folders down to the account folder are what the move
+            // back left; they stay.
+            let first = rel
+                .components()
+                .next()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .unwrap_or_default();
+            all.retain(|n| *n != first);
+        }
         let names: Vec<String> = all
             .iter()
             .filter(|n| !files.is_some_and(|f| same_entry(&photos.join(n), f)))
@@ -511,13 +572,20 @@ fn to_account_folder(
                 text(&new_photos.join(n)),
             ));
         }
-        steps.push(MoveStep::mkdir(text(&shared)));
+        if !left {
+            steps.push(MoveStep::mkdir(text(&shared)));
+        }
         return Ok(());
     }
     if photos.starts_with(base) {
         return Err(Refusal::at("target_exists", base));
     }
-    if !free_target(base, false, steps)? {
+    if left {
+        // Free when it holds nothing else.
+        if entries(base)? != [SHARED_ALBUMS_SUBFOLDER] {
+            return Err(Refusal::at("target_exists", base));
+        }
+    } else if !free_target(base, false, steps)? {
         make_chain(base, steps)?;
     }
     // The files first: a files folder on another volume fails before
@@ -527,7 +595,9 @@ fn to_account_folder(
         None => steps.push(MoveStep::mkdir(text(&new_files))),
     }
     steps.push(MoveStep::rename(text(photos), text(&new_photos)));
-    steps.push(MoveStep::mkdir(text(&shared)));
+    if !left {
+        steps.push(MoveStep::mkdir(text(&shared)));
+    }
     Ok(())
 }
 

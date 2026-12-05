@@ -1110,3 +1110,216 @@ fn syncing_after_a_move_uses_the_new_folders() {
     assert!(!h.backup.exists());
     h.check_invariants();
 }
+
+/// Moves the harness's account to `to`, with `hooks`.
+fn run_move(
+    h: &Harness,
+    cause: MoveCause,
+    to: Folders,
+    hooks: Option<Arc<dyn Hooks>>,
+) -> (FolderMoveId, Result<MoveOutcome, EngineError>) {
+    let m = h
+        .catalog()
+        .writer()
+        .unwrap()
+        .request_folder_move(
+            &Actor::system(),
+            &NewFolderMove {
+                account: h.account,
+                cause,
+                to,
+                to_custom: false,
+                plan_seq: 0,
+                plan_group: 3,
+                not_before: 0,
+                owner_before: None,
+                owner_after: None,
+            },
+            0,
+        )
+        .unwrap();
+    (m, resume_move(h, m, hooks))
+}
+
+fn resume_move(
+    h: &Harness,
+    m: FolderMoveId,
+    hooks: Option<Arc<dyn Hooks>>,
+) -> Result<MoveOutcome, EngineError> {
+    let rt = runtime();
+    let mut config = h.config();
+    config.hooks = hooks;
+    let engine = h.engine_with(config, &rt);
+    rt.block_on(engine.run_folder_move(m))
+}
+
+/// The files under a folder, relative, sorted.
+fn files_under(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = walk(dir)
+        .into_iter()
+        .map(|p| p.strip_prefix(dir).unwrap().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+/// Going back to the older layout leaves the shared albums in the account
+/// folder (an earlier version has no place for them). Moving the account
+/// there again, as an upgrade after going back does, takes them as they
+/// are: not in the way, not moved among the photos, not made again, and
+/// never removed when the move is undone. Whether the old photos folder
+/// lies elsewhere, holds the account folder or is it.
+#[test]
+fn shared_albums_left_by_going_back_are_taken_again() {
+    use icv_testkit::collections::{ME, other_user};
+    for target in [
+        "fam/someone@example.invalid",
+        "family/someone@example.invalid",
+        "family",
+    ] {
+        let h = Harness::new();
+        h.fake.add_photos(0, 3);
+        let zone = h.fake.shared_collection("Lisbon", true);
+        h.fake.collection_photo(&zone, 1, ME, 1);
+        h.fake.collection_photo(&zone, 2, &other_user(1), 1);
+        let album = h.fake.shared_album("Garden", false, false);
+        let other = h.fake.shared_album_other(&album);
+        h.fake.shared_photo(&album, 5, &other);
+        h.sync(icv_engine::SyncMode::Auto);
+        let old = h.backup.clone();
+        let base = h.dir.path().join("photos").join(target);
+        let shared = base.join("shared-albums");
+        let to = Folders::of_base(&s(&base));
+
+        // Into the account folder; the shared albums sync there.
+        let (up, out) = run_move(&h, MoveCause::Upgrade, to.clone(), None);
+        assert_eq!(out.unwrap(), MoveOutcome::Done, "{target}");
+        let report = h.sync(icv_engine::SyncMode::Auto);
+        assert!(report.downloads.files >= 3, "{target}: {report:?}");
+        h.check_invariants();
+        let albums = files_under(&shared);
+        assert_eq!(albums.len(), 3, "{target}: {albums:?}");
+        let photos = files_under(&base.join("photos"));
+
+        // Back to the older layout: the shared albums stay.
+        let from = h
+            .catalog()
+            .reader()
+            .unwrap()
+            .folder_move(up)
+            .unwrap()
+            .unwrap()
+            .from;
+        let (_, out) = run_move(&h, MoveCause::Restore, from, None);
+        assert_eq!(out.unwrap(), MoveOutcome::Done, "{target}");
+        assert_eq!(h.root(icv_catalog::Destination::Backup), old, "{target}");
+        assert!(!base.join("photos").exists(), "{target}");
+        assert_eq!(files_under(&shared), albums, "{target}");
+        let mut back = files_under(&old);
+        back.retain(|p| !p.contains("shared-albums/"));
+        assert_eq!(back, photos, "{target}");
+
+        // Moving there again, undone half way: the shared albums stay.
+        let (m, out) = run_move(
+            &h,
+            MoveCause::Upgrade,
+            to.clone(),
+            Some(At::new(
+                HookPoint::FolderMoveStep {
+                    seq: 1,
+                    done: false,
+                },
+                "EXDEV",
+            )),
+        );
+        assert!(
+            matches!(&out, Ok(MoveOutcome::Failed(r)) if r.code == "cross_device"),
+            "{target}: {out:?}"
+        );
+        let steps = h.catalog().reader().unwrap().folder_move_steps(m).unwrap();
+        assert!(
+            steps.iter().all(|step| step.dst != s(&shared)),
+            "{target}: {steps:?}"
+        );
+        assert_eq!(files_under(&shared), albums, "{target}");
+        assert_eq!(
+            h.catalog()
+                .reader()
+                .unwrap()
+                .account(h.account)
+                .unwrap()
+                .unwrap()
+                .base_dir,
+            None
+        );
+
+        // Again, stopped after a step as if killed, then resumed.
+        let (m, out) = run_move(
+            &h,
+            MoveCause::Upgrade,
+            to.clone(),
+            Some(At::new(
+                HookPoint::FolderMoveStep { seq: 1, done: true },
+                "KILL",
+            )),
+        );
+        assert!(
+            matches!(out, Err(EngineError::Cancelled)),
+            "{target}: {out:?}"
+        );
+        assert_eq!(
+            resume_move(&h, m, None).unwrap(),
+            MoveOutcome::Done,
+            "{target}"
+        );
+        let a = h
+            .catalog()
+            .reader()
+            .unwrap()
+            .account(h.account)
+            .unwrap()
+            .unwrap();
+        let now = Folders {
+            base: a.base_dir,
+            photos: a.backup_dir,
+            files: a.files_dir,
+        };
+        assert_eq!(now, to, "{target}");
+        assert_eq!(files_under(&shared), albums, "{target}");
+        assert_eq!(files_under(&base.join("photos")), photos, "{target}");
+        assert!(!base.join("photos/shared-albums").exists(), "{target}");
+        // The catalog's files are where it says, and nothing is fetched
+        // again.
+        h.check_invariants();
+        let report = h.sync(icv_engine::SyncMode::Auto);
+        assert_eq!(report.downloads.files, 0, "{target}: {report:?}");
+        h.check_invariants();
+    }
+}
+
+/// Only a real folder named exactly `shared-albums` is taken as the
+/// shared albums left there: a link of that name, or another spelling,
+/// is in the way as before.
+#[cfg(unix)]
+#[test]
+fn only_a_real_shared_albums_folder_is_taken_again() {
+    for (name, link) in [("shared-albums", true), ("Shared-Albums", false)] {
+        let mut v = Vault::new();
+        let a = v.legacy("ann", "ann@example.com", Realm::Global, "family", None);
+        let base = v.path("ann/ann@example.com");
+        if link {
+            std::fs::create_dir_all(v.path("elsewhere")).unwrap();
+            std::fs::create_dir_all(&base).unwrap();
+            std::os::unix::fs::symlink(v.path("elsewhere"), base.join(name)).unwrap();
+        } else {
+            put(&base.join(name).join("Trip/a.jpg"), "a");
+        }
+        let moves = v.upgrade();
+        assert!(
+            matches!(&moves[0].1, MoveOutcome::Failed(r) if r.code == "target_exists"),
+            "{name}: {moves:?}"
+        );
+        assert_eq!(v.folders(a).base, None, "{name}");
+        assert!(v.path("family/2024/01/02/a.jpg").is_file(), "{name}");
+    }
+}

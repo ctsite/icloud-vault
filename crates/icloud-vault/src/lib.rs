@@ -905,13 +905,14 @@ async fn restore_old_layout(ctx: &Ctx, account: Option<&str>, dry_run: bool) -> 
                 .unwrap_or_default()
         );
         // Shared albums have no place in the older layout: their folder
-        // stays where it is, and an earlier version does not know it.
+        // stays where it is, an earlier version does not know it, and a
+        // later move into this account folder takes it back as it is.
         if let Some(dir) = a.shared_albums_dir()
             && std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some())
         {
             println!(
                 "{:>4}  {:<16} shared albums stay in {dir}; earlier versions do not know them, \
-                 and this version syncs them again only once the account has an account folder",
+                 and upgrading again keeps them there as this account's shared albums",
                 a.id.get(),
                 a.display_name,
             );
