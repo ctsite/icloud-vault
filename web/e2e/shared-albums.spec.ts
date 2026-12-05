@@ -112,14 +112,17 @@ test.describe('a shared album', () => {
     await page.keyboard.press('Enter')
     const menu = page.getByRole('menu')
     // The menu opens with its first item focused; arrows pressed before that are lost.
-    await expect(menu.getByRole('menuitemradio').first()).toBeFocused()
-    // Down to the account's own batches, and choose them.
-    const own = menu.getByRole('menuitemradio', { name: "Ming's iCloud" })
-    for (let i = 0; i < 6; i += 1) {
-      if (await own.evaluate((el) => el === document.activeElement)) break
+    const items = menu.getByRole('menuitemradio')
+    await expect(items.first()).toBeFocused()
+    // Down to the account's own batches, one item at a time (the menu moves the focus
+    // after the key), and choose them.
+    const names = await items.allTextContents()
+    const own = names.findIndex((name) => name.includes("Ming's iCloud"))
+    expect(own).toBeGreaterThan(0)
+    for (let i = 1; i <= own; i += 1) {
       await page.keyboard.press('ArrowDown')
+      await expect(items.nth(i)).toBeFocused()
     }
-    await expect(own).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(menu).toBeHidden()
     await expect(
