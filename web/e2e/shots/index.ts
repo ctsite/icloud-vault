@@ -9,6 +9,7 @@ import { integrationsShots } from './integrations'
 import { linkShots } from './link'
 import { overviewShots } from './overview'
 import { passkeysShots } from './passkeys'
+import { sharedAlbumsShots } from './shared-albums'
 import { personalShots } from './personal'
 import { syncShots } from './sync'
 import { systemShots } from './system'
@@ -70,4 +71,5 @@ export const shotLists: ShotList[] = [
   passkeysShots,
   filesShots,
   syncShots,
+  sharedAlbumsShots,
 ]

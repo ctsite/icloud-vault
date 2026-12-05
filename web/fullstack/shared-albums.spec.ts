@@ -9,7 +9,15 @@
  */
 import type { Page } from '@playwright/test'
 
-import { callApi, expect, linkAccount, setUpServer, test, type LinkedAccount } from './fixtures'
+import {
+  callApi,
+  expect,
+  linkAccount,
+  setUpServer,
+  test,
+  zhT,
+  type LinkedAccount,
+} from './fixtures'
 import type { RunningServer } from './server'
 import type { ICloudStandIn } from './standins/icloud'
 
@@ -169,4 +177,91 @@ test('the first sync brings both shared albums, apart from the library', async (
     subscribed: items.filter((a) => !a.owned).length,
     items: 8,
   })
+})
+
+test('the website shows them, opens them and removes one from the vault', async ({
+  page,
+  server,
+  icloud,
+}) => {
+  const account = await linked(page, server, icloud)
+  const items = await albums(page)
+  const garden = byName(items, 'Garden party')
+  const mountain = byName(items, 'Mountain trip')
+
+  // The album list: a section of their own, one card each.
+  await page.goto('/albums')
+  const section = page.getByRole('region', { name: zhT('Shared albums'), exact: true })
+  await expect(section.getByRole('link', { name: /^Garden party/ })).toContainText(
+    zhT('Shared from this account'),
+  )
+  await expect(section.getByRole('link', { name: /^Mountain trip/ })).toHaveAttribute(
+    'href',
+    `/albums/shared-albums/${encodeURIComponent(mountain.id)}`,
+  )
+
+  // An album: its batches as the server groups them, each headed by who added it.
+  await section.getByRole('link', { name: /^Garden party/ }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Garden party' })).toBeVisible()
+  const detail = (await callApi<Detail>(page, 'GET', `/shared-albums/${garden.id}`)).body
+  const groups = page.getByRole('main').getByRole('heading', { level: 2 })
+  await expect(groups).toHaveCount(detail.batches.length)
+  await expect(groups.filter({ hasText: "Ming's iCloud" }).first()).toBeVisible()
+  // The stand-in's album keeps reduced copies, as iCloud's older kind does.
+  await expect(
+    page.getByText(
+      zhT(
+        'The files of this album are reduced copies: iCloud keeps shared albums in the smaller versions made when they were shared, photos at most 2048 pixels on the long edge and videos at most 720p. Its photos are not in the timeline or the library.',
+      ),
+    ),
+  ).toBeVisible()
+
+  // An item in the viewer: its album and its reduced copy.
+  await page.locator('main a[href^="/photo/"]').first().click()
+  const panel = page.getByRole('complementary', { name: zhT('A photo in a shared album') })
+  await expect(panel.getByRole('link', { name: 'Garden party' })).toBeVisible()
+  await expect(panel.getByText(zhT('Reduced copy')).first()).toBeVisible()
+
+  // The account's settings: the switch on, the figures, following off.
+  await page.goto(`/settings/accounts/${encodeURIComponent(account.id)}/photos`)
+  await expect(page.getByRole('switch', { name: zhT('Sync shared albums') })).toBeChecked()
+  const follow = page.getByRole('switch', { name: zhT('Follow deletions in iCloud') })
+  await expect(follow).not.toBeChecked()
+  await follow.click()
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: zhT('Follow deletions') })
+    .click()
+  await expect(follow).toBeChecked()
+  const followed = await callApi<{ sharedAlbums: { follow: boolean; followSince: string | null } }>(
+    page,
+    'GET',
+    `/accounts/${account.id}`,
+  )
+  expect(followed.body.sharedAlbums.follow).toBe(true)
+  expect(followed.body.sharedAlbums.followSince).not.toBeNull()
+
+  // Removing the album the account shares: its items go to the trash.
+  await page.goto(`/albums/shared-albums/${encodeURIComponent(garden.id)}`)
+  await expect(page.locator('main a[href^="/photo/"]').first()).toBeVisible()
+  await page.getByRole('button', { name: zhT('Download the album') }).click()
+  await page
+    .getByRole('menuitem', { name: new RegExp(zhT('Remove the album from the vault')) })
+    .click()
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: zhT('Move to the trash') })
+    .click()
+  await expect(
+    page.getByText(zhT('{count} items moved to the trash', { count: 5 })).first(),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: zhT('None of its items are in the vault') }),
+  ).toBeVisible()
+  const trash = await callApi<{ total: number }>(
+    page,
+    'GET',
+    `/library/buckets?granularity=none&area=trash&sharedAlbum=${garden.id}`,
+  )
+  expect(trash.body.total).toBe(5)
 })

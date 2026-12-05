@@ -6,9 +6,13 @@ import {
   emptySearch,
   filterCount,
   isSearching,
+  libraryFilters,
   nextDay,
   readSearch,
   searchSource,
+  sharedAlbumSearch,
+  sharedSource,
+  withoutLibraryFilters,
   writeSearch,
 } from './search-state'
 
@@ -97,5 +101,55 @@ describe('the list a search reads', () => {
       favorite: 'true',
       q: 'cat',
     })
+  })
+})
+
+describe("the shared albums' part of a search", () => {
+  const searched = {
+    ...emptySearch,
+    q: ' birthday ',
+    from: '2026-01-01',
+    to: '2026-02-28',
+    media: ['video' as const, 'photo' as const],
+    accounts: ['a_ming'],
+    storage: 'icloud' as const,
+  }
+
+  it('reads shared albums with the words, dates, types, accounts and storage', () => {
+    expect(sharedSource(searched).params).toEqual({
+      q: 'birthday',
+      from: '2026-01-01',
+      until: '2026-03-01',
+      media: 'photo,video',
+      accounts: 'a_ming',
+      inIcloud: 'true',
+      sharedAlbums: 'true',
+    })
+    // The filters only the library's photos have are left out.
+    const library = { ...searched, favorite: true, place: 'Taipei', album: 'al_1', person: 'p_7' }
+    expect(sharedSource(library).params).toEqual(sharedSource(searched).params)
+  })
+
+  it('counts one album in the order things were taken, without the whole part', () => {
+    const params = sharedAlbumSearch(searched, 'sa_1').params
+    expect(params).toMatchObject({ q: 'birthday', sharedAlbum: 'sa_1', order: 'taken' })
+    expect(params).not.toHaveProperty('sharedAlbums')
+  })
+
+  it('knows the filters it cannot apply, and drops them', () => {
+    expect(libraryFilters(searched)).toBe(false)
+    for (const set of [
+      { favorite: true },
+      { location: 'without' as const },
+      { place: 'Taipei' },
+      { camera: 'iPhone 15 Pro' },
+      { album: 'al_1' },
+      { source: 'scene-tags' },
+      { person: 'p_7' },
+    ]) {
+      const state = { ...searched, ...set }
+      expect(libraryFilters(state)).toBe(true)
+      expect(withoutLibraryFilters(state)).toEqual(searched)
+    }
   })
 })
