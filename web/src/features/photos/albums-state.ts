@@ -13,6 +13,8 @@ export interface AlbumsPageFacts {
   /** Top-level albums and folders, once known. */
   albums?: number
   sharedLibraries?: number
+  /** iCloud's shared albums (their items are not in the library's counts). */
+  sharedAlbums?: number
   counts?: LibraryCounts
 }
 
@@ -25,6 +27,13 @@ export function albumsPageState(facts: AlbumsPageFacts): AlbumsPageState {
   if (facts.accounts === 0) return 'no-accounts'
   if (facts.albums === undefined) return 'loading'
   if (facts.albums > 0) return 'albums'
-  if (!facts.sharedLibraries && facts.counts && isEmptyLibrary(facts.counts)) return 'nothing-yet'
+  if (
+    !facts.sharedLibraries &&
+    !facts.sharedAlbums &&
+    facts.counts &&
+    isEmptyLibrary(facts.counts)
+  ) {
+    return 'nothing-yet'
+  }
   return 'no-albums'
 }

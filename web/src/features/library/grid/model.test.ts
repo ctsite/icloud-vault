@@ -85,6 +85,16 @@ describe('groups and blocks from bucket counts', () => {
     ])
   })
 
+  it('fetch groups apart each from its own start only (a shared album’s batches)', () => {
+    const batches = [bucket('b0', 6), bucket('b2', 72), bucket('b4', 640)]
+    const blocks = buildBlocks(batches, true, true)
+    expect(blocks.map((b) => [b.key, b.first, b.count, b.after, b.before])).toEqual([
+      ['b0:6', 0, 6, 'start:b0', null],
+      ['b2:72', 6, 72, 'start:b2', null],
+      ['b4:640', 78, 640, 'start:b4', null],
+    ])
+  })
+
   it('find the blocks and the group holding a range of items', () => {
     const blocks = buildBlocks(days, true)
     expect(blocksBetween(blocks, 0, 0).map((b) => b.first)).toEqual([0])

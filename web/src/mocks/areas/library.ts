@@ -20,7 +20,7 @@ import { http, HttpResponse, type HttpHandler, type HttpResponseResolver } from 
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { areaState, type MockKit } from '../kit'
 import { dayPlace } from '../library/metadata'
-import { sharedItemById } from '../library/shared-albums'
+import { sharedItemById, sharedState } from '../library/shared-albums'
 import {
   dayItems,
   dayNumber,
@@ -1059,6 +1059,8 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
       account.itemCount = 0
     }
     state.trashed = {}
+    // Nor any shared album.
+    sharedState(db).copies = []
   },
   /** Items without thumbnails (the grid's own cost, without the drawn images). */
   'library-no-thumbs': (db) => {

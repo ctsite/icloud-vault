@@ -90,9 +90,12 @@ export function blockQuery(
   }
 }
 
-/** The list's buckets: by day for a dated list, one bucket for an album in its own order. */
-export function useListBuckets(source: ListSource, dated: boolean) {
-  return useQuery(bucketsQuery(source, dated ? 'day' : 'none'))
+/**
+ * The list's buckets: by day for a dated list, one bucket for an album in
+ * its own order; none asked for when the page gives its own groups.
+ */
+export function useListBuckets(source: ListSource, dated: boolean, enabled = true) {
+  return useQuery({ ...bucketsQuery(source, dated ? 'day' : 'none'), enabled })
 }
 
 /** The blocks of a list. */

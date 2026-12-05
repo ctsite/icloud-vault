@@ -8,7 +8,7 @@ import { enT, expect, open, scan, test, zhT, type Translate } from './fixtures'
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 
 async function albumsWithoutOwnAlbums(page: Page, tr: Translate) {
-  await open(page, '/albums', 'user', 'no-albums')
+  await open(page, '/albums', 'user', 'no-albums', 'shared-none')
   await expect(
     page.getByText(
       tr(
@@ -36,6 +36,23 @@ test.describe('the albums page', () => {
     test('without albums of its own, leads with what exists', async ({ page }) => {
       await albumsWithoutOwnAlbums(page, enT)
     })
+  })
+
+  test('without albums of its own, still lists the shared albums first', async ({ page }) => {
+    await open(page, '/albums', 'user', 'no-albums')
+    await expect(
+      page.getByText(
+        zhT(
+          "No albums yet. Albums are made in the Photos app on your Apple devices and show up here after the next sync; Vault for iCloud doesn't make them.",
+        ),
+      ),
+    ).toBeVisible()
+    await expect(page.getByRole('heading', { level: 2 }).first()).toHaveText(
+      new RegExp(`^${zhT('Shared albums')}`),
+    )
+    await expect(region(page, zhT('Shared albums')).getByRole('link').first()).toBeVisible()
+    await expect(region(page, zhT('Media types')).getByRole('link').first()).toBeVisible()
+    await scan(page)
   })
 
   test('with albums, lists them and no note about their absence', async ({ page }) => {

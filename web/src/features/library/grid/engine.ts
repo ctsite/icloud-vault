@@ -27,6 +27,8 @@ import {
 export interface EngineInput {
   buckets: readonly Bucket[]
   dated: boolean
+  /** Each bucket is fetched on its own (groups that need not follow one another). */
+  apart?: boolean
   heading: Heading
   metrics: Metrics
 }
@@ -82,7 +84,10 @@ export class GridEngine {
   /** Takes the list's buckets and the layout's sizes; true when anything moved. */
   configure(input: EngineInput): boolean {
     const previous = this.input
-    const sameList = previous?.buckets === input.buckets && previous.dated === input.dated
+    const sameList =
+      previous?.buckets === input.buckets &&
+      previous.dated === input.dated &&
+      previous.apart === input.apart
     if (
       sameList &&
       previous.heading === input.heading &&
@@ -92,7 +97,7 @@ export class GridEngine {
     }
     this.input = input
     if (!sameList) {
-      this.blocks = buildBlocks(input.buckets, input.dated)
+      this.blocks = buildBlocks(input.buckets, input.dated, input.apart)
       this.items.clear()
     }
     this.sections = buildSections(input.buckets, input.heading)

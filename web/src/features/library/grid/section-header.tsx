@@ -33,6 +33,8 @@ export interface SectionHeaderProps {
   place: string | null
   /** The page's own heading for the group (the trash's), in place of the date. */
   custom: ReactNode
+  /** The group's name for its select controls, when it is not a day (a shared album's batch). */
+  name?: string
   selecting: boolean
   /** Without selection, the heading has no select controls. */
   selectable: boolean
@@ -49,6 +51,7 @@ export function SectionHeader({
   count,
   place,
   custom,
+  name: ownName,
   selecting,
   selectable,
   chosen,
@@ -64,19 +67,22 @@ export function SectionHeader({
     if (box.current) box.current.indeterminate = some
   }, [some])
 
+  // A page's own group (a shared album's batch) is not a day: its name stands for the date.
+  const dated = ownName === undefined
   const lead =
-    kind === 'day' && group === todayKey()
+    dated && kind === 'day' && group === todayKey()
       ? t('Today')
-      : kind === 'day' && group === yesterdayKey()
+      : dated && kind === 'day' && group === yesterdayKey()
         ? t('Yesterday')
         : null
-  const title =
-    kind === 'month'
+  const title = !dated
+    ? ownName
+    : kind === 'month'
       ? monthTitle(group, language)
       : inMonth
         ? dayInMonth(group, language)
         : dayTitle(group, language)
-  const name = kind === 'month' ? title : dayShort(group, language)
+  const name = ownName ?? (kind === 'month' ? title : dayShort(group, language))
   const countText = selecting
     ? t('{chosen} of {count} selected', {
         chosen: formatNumber(chosen, language),

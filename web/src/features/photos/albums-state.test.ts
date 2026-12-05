@@ -35,6 +35,10 @@ describe('the albums page', () => {
     expect(albumsPageState({ accounts: 1, albums: 0, sharedLibraries: 1, counts: counts(0) })).toBe(
       'no-albums',
     )
+    // So are shared albums: their items are not in the library's counts.
+    expect(albumsPageState({ accounts: 1, albums: 0, sharedAlbums: 2, counts: counts(0) })).toBe(
+      'no-albums',
+    )
   })
 
   it('is one empty state when nothing has been synced at all', () => {

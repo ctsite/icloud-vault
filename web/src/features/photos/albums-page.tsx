@@ -8,7 +8,8 @@ import { errorMessage } from '@/api/errors'
 import { libraryApi, libraryKeys } from '@/api/library'
 import { useTrashDays } from '@/api/trash'
 import { useAccounts } from '@/api/queries'
-import type { SharedLibrarySummary } from '@/api/types'
+import { useSharedAlbums } from '@/api/shared-albums'
+import type { SharedAlbum, SharedLibrarySummary } from '@/api/types'
 import { HeartIcon, HistoryIcon, LockIcon, TrashIcon } from '@/components/icons/icons'
 import { AccountFilterButton, AccountFilterMenu } from '@/components/shell/account-filter'
 import { PageBody, PageHeader, TopBar } from '@/components/shell/page'
@@ -27,6 +28,8 @@ import { albumTree, childrenOf, topCounts, type AlbumTree } from './album-tree'
 import { albumsPageState } from './albums-state'
 import { LibraryEmpty } from './library-empty'
 import { PersonFace } from './person-face'
+import { AccountMarks, UnsharedMark } from './shared-parts'
+import { accountNames, albumFrom, sharedAlbumHref } from './shared-text'
 import { mediaTypeAlbums, smartCount, smartIcon, smartName } from './smart-albums'
 import { filterAccounts } from './timeline-filter'
 import { useAccountMap, useChosenAccount } from './use-account-map'
@@ -49,6 +52,7 @@ export function Component() {
   const account = useChosenAccount()
   const accounts = account ? [account] : undefined
   const albums = useAlbums(accounts)
+  const shared = useSharedAlbums(accounts)
   const counts = useLibraryCounts(accounts)
   const accountList = useAccounts()
   const visible = filterAccounts(accountList.data?.items ?? [])
@@ -57,6 +61,7 @@ export function Component() {
     accounts: accountList.isSuccess ? visible.length : undefined,
     albums: tree ? childrenOf(tree, null).length : undefined,
     sharedLibraries: albums.data?.sharedLibraries.length,
+    sharedAlbums: shared.data?.items.length,
     counts: counts.data,
   })
   const noAccounts = state === 'no-accounts'
@@ -103,6 +108,7 @@ export function Component() {
             {albums.data?.sharedLibraries.length ? (
               <SharedLibraries libraries={albums.data.sharedLibraries} />
             ) : null}
+            {shared.data?.items.length ? <SharedAlbums albums={shared.data.items} /> : null}
             <MediaTypes accounts={accounts} account={account} />
             <People accounts={accounts} />
             <Other accounts={accounts} account={account} />
@@ -233,6 +239,98 @@ function SharedLibraries({ libraries }: { libraries: readonly SharedLibrarySumma
                           from.map((a) => a.name),
                         ),
                       })}
+                    </span>
+                  ) : null}
+                </span>
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </Section>
+  )
+}
+
+/**
+ * iCloud's shared albums: one card for each album, whatever number of the
+ * person's accounts have it (their avatars overlap, and a line says how
+ * many), newest addition first. An album no copy of which is shared now
+ * has a mark on its cover. Nothing when there are none.
+ */
+function SharedAlbums({ albums }: { albums: readonly SharedAlbum[] }) {
+  const { t, i18n } = useTranslation()
+  const accounts = useAccountMap()
+  return (
+    <Section
+      id="albums-shared-albums"
+      title={t('Shared albums')}
+      meta={
+        <span className="flex flex-wrap gap-x-2.5">
+          <span className="tabular-nums">
+            {t('{n} shared albums', {
+              count: albums.length,
+              n: formatNumber(albums.length),
+              defaultValue_one: '{n} shared album',
+            })}
+          </span>
+          <span>
+            {t(
+              "Other people's, and those shared from these accounts; their photos are not in the timeline",
+            )}
+          </span>
+        </span>
+      }
+    >
+      <ul className={tileGrid}>
+        {albums.map((album) => {
+          const from = album.copies
+            .map((copy) => accounts.get(copy.accountId))
+            .filter((a) => a !== undefined)
+          const name = album.name ?? t('Untitled album')
+          return (
+            <li key={album.id} className="min-w-0">
+              <Link
+                to={sharedAlbumHref(album.id)}
+                className="group flex min-w-0 flex-col gap-2.5 rounded-xl"
+              >
+                <span className="relative block">
+                  <CoverImage
+                    cover={album.covers[0]}
+                    sizes="(min-width: 768px) 220px, 50vw"
+                    className="aspect-square rounded-xl"
+                  />
+                  {album.notSharedSince ? <UnsharedMark /> : null}
+                </span>
+                <span className="flex min-w-0 flex-col gap-0.5 px-0.5">
+                  <span className="truncate text-sm font-semibold group-hover:underline">
+                    {name}
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-cap text-muted-foreground">
+                    <AccountMarks accounts={from} />
+                    <span className="truncate">{albumFrom(t, album)}</span>
+                    {from.length ? (
+                      <span className="sr-only">
+                        {t('({accounts})', { accounts: accountNames(i18n.language, from) })}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="truncate text-cap text-muted-foreground tabular-nums">
+                    {album.lastAddedAt
+                      ? t('{n} items, newest added {date}', {
+                          count: album.count,
+                          n: formatNumber(album.count),
+                          date: formatDay(album.lastAddedAt, i18n.language),
+                          defaultValue_one: '{n} item, newest added {date}',
+                        })
+                      : t('{n} items', {
+                          count: album.count,
+                          n: formatNumber(album.count),
+                          defaultValue_one: '{n} item',
+                        })}
+                  </span>
+                  {from.length > 1 ? (
+                    <span className="truncate text-cap text-muted-foreground">
+                      {t('In {n} iCloud accounts', { n: formatNumber(from.length) })}
                     </span>
                   ) : null}
                 </span>

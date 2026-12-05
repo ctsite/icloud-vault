@@ -1,12 +1,8 @@
-import { useMutation } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from 'react-router'
+import { useParams } from 'react-router'
 
-import { useAlbums, useFacets, useLibraryCounts } from '@/api/albums'
-import { downloadArchive } from '@/api/downloads'
+import { useAlbums, useLibraryCounts } from '@/api/albums'
 import { errorMessage } from '@/api/errors'
-import { libraryApi } from '@/api/library'
 import type { AlbumSummary, SharedLibrarySummary, SmartAlbumKind } from '@/api/types'
 import {
   AlbumIcon,
@@ -16,18 +12,14 @@ import {
   FolderIcon,
 } from '@/components/icons/icons'
 import { AccountFilterButton, AccountFilterMenu } from '@/components/shell/account-filter'
-import { BootSheet } from '@/components/shell/boot-frame'
-import { BelowTopBar, PhoneTopRight } from '@/components/shell/library-shell'
+import { PhoneTopRight } from '@/components/shell/library-shell'
 import { PageBody } from '@/components/shell/page'
-import { usePageTitle } from '@/components/shell/page-title'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
-import { savedSize, saveSize } from '@/features/library/grid/memory'
-import { phoneColumns, rowTargets } from '@/features/library/grid/model'
+import { EmptyState } from '@/components/ui/states'
 import { useGridSelection } from '@/features/library/grid/selection'
-import { PhotoGrid, type GridSize } from '@/features/library/photo-grid'
-import { listSource, type ListSource } from '@/features/library/list-source'
+import { PhotoGrid } from '@/features/library/photo-grid'
+import { listSource } from '@/features/library/list-source'
 import { joinNames } from '@/i18n/labels'
 import { formatDay, formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
@@ -36,12 +28,11 @@ import { AlbumGrid, AlbumsAndFolders } from './album-grid'
 import { AccountMark } from './album-parts'
 import { albumTree, ancestorsOf, childrenOf, type AlbumTree } from './album-tree'
 import { AlbumToolbar, GlassDivider, PhoneBack, TileSizes } from './album-toolbar'
+import { archiveLimit, TooBig, useDownloadAll, useTileSize, useWhatItHolds } from './album-hooks'
+import { AlbumHeader, Fact, Loading, LoadError, NotFound } from './album-view-parts'
 import { GridTop, ListLayout, SelectButton } from './list-chrome'
 import { isSmartKind, smartCount, smartName, smartParams } from './smart-albums'
 import { useAccountMap, useChosenAccount } from './use-account-map'
-
-/** The most items one download archive takes (docs/api/viewer.md). */
-const archiveLimit = 5000
 
 /**
  * An album, a folder, a smart album or a shared library: the items in a
@@ -53,135 +44,6 @@ export function Component() {
   if (kind !== undefined) return <SmartAlbumPage kind={kind} />
   if (libraryId !== undefined) return <SharedLibraryPage id={libraryId} />
   return <AlbumPage id={id ?? ''} />
-}
-
-/**
- * An album's title, the lines under it, and on the right (desktops) what
- * it holds. The way back and the tools are in the bars (album-toolbar.tsx).
- */
-function AlbumHeader({
-  title,
-  lines,
-  aside,
-}: {
-  title: string
-  lines?: ReactNode
-  aside?: ReactNode
-}) {
-  usePageTitle(title)
-  return (
-    <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
-      <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-2">
-        <h1 className="text-xl break-words md:text-[34px] md:leading-[42px]">{title}</h1>
-        {lines ? (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-cap text-muted-foreground">
-            {lines}
-          </div>
-        ) : null}
-      </div>
-      {aside ? <p className="text-cap text-muted-foreground max-md:hidden">{aside}</p> : null}
-    </div>
-  )
-}
-
-/** One fact under an album's title, with its icon. */
-function Fact({ icon, children }: { icon: ReactNode; children: ReactNode }) {
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 [&>svg]:shrink-0">
-      {icon}
-      <span className="min-w-0">{children}</span>
-    </span>
-  )
-}
-
-/** The tile size the viewer chose, kept between visits (as on the timeline). */
-function useTileSize(): [GridSize, (size: GridSize) => void] {
-  const [size, setSize] = useState<GridSize>(savedSize)
-  return [
-    size,
-    (next) => {
-      saveSize(next)
-      setSize(next)
-    },
-  ]
-}
-
-/** While the albums load: an album's page in placeholders (its bar, title, line and photos). */
-function Loading() {
-  const desktop = useIsDesktop()
-  const [size] = useTileSize()
-  // Phones show an album in three columns.
-  const shown = desktop ? size : 'large'
-  return (
-    <>
-      {desktop ? (
-        <BelowTopBar>
-          <div aria-hidden="true" className="glass min-h-[52px] rounded-[26px]" />
-        </BelowTopBar>
-      ) : null}
-      <div aria-busy="true" className={desktop ? 'px-5 pt-2 pb-28' : 'pt-3 pb-4'}>
-        <div className="flex flex-col gap-2 pb-6 max-md:px-4 max-md:pb-3">
-          <div className="flex h-9 items-center md:h-[42px]">
-            <Skeleton className="h-6 w-48 rounded-full md:h-7 md:w-64" />
-          </div>
-          <div className="flex h-5 items-center">
-            <Skeleton className="h-3 w-72 max-w-full rounded-full" />
-          </div>
-        </div>
-        <div className="relative h-[calc(100dvh-var(--acting-bar))]">
-          <BootSheet
-            month={false}
-            day={false}
-            row={rowTargets[shown]}
-            columns={phoneColumns[shown]}
-            className="absolute inset-0"
-          />
-        </div>
-      </div>
-    </>
-  )
-}
-
-function NotFound() {
-  const { t } = useTranslation()
-  usePageTitle(t('Albums'))
-  return (
-    <>
-      <AlbumToolbar trail={[{ to: '/albums', label: t('Albums') }]} current={t('Not found')} />
-      <PageBody className="md:pt-2">
-        <EmptyState
-          icon={<AlbumIcon />}
-          as="h1"
-          title={t("This album wasn't found")}
-          action={
-            <Button asChild>
-              <Link to="/albums">{t('Back to albums')}</Link>
-            </Button>
-          }
-        >
-          {t(
-            "It may have been deleted in iCloud, or it belongs to an iCloud account you can't see.",
-          )}
-        </EmptyState>
-      </PageBody>
-    </>
-  )
-}
-
-function LoadError({ error, retry }: { error: unknown; retry: () => void }) {
-  const { t } = useTranslation()
-  usePageTitle(t('Albums'))
-  return (
-    <PageBody className="md:pt-6">
-      <ErrorState
-        as="h1"
-        title={t("The albums couldn't be loaded")}
-        action={<Button onClick={retry}>{t('Try again')}</Button>}
-      >
-        {errorMessage(t, error)}
-      </ErrorState>
-    </PageBody>
-  )
 }
 
 function AlbumPage({ id }: { id: string }) {
@@ -261,40 +123,6 @@ function useAlbumLine(album: AlbumSummary): string {
     from,
     to,
     defaultValue_one: '{from} – {to}, {n} item',
-  })
-}
-
-class TooBig extends Error {}
-
-/** Saves the whole list as one archive of originals (at most 5,000 items). */
-function useDownloadAll(source: ListSource) {
-  return useMutation({
-    mutationFn: async () => {
-      const ids: string[] = []
-      let after: string | null = null
-      do {
-        const page = await libraryApi.page(source, after ? { after } : {}, 500)
-        ids.push(...page.items.map((item) => item.id))
-        after = page.next
-      } while (after && ids.length <= archiveLimit)
-      if (ids.length > archiveLimit) throw new TooBig()
-      await downloadArchive(ids)
-    },
-  })
-}
-
-/** "128 items: 119 photos and 9 videos", from the list's facets. */
-function useWhatItHolds(source: ListSource, count: number): string {
-  const { t } = useTranslation()
-  const videos = useFacets(source).data?.media.video
-  const n = formatNumber(count)
-  if (videos === undefined || videos === 0 || videos === count) {
-    return t('{n} items', { count, n, defaultValue_one: '{n} item' })
-  }
-  return t('{n} items: {photos} photos and {videos} videos', {
-    n,
-    photos: formatNumber(count - videos),
-    videos: formatNumber(videos),
   })
 }
 

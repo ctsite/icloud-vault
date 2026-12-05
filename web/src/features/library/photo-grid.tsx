@@ -34,7 +34,7 @@ import { NavigationType, useLocation, useNavigate, useNavigationType } from 'rea
 
 import { errorMessage } from '@/api/errors'
 import { libraryApi, useLibraryEvents } from '@/api/library'
-import type { AssetSummary, Language } from '@/api/types'
+import type { AssetSummary, BucketList, Language } from '@/api/types'
 import { BootSheet } from '@/components/shell/boot-frame'
 import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/ui/states'
@@ -89,6 +89,16 @@ import {
 
 export type { GridSize } from './grid/memory'
 
+/** A group of the page's own (a shared album's batch): where it starts in the list, and its name. */
+export interface GridGroup {
+  key: string
+  count: number
+  /** The cursor of the page that begins with the group (`after`). */
+  after: string
+  /** For its select controls ("Select all items of …"). */
+  name: string
+}
+
 export interface PhotoGridProps {
   source: ListSource
   /** The grid's accessible name (the page's title, usually). */
@@ -102,6 +112,13 @@ export interface PhotoGridProps {
    * stay days at every size (`day` is always `YYYY-MM-DD`).
    */
   header?: (day: string, items: readonly AssetSummary[]) => ReactNode
+  /**
+   * The page's own groups in place of the list's days (a shared album's
+   * batches, all or some): each starts at its own cursor and is fetched on
+   * its own, so they need not follow one another in the list. `header` is
+   * given a group's key. No scrubber.
+   */
+  groups?: readonly GridGroup[]
   /**
    * The timeline's look: a month's name in large type above its first day,
    * and each day as one line under it (date and weekday, place, count).
@@ -150,7 +167,9 @@ function metricsFor(
 }
 
 export function PhotoGrid(props: PhotoGridProps) {
-  const list = sourceKey(props.source)
+  const groups = props.groups
+  // Other groups are another list (its own place to come back to).
+  const list = sourceKey(props.source) + (groups ? `|${groups.map((g) => g.key).join(',')}` : '')
   return <GridView key={list} list={list} {...props} />
 }
 
@@ -171,6 +190,7 @@ function GridView({
   label,
   grouping = 'day',
   header,
+  groups,
   itemHref,
   empty,
   selection,
@@ -197,8 +217,23 @@ function GridView({
     return label ? t('{photo}, {corner}', { photo: name, corner: label }) : name
   }
 
-  const dated = grouping === 'day'
-  const buckets = useListBuckets(source, dated)
+  // Grouped by day, or by the page's own groups (headed the same way, no scrubber).
+  const dated = grouping === 'day' && !groups
+  const headed = dated || !!groups
+  const buckets = useListBuckets(source, dated, !groups)
+  const own = useMemo<BucketList | null>(
+    () =>
+      groups
+        ? {
+            granularity: 'day',
+            buckets: groups.map((g) => ({ key: g.key, count: g.count, start: g.after })),
+            total: groups.reduce((sum, g) => sum + g.count, 0),
+          }
+        : null,
+    [groups],
+  )
+  const groupNames = useMemo(() => new Map(groups?.map((g) => [g.key, g.name])), [groups])
+  const listData = own ?? buckets.data
   const [ownSize, setOwnSize] = useState<GridSize>(savedSize)
   const gridSize = size ?? ownSize
   const changeSize = useCallback(
@@ -236,19 +271,29 @@ function GridView({
   }, [sectionNode])
 
   // Zoomed out, groups are months; a page's own heading always gets its day.
-  const heading: Heading = !dated ? 'none' : gridSize === 'small' && !header ? 'month' : 'day'
+  const heading: Heading = !headed
+    ? 'none'
+    : gridSize === 'small' && !header && !groups
+      ? 'month'
+      : 'day'
   // The months' large headings only with day headings (not zoomed out to months).
   const banners = monthHeadings && !header && heading === 'day'
   const metrics = useMemo(
-    () => metricsFor(desktop, gridSize, width, dated, banners),
-    [desktop, gridSize, width, dated, banners],
+    () => metricsFor(desktop, gridSize, width, headed, banners),
+    [desktop, gridSize, width, headed, banners],
   )
   const [engine] = useState(
     () => new GridEngine(memoryOf(list), (block) => cachedBlock(client, source, block)),
   )
-  const ready = !!buckets.data && width > 0
-  if (buckets.data && width > 0) {
-    engine.configure({ buckets: buckets.data.buckets, dated, heading, metrics })
+  const ready = !!listData && width > 0
+  if (listData && width > 0) {
+    engine.configure({
+      buckets: listData.buckets,
+      dated: headed,
+      apart: !!groups,
+      heading,
+      metrics,
+    })
   }
 
   // The window over the grid, in steps of a quarter window, so scrolling re-renders only now and then
@@ -1012,7 +1057,7 @@ function GridView({
     if (drawn) alignSweeps(element ?? null)
   })
 
-  if (buckets.isError && !buckets.data) {
+  if (!own && buckets.isError && !buckets.data) {
     return (
       <>
         {top}
@@ -1029,7 +1074,7 @@ function GridView({
       </>
     )
   }
-  if (buckets.data?.total === 0) {
+  if (listData?.total === 0) {
     return (
       <>
         {top}
@@ -1049,7 +1094,7 @@ function GridView({
   const sweepAt = (x: number, y: number) =>
     ({ '--sweep-x': left + Math.round(x), '--sweep-y': Math.round(y - screenTop) }) as CSSProperties
 
-  const groups = (ready ? engine.sections.slice(first, last) : []).map((section, n) => {
+  const drawn = (ready ? engine.sections.slice(first, last) : []).map((section, n) => {
     const i = first + n
     const sectionTop = engine.positions.top(i)
     const bodyTop = engine.bodyTop(i) - sectionTop
@@ -1158,6 +1203,7 @@ function GridView({
             count={section.count}
             place={placeText(engine.placeOf(i), 'short', language)}
             custom={header ? header(section.key, groupItems) : null}
+            name={groupNames.get(section.key)}
             selecting={selecting}
             selectable={!!selection}
             chosen={
@@ -1218,7 +1264,7 @@ function GridView({
           style={{ height: ready ? engine.height : view.height }}
         >
           {ready ? (
-            groups
+            drawn
           ) : (
             // Until the list's shape is known: the boot frame's sheet, at this grid's size.
             <BootSheet

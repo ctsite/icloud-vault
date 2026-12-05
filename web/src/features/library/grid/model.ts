@@ -93,10 +93,25 @@ export function buildSections(buckets: readonly Bucket[], heading: Heading): Sec
  * bucket starts a block with `after=<its start>`; the next bucket's start
  * ends it with `before`), so any block loads on its own. An ungrouped list
  * (one bucket) is fetched in runs, each after the previous one's last page.
+ * Groups that need not follow one another in the list (`apart`: a shared
+ * album's batches, or some of them) are each a block of their own, listed
+ * from their start only.
  */
-export function buildBlocks(buckets: readonly Bucket[], dated: boolean): Block[] {
+export function buildBlocks(buckets: readonly Bucket[], dated: boolean, apart = false): Block[] {
   const offsets = bucketOffsets(buckets)
   const blocks: Block[] = []
+  if (apart) {
+    buckets.forEach((bucket, i) => {
+      blocks.push({
+        key: `${bucket.key}:${bucket.count}`,
+        first: offsets[i] ?? 0,
+        count: bucket.count,
+        after: bucket.start,
+        before: null,
+      })
+    })
+    return blocks
+  }
   if (!dated) {
     const total = offsets[buckets.length] ?? 0
     for (let first = 0, n = 0; first < total; first += runLength, n += 1) {

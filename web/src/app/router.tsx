@@ -81,6 +81,10 @@ const routes: RouteObject[] = [
           { path: 'albums/:id', lazy: () => import('@/features/photos/album-page') },
           { path: 'albums/smart/:kind', lazy: () => import('@/features/photos/album-page') },
           { path: 'albums/shared/:libraryId', lazy: () => import('@/features/photos/album-page') },
+          {
+            path: 'albums/shared-albums/:id',
+            lazy: () => import('@/features/photos/shared-album-page'),
+          },
           { path: 'hidden', lazy: () => import('@/features/photos/hidden-page') },
           { path: 'trash', lazy: () => import('@/features/photos/trash-page') },
           { path: 'left-icloud', lazy: () => import('@/features/photos/left-icloud-page') },

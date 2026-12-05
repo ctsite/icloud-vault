@@ -38,6 +38,11 @@ export const IdCardIcon = createIcon(
   'IdCard',
   'M5.5 5h13A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5v-9A2.5 2.5 0 0 1 5.5 5zM9 9a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5.8 16.5c.6-1.4 1.8-2.2 3.2-2.2s2.6.8 3.2 2.2M14.5 10h4M14.5 13.5h3',
 )
+/** A shared album that is not shared now: two people, struck through. */
+export const UnsharedIcon = createIcon(
+  'Unshared',
+  'M9,11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.8 19.5c.9-3.1 3.2-4.9 6.2-4.9s5.3 1.8 6.2 4.9M16 4.8a3.4 3.4 0 0 1 0 6.4M18.3 14.9c1.5.8 2.5 2.3 3 4.6M3.5 3.5l17 17',
+)
 /** Users and access. */
 export const UsersIcon = createIcon(
   'Users',
