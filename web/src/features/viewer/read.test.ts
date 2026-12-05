@@ -11,6 +11,7 @@ import {
   lensName,
   opticsText,
   zoneName,
+  backupLocation,
 } from './format'
 import { listHref } from './list-href'
 
@@ -186,5 +187,22 @@ describe('closing a viewer opened from a link', () => {
     expect(listHref(listSource({ area: 'hidden' }))).toBe('/hidden')
     expect(listHref(listSource({ order: 'left', inIcloud: false }))).toBe('/left-icloud')
     expect(listHref(listSource({ album: 'al 1' }))).toBe('/albums/al%201')
+  })
+})
+
+describe('where the original lies', () => {
+  it('is said from the account folder', () => {
+    expect(backupLocation('2025/08/10/IMG_3301.JPG', { folderMove: null })).toEqual({
+      inAccountFolder: true,
+      path: 'photos/2025/08/10/IMG_3301.JPG',
+    })
+  })
+
+  it('is said from the photos folder while the account waits to leave the older layout', () => {
+    const account = { folderMove: { cause: 'upgrade', state: 'waiting', reason: null } } as const
+    expect(backupLocation('2025/IMG.JPG', account)).toEqual({
+      inAccountFolder: false,
+      path: '2025/IMG.JPG',
+    })
   })
 })

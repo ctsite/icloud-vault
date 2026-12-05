@@ -197,7 +197,7 @@ export function Component() {
 
   // The grid's own placeholders, while the accounts it depends on load.
   const placeholders = (
-    <div className="relative h-dvh">
+    <div className="relative h-[calc(100dvh-var(--acting-bar))]">
       <BootSheet
         month
         day

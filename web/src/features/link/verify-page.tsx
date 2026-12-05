@@ -12,9 +12,8 @@ import { errorMessage, fieldMessage, hasCode, isApiError, serverText } from '@/a
 import { cancelAppleSession, useSignInAgain } from '@/api/link'
 import { useCurrentUser } from '@/api/queries'
 import type { AccountDetail, AppleSession } from '@/api/types'
-import { AlertCircleIcon, CheckCircleIcon, IdCardIcon, LockIcon } from '@/components/icons/icons'
+import { CheckCircleIcon, IdCardIcon, LockIcon } from '@/components/icons/icons'
 import { usePageTitle } from '@/components/shell/page-title'
-import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { PasswordInput } from '@/components/ui/password-input'
@@ -22,6 +21,7 @@ import { EmptyState, ErrorState } from '@/components/ui/states'
 import { StatusPill } from '@/components/ui/status'
 import { formatDate } from '@/lib/format'
 import { paths } from '@/app/paths'
+import { SignInRefusal } from './sign-in-refusal'
 
 const formId = 'sign-in-again'
 
@@ -260,11 +260,7 @@ function SignInAgain({ account }: { account: AccountDetail }) {
           {reason ? <p className="text-body text-muted-foreground">{reason}</p> : null}
         </div>
         <AccountCard account={account} />
-        {otherError ? (
-          <Alert tone="err" role="alert" icon={<AlertCircleIcon />}>
-            <p>{otherError}</p>
-          </Alert>
-        ) : null}
+        {otherError ? <SignInRefusal error={signIn.error} /> : null}
         {needsPassword ? (
           <>
             <Field

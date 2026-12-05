@@ -186,3 +186,26 @@ export function durationText(t: TFunction, minutes: number): string {
   if (minutes < 60) return t('{n} min', { n: minutes })
   return t('{h} h {m} min', { h: Math.floor(minutes / 60), m: minutes % 60 })
 }
+
+/** How long a move of the folders took: "4 seconds", "2 min". */
+export function moveDurationText(t: TFunction, ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000))
+  if (seconds < 60) {
+    return t('{count} seconds', { count: seconds, defaultValue_one: '{count} second' })
+  }
+  return durationText(t, Math.round(seconds / 60))
+}
+
+/**
+ * The account's folders are moving or stuck, so it doesn't sync and "Sync
+ * now" isn't offered (an owner change moves at once: waiting counts too).
+ */
+export function foldersBusy(account: { folderMove: { state: string; cause: string } | null }) {
+  const move = account.folderMove
+  if (!move) return false
+  return (
+    move.state === 'moving' ||
+    move.state === 'stuck' ||
+    (move.state === 'waiting' && move.cause === 'owner')
+  )
+}

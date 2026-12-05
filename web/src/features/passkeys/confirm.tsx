@@ -30,7 +30,10 @@ export function UsePasskeyInstead({
   size = 'default',
   block = false,
   className,
+  label,
 }: {
+  /** In place of "Use a passkey instead" (whose passkey, while signed in as someone). */
+  label?: string
   /** Sends the place's request with the proof in place of the password. */
   onProof: (proof: Confirmation) => void
   /** While the place's request is on its way, or before it can be sent. */
@@ -58,7 +61,7 @@ export function UsePasskeyInstead({
         onClick={() => confirm.mutate(undefined, { onSuccess: onProof })}
       >
         <PasskeyIcon />
-        {t('Use a passkey instead')}
+        {label ?? t('Use a passkey instead')}
       </Button>
       {unavailable ? (
         <PasskeyUnavailableNote

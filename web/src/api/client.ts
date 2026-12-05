@@ -155,7 +155,8 @@ async function send<T>(
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (isUnsafe(method) && csrfToken) headers['X-CSRF-Token'] = csrfToken
-  if (pageUser) headers['X-Session-User'] = pageUser
+  const sentAs = pageUser
+  if (sentAs) headers['X-Session-User'] = sentAs
 
   let response: Response
   try {
@@ -184,7 +185,8 @@ async function send<T>(
     }
     if (error.status === 409 && error.code === 'auth.user_changed') {
       // Nothing was done; the page is someone else's by now. Not retried.
-      if (!changeReported) {
+      // Not reported when the page has taken in the new session meanwhile.
+      if (!changeReported && sentAs === pageUser) {
         changeReported = true
         const args = error.args as { name?: unknown; reason?: unknown }
         const change = {

@@ -18,8 +18,13 @@ export function usePasskeyAvailability(): PasskeyAvailability {
 export function usePasskeyOffer(): 'offer' | 'unavailable' | null {
   const session = useSession().data
   const signedIn = session?.state === 'authenticated' && !session.restriction
+  // While signed in as someone, the proof is the super administrator's, whose
+  // passkeys can't be listed then (`GET /me/passkeys` is unavailable): offered
+  // wherever the address can use passkeys; the browser says if there is none.
+  const acting = !!session?.impersonator
   const availability = usePasskeyAvailability()
-  const passkeys = usePasskeys(signedIn).data?.items ?? []
+  const passkeys = usePasskeys(signedIn && !acting).data?.items ?? []
+  if (signedIn && acting) return availability === 'available' ? 'offer' : null
   if (!signedIn || passkeys.length === 0) return null
   if (availability !== 'available') return 'unavailable'
   const host = window.location.hostname

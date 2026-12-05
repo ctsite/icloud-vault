@@ -575,7 +575,7 @@ export function Component() {
   if (!desktop) {
     return (
       <div
-        className="dark viewer fixed inset-0 flex flex-col overflow-hidden bg-black text-foreground"
+        className="dark viewer fixed inset-0 top-(--acting-bar) flex flex-col overflow-hidden bg-black text-foreground"
         data-testid="viewer"
       >
         <main
@@ -701,12 +701,12 @@ export function Component() {
 
   return (
     <div
-      className="dark viewer flex min-h-dvh flex-wrap bg-black text-foreground"
+      className="dark viewer flex min-h-[calc(100dvh-var(--acting-bar))] flex-wrap bg-black text-foreground"
       data-testid="viewer"
     >
       <main
         id="main"
-        className="relative flex h-dvh min-w-0 flex-[999_1_560px] flex-col overflow-hidden"
+        className="relative flex h-[calc(100dvh-var(--acting-bar))] min-w-0 flex-[999_1_560px] flex-col overflow-hidden"
         aria-busy={detail.isPending}
       >
         <div className="absolute inset-0 flex">{stage}</div>

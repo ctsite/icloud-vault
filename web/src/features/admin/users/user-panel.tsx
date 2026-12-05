@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { grantDay, actionLabel, reasonText } from './labels'
+import { grantDay, actionLabel, lastUsed, reasonText } from './labels'
 import { allowance, type Caller, type UserAction } from './rules'
 import { EditUserDialog, ResetPasswordDialog } from './user-dialogs'
 
@@ -17,7 +17,7 @@ import {
   useUpdateUser,
   useUser,
 } from '@/api/users'
-import { CloseIcon, MoreIcon } from '@/components/icons/icons'
+import { CloseIcon, InfoCircleIcon, MoreIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Avatar, PersonAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -36,6 +36,9 @@ import { toast } from '@/components/ui/toast'
 import { roleLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { useActing } from '@/features/acting/acting'
+import { ActingConfirmDialog } from '@/features/acting/confirm-dialog'
+import { ActingIcon } from '@/features/acting/acting-icon'
 
 type Dialog =
   'edit' | 'reset-password' | 'remove-totp' | 'remove-passkeys' | 'sign-out' | 'disable' | 'delete'
@@ -60,6 +63,7 @@ function ActionsMenu({
   triggerRef: RefObject<HTMLButtonElement | null>
 }) {
   const { t } = useTranslation()
+  const actingAs = useActing()?.person.displayName ?? ''
   const target = { ...user, sessions, passkeys }
   const items: { action: UserAction; dialog: Dialog | 'enable'; danger?: boolean }[] = [
     { action: 'rename', dialog: 'edit' },
@@ -98,7 +102,7 @@ function ActionsMenu({
                 ? t('{count} passkeys', { count: passkeys, defaultValue_one: '{count} passkey' })
                 : allowed.allowed
                   ? null
-                  : reasonText(t, allowed.reason, target.ownedAccounts)
+                  : reasonText(t, allowed.reason, target.ownedAccounts, actingAs)
           return (
             <div key={action} className="contents">
               {danger && index > 0 ? <DropdownMenuSeparator /> : null}
@@ -215,38 +219,20 @@ function AccessRow({
   }
 
   const owner = account.owner
-  const ownerIsCaller = owner?.id === caller.id
   const count = account.itemCount
   const n = formatNumber(count)
-  let question: string
-  let explanation: string
-  if (self) {
-    question = t('See {account} yourself?', { account: account.name })
-    explanation = ownerIsCaller
-      ? ''
-      : t(
-          'You will see the {n} photos and videos of this account (hidden photos need your password again). Administrators see photos only this way, so it is written to the audit log.',
-          {
-            count,
-            n,
-            defaultValue_one:
-              'You will see the {n} photo or video of this account (hidden photos need your password again). Administrators see photos only this way, so it is written to the audit log.',
-          },
-        )
-  } else {
-    question = t('Let {name} see {account}?', { name: user.displayName, account: account.name })
-    // The owner is not told (the server sends no notification for it).
-    explanation = t(
-      '{name} will see the {n} photos and videos of this account (hidden photos need the password again). This access is written to the audit log.',
-      {
-        name: user.displayName,
-        count,
-        n,
-        defaultValue_one:
-          '{name} will see the {n} photo or video of this account (hidden photos need the password again). This access is written to the audit log.',
-      },
-    )
-  }
+  const question = t('Let {name} see {account}?', { name: user.displayName, account: account.name })
+  // The owner is not told (the server sends no notification for it).
+  const explanation = t(
+    '{name} will see the {n} photos and videos of this account (hidden photos need the password again). This access is written to the audit log.',
+    {
+      name: user.displayName,
+      count,
+      n,
+      defaultValue_one:
+        '{name} will see the {n} photo or video of this account (hidden photos need the password again). This access is written to the audit log.',
+    },
+  )
 
   const rowClass = 'flex items-center gap-3 px-5 py-2.5'
   let line: string
@@ -283,8 +269,9 @@ function AccessRow({
         </Button>
       </>
     )
-  } else if (user.role === 'super_admin') {
-    line = t('Sees it as the super administrator')
+  } else if (self) {
+    // Nobody gives themself access (`access.self_grant_forbidden`).
+    line = t("Can't see it; you can't add yourself as a viewer")
     trailing = null
   } else {
     line = t("Can't see it")
@@ -380,13 +367,18 @@ export function UserPanel({
   const detail = useUser(user.id)
   const accounts = useManagedAccounts()
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [actingOpen, setActingOpen] = useState(false)
+  const self = user.id === caller.id
+  // Only the super administrator, in their own session, signs in as someone.
+  const offersActing = caller.role === 'super_admin' && !caller.acting && !self
   const menuRef = useRef<HTMLButtonElement>(null)
 
   const [granted, setGranted] = useState<string | null>(null)
   const update = useUpdateUser(user.id)
   const remove = useDeleteUser()
   const removeTotp = useRemoveTotp(user.id)
-  const passkeys = useUserPasskeys(user.id)
+  // Unavailable while signed in as someone (`403 auth.impersonating`).
+  const passkeys = useUserPasskeys(user.id, !caller.acting)
   const removePasskeys = useRemoveUserPasskeys(user.id)
   const signOut = useSignOutEverywhere(user.id)
   const headingId = useId()
@@ -431,8 +423,14 @@ export function UserPanel({
           <Heading id={headingId} className="text-md">
             {user.displayName}
           </Heading>
-          <p className="text-cap text-muted-foreground">
-            {t('{username}, {role}', { username: user.username, role: roleLabel(t, user.role) })}
+          <p className="text-cap text-muted-foreground tabular-nums">
+            {t('{username}, {role}, last used {when}', {
+              username: user.username,
+              role: self
+                ? t('{role} (you)', { role: roleLabel(t, user.role) })
+                : roleLabel(t, user.role),
+              when: lastUsed(t, user.lastActiveAt),
+            })}
           </p>
         </div>
         {user.disabled ? <StatusPill status="disabled" /> : null}
@@ -446,6 +444,43 @@ export function UserPanel({
           triggerRef={menuRef}
         />
       </div>
+      {offersActing && !user.disabled ? (
+        <div className="flex flex-col gap-2 border-b border-border px-5 py-4">
+          <Button className="self-start" aria-haspopup="dialog" onClick={() => setActingOpen(true)}>
+            <ActingIcon />
+            {t('Sign in as {name}', { name: user.displayName })}
+          </Button>
+          <p className="text-cap text-muted-foreground">
+            {t(
+              "Use the site as them, to change their settings or start a sync for them. The start and the end are written to the audit log; they aren't notified. Only the super administrator has this button.",
+            )}
+          </p>
+          <ActingConfirmDialog user={user} open={actingOpen} onOpenChange={setActingOpen} />
+        </div>
+      ) : null}
+      {offersActing && user.disabled ? (
+        <div className="flex items-start gap-3 border-b border-border px-5 py-4">
+          <span className="inline-grid size-9 shrink-0 place-items-center rounded-[10px] bg-muted">
+            <ActingIcon size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold">
+              {t("Can't sign in as {name}", { name: user.displayName })}
+            </p>
+            <p className="text-cap text-muted-foreground">
+              {t('This user is disabled. Once enabled again, you can sign in as them.')}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            className="shrink-0"
+            disabled={update.isPending}
+            onClick={() => choose('enable')}
+          >
+            {t('Enable again')}
+          </Button>
+        </div>
+      ) : null}
       {user.mustChangePassword || user.disabled ? (
         <div className="flex flex-col gap-1 border-b border-border px-5 py-3 text-cap text-muted-foreground">
           {user.disabled ? (
@@ -488,6 +523,20 @@ export function UserPanel({
           })}
         </ul>
       )}
+      {self ? (
+        <p className="mx-5 mt-1 mb-[18px] flex items-start gap-2 text-cap text-muted-foreground">
+          <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
+          <span>
+            {caller.role === 'super_admin'
+              ? t(
+                  "This is you. Nobody adds themself as a viewer: to see someone else's iCloud account, its owner or another administrator adds you. There is no “Sign in as” on your own page.",
+                )
+              : t(
+                  "This is you. Nobody adds themself as a viewer: to see someone else's iCloud account, its owner or another administrator adds you.",
+                )}
+          </span>
+        </p>
+      ) : null}
 
       {dialog === 'edit' ? (
         <EditUserDialog

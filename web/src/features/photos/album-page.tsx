@@ -128,7 +128,7 @@ function Loading() {
             <Skeleton className="h-3 w-72 max-w-full rounded-full" />
           </div>
         </div>
-        <div className="relative h-dvh">
+        <div className="relative h-[calc(100dvh-var(--acting-bar))]">
           <BootSheet
             month={false}
             day={false}

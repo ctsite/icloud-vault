@@ -24,6 +24,8 @@ import { formatWhen } from '@/lib/format'
 import { paths } from '@/app/paths'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { useActing } from '@/features/acting/acting'
+import { ActingBlock } from '@/features/acting/unavailable'
 
 function DeviceIcon({ device }: { device: DeviceKind }) {
   if (device === 'phone') return <PhoneIcon />
@@ -233,7 +235,9 @@ function SignOutOthersDialog({
 export function Component() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
-  const sessions = useSessions()
+  const acting = useActing()
+  // Unavailable while signed in as someone (`403 auth.impersonating`).
+  const sessions = useSessions(!acting)
   const [signingOut, setSigningOut] = useState<DescribedSession | null>(null)
   const [othersOpen, setOthersOpen] = useState(false)
   const title = t('Signed-in browsers')
@@ -241,7 +245,21 @@ export function Component() {
   const others = items.filter((s) => !s.current).length
 
   let body
-  if (sessions.isError) {
+  if (acting) {
+    body = (
+      <ActingBlock
+        title={t("While signed in as {name}, this can't be seen or changed", {
+          name: acting.person.displayName,
+        })}
+      >
+        <p>
+          {t(
+            'It is their password, passkeys, two-step verification and recovery codes, and the browsers they are signed in on. Only they see it, signed in themself.',
+          )}
+        </p>
+      </ActingBlock>
+    )
+  } else if (sessions.isError) {
     body = (
       <ErrorState
         as="h2"

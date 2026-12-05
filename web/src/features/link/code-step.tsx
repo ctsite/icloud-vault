@@ -36,6 +36,7 @@ const endingCodes = [
   'apple.too_many_codes',
   'apple.unavailable',
   'apple.account_locked',
+  'link.paused',
 ]
 
 export interface CodeStep {

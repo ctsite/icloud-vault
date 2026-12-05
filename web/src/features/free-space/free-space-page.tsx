@@ -25,6 +25,8 @@ import { FlowFrame } from './layout'
 import { Refusal } from './refusal'
 import { RunView } from './run-view'
 import { paths } from '@/app/paths'
+import { useActing } from '@/features/acting/acting'
+import { ActingBlock } from '@/features/acting/unavailable'
 
 /**
  * Freeing iCloud storage: a full page without the navigation. Entered with
@@ -33,6 +35,41 @@ import { paths } from '@/app/paths'
  * `?run=<id>` and comes from the server, so leaving and coming back shows it.
  */
 export function Component() {
+  const acting = useActing()
+  return acting ? <WhileActing name={acting.person.displayName} /> : <FreeSpaceFlow />
+}
+
+/** All of it is the person's own (`403 auth.impersonating`, reads included). */
+function WhileActing({ name }: { name: string }) {
+  const { t } = useTranslation()
+  return (
+    <FlowFrame
+      title={t('Free up iCloud storage')}
+      step={null}
+      narrow
+      back={{ label: t('Vault'), to: paths.vault }}
+      headerEnd={
+        <Button variant="ghost" asChild>
+          <Link to={paths.vault}>{t('Cancel')}</Link>
+        </Button>
+      }
+    >
+      <ActingBlock
+        headingLevel="h2"
+        title={t("While signed in as {name}, iCloud storage can't be freed", { name })}
+      >
+        <p>
+          {t(
+            'It moves photos in iCloud to Recently Deleted, the one thing that changes iCloud, so {name} does it after signing in themself.',
+            { name },
+          )}
+        </p>
+      </ActingBlock>
+    </FlowFrame>
+  )
+}
+
+function FreeSpaceFlow() {
   const { t } = useTranslation()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()

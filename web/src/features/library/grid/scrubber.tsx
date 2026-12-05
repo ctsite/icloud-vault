@@ -194,7 +194,7 @@ export function Scrubber({ variant, months, total, view, onJump, language }: Scr
   })
   const pillTop = fraction * usable
   return (
-    <div className="sticky top-4 h-[calc(100dvh-32px)] w-[72px] shrink-0 self-start">
+    <div className="sticky top-[calc(16px+var(--acting-bar))] h-[calc(100dvh-32px-var(--acting-bar))] w-[72px] shrink-0 self-start">
       <div
         ref={track}
         {...slider}

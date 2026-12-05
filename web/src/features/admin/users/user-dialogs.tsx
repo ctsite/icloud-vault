@@ -586,7 +586,7 @@ export function TransferDialog({
       onOpenChange={(value) => (value ? onOpenChange(true) : close())}
       title={t('Transfer super administrator')}
       description={t(
-        'The super administrator sees the photos of every iCloud account. Choose who takes over the role.',
+        'The super administrator manages every user and can sign in as other users, each time written to the audit log. Choose who takes over the role.',
       )}
       className="md:max-w-[560px]"
       footer={

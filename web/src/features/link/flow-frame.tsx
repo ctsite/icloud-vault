@@ -76,7 +76,7 @@ export function FlowFrame({
 
   if (desktop) {
     return (
-      <div className="flex min-h-dvh flex-col items-center px-8">
+      <div className="flex min-h-[calc(100dvh-var(--acting-bar))] flex-col items-center px-8">
         <div className="flex w-full max-w-[640px] flex-col gap-3 pt-6">
           <header className="flex min-h-10 items-center gap-2">
             {onBack ? (
@@ -109,7 +109,7 @@ export function FlowFrame({
   }
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="flex min-h-[calc(100dvh-var(--acting-bar))] flex-col">
       <header className="flex items-center gap-1 pt-1.5 pr-3 pl-1">
         <Button
           variant="ghost"

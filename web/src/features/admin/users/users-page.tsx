@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router'
 
-import { lastSignIn } from './labels'
+import { lastUsed } from './labels'
 import { byRole, type Caller } from './rules'
 import { AddUserDialog, TransferDialog } from './user-dialogs'
 import { UserPanel } from './user-panel'
@@ -24,6 +24,7 @@ import { adminDescription, navLabel, roleLabel } from '@/i18n/labels'
 import { formatNumber } from '@/lib/format'
 import { paths } from '@/app/paths'
 import { useIsDesktop } from '@/lib/hooks'
+import { useActing } from '@/features/acting/acting'
 
 function RoleBadge({ user }: { user: UserListItem }) {
   const { t } = useTranslation()
@@ -41,10 +42,9 @@ function TotpState({ on }: { on: boolean }) {
   )
 }
 
-/** Accounts the user may view; the super administrator sees all of them. */
+/** Accounts others shared with the user (the super administrator too sees only those). */
 function Viewable({ user }: { user: UserListItem }) {
-  const { t } = useTranslation()
-  return <>{user.role === 'super_admin' ? t('All') : formatNumber(user.viewableAccounts)}</>
+  return <>{formatNumber(user.viewableAccounts)}</>
 }
 
 function UserTable({ users, selected }: { users: UserListItem[]; selected: string | undefined }) {
@@ -60,7 +60,7 @@ function UserTable({ users, selected }: { users: UserListItem[]; selected: strin
               <Th numeric>{t('Owns')}</Th>
               <Th numeric>{t('Can view')}</Th>
               <Th>{t('Two-step verification')}</Th>
-              <Th>{t('Last sign-in')}</Th>
+              <Th>{t('Last used')}</Th>
             </tr>
           </thead>
           <tbody>
@@ -95,7 +95,7 @@ function UserTable({ users, selected }: { users: UserListItem[]; selected: strin
                     <TotpState on={user.totpEnabled} />
                   </Td>
                   <Td className="text-sm text-muted-foreground tabular-nums">
-                    {lastSignIn(t, user.lastLoginAt)}
+                    {lastUsed(t, user.lastActiveAt)}
                   </Td>
                 </Tr>
               )
@@ -145,8 +145,8 @@ function UserCards({ users }: { users: UserListItem[] }) {
             <dd className="m-0">
               <TotpState on={user.totpEnabled} />
             </dd>
-            <dt className="text-muted-foreground">{t('Last sign-in')}</dt>
-            <dd className="m-0 tabular-nums">{lastSignIn(t, user.lastLoginAt)}</dd>
+            <dt className="text-muted-foreground">{t('Last used')}</dt>
+            <dd className="m-0 tabular-nums">{lastUsed(t, user.lastActiveAt)}</dd>
           </dl>
         </li>
       ))}
@@ -164,7 +164,7 @@ function SuperAdminNote({ users, caller }: { users: UserListItem[]; caller: Call
     <Alert tone="neutral" icon={<ShieldIcon />} className="flex-wrap items-center">
       <p className="min-w-0 flex-[1_1_240px] text-sm">
         {t(
-          'There is one super administrator, who sees the photos of every iCloud account. Other administrators add themselves as viewers to see photos, and that is written to the audit log. Only {name} can hand this role to someone else.',
+          'Everyone sees only the iCloud accounts they own and those shared with them, administrators and the super administrator too. There is one super administrator, who can sign in as other users, each time written to the audit log; only {name} can hand this role to someone else.',
           { name: holder.displayName },
         )}
       </p>
@@ -221,9 +221,10 @@ export function Component() {
   const navigate = useNavigate()
   const { id } = useParams()
   const me = useCurrentUser()
+  const acting = useActing()
   const users = useUsers()
   const [adding, setAdding] = useState(false)
-  const caller: Caller = { id: me.id, role: me.role }
+  const caller: Caller = { id: me.id, role: me.role, acting: acting !== null }
   const list = byRole(users.data?.items ?? [])
   const title = navLabel(t, 'users')
   const toList = () => void navigate(paths.users)

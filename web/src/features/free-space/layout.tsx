@@ -54,7 +54,7 @@ export function FlowFrame({
   const flowName = t('Free up iCloud storage')
   if (desktop) {
     return (
-      <div className="flex min-h-dvh flex-col">
+      <div className="flex min-h-[calc(100dvh-var(--acting-bar))] flex-col">
         <header className="border-b border-border bg-card">
           <div className="mx-auto flex w-full max-w-[1240px] flex-wrap items-center gap-x-4 gap-y-2 px-6 py-3">
             <span className="flex items-center gap-2.5 text-[16px] font-semibold tracking-[-0.005em] whitespace-nowrap">
@@ -82,7 +82,7 @@ export function FlowFrame({
     )
   }
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="flex min-h-[calc(100dvh-var(--acting-bar))] flex-col">
       <header className="flex items-center gap-1 pt-1.5 pr-4 pl-1">
         {back ? (
           back.to ? (

@@ -26,6 +26,8 @@ export type UserAction =
  * - `last_admin`: no administrator who can sign in would remain.
  * - `own_password`, `own_totp`, `own_passkeys`: the caller's own, which Me handles.
  * - `totp_off`, `no_passkeys`, `no_sessions`, `already`: nothing to do.
+ * - `acting`: unavailable while the super administrator is signed in as
+ *   someone (`403 auth.impersonating`), whatever else would allow it.
  */
 export type BlockReason =
   | 'super_admin_protected'
@@ -39,6 +41,7 @@ export type BlockReason =
   | 'own_passkeys'
   | 'no_passkeys'
   | 'no_sessions'
+  | 'acting'
 
 export type Allowance = { allowed: true } | { allowed: false; reason: BlockReason }
 
@@ -48,6 +51,8 @@ const no = (reason: BlockReason): Allowance => ({ allowed: false, reason })
 export interface Caller {
   id: string
   role: Role
+  /** The super administrator is signed in as this caller. */
+  acting?: boolean
 }
 
 export type Target = Pick<
@@ -81,6 +86,12 @@ export function allowance(
   const holder = target.role === 'super_admin'
   // Nobody but the holder touches the super administrator (`user.super_admin_protected`).
   const guarded = holder && !self
+  const security =
+    action === 'reset-password' ||
+    action === 'remove-totp' ||
+    action === 'remove-passkeys' ||
+    action === 'sign-out'
+  if (caller.acting && security) return no('acting')
   switch (action) {
     case 'rename':
       return ok

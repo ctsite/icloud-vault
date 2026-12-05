@@ -19,7 +19,14 @@ import {
 } from '@/api/queries'
 import type { AccountSummary } from '@/api/types'
 import { paths } from '@/app/paths'
-import { EyeIcon, FreeSpaceIcon, HistoryIcon, PlusIcon, TrashIcon } from '@/components/icons/icons'
+import {
+  EyeIcon,
+  FreeSpaceIcon,
+  HistoryIcon,
+  InfoCircleIcon,
+  PlusIcon,
+  TrashIcon,
+} from '@/components/icons/icons'
 import { PersonAvatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -32,6 +39,8 @@ import { accountStatusLine, joinNames } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { useActing } from '@/features/acting/acting'
+import { ActingBlock, ActingRow } from '@/features/acting/unavailable'
 
 /*
  * The sections of the personal settings, shared by the pages of the
@@ -205,6 +214,7 @@ function useSeesFilesBackedUp(): boolean {
 
 export function Vault({ always = false }: { always?: boolean }) {
   const { t } = useTranslation()
+  const acting = useActing()
   const vault = useVaultSummary().data
   const user = useCurrentUser()
   const owns = useAccounts().data?.items.some((a) => a.owner?.id === user.id) ?? false
@@ -257,10 +267,25 @@ export function Vault({ always = false }: { always?: boolean }) {
               </div>
             ) : null}
           </div>
-          <RowLink to="/free-space" className="border-t border-border">
-            <FreeSpaceIcon className="text-primary" />
-            <span className="flex-1">{t('Free up iCloud storage')}</span>
-          </RowLink>
+          {acting ? (
+            // Freeing iCloud storage is the person's own (`403 auth.impersonating`).
+            <ActingRow
+              className="border-t border-border"
+              title={t("While signed in as {name}, iCloud storage can't be freed", {
+                name: acting.person.displayName,
+              })}
+            >
+              {t(
+                'It moves photos in iCloud to Recently Deleted, the one thing that changes iCloud, so {name} does it after signing in themself.',
+                { name: acting.person.displayName },
+              )}
+            </ActingRow>
+          ) : (
+            <RowLink to="/free-space" className="border-t border-border">
+              <FreeSpaceIcon className="text-primary" />
+              <span className="flex-1">{t('Free up iCloud storage')}</span>
+            </RowLink>
+          )}
           <RowLink to="/left-icloud">
             <HistoryIcon className="text-muted-foreground" />
             <span className="flex-1">{t('Recently deleted in iCloud')}</span>
@@ -385,7 +410,33 @@ function PasskeysRow({ onOpen }: { onOpen: () => void }) {
 export function Security({ titleHidden = false }: { titleHidden?: boolean }) {
   const { t } = useTranslation()
   const user = useCurrentUser()
+  const acting = useActing()
+  const superAdmin = useSuperAdministrator()
   const [dialog, setDialog] = useState<'password' | 'totp' | 'passkeys' | null>(null)
+  if (acting) {
+    // The person's own sign-in: not to be seen or changed by anyone else.
+    const name = acting.person.displayName
+    return (
+      <Section id="me-security" title={t('Sign-in and security')} titleHidden={titleHidden}>
+        <ActingBlock
+          headingLevel={titleHidden ? 'h2' : 'h3'}
+          title={t("While signed in as {name}, this can't be seen or changed", { name })}
+        >
+          <p>
+            {t(
+              'It is their password, passkeys, two-step verification and recovery codes, and the browsers they are signed in on. Only they see it, signed in themself.',
+            )}
+          </p>
+          <p>
+            {t(
+              'To reset their password, turn off two-step verification or sign them out of every browser: return to your account and choose {name} in Users and access.',
+              { name },
+            )}
+          </p>
+        </ActingBlock>
+      </Section>
+    )
+  }
   return (
     <Section id="me-security" title={t('Sign-in and security')} titleHidden={titleHidden}>
       {listCard(
@@ -417,6 +468,17 @@ export function Security({ titleHidden = false }: { titleHidden?: boolean }) {
           <SignedInBrowsersRow />
         </>,
       )}
+      {superAdmin && superAdmin.id !== user.id ? (
+        <p className="flex items-start gap-2 text-cap text-muted-foreground">
+          <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
+          <span>
+            {t(
+              "The super administrator, {name}, can sign in as you, for example to help with a setting; each time is written to the audit log. Meanwhile this page can't be seen or changed.",
+              { name: superAdmin.displayName },
+            )}
+          </span>
+        </p>
+      ) : null}
       <ChangePasswordDialog
         open={dialog === 'password'}
         onOpenChange={(open) => setDialog(open ? 'password' : null)}

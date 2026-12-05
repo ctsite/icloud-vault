@@ -55,6 +55,27 @@ export function actorLabel(
   return t('The service')
 }
 
+/** The beginning and the end of signing in as someone. */
+export function isActingMark(action: string): boolean {
+  return action === 'auth.impersonation_start' || action === 'auth.impersonation_end'
+}
+
+/** Who did it, and as whom while the super administrator was signed in as someone: "Ming (as Meiling)". */
+export function doerLabel(
+  t: TFunction,
+  entry: Pick<AuditEntry, 'actorUserId' | 'actorName' | 'actingAsUserId' | 'actingAsName'>,
+  names: ReadonlyMap<string, string>,
+): string {
+  const actor = actorLabel(t, entry, names)
+  if (!entry.actingAsUserId && !entry.actingAsName) return actor
+  const person =
+    (entry.actingAsUserId ? names.get(entry.actingAsUserId) : undefined) ??
+    entry.actingAsName ??
+    entry.actingAsUserId ??
+    ''
+  return t('{actor} (as {person})', { actor, person })
+}
+
 /**
  * The entry's summary in the reader's language: the server's message with
  * its arguments, people's display names in place of their user names where
@@ -66,7 +87,7 @@ export function entryText(
   names: ReadonlyMap<string, string>,
 ): string {
   const args: MessageArgs = { ...entry.args }
-  if ('actor' in args) args.actor = actorLabel(t, entry, names)
+  if ('actor' in args) args.actor = doerLabel(t, entry, names)
   if (entry.targetType === 'user' && entry.targetId && 'target' in args) {
     args.target = names.get(entry.targetId) ?? args.target
   }
@@ -98,6 +119,43 @@ const notable = new Set([
   'auth.sessions_revoke',
 ])
 
+function endReasonPhrase(t: TFunction, reason: unknown): string | null {
+  switch (reason) {
+    case 'stopped':
+      return t('Went back to their own account')
+    case 'idle':
+      return t('Ended by itself after 60 minutes without activity')
+    case 'signed_out':
+      return t('Ended by signing out')
+    case 'session_expired':
+      return t('Ended when the session expired')
+    case 'role_transferred':
+      return t('Ended when the super administrator role moved')
+    case 'user_disabled':
+      return t('Ended when the user was disabled')
+    case 'user_deleted':
+      return t('Ended when the user was deleted')
+    default:
+      return null
+  }
+}
+
+/** Why signing in as someone ended (the end entry's `detail.reason`), with how long it lasted. */
+export function endReasonText(
+  t: TFunction,
+  reason: unknown,
+  minutes: number | null,
+): string | null {
+  const phrase = endReasonPhrase(t, reason)
+  if (!phrase || minutes === null) return phrase
+  return t('{reason}; {minutes} minutes in all', {
+    reason: phrase,
+    minutes,
+    count: minutes,
+    defaultValue_one: '{reason}; {minutes} minute in all',
+  })
+}
+
 /** The dot beside an entry: failures red, changes worth a second look amber, the rest grey. */
 export function entryTone(action: string): Tone {
   if (failures.has(action)) return 'err'
@@ -105,12 +163,17 @@ export function entryTone(action: string): Tone {
   return 'off'
 }
 
-export function kindLabel(t: TFunction, kind: AuditKind | 'all'): string {
+/** The page's kinds: the server's action groups, and signing in as someone (`acting=true`). */
+export type PageKind = AuditKind | 'acting'
+
+export function kindLabel(t: TFunction, kind: PageKind | 'all'): string {
   switch (kind) {
     case 'all':
       return t('All')
     case 'sign_in':
       return t('Sign-ins')
+    case 'acting':
+      return t('Signing in as', { context: 'audit' })
     case 'users':
       return t('Users')
     case 'access':

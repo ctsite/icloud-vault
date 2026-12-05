@@ -333,7 +333,7 @@ export function Component() {
           onZip={
             current?.kind === 'folder' ? () => zip.start([current.id], current.name) : undefined
           }
-          className="sticky top-[136px] w-[300px] shrink-0 max-[1099.98px]:fixed max-[1099.98px]:top-[136px] max-[1099.98px]:right-5 max-[1099.98px]:z-20 max-[1099.98px]:max-h-[calc(100dvh-156px)] max-[1099.98px]:overflow-y-auto max-[1099.98px]:shadow-e2"
+          className="sticky top-[calc(136px+var(--acting-bar))] w-[300px] shrink-0 max-[1099.98px]:fixed max-[1099.98px]:top-[calc(136px+var(--acting-bar))] max-[1099.98px]:right-5 max-[1099.98px]:z-20 max-[1099.98px]:max-h-[calc(100dvh-156px-var(--acting-bar))] max-[1099.98px]:overflow-y-auto max-[1099.98px]:shadow-e2"
         />
       ) : null
     body = (

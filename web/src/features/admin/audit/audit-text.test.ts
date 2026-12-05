@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
-import { actorLabel, detailValue, entryText, entryTone, listTime } from './audit-text'
+import {
+  actorLabel,
+  detailValue,
+  doerLabel,
+  endReasonText,
+  entryText,
+  entryTone,
+  isActingMark,
+  listTime,
+} from './audit-text'
 
 import type { AuditEntry } from '@/api/types'
 import i18n from '@/i18n'
@@ -103,5 +112,29 @@ describe('an audit entry in words', () => {
     const now = new Date(2026, 10, 24, 10, 0)
     expect(listTime(new Date(2026, 10, 24, 8, 15).toISOString(), now)).toMatch(/08:15/)
     expect(listTime(new Date(2026, 10, 20, 21, 15).toISOString(), now)).toMatch(/21:15/)
+  })
+})
+
+describe('signing in as someone in the audit log', () => {
+  it('names the super administrator and the person they were signed in as', () => {
+    const acting = entry({ actingAsUserId: 'u_hua', actingAsName: 'hua' })
+    expect(doerLabel(en, acting, names)).toBe('Ming Wang (as Hua Wang)')
+    expect(doerLabel(zh, acting, names)).toContain('Hua Wang')
+    expect(doerLabel(en, entry({}), names)).toBe('Ming Wang')
+  })
+
+  it('tells the start and the end from the steps in between', () => {
+    expect(isActingMark('auth.impersonation_start')).toBe(true)
+    expect(isActingMark('auth.impersonation_end')).toBe(true)
+    expect(isActingMark('account.sign_in')).toBe(false)
+  })
+
+  it('says why it ended and for how long', () => {
+    expect(endReasonText(en, 'idle', 60)).toBe(
+      'Ended by itself after 60 minutes without activity; 60 minutes in all',
+    )
+    expect(endReasonText(en, 'stopped', 1)).toBe('Went back to their own account; 1 minute in all')
+    expect(endReasonText(en, 'stopped', null)).toBe('Went back to their own account')
+    expect(endReasonText(en, 'something new', 5)).toBeNull()
   })
 })

@@ -9,7 +9,7 @@ import { useEffect } from 'react'
 
 import { applyProgress, invalidateAccounts } from './accounts'
 import { filesKeys, invalidateFiles } from './files'
-import { queryKeys } from './queries'
+import { queryKeys, useSession } from './queries'
 import { subscribe, type SseSubscription } from './sse'
 import { updateKeys } from './updates'
 import type { SyncProgress } from './types'
@@ -97,6 +97,9 @@ function coreHandlers(client: QueryClient): [string, Handler][] {
 /** Keeps the event stream open while mounted (the signed-in shell). */
 export function useServerEvents() {
   const client = useQueryClient()
+  // The stream is the session's user's: it starts again when that changes
+  // (signing in as someone, going back), as the server ends the old one.
+  const userId = useSession().data?.user?.id ?? null
   useEffect(() => {
     // Unit tests run without EventSource; the website always has it.
     if (typeof EventSource === 'undefined') return undefined
@@ -118,5 +121,5 @@ export function useServerEvents() {
       if (current === subscription) current = null
       for (const remove of removers) remove()
     }
-  }, [client])
+  }, [client, userId])
 }

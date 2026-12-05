@@ -38,7 +38,10 @@ export function useSettingsName(): string {
 function useMarks(): Partial<Record<NavEntry['key'], { node: ReactNode; sr: string }>> {
   const { t } = useTranslation()
   const attention = useAttention().data
-  const accounts = attention?.accounts.length ?? 0
+  // An account counts once, whether its sync or its folders need someone.
+  const accounts = new Set(
+    [...(attention?.accounts ?? []), ...(attention?.folders ?? [])].map((account) => account.id),
+  ).size
   const warnings = attention?.systemWarnings ?? 0
   const update = attention?.update?.version
   const marks: Partial<Record<NavEntry['key'], { node: ReactNode; sr: string }>> = {}
@@ -128,7 +131,7 @@ function SettingsList({ row = false }: { row?: boolean }) {
   return (
     <nav
       aria-label={name}
-      className="sticky top-[76px] flex w-[252px] shrink-0 flex-col gap-0.5 self-start pt-1 pr-3 pb-6 pl-5"
+      className="sticky top-[calc(76px+var(--acting-bar))] flex w-[252px] shrink-0 flex-col gap-0.5 self-start pt-1 pr-3 pb-6 pl-5"
     >
       {settingsNav(admin).map((group) => (
         <div key={group.label ?? 'first'} className="flex flex-col gap-0.5">
@@ -243,10 +246,10 @@ export function SettingsShell() {
   const atList = pathname === paths.settings || pathname === `${paths.settings}/`
   return (
     <InSettings.Provider value={true}>
-      <div className="relative flex min-h-dvh flex-col">
+      <div className="relative flex min-h-[calc(100dvh-var(--acting-bar))] flex-col">
         <SkipLink />
         {desktop ? (
-          <header className="pointer-events-none sticky top-0 z-30 flex items-center gap-3 px-5 py-3">
+          <header className="pointer-events-none sticky top-(--acting-bar) z-30 flex items-center gap-3 px-5 py-3">
             <div
               aria-hidden="true"
               className="edge-fade-down pointer-events-none absolute inset-x-0 top-0 -bottom-7 -z-10"
@@ -272,7 +275,7 @@ export function SettingsShell() {
             </GlassCapsule>
           </header>
         ) : (
-          <header className="pointer-events-none sticky top-0 z-30 flex min-h-[68px] items-center gap-2 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-2.5">
+          <header className="pointer-events-none sticky top-(--acting-bar) z-30 flex min-h-[68px] items-center gap-2 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-2.5">
             <div
               aria-hidden="true"
               className="edge-fade-down pointer-events-none absolute inset-x-0 top-0 -bottom-6 -z-10"

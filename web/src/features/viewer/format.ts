@@ -3,7 +3,7 @@
  * local to where the photo was taken (no zone), so it is formatted as it is,
  * never converted to the reader's zone.
  */
-import type { Exif, Language } from '@/api/types'
+import type { AccountSummary, Exif, Language } from '@/api/types'
 
 /** A local capture time (`YYYY-MM-DDTHH:mm:ss`) as a Date whose UTC fields are the local ones. */
 function wall(localTime: string): Date {
@@ -137,4 +137,19 @@ export function fileType(name: string): string {
   const ext = name.split('.').pop()?.toUpperCase() ?? ''
   if (ext === 'JPG') return 'JPEG'
   return ext
+}
+
+/**
+ * Where the original lies, from the account folder (`photos/2025/…`). The
+ * server gives it from the photos folder; an account still waiting to move
+ * out of the older layout has no account folder yet, so it shows as given.
+ */
+export function backupLocation(
+  path: string,
+  account: Pick<AccountSummary, 'folderMove'> | undefined,
+): { inAccountFolder: boolean; path: string } {
+  const older = account?.folderMove?.cause === 'upgrade' && account.folderMove.state !== 'done'
+  return older
+    ? { inAccountFolder: false, path }
+    : { inAccountFolder: true, path: `photos/${path}` }
 }

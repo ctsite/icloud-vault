@@ -45,7 +45,7 @@ export function LeftBar({
   const check = changeCheck(items, accounts)
   const values = { n: formatNumber(items.length), days: formatNumber(trashDays) }
   return (
-    <Card className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-4 py-3 max-md:[&>button]:h-11">
+    <Card className="sticky top-(--acting-bar) z-10 flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-4 py-3 max-md:[&>button]:h-11">
       <p className="flex-auto text-sm tabular-nums" aria-live="polite">
         {items.length === 1 ? (
           <Trans

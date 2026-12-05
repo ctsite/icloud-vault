@@ -15,7 +15,7 @@ import { LastVerified } from './shared'
 import { serverText } from '@/api/errors'
 import { accountMessages } from '@/api/model/accounts'
 import type { AccountDetail } from '@/api/types'
-import { FreeSpaceIcon, PlusIcon } from '@/components/icons/icons'
+import { FreeSpaceIcon, InfoCircleIcon, PlusIcon } from '@/components/icons/icons'
 import { Avatar, PersonAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -236,19 +236,82 @@ export function ViewersCard({ account, onAdd }: { account: AccountDetail; onAdd?
   )
 }
 
+/**
+ * Where the account backs up: its account folder and the three fixed
+ * subfolders in it (or, with the older layout, its photos and files
+ * folders). There is no general "move": a failed move offers another folder.
+ */
 export function BackupCard({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
   const id = useId()
-  const folder = account.backupFolder
+  const folder = account.folder
+  const photos = account.backupFolder
+  const sub = (path: string, note: string) => (
+    <>
+      <span className="mono block break-all">{path}</span>
+      <span className="block text-cap text-muted-foreground">{note}</span>
+    </>
+  )
   return (
-    <CardSection id={id} title={t('Backup folder')}>
-      <Kv
-        items={[
-          { label: t('Location'), value: folder.path, mono: true },
-          { label: t('Used', { context: 'space' }), value: formatBytes(folder.usedBytes) },
-          { label: t('Template'), value: folder.template, mono: true },
-        ]}
-      />
+    <CardSection
+      id={id}
+      title={t('Where it backs up')}
+      action={
+        <span className="text-cap text-muted-foreground tabular-nums">
+          {t('Photos use {size}', { size: formatBytes(photos.usedBytes) })}
+        </span>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {folder.path ? (
+          <div className="flex flex-col gap-1.5">
+            <p className="text-[13px] leading-5 font-semibold text-muted-foreground">
+              {t('Account folder')}
+            </p>
+            <p className="mono rounded-lg bg-muted px-3 py-2 text-sm break-all">{folder.path}</p>
+            <p className="text-cap text-muted-foreground">
+              {t(
+                "This account's photos, files and shared albums are all in this folder; the subfolders' names are fixed.",
+              )}
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {t(
+              'This account still uses the older layout, without an account folder: its folders move into one before it syncs again.',
+            )}
+          </p>
+        )}
+        <Kv
+          items={[
+            {
+              label: t('Photos and videos'),
+              value: sub(folder.photos, t('Arranged by the file layout template below')),
+            },
+            folder.files
+              ? {
+                  label: t('Files'),
+                  value: sub(folder.files, t('Set on the Files tab')),
+                }
+              : null,
+            folder.sharedAlbums
+              ? {
+                  label: t('Shared albums'),
+                  value: sub(folder.sharedAlbums, t('One folder for each album')),
+                }
+              : null,
+            { label: t('Template'), value: photos.template, mono: true },
+          ]}
+        />
+        <p className="flex items-start gap-2 text-cap text-muted-foreground">
+          <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
+          <span>
+            {t(
+              'The account folder has no password of its own: anyone who can open it on the NAS sees the photos and files in it.',
+            )}
+          </span>
+        </p>
+      </div>
     </CardSection>
   )
 }

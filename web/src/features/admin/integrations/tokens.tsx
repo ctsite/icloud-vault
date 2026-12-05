@@ -26,6 +26,9 @@ import { joinNames } from '@/i18n/labels'
 import { formatDate, formatWhen } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { useActing } from '@/features/acting/acting'
+
+import { ReadOnlyNote } from './read-only-note'
 
 type Expiry = '30' | '90' | '365' | 'never'
 
@@ -251,6 +254,8 @@ export function TokensSection() {
   const { t, i18n } = useTranslation()
   const desktop = useIsDesktop()
   const tokens = useTokens()
+  // Read-only while signed in as someone (`403 auth.impersonating`).
+  const acting = useActing() !== null
   const accounts = useManagedAccounts().data?.items ?? []
   const revoke = useRevokeToken()
   const [creating, setCreating] = useState(false)
@@ -299,9 +304,11 @@ export function TokensSection() {
                 <Th>{t('Limited to iCloud accounts')}</Th>
                 <Th>{t('Expires')}</Th>
                 <Th>{t('Last used')}</Th>
-                <Th>
-                  <span className="sr-only">{t('Actions')}</span>
-                </Th>
+                {acting ? null : (
+                  <Th>
+                    <span className="sr-only">{t('Actions')}</span>
+                  </Th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -323,16 +330,18 @@ export function TokensSection() {
                     <Expires token={token} />
                   </Td>
                   <Td className="text-sm text-muted-foreground tabular-nums">{lastUsed(token)}</Td>
-                  <Td className="text-right">
-                    <Button
-                      variant="danger-ghost"
-                      size="sm"
-                      aria-label={t('Revoke “{name}”', { name: token.name })}
-                      onClick={() => setRevoking(token)}
-                    >
-                      {t('Revoke')}
-                    </Button>
-                  </Td>
+                  {acting ? null : (
+                    <Td className="text-right">
+                      <Button
+                        variant="danger-ghost"
+                        size="sm"
+                        aria-label={t('Revoke “{name}”', { name: token.name })}
+                        onClick={() => setRevoking(token)}
+                      >
+                        {t('Revoke')}
+                      </Button>
+                    </Td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -365,14 +374,16 @@ export function TokensSection() {
               <dt className="text-muted-foreground">{t('Last used')}</dt>
               <dd className="m-0 tabular-nums">{lastUsed(token)}</dd>
             </dl>
-            <Button
-              variant="danger-ghost"
-              className="h-11 self-start"
-              aria-label={t('Revoke “{name}”', { name: token.name })}
-              onClick={() => setRevoking(token)}
-            >
-              {t('Revoke')}
-            </Button>
+            {acting ? null : (
+              <Button
+                variant="danger-ghost"
+                className="h-11 self-start"
+                aria-label={t('Revoke “{name}”', { name: token.name })}
+                onClick={() => setRevoking(token)}
+              >
+                {t('Revoke')}
+              </Button>
+            )}
           </li>
         ))}
       </ul>
@@ -385,10 +396,12 @@ export function TokensSection() {
         <h2 id="h-tokens" className="flex-auto text-lg">
           {t('API tokens')}
         </h2>
-        <Button className={cn(!desktop && 'h-11')} onClick={() => setCreating(true)}>
-          <PlusIcon />
-          {t('Create token')}
-        </Button>
+        {acting ? null : (
+          <Button className={cn(!desktop && 'h-11')} onClick={() => setCreating(true)}>
+            <PlusIcon />
+            {t('Create token')}
+          </Button>
+        )}
       </div>
       {created ? (
         <Alert tone="ok" className="flex-wrap" role="status">
@@ -416,6 +429,13 @@ export function TokensSection() {
         </Alert>
       ) : null}
       {body}
+      {acting ? (
+        <ReadOnlyNote>
+          {t(
+            '“Create token” and “Revoke”, which are here otherwise, don’t show while signed in as someone. A token itself is shown only once, when it is made, so it isn’t here either.',
+          )}
+        </ReadOnlyNote>
+      ) : null}
       <CreateTokenDialog open={creating} onOpenChange={setCreating} onCreated={setCreated} />
       <ConfirmDialog
         open={revoking !== null}

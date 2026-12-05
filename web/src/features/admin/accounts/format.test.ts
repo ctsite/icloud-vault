@@ -13,7 +13,9 @@ import {
 } from './format'
 import {
   durationText,
+  foldersBusy,
   frequencyText,
+  moveDurationText,
   nextLine,
   runResult,
   scheduleText,
@@ -235,5 +237,29 @@ describe('the sync in words', () => {
       'Resumes after signing in again',
     )
     expect(nextLine(zh, account({ status: 'disabled' }), coming)).toBe(zhText('Not scheduled'))
+  })
+})
+
+describe("an account's folders moving", () => {
+  const move = (state: string, cause = 'upgrade') => ({ folderMove: { state, cause } })
+
+  it("doesn't offer a sync while they move or are stuck", () => {
+    expect(foldersBusy({ folderMove: null })).toBe(false)
+    expect(foldersBusy(move('waiting'))).toBe(false)
+    expect(foldersBusy(move('moving'))).toBe(true)
+    expect(foldersBusy(move('stuck'))).toBe(true)
+    expect(foldersBusy(move('failed'))).toBe(false)
+    expect(foldersBusy(move('done'))).toBe(false)
+  })
+
+  it('counts a waiting owner change as moving: it moves at once', () => {
+    expect(foldersBusy(move('waiting', 'owner'))).toBe(true)
+  })
+
+  it('says how long a move took', () => {
+    const t = i18n.getFixedT('en')
+    expect(moveDurationText(t, 4200)).toBe('4 seconds')
+    expect(moveDurationText(t, 300)).toBe('1 second')
+    expect(moveDurationText(t, 125_000)).toBe('2 min')
   })
 })

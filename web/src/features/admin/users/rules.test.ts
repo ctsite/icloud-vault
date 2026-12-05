@@ -119,3 +119,21 @@ describe('the order of the list', () => {
     })
   })
 })
+
+describe('while the super administrator is signed in as someone', () => {
+  it('keeps the sign-in and security actions away, with the reason', () => {
+    const caller = { ...ming, acting: true }
+    const target = user({ id: 'u_hua', role: 'user' })
+    for (const action of [
+      'reset-password',
+      'remove-totp',
+      'remove-passkeys',
+      'sign-out',
+    ] as const) {
+      expect(allowance(action, caller, target, everyone)).toEqual({
+        allowed: false,
+        reason: 'acting',
+      })
+    }
+  })
+})

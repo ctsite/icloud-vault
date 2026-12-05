@@ -21,6 +21,7 @@ import {
   lensName,
   opticsText,
   zoneName,
+  backupLocation,
 } from './format'
 import { fileKindLabel, fileStateLabel } from './labels'
 
@@ -285,7 +286,19 @@ function Integrations({
   )
 }
 
-function Files({ detail }: { detail: AssetDetail }) {
+function Location({ path, account }: { path: string; account?: AccountSummary }) {
+  const { t } = useTranslation()
+  const where = backupLocation(path, account)
+  return (
+    <p className="text-cap break-words text-muted-foreground">
+      {where.inAccountFolder
+        ? t('Location in the account folder: {path}', { path: where.path })
+        : t('Location in the backup folder: {path}', { path: where.path })}
+    </p>
+  )
+}
+
+function Files({ detail, account }: { detail: AssetDetail; account?: AccountSummary }) {
   const { t, i18n } = useTranslation()
   const files = backupFiles(detail)
   const original = files.find((f) => f.kind === 'original')
@@ -329,11 +342,7 @@ function Files({ detail }: { detail: AssetDetail }) {
           )
         })}
       </ul>
-      {original?.path ? (
-        <p className="text-cap break-words text-muted-foreground">
-          {t('Location in the backup folder: {path}', { path: original.path })}
-        </p>
-      ) : null}
+      {original?.path ? <Location path={original.path} account={account} /> : null}
     </Section>
   )
 }
@@ -500,7 +509,7 @@ export function InfoPanel({
           </>
         ) : null}
         <hr className="border-0 border-t border-border" />
-        <Files detail={detail} />
+        <Files detail={detail} account={account} />
       </div>
     </aside>
   )
@@ -656,7 +665,7 @@ export function InfoSheet({
             onShowBoxes={onShowBoxes}
           />
         ) : null}
-        <Files detail={detail} />
+        <Files detail={detail} account={account} />
       </div>
       <div className="grid shrink-0 grid-cols-2 gap-2.5 border-t border-border px-4 pt-3.5 pb-[max(30px,env(safe-area-inset-bottom))]">
         {web ? (

@@ -14,7 +14,7 @@ import {
 import type { ThemePreference } from '@/api/types'
 import { paths } from '@/app/paths'
 import { useSetLanguage, useSetTheme } from '@/app/preferences'
-import { ChevronRightIcon } from '@/components/icons/icons'
+import { ChevronRightIcon, UndoIcon } from '@/components/icons/icons'
 import {
   NavAboutIcon,
   NavAccountsIcon,
@@ -33,6 +33,9 @@ import { formatBytes, formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { useThemePreference } from '@/lib/theme'
 import { cn } from '@/lib/utils'
+import { useActing, type Acting } from '@/features/acting/acting'
+import { useGoBack } from '@/features/acting/go-back'
+import { ActingIcon } from '@/features/acting/acting-icon'
 
 /** The avatar button: round, 44 × 44, inside a glass capsule (or itself the glass on phones). */
 function AvatarButton({
@@ -42,11 +45,20 @@ function AvatarButton({
   ...props
 }: React.ComponentProps<'button'> & { glass?: boolean }) {
   const user = useCurrentUser()
+  const acting = useActing()
   const { t } = useTranslation()
   return (
     <button
       type="button"
-      aria-label={label ?? t('{name}: settings and account', { name: user.displayName })}
+      aria-label={
+        label ??
+        (acting
+          ? t('{name} (signed in as {person}): settings and account', {
+              name: acting.admin.displayName,
+              person: user.displayName,
+            })
+          : t('{name}: settings and account', { name: user.displayName }))
+      }
       className={cn(
         'group/avatar inline-grid size-11 shrink-0 place-items-center rounded-full p-0',
         glass ? 'glass' : 'border-0 bg-transparent',
@@ -54,11 +66,14 @@ function AvatarButton({
       )}
       {...props}
     >
-      <Avatar
-        name={user.displayName}
-        colorIndex={user.avatarColor}
-        className="group-aria-expanded/avatar:shadow-[0_0_0_2px_var(--glass-selected),0_0_0_4px_var(--primary)]"
-      />
+      <span className="relative inline-grid">
+        <Avatar
+          name={user.displayName}
+          colorIndex={user.avatarColor}
+          className="group-aria-expanded/avatar:shadow-[0_0_0_2px_var(--glass-selected),0_0_0_4px_var(--primary)]"
+        />
+        {acting ? <SmallOwn acting={acting} className="-right-1 -bottom-1" /> : null}
+      </span>
     </button>
   )
 }
@@ -70,7 +85,10 @@ function useMenuFacts() {
   const accounts = useAccounts().data?.items
   const vault = useVaultSummary().data
   const admin = user.role === 'admin' || user.role === 'super_admin'
-  const needing = (attention?.accounts.length ?? 0) + (attention?.systemWarnings ?? 0)
+  const needing =
+    new Set(
+      [...(attention?.accounts ?? []), ...(attention?.folders ?? [])].map((account) => account.id),
+    ).size + (attention?.systemWarnings ?? 0)
   const settingsLine =
     needing > 0
       ? t('{count} need attention', { count: needing, defaultValue_one: '{count} needs attention' })
@@ -108,8 +126,15 @@ function QuickSwitches() {
   const setTheme = useSetTheme()
   const setLanguage = useSetLanguage()
   const language = user.preferences.language ?? 'browser'
+  const acting = useActing()
   return (
     <div className="flex flex-col gap-1 px-2.5 py-1">
+      {acting ? (
+        // Changed while signed in as someone, they are the person's.
+        <p className="pt-1 text-cap text-muted-foreground">
+          {t("{name}'s preferences", { name: acting.person.displayName })}
+        </p>
+      ) : null}
       <div className="flex min-h-12 items-center justify-between gap-3 text-sm">
         <span id="avatar-theme">{t('Appearance')}</span>
         <SegmentedControl<ThemePreference>
@@ -139,12 +164,29 @@ function QuickSwitches() {
   )
 }
 
+/** The super administrator's own avatar, small, on the person's (while signed in as them). */
+function SmallOwn({ acting, className }: { acting: Acting; className?: string }) {
+  return (
+    <Avatar
+      name={acting.admin.displayName}
+      colorIndex={acting.admin.avatarColor}
+      className={cn('absolute size-4 text-[9.5px] shadow-[0_0_0_2px_var(--popover)]', className)}
+    />
+  )
+}
+
 function Header() {
   const { t } = useTranslation()
   const user = useCurrentUser()
+  const acting = useActing()
   return (
     <div className="flex items-center gap-3 px-2.5 pt-1.5 pb-2.5">
-      <Avatar size="lg" name={user.displayName} colorIndex={user.avatarColor} />
+      <span className="relative inline-grid shrink-0">
+        <Avatar size="lg" name={user.displayName} colorIndex={user.avatarColor} />
+        {acting ? (
+          <SmallOwn acting={acting} className="-right-1 -bottom-1 size-[22px] text-[11px]" />
+        ) : null}
+      </span>
       <div className="flex min-w-0 flex-col">
         <span className="truncate text-md">{user.displayName}</span>
         <span className="truncate text-cap text-muted-foreground">
@@ -152,6 +194,24 @@ function Header() {
         </span>
       </div>
     </div>
+  )
+}
+
+/** Who is at the keyboard, while the super administrator is signed in as someone. */
+function ActingLine() {
+  const { t } = useTranslation()
+  const acting = useActing()
+  if (!acting) return null
+  return (
+    <p className="mb-1.5 flex items-center gap-2.5 rounded-[14px] bg-foreground px-3 py-2.5 text-[13px] leading-[18px] text-background">
+      <ActingIcon size={18} className="shrink-0" />
+      <span className="flex-1">
+        {t("You're {name}, using the site as {person}", {
+          name: acting.admin.displayName,
+          person: acting.person.displayName,
+        })}
+      </span>
+    </p>
   )
 }
 
@@ -207,6 +267,25 @@ export function AvatarMenu({ className, bare = false }: { className?: string; ba
   const bell = useNeedsActionCount()
   const [open, setOpen] = useState(false)
   const settingsName = facts.admin ? t('Settings and administration') : t('Settings')
+  const acting = useActing()
+  const back = useGoBack()
+  const signOutBody = (
+    <>
+      <NavSignOutIcon />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span>{t('Sign out')}</span>
+        {acting ? (
+          // Signing out ends it too: the session is the super administrator's.
+          <span className="text-cap text-muted-foreground">
+            {t('Signs {name} out, which also ends signing in as {person}', {
+              name: acting.admin.displayName,
+              person: acting.person.displayName,
+            })}
+          </span>
+        ) : null}
+      </span>
+    </>
+  )
 
   const go = (to: string) => {
     setOpen(false)
@@ -239,6 +318,7 @@ export function AvatarMenu({ className, bare = false }: { className?: string; ba
             className="glass-thick z-50 flex w-[340px] max-w-[calc(100vw-32px)] flex-col rounded-[22px] p-2 text-popover-foreground outline-none"
           >
             <Header />
+            <ActingLine />
             {row(
               'settings',
               () => go(paths.settings),
@@ -283,14 +363,20 @@ export function AvatarMenu({ className, bare = false }: { className?: string; ba
                   </>,
                 )
               : null}
-            {row(
-              'sign-out',
-              () => signOut.mutate(),
-              <>
-                <NavSignOutIcon />
-                <span className="flex-1">{t('Sign out')}</span>
-              </>,
-            )}
+            {acting
+              ? row(
+                  'return',
+                  () => {
+                    setOpen(false)
+                    back.go()
+                  },
+                  <>
+                    <UndoIcon />
+                    <span className="flex-1 font-semibold">{t('Return to your account')}</span>
+                  </>,
+                )
+              : null}
+            {row('sign-out', () => signOut.mutate(), signOutBody)}
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
@@ -321,6 +407,7 @@ export function AvatarMenu({ className, bare = false }: { className?: string; ba
       >
         <SheetTitle className="sr-only">{t('Settings and account')}</SheetTitle>
         <Header />
+        <ActingLine />
         <div className="flex flex-col gap-0.5">
           {row(
             'notifications',
@@ -374,14 +461,20 @@ export function AvatarMenu({ className, bare = false }: { className?: string; ba
         <div className="my-1.5 h-px bg-border" />
         <QuickSwitches />
         <div className="my-1.5 h-px bg-border" />
-        {row(
-          'sign-out',
-          () => signOut.mutate(),
-          <>
-            <NavSignOutIcon />
-            <span className="flex-1">{t('Sign out')}</span>
-          </>,
-        )}
+        {acting
+          ? row(
+              'return',
+              () => {
+                setOpen(false)
+                back.go()
+              },
+              <>
+                <UndoIcon />
+                <span className="flex-1 font-semibold">{t('Return to your account')}</span>
+              </>,
+            )
+          : null}
+        {row('sign-out', () => signOut.mutate(), signOutBody)}
       </SheetContent>
     </Sheet>
   )

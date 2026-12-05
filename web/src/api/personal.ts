@@ -37,10 +37,11 @@ export const personalApi = {
     apiRequest<Preferences>('PATCH', '/me/preferences', body),
 }
 
-export function useSessions() {
+export function useSessions(enabled = true) {
   return useQuery({
     queryKey: personalKeys.sessions,
     queryFn: ({ signal }) => personalApi.sessions({ signal }),
+    enabled,
   })
 }
 

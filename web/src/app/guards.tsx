@@ -32,6 +32,8 @@ import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/ui/states'
 import { errorMessage } from '@/api/errors'
 import { ForbiddenPage } from '@/features/system/status-pages'
+import { ActingBar } from '@/features/acting/acting-bar'
+import { UserChanges } from '@/features/acting/user-change'
 
 /**
  * Goes to another page; until its code has loaded (nothing else is drawn
@@ -122,6 +124,13 @@ export function SessionGate() {
     <BootHoldContext.Provider value={bootHold}>
       {boot && !(session.isError && session.data === undefined) ? (
         <BootSplash under={settled} />
+      ) : null}
+      {/* Signing in as someone: the bar on every page, and what happens when it ends. */}
+      {session.data?.state === 'authenticated' ? (
+        <>
+          <ActingBar />
+          <UserChanges />
+        </>
       ) : null}
       {content}
     </BootHoldContext.Provider>

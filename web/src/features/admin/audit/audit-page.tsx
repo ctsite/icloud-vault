@@ -3,16 +3,19 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 
 import {
-  actorLabel,
+  doerLabel,
   detailValue,
+  endReasonText,
   entryText,
   entryTone,
   exactTime,
+  isActingMark,
   kindLabel,
   listTime,
   rangeLabel,
   rangeLength,
   type AuditRange,
+  type PageKind,
 } from './audit-text'
 
 import { useManagedAccounts } from '@/api/accounts'
@@ -32,14 +35,24 @@ import { Table, TableScroll, Td, Th } from '@/components/ui/table'
 import { adminDescription, navLabel } from '@/i18n/labels'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { ActingIcon } from '@/features/acting/acting-icon'
+import { formatTime } from '@/lib/format'
+import { roleLabel } from '@/i18n/labels'
+import { InfoCircleIcon } from '@/components/icons/icons'
 
-const kinds = ['all', ...(Object.keys(auditKinds) as AuditKind[])] as const
+// "Signing in as" sits after sign-ins: it is the `acting=true` filter, not a group of actions.
+const kinds: readonly (PageKind | 'all')[] = [
+  'all',
+  'sign_in',
+  'acting',
+  ...(Object.keys(auditKinds) as AuditKind[]).filter((kind) => kind !== 'sign_in'),
+]
 const ranges: readonly AuditRange[] = ['any', 'day', 'week', 'month']
 const everyone = 'everyone'
 const allAccounts = 'all'
 
-function isKind(value: string | null): value is AuditKind {
-  return value !== null && value in auditKinds
+function isKind(value: string | null): value is PageKind {
+  return value !== null && (value in auditKinds || value === 'acting')
 }
 
 function isRange(value: string | null): value is AuditRange {
@@ -49,13 +62,70 @@ function isRange(value: string | null): value is AuditRange {
 interface Lookup {
   names: ReadonlyMap<string, string>
   usernames: ReadonlyMap<string, string>
+  roles: ReadonlyMap<string, string>
   accounts: ReadonlyMap<string, string>
+  /** The entries loaded, to find when a time signed in as someone began and ended. */
+  entries: readonly AuditEntry[]
+}
+
+/** The time signed in as someone that an entry belongs to: its start and end, where loaded. */
+function actingSpan(entry: AuditEntry, entries: readonly AuditEntry[]) {
+  const actor = entry.actorUserId
+  const person = isActingMark(entry.action) ? entry.targetId : entry.actingAsUserId
+  if (!actor || !person) return null
+  const at = Date.parse(entry.at)
+  const marks = entries.filter((e) => e.actorUserId === actor && e.targetId === person)
+  const since = entry.detail.since
+  const start =
+    entry.action === 'auth.impersonation_end' && typeof since === 'number'
+      ? since
+      : entry.action === 'auth.impersonation_end' && typeof since === 'string'
+        ? Date.parse(since)
+        : Math.max(
+            ...marks
+              .filter((e) => e.action === 'auth.impersonation_start' && Date.parse(e.at) <= at)
+              .map((e) => Date.parse(e.at)),
+          )
+  const ends = marks
+    .filter((e) => e.action === 'auth.impersonation_end' && Date.parse(e.at) >= at)
+    .map((e) => Date.parse(e.at))
+  const end = ends.length > 0 ? Math.min(...ends) : null
+  return { start: Number.isFinite(start) ? start : null, end }
+}
+
+/** Beside an entry: the start and end of signing in as someone, what was done meanwhile, or a dot. */
+function EntryMark({ entry }: { entry: AuditEntry }) {
+  if (isActingMark(entry.action)) {
+    return (
+      <span
+        aria-hidden="true"
+        className="inline-grid size-6 shrink-0 place-items-center rounded-full bg-foreground text-background"
+      >
+        <ActingIcon size={14} />
+      </span>
+    )
+  }
+  if (entry.actingAsUserId || entry.actingAsName) {
+    return (
+      <span
+        aria-hidden="true"
+        className="inline-grid size-6 shrink-0 place-items-center text-muted-foreground"
+      >
+        <ActingIcon size={16} />
+      </span>
+    )
+  }
+  return (
+    <span className="inline-grid size-6 shrink-0 place-items-center" aria-hidden="true">
+      <Dot tone={entryTone(entry.action)} />
+    </span>
+  )
 }
 
 /** Everything the entry recorded, shown on demand. */
 function EntryDetails({ entry, lookup, id }: { entry: AuditEntry; lookup: Lookup; id: string }) {
-  const { t } = useTranslation()
-  const who = actorLabel(t, entry, lookup.names)
+  const { t, i18n } = useTranslation()
+  const who = doerLabel(t, { ...entry, actingAsUserId: null, actingAsName: null }, lookup.names)
   const username = entry.actorUserId ? lookup.usernames.get(entry.actorUserId) : undefined
   const target =
     entry.targetType === 'user' && entry.targetId
@@ -66,8 +136,33 @@ function EntryDetails({ entry, lookup, id }: { entry: AuditEntry; lookup: Lookup
   const rows: { label: string; value: string; mono?: boolean }[] = [
     { label: t('When'), value: exactTime(entry.at) },
     { label: t('Who'), value: username ? `${who} (${username})` : who },
-    { label: t('Action'), value: entry.action, mono: true },
   ]
+  if (entry.actingAsUserId || entry.actingAsName) {
+    const id = entry.actingAsUserId
+    const name = (id ? lookup.names.get(id) : undefined) ?? entry.actingAsName ?? id ?? ''
+    const role = id ? lookup.roles.get(id) : undefined
+    rows.push({ label: t('As whom'), value: role ? `${name} (${role})` : name })
+  }
+  const span =
+    entry.actingAsUserId || isActingMark(entry.action) ? actingSpan(entry, lookup.entries) : null
+  if (span?.start != null) {
+    const start = formatTime(span.start, i18n.language)
+    rows.push({
+      label: t('This time signed in as'),
+      value:
+        span.end !== null
+          ? t('Began {start}, ended {end}', { start, end: formatTime(span.end, i18n.language) })
+          : t('Began {start}', { start }),
+    })
+  }
+  if (entry.action === 'auth.impersonation_end') {
+    const end = Date.parse(entry.at)
+    const minutes =
+      span?.start != null ? Math.max(1, Math.round((end - span.start) / 60_000)) : null
+    const how = endReasonText(t, entry.detail.reason, minutes)
+    if (how) rows.push({ label: t('How it ended'), value: how })
+  }
+  rows.push({ label: t('Action'), value: entry.action, mono: true })
   if (target) rows.push({ label: t('To whom or what'), value: target })
   if (entry.accountId) {
     rows.push({
@@ -137,8 +232,8 @@ function EntryRow({ entry, lookup }: { entry: AuditEntry; lookup: Lookup }) {
         </Td>
         <Td>
           <span className="flex items-start gap-2.5">
-            <Dot tone={entryTone(entry.action)} className="mt-2" aria-hidden="true" />
-            <span className="text-sm">{text}</span>
+            <EntryMark entry={entry} />
+            <span className="pt-0.5 text-sm">{text}</span>
           </span>
         </Td>
         <Td className="text-sm text-muted-foreground">{account ?? '—'}</Td>
@@ -171,7 +266,7 @@ function EntryCard({ entry, lookup }: { entry: AuditEntry; lookup: Lookup }) {
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4">
       <div className="flex items-start gap-2.5">
-        <Dot tone={entryTone(entry.action)} className="mt-2" aria-hidden="true" />
+        <EntryMark entry={entry} />
         <div className="flex min-w-0 flex-1 flex-col">
           <p className="text-sm">{text}</p>
           <p className="text-cap text-muted-foreground tabular-nums">
@@ -194,30 +289,52 @@ export function Component() {
   const desktop = useIsDesktop()
   const [params, setParams] = useSearchParams()
   const kindParam = params.get('kind')
-  const kind: AuditKind | 'all' = isKind(kindParam) ? kindParam : 'all'
+  const kind: PageKind | 'all' = isKind(kindParam) ? kindParam : 'all'
   const rangeParam = params.get('range')
   const range: AuditRange = isRange(rangeParam) ? rangeParam : 'any'
-  const actor = params.get('actor') ?? ''
+  // Who: what they did, and what was done as them (`person`); `actor` is the older address.
+  const person = params.get('person') ?? params.get('actor') ?? ''
   const account = params.get('account') ?? ''
   const users = useUsers().data?.items ?? []
   const accounts = useManagedAccounts().data?.items ?? []
   const log = useAuditLog(
     {
-      ...(kind === 'all' ? {} : { action: auditKinds[kind] }),
-      ...(actor ? { actor } : {}),
+      ...(kind === 'all'
+        ? {}
+        : kind === 'acting'
+          ? { acting: true }
+          : { action: auditKinds[kind] }),
+      ...(person ? { person } : {}),
       ...(account ? { account } : {}),
       limit: 50,
     },
     rangeLength(range),
   )
   const title = navLabel(t, 'audit')
-  const filtered = kind !== 'all' || range !== 'any' || !!actor || !!account
+  const filtered = kind !== 'all' || range !== 'any' || !!person || !!account
+  const entries = log.data?.pages.flatMap((page) => page.items) ?? []
 
   const lookup: Lookup = {
     names: new Map(users.map((u) => [u.id, u.displayName])),
     usernames: new Map(users.map((u) => [u.id, u.username])),
+    roles: new Map(users.map((u) => [u.id, roleLabel(t, u.role)])),
     accounts: new Map(accounts.map((a) => [a.id, a.name])),
+    entries,
   }
+  const chosen = users.find((u) => u.id === person)
+  const note =
+    kind === 'acting'
+      ? t('“Signing in as” lists each start and end, and everything done in between.')
+      : chosen
+        ? chosen.role === 'super_admin'
+          ? t('{name}: what they did themself, and what they did signed in as someone else.', {
+              name: chosen.displayName,
+            })
+          : t(
+              '{name}: what they did, what was done signed in as them, and when signing in as them began and ended.',
+              { name: chosen.displayName },
+            )
+        : null
 
   function set(name: string, value: string | null) {
     setParams(
@@ -231,7 +348,6 @@ export function Component() {
     )
   }
 
-  const entries = log.data?.pages.flatMap((page) => page.items) ?? []
   const clear = (
     <Button size="sm" onClick={() => setParams(new URLSearchParams(), { replace: true })}>
       {t('Clear the filters')}
@@ -257,8 +373,11 @@ export function Component() {
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-3 md:max-w-[760px]">
           <Field label={t('Who')}>
             <Select
-              value={actor || everyone}
-              onValueChange={(value) => set('actor', value === everyone ? null : value)}
+              value={person || everyone}
+              onValueChange={(value) => {
+                set('actor', null)
+                set('person', value === everyone ? null : value)
+              }}
               options={[
                 { value: everyone, label: t('Everyone') },
                 ...users.map((u) => ({ value: u.id, label: u.displayName })),
@@ -283,6 +402,12 @@ export function Component() {
             />
           </Field>
         </div>
+        {note ? (
+          <p className="flex items-start gap-2 text-cap text-muted-foreground">
+            <InfoCircleIcon size={16} className="mt-0.5 shrink-0" />
+            <span>{note}</span>
+          </p>
+        ) : null}
       </section>
 
       {log.isError ? (

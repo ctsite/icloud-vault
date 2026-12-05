@@ -11,8 +11,10 @@ import { formatDay, formatWhen } from '@/lib/format'
  * Why an action is not available, in the reader's language (the server's
  * words where it has them). `owned`: the iCloud accounts the user owns.
  */
-export function reasonText(t: TFunction, reason: BlockReason, owned = 0): string {
+export function reasonText(t: TFunction, reason: BlockReason, owned = 0, actingAs = ''): string {
   switch (reason) {
+    case 'acting':
+      return serverText(t, userMessages.impersonating, { name: actingAs })
     case 'super_admin_protected':
       return serverText(t, userMessages.superAdminProtected)
     case 'self':
@@ -66,6 +68,14 @@ export function actionLabel(t: TFunction, action: UserAction): string {
 /** When someone last signed in: today 08:15, yesterday 21:15, 3 days ago, Nov 12; or never. */
 export function lastSignIn(t: TFunction, at: string | null): string {
   return at ? formatWhen(at) : t('Never', { context: 'sign-in' })
+}
+
+/** When someone last used the site: just now, today 08:15, yesterday 21:15, Nov 12; or never. */
+export function lastUsed(t: TFunction, at: string | null, now: number = Date.now()): string {
+  if (!at) return t('Never', { context: 'sign-in' })
+  return now - Date.parse(at) < 2 * 60_000
+    ? t('Just now')
+    : formatWhen(at, undefined, new Date(now))
 }
 
 /** The day a grant was given: "today", or the date. */

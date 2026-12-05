@@ -50,7 +50,7 @@ export function ConnectionBanner() {
   }, [away, client])
 
   return (
-    <div role="status" aria-live="polite" className="sticky top-0 z-30">
+    <div role="status" aria-live="polite" className="sticky top-(--acting-bar) z-30">
       {away ? (
         <Alert tone="warn" icon={<AlertCircleIcon />} className="m-3 md:mx-6">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">

@@ -16,6 +16,7 @@ import type {
 } from '@/api/types'
 import {
   AlertCircleIcon,
+  FolderIcon,
   FreeSpaceIcon,
   IdCardIcon,
   KeyIcon,
@@ -105,6 +106,7 @@ function attentionLook(code: string): { icon: ReactNode; tone: 'warn' | 'err' } 
   if (code === 'account.needs_reauth') return { icon: <KeyIcon size={18} />, tone: 'warn' }
   if (code.startsWith('sync.')) return { icon: <AlertCircleIcon size={18} />, tone: 'err' }
   if (code.startsWith('tls.')) return { icon: <ShieldIcon size={18} />, tone: 'warn' }
+  if (code === 'account.folder_move_failed') return { icon: <FolderIcon size={18} />, tone: 'warn' }
   return { icon: <AlertCircleIcon size={18} />, tone: 'warn' }
 }
 
@@ -132,6 +134,23 @@ function attentionNotice(account: Attention['accounts'][number]): Notification {
   }
 }
 
+/** An account whose folders didn't move, or stopped half way, as a notice of its own. */
+function folderNotice(account: Attention['folders'][number]): Notification {
+  return {
+    id: `attention-folders-${account.id}`,
+    code: 'account.folder_move_failed',
+    title: notificationMessages['account.folder_move_failed'].title,
+    body: null,
+    args: { account: account.name },
+    severity: account.state === 'stuck' ? 'error' : 'warning',
+    needsAction: true,
+    createdAt: '',
+    readAt: null,
+    account: { id: account.id, name: account.name },
+    link: { kind: 'account', accountId: account.id },
+  }
+}
+
 /**
  * What needs someone: the notifications that ask for action, and every
  * account `GET /attention` lists that none of them is about.
@@ -149,6 +168,9 @@ function AttentionSection() {
     ...(attention.data?.accounts ?? [])
       .filter((account) => !covered.has(account.id))
       .map(attentionNotice),
+    ...(attention.data?.folders ?? [])
+      .filter((account) => !covered.has(account.id))
+      .map(folderNotice),
   ]
   // Nothing needs attention: no section (the summary under the title says how the accounts are).
   if (!notes.isPending && !notes.isError && items.length === 0) return null

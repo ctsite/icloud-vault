@@ -339,6 +339,7 @@ export function FiltersDialog({ account, open, onOpenChange }: DialogProps) {
   const { t } = useTranslation()
   const update = useUpdateAccount(account.id)
   const filters = account.filters
+  const sees = account.access !== 'none'
   const [albums, setAlbums] = useState(filters.albums.join(', '))
   const [from, setFrom] = useState(filters.from ?? '')
   const [to, setTo] = useState(filters.to ?? '')
@@ -388,12 +389,19 @@ export function FiltersDialog({ account, open, onOpenChange }: DialogProps) {
         </>
       }
     >
+      {/* Album names are the library's: only those who see the account choose them. */}
       <Field
         label={t('Only these albums')}
-        hint={t('Album names, separated by commas. Empty: every album.')}
+        hint={
+          sees
+            ? t('Album names, separated by commas. Empty: every album.')
+            : t(
+                "Only those who see this account (its owner and viewers) choose albums: you don't see its album names. They stay as they are.",
+              )
+        }
         error={fieldMessage(t, update.error, 'filters.albums')}
       >
-        <Input value={albums} onChange={(e) => setAlbums(e.target.value)} />
+        <Input value={albums} disabled={!sees} onChange={(e) => setAlbums(e.target.value)} />
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label={t('Taken from')} error={fieldMessage(t, update.error, 'filters.from')}>

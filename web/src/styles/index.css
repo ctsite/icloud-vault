@@ -199,6 +199,23 @@
 }
 
 /*
+ * The bar at the top while the super administrator is signed in as someone
+ * (src/features/acting): its height, which the page's own top bars and
+ * full-height areas leave free. Zero otherwise.
+ */
+:root {
+  --acting-bar: 0px;
+}
+:root[data-acting] {
+  --acting-bar: 44px;
+}
+@media (width < 768px) {
+  :root[data-acting] {
+    --acting-bar: 48px;
+  }
+}
+
+/*
  * The fallbacks, all in one place: no transparency wanted (the system's
  * setting, or "Reduce transparency" in Appearance, which sets .no-glass on
  * <html> before the first paint), no backdrop-filter, or more contrast

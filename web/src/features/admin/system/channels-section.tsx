@@ -37,6 +37,7 @@ import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
 import { formatNumber, formatWhen } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
+import { useActing } from '@/features/acting/acting'
 
 /** One line on where a channel's messages go. */
 function destination(t: TFunction, channel: ChannelConfig): string {
@@ -439,6 +440,8 @@ function ChannelRow({
   const [log, setLog] = useState(false)
   const toggle = useToggleChannel()
   const test = useTestChannel()
+  // No tests while signed in as someone (`403 auth.impersonating`).
+  const acting = useActing()
   const labelId = `channel-admin-${channel.id}`
   // The last delivery stays as the server records it; a test that just
   // failed also says why at once, under the buttons.
@@ -490,7 +493,8 @@ function ChannelRow({
         <Button
           size="sm"
           // The server sends a test through a channel that is off too.
-          disabled={test.isPending}
+          disabled={test.isPending || acting !== null}
+          aria-describedby={acting ? `${labelId}-acting` : undefined}
           onClick={() =>
             test.mutate(channel.id, {
               onSuccess: (result) => {
@@ -514,6 +518,11 @@ function ChannelRow({
         </Button>
       </div>
       <DeliveriesDialog channel={channel} open={log} onOpenChange={setLog} />
+      {acting ? (
+        <p id={`${labelId}-acting`} className="text-cap text-muted-foreground">
+          {t("Tests aren't sent while signed in as {name}.", { name: acting.person.displayName })}
+        </p>
+      ) : null}
       {test.isError ? (
         <p role="alert" className="text-cap text-st-err">
           {errorMessage(t, test.error)}

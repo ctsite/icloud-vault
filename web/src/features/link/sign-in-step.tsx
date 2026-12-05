@@ -8,13 +8,13 @@ import { stepFormId, type FrameProps } from './step-types'
 import { errorMessage, fieldMessage } from '@/api/errors'
 import { cancelAppleSession, useStartLink } from '@/api/link'
 import type { AppleSession, Realm } from '@/api/types'
-import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Field, hintClass, labelClass } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
 import { SegmentedControl } from '@/components/ui/segmented'
 import { Switch } from '@/components/ui/switch'
+import { SignInRefusal } from './sign-in-refusal'
 
 /** "Keep the password": on by default, stored encrypted; off means typing it each time Apple asks. */
 export function KeepPasswordSwitch({
@@ -149,11 +149,7 @@ export function SignInStep({
                 )}
           </p>
         </div>
-        {otherError ? (
-          <Alert tone="err" role="alert">
-            <p>{otherError}</p>
-          </Alert>
-        ) : null}
+        {otherError ? <SignInRefusal error={start.error} /> : null}
         <Field
           id="link-apple-id"
           label={t('Apple ID')}

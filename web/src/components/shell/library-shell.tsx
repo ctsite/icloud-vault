@@ -215,7 +215,7 @@ function TopZone({
   const accountsPending = useAccounts().isPending
   const onSearchPage = pathname === paths.search
   return (
-    <header className="pointer-events-none sticky top-0 z-30 flex flex-col gap-2.5 px-5 py-3">
+    <header className="pointer-events-none sticky top-(--acting-bar) z-30 flex flex-col gap-2.5 px-5 py-3">
       <div
         aria-hidden="true"
         className="edge-fade-down pointer-events-none absolute inset-x-0 top-0 -bottom-7 -z-10"
@@ -452,12 +452,12 @@ export function LibraryShell() {
   const searching = pathname === paths.search
   return (
     <SlotContext.Provider value={{ search, phoneLeft, below, phoneRight, takeRight }}>
-      <div className="relative flex min-h-dvh flex-col">
+      <div className="relative flex min-h-[calc(100dvh-var(--acting-bar))] flex-col">
         <SkipLink />
         {desktop ? (
           <TopZone setSearchSlot={setSearch} setBelowSlot={setBelow} />
         ) : (
-          <header className="pointer-events-none sticky top-0 z-30 flex flex-col gap-2 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-2.5">
+          <header className="pointer-events-none sticky top-(--acting-bar) z-30 flex flex-col gap-2 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-2.5">
             <div
               aria-hidden="true"
               className="edge-fade-down pointer-events-none absolute inset-x-0 top-0 -bottom-6 -z-10"

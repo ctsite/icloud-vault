@@ -7,7 +7,7 @@ import { elevatedUntil, useElevate } from '@/api/albums'
 import { errorMessage, fieldMessage, hasCode } from '@/api/errors'
 import { libraryApi, libraryKeys } from '@/api/library'
 import { useSession } from '@/api/queries'
-import { ChevronLeftIcon, EyeOffIcon } from '@/components/icons/icons'
+import { ChevronLeftIcon, EyeOffIcon, LockIcon } from '@/components/icons/icons'
 import { TopBar } from '@/components/shell/page'
 import { usePageTitle } from '@/components/shell/page-title'
 import { Alert } from '@/components/ui/alert'
@@ -24,6 +24,8 @@ import { useIsDesktop } from '@/lib/hooks'
 
 import { Breadcrumb } from './album-parts'
 import { GridTop, ListLayout, SelectButton } from './list-chrome'
+import { useActing } from '@/features/acting/acting'
+import { ActingIcon } from '@/features/acting/acting-icon'
 
 const hidden = listSource({ area: 'hidden' })
 
@@ -73,6 +75,8 @@ export function Component() {
 function Gate() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
+  // While signed in as someone, it takes the super administrator's own password.
+  const acting = useActing()
   const elevate = useElevate()
   const [password, setPassword] = useState('')
   usePageTitle(t('Hidden'))
@@ -112,18 +116,46 @@ function Gate() {
             <EyeOffIcon size={28} />
           </span>
           <h1 className="text-xl">{t('Hidden')}</h1>
-          <p className="max-w-[300px] text-body text-muted-foreground">
-            {t(
-              'These are the photos you hid in iCloud. Enter your sign-in password again to see them.',
-            )}
-          </p>
+          {acting ? (
+            <>
+              <p className="max-w-[400px] text-body text-muted-foreground">
+                {t(
+                  "These are the photos {name} hid in iCloud. You're using the site as them; to see the photos, enter your own ({admin}) password for this site.",
+                  { name: acting.person.displayName, admin: acting.admin.displayName },
+                )}
+              </p>
+              <p className="flex items-center gap-2 rounded-full bg-foreground px-3 py-1.5 text-cap text-background">
+                <ActingIcon size={16} className="shrink-0" />
+                {t("It's {admin}'s password, not {name}'s", {
+                  admin: acting.admin.displayName,
+                  name: acting.person.displayName,
+                })}
+              </p>
+            </>
+          ) : (
+            <p className="max-w-[300px] text-body text-muted-foreground">
+              {t(
+                'These are the photos you hid in iCloud. Enter your sign-in password again to see them.',
+              )}
+            </p>
+          )}
         </div>
         <Field
-          label={t('Vault for iCloud password')}
+          label={
+            acting
+              ? t("{name}'s Vault for iCloud password", { name: acting.admin.displayName })
+              : t('Vault for iCloud password')
+          }
           error={passwordError}
-          hint={t(
-            "The password you sign in to this site with, not your Apple ID's. For 15 minutes after, you won't be asked again.",
-          )}
+          hint={
+            acting
+              ? t("Your own password: not {name}'s, and not an Apple ID's.", {
+                  name: acting.person.displayName,
+                })
+              : t(
+                  "The password you sign in to this site with, not your Apple ID's. For 15 minutes after, you won't be asked again.",
+                )
+          }
         >
           <PasswordInput
             size="lg"
@@ -156,8 +188,19 @@ function Gate() {
             block
             className="mt-3"
             disabled={elevate.isPending}
+            label={
+              acting ? t("Use {name}'s passkey", { name: acting.admin.displayName }) : undefined
+            }
             onProof={(proof) => elevate.mutate(proof)}
           />
+          {acting ? (
+            <p className="mt-5 flex items-start gap-2 text-cap text-muted-foreground">
+              <LockIcon size={16} className="mt-0.5 shrink-0" />
+              {t(
+                "For 15 minutes after, you aren't asked again; returning to your account closes it.",
+              )}
+            </p>
+          ) : null}
         </div>
       </form>
     </div>

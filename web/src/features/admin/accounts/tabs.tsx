@@ -383,6 +383,9 @@ export function FiltersCard({
   const f = account.filters
   const lines: string[] = []
   if (f.albums.length > 0) lines.push(t('Albums: {names}', { names: f.albums.join(', ') }))
+  // Without seeing the account, its album filter isn't known (`albums` reads []).
+  else if (account.access === 'none')
+    lines.push(t("Albums: not shown, as you don't see this account"))
   if (f.from && f.to) {
     lines.push(t('Taken {from} to {to}', { from: formatDate(f.from), to: formatDate(f.to) }))
   } else if (f.from) {

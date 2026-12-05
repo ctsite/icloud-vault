@@ -388,7 +388,7 @@ export function Component() {
     data && desktop && infoOpen ? (
       <aside
         aria-label={t('Info')}
-        className="flex h-dvh w-[340px] shrink-0 flex-col gap-4 overflow-y-auto border-l border-white/10 bg-[#121617] p-5 text-foreground max-[1099.98px]:absolute max-[1099.98px]:top-0 max-[1099.98px]:right-0 max-[1099.98px]:z-20"
+        className="flex h-[calc(100dvh-var(--acting-bar))] w-[340px] shrink-0 flex-col gap-4 overflow-y-auto border-l border-white/10 bg-[#121617] p-5 text-foreground max-[1099.98px]:absolute max-[1099.98px]:top-0 max-[1099.98px]:right-0 max-[1099.98px]:z-20"
       >
         <div className="flex items-center gap-2">
           <h2 className="flex-1 text-base">{t('Info')}</h2>
@@ -413,8 +413,14 @@ export function Component() {
     ) : null
 
   return (
-    <div className="dark flex min-h-dvh bg-black text-foreground" data-testid="file-preview">
-      <main id="main" className="relative flex h-dvh min-w-0 flex-1 flex-col overflow-hidden">
+    <div
+      className="dark flex min-h-[calc(100dvh-var(--acting-bar))] bg-black text-foreground"
+      data-testid="file-preview"
+    >
+      <main
+        id="main"
+        className="relative flex h-[calc(100dvh-var(--acting-bar))] min-w-0 flex-1 flex-col overflow-hidden"
+      >
         <div className="absolute inset-0 flex flex-col">{stage}</div>
         <header className="pointer-events-none absolute inset-x-0 top-0 flex items-start gap-2 p-3">
           <Button

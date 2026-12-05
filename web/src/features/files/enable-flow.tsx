@@ -1,9 +1,11 @@
 /**
- * Turning on the backup of an account's files, in four steps inside its
- * Files tab: before you start (what is backed up, that syncing only reads
- * iCloud, that Advanced Data Protection can't be backed up, who sees the
- * files), where (the files folder, fixed once set), which top-level
- * folders, and a last check with the estimate. Nothing is downloaded before
+ * Turning on the backup of an account's files inside its Files tab: before
+ * you start (what is backed up, that syncing only reads iCloud, that
+ * Advanced Data Protection can't be backed up, who sees the files, where
+ * they go), which top-level folders, and a last check with the estimate.
+ * An account with an account folder keeps its files in its fixed `files/`
+ * (three steps); one of the older layout first chooses the files folder
+ * (four steps, "where" second). Nothing is downloaded before
  * "Start the first sync"; the first sync then runs in the background.
  */
 import { useId, useState, type ReactNode } from 'react'
@@ -17,6 +19,7 @@ import { useLinkContext } from '@/api/link'
 import type { AccountDetail, FilesSettings } from '@/api/types'
 import {
   AlertCircleIcon,
+  ServerIcon,
   FolderIcon,
   InfoCircleIcon,
   LockIcon,
@@ -72,12 +75,18 @@ export function EnableFlow({
     ? link.data.roots.find((r) => folder.startsWith(`${r.path}/`))
     : undefined
 
-  const steps = [
-    { label: t('Before you start') },
-    { label: t('Where it backs up') },
-    { label: t('Which folders') },
-    { label: t('Check', { context: 'step' }) },
-  ]
+  // The account folder's `files/` leaves nothing to choose: no "where" step.
+  const fixed = settings.folderFixed
+  const order: readonly Step[] = fixed ? [0, 2, 3] : [0, 1, 2, 3]
+  const labels: Record<Step, string> = {
+    0: t('Before you start'),
+    1: t('Where it backs up'),
+    2: t('Which folders'),
+    3: t('Check', { context: 'step' }),
+  }
+  const steps = order.map((at) => ({ label: labels[at] }))
+  const position = Math.max(0, order.indexOf(step))
+  const move = (by: 1 | -1) => setStep(order[position + by] ?? step)
 
   function start() {
     // The account's update may replace this flow before the answer arrives,
@@ -86,7 +95,8 @@ export function EnableFlow({
     update
       .mutateAsync({
         enabled: true,
-        folder: folder.trim(),
+        // Left out, the server uses the default: the account folder's `files/`.
+        folder: fixed ? undefined : folder.trim(),
         selection: {
           folders: folders.folders,
           newFolders: folders.newFolders,
@@ -122,7 +132,8 @@ export function EnableFlow({
       <ul className="m-0 flex list-none flex-col overflow-hidden rounded-xl border border-border bg-card p-0">
         <Point icon={<FolderIcon size={18} />} title={t('What is backed up')}>
           {t(
-            'The files and folders of iCloud Drive, in the folders they are in; then browsed, previewed and downloaded in Files. Which folders, you choose in step 3.',
+            'The files and folders of iCloud Drive, in the folders they are in; then browsed, previewed and downloaded in Files. Which folders, you choose in step {n}.',
+            { n: formatNumber(order.indexOf(2) + 1) },
           )}
         </Point>
         <Point icon={<ShieldIcon size={18} />} title={t('Syncing only reads iCloud')}>
@@ -151,6 +162,13 @@ export function EnableFlow({
               )
             : t('The owner; viewers are given the files on their own.')}
         </Point>
+        {fixed ? (
+          <Point icon={<ServerIcon size={18} />} title={t("Stored in the account folder's files/")}>
+            {t('In {path}, as iCloud Drive arranges it; there is no folder to choose.', {
+              path: settings.defaultFolder,
+            })}
+          </Point>
+        ) : null}
       </ul>
     )
   } else if (step === 1) {
@@ -304,17 +322,23 @@ export function EnableFlow({
           <dt className="border-b border-border px-4 py-3 text-muted-foreground">
             {t('Files folder')}
           </dt>
-          <dd className="m-0 border-b border-border px-4 py-3">
-            <span className="mono block break-all">{folder.trim()}</span>
+          <dd className={cn('m-0 border-b border-border px-4 py-3', fixed && 'col-span-2')}>
+            <span className="mono block break-all">
+              {fixed ? settings.defaultFolder : folder.trim()}
+            </span>
             <span className="text-cap text-muted-foreground">
-              {t('Stored as iCloud Drive arranges it')}
+              {fixed
+                ? t("The account folder's fixed files/, as iCloud Drive arranges it")
+                : t('Stored as iCloud Drive arranges it')}
             </span>
           </dd>
-          <dd className="m-0 flex items-center border-b border-border px-3 py-3">
-            <Button variant="ghost" size="sm" onClick={() => setStep(1)}>
-              {t('Change', { context: 'step' })}
-            </Button>
-          </dd>
+          {fixed ? null : (
+            <dd className="m-0 flex items-center border-b border-border px-3 py-3">
+              <Button variant="ghost" size="sm" onClick={() => setStep(1)}>
+                {t('Change', { context: 'step' })}
+              </Button>
+            </dd>
+          )}
           <dt className="border-b border-border px-4 py-3 text-muted-foreground">{t('Folders')}</dt>
           <dd className="m-0 border-b border-border px-4 py-3">
             <span className="block">
@@ -397,8 +421,8 @@ export function EnableFlow({
           {t('Cancel')}
         </Button>
       </div>
-      <StepBar steps={steps} current={step} label={t('Steps')} minWidth={150} />
-      <h3 className="text-md">{steps[step]?.label}</h3>
+      <StepBar steps={steps} current={position} label={t('Steps')} minWidth={150} />
+      <h3 className="text-md">{labels[step]}</h3>
       {body}
       {update.isError && !folderError ? (
         <Alert tone="err" role="alert">
@@ -408,16 +432,21 @@ export function EnableFlow({
       <div className="glass sticky bottom-[max(16px,env(safe-area-inset-bottom))] z-20 flex flex-wrap items-center gap-3 rounded-[22px] px-4 py-2.5 max-md:flex-nowrap max-md:p-1.5 max-md:[&>button]:h-12 max-md:[&>button]:flex-1">
         <p className="min-w-0 flex-[1_1_200px] text-sm text-muted-foreground max-md:hidden">
           {step === 0
-            ? t('Four steps. Nothing is downloaded before “Start the first sync” at the end.')
-            : t('Step {n} of {total}', { n: formatNumber(step + 1), total: formatNumber(4) })}
+            ? fixed
+              ? t('Three steps. Nothing is downloaded before “Start the first sync” at the end.')
+              : t('Four steps. Nothing is downloaded before “Start the first sync” at the end.')
+            : t('Step {n} of {total}', {
+                n: formatNumber(position + 1),
+                total: formatNumber(order.length),
+              })}
         </p>
         {step > 0 ? (
-          <Button variant="ghost" onClick={() => setStep((step - 1) as Step)}>
+          <Button variant="ghost" onClick={() => move(-1)}>
             {t('Back', { context: 'step' })}
           </Button>
         ) : null}
         {step < 3 ? (
-          <Button variant="primary" disabled={!canNext} onClick={() => setStep((step + 1) as Step)}>
+          <Button variant="primary" disabled={!canNext} onClick={() => move(1)}>
             {t('Next', { context: 'step' })}
           </Button>
         ) : (

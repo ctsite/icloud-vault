@@ -129,10 +129,11 @@ export function useRemovePasskey() {
 }
 
 /** A user's passkeys, for administrators. */
-export function useUserPasskeys(userId: string) {
+export function useUserPasskeys(userId: string, enabled = true) {
   return useQuery({
     queryKey: passkeyKeys.user(userId),
     queryFn: ({ signal }) => passkeysApi.userList(userId, { signal }),
+    enabled,
   })
 }
 

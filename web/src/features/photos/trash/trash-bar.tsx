@@ -74,7 +74,7 @@ export function TrashBar({
   }, [confirming])
 
   return (
-    <Card className="sticky top-0 z-10 flex flex-col shadow-e2">
+    <Card className="sticky top-(--acting-bar) z-10 flex flex-col shadow-e2">
       <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-4 py-3 max-md:[&>button]:h-11">
         <p className="flex-auto text-md tabular-nums" aria-live="polite">
           {t('{n} items selected', { count, n, defaultValue_one: '{n} item selected' })}

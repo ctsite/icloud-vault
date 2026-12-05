@@ -28,6 +28,7 @@ import { paths, type AccountTab } from '@/app/paths'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  EyeOffIcon,
   IdCardIcon,
   KeyIcon,
   MoreIcon,
@@ -51,6 +52,8 @@ import { toast } from '@/components/ui/toast'
 import { formatBytes, formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
+import { FolderMoveNotice } from './folder-move'
+import { foldersBusy } from './text'
 
 /** The account's tabs, each at its own address (paths.account). */
 const allTabs: readonly AccountTab[] = ['overview', 'photos', 'files', 'access', 'sign-in']
@@ -92,6 +95,8 @@ function HeaderActions({ account, onDialog }: { account: AccountDetail; onDialog
   const canStart =
     account.canManage &&
     !account.sync &&
+    // Moving folders: it syncs again by itself once they are in place.
+    !foldersBusy(account) &&
     (account.status === 'ok' || account.status === 'new' || account.status === 'error')
   const canSignIn = account.canManage && account.status !== 'disabled'
   const menu = canStart || admin
@@ -285,6 +290,45 @@ function Figures({ account }: { account: AccountDetail }) {
   )
 }
 
+/** An administrator who manages the account without seeing it (not its owner or a viewer). */
+function ManagedNotice({ account }: { account: AccountDetail }) {
+  const { t } = useTranslation()
+  return (
+    <section
+      aria-labelledby="account-managed"
+      className="flex flex-wrap items-start gap-3 rounded-2xl bg-muted px-5 py-4"
+    >
+      <EyeOffIcon className="mt-0.5 shrink-0 text-muted-foreground" />
+      <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-1 text-sm">
+        <h2 id="account-managed" className="text-md">
+          {t("You manage this account but don't see what's in it")}
+        </h2>
+        <p>
+          {t(
+            "You aren't its owner or a viewer. These pages show its status and figures, not photos, file names, folder names or album names, and its content doesn't show in the timeline, albums, search or files.",
+          )}
+        </p>
+        <p className="text-muted-foreground">
+          {account.owner
+            ? t(
+                "To see what's in it, the owner {owner} or another administrator adds you as a viewer; nobody adds themself.",
+                { owner: account.owner.displayName },
+              )
+            : t(
+                "To see what's in it, another administrator adds you as a viewer; nobody adds themself.",
+              )}
+        </p>
+      </div>
+      <Button variant="ghost" size="sm" asChild className="shrink-0">
+        <Link to={paths.account(account.id, 'access')}>
+          {t('Who can see it')}
+          <ChevronRightIcon size={16} />
+        </Link>
+      </Button>
+    </section>
+  )
+}
+
 function Overview({
   account,
   showAll,
@@ -298,6 +342,8 @@ function Overview({
   const desktop = useIsDesktop()
   return (
     <div className="flex flex-col gap-6">
+      {account.access === 'none' ? <ManagedNotice account={account} /> : null}
+      <FolderMoveNotice account={account} />
       {account.held ? <HeldNotice account={account} held={account.held} /> : null}
       <StatusNotice account={account} />
       <div className="grid gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,0.72fr)]">

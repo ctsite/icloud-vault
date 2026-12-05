@@ -47,6 +47,8 @@ import { SegmentedControl } from '@/components/ui/segmented'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
 import { Pill } from '@/components/ui/status'
 import { Switch } from '@/components/ui/switch'
+import { useActing } from '@/features/acting/acting'
+import { ReadOnlyNote } from './read-only-note'
 import { Table, TableScroll, Td, Th } from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
 import { joinNames } from '@/i18n/labels'
@@ -369,7 +371,7 @@ function ResultPill({ delivery }: { delivery: Delivery }) {
 }
 
 /** A webhook's deliveries: each try's result, time, answer; failed ones can be sent again. */
-function DeliveryLog({ webhook }: { webhook: Webhook }) {
+function DeliveryLog({ webhook, readOnly }: { webhook: Webhook; readOnly: boolean }) {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
   const log = useDeliveries(webhook.id)
@@ -431,9 +433,11 @@ function DeliveryLog({ webhook }: { webhook: Webhook }) {
                 <Th>{t('Result')}</Th>
                 <Th numeric>{t('Took')}</Th>
                 <Th>{t('Response')}</Th>
-                <Th>
-                  <span className="sr-only">{t('Actions')}</span>
-                </Th>
+                {readOnly ? null : (
+                  <Th>
+                    <span className="sr-only">{t('Actions')}</span>
+                  </Th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -452,20 +456,22 @@ function DeliveryLog({ webhook }: { webhook: Webhook }) {
                     {duration(delivery.durationMs)}
                   </Td>
                   <Td className="text-sm text-muted-foreground">{deliveryResponse(t, delivery)}</Td>
-                  <Td className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={send.isPending || isUnsettled(delivery)}
-                      aria-label={t('Send again: {event} of {time}', {
-                        event: delivery.eventKind,
-                        time: deliveryTime(t, delivery.createdAt),
-                      })}
-                      onClick={() => resend(delivery)}
-                    >
-                      {t('Send again')}
-                    </Button>
-                  </Td>
+                  {readOnly ? null : (
+                    <Td className="text-right">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={send.isPending || isUnsettled(delivery)}
+                        aria-label={t('Send again: {event} of {time}', {
+                          event: delivery.eventKind,
+                          time: deliveryTime(t, delivery.createdAt),
+                        })}
+                        onClick={() => resend(delivery)}
+                      >
+                        {t('Send again')}
+                      </Button>
+                    </Td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -489,17 +495,19 @@ function DeliveryLog({ webhook }: { webhook: Webhook }) {
                 })}
               </p>
               <p className="text-sm">{deliveryResponse(t, delivery)}</p>
-              <Button
-                className="h-11 self-start"
-                disabled={send.isPending || isUnsettled(delivery)}
-                aria-label={t('Send again: {event} of {time}', {
-                  event: delivery.eventKind,
-                  time: deliveryTime(t, delivery.createdAt),
-                })}
-                onClick={() => resend(delivery)}
-              >
-                {t('Send again')}
-              </Button>
+              {readOnly ? null : (
+                <Button
+                  className="h-11 self-start"
+                  disabled={send.isPending || isUnsettled(delivery)}
+                  aria-label={t('Send again: {event} of {time}', {
+                    event: delivery.eventKind,
+                    time: deliveryTime(t, delivery.createdAt),
+                  })}
+                  onClick={() => resend(delivery)}
+                >
+                  {t('Send again')}
+                </Button>
+              )}
             </li>
           ))}
         </ul>
@@ -517,7 +525,15 @@ function DeliveryLog({ webhook }: { webhook: Webhook }) {
   )
 }
 
-function WebhookDetail({ webhook, onEdit }: { webhook: Webhook; onEdit: () => void }) {
+function WebhookDetail({
+  webhook,
+  onEdit,
+  readOnly,
+}: {
+  webhook: Webhook
+  onEdit: () => void
+  readOnly: boolean
+}) {
   const { t, i18n } = useTranslation()
   const accounts = useManagedAccounts().data?.items ?? []
   const send = useSendDelivery(webhook.id)
@@ -540,22 +556,26 @@ function WebhookDetail({ webhook, onEdit }: { webhook: Webhook; onEdit: () => vo
             {media ? t('{accounts}; {media}', { accounts: names, media }) : names}
           </p>
         </div>
-        <Button
-          size="sm"
-          disabled={send.isPending || !webhook.enabled}
-          onClick={() =>
-            send.mutate(null, {
-              onSuccess: () =>
-                toast({ title: t('Sent a test event to “{name}”', { name: webhook.name }) }),
-            })
-          }
-        >
-          <SendIcon size={16} />
-          {t('Send a test event')}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={onEdit}>
-          {t('Edit', { context: 'webhook' })}
-        </Button>
+        {readOnly ? null : (
+          <>
+            <Button
+              size="sm"
+              disabled={send.isPending || !webhook.enabled}
+              onClick={() =>
+                send.mutate(null, {
+                  onSuccess: () =>
+                    toast({ title: t('Sent a test event to “{name}”', { name: webhook.name }) }),
+                })
+              }
+            >
+              <SendIcon size={16} />
+              {t('Send a test event')}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={onEdit}>
+              {t('Edit', { context: 'webhook' })}
+            </Button>
+          </>
+        )}
       </div>
       {send.error ? (
         <Alert tone="err" role="alert" className="mx-5 mt-3">
@@ -568,7 +588,7 @@ function WebhookDetail({ webhook, onEdit }: { webhook: Webhook; onEdit: () => vo
           {t('Failed deliveries are retried by themselves; you can also send them again.')}
         </span>
       </div>
-      <DeliveryLog webhook={webhook} />
+      <DeliveryLog webhook={webhook} readOnly={readOnly} />
     </section>
   )
 }
@@ -578,6 +598,8 @@ export function WebhooksSection() {
   const { t } = useTranslation()
   const desktop = useIsDesktop()
   const webhooks = useWebhooks()
+  // Read-only while signed in as someone (`403 auth.impersonating`).
+  const acting = useActing() !== null
   const [params, setParams] = useSearchParams()
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<Webhook | null>(null)
@@ -652,7 +674,12 @@ export function WebhooksSection() {
             )
           })}
         </ul>
-        <WebhookDetail key={selected.id} webhook={selected} onEdit={() => setEditing(selected)} />
+        <WebhookDetail
+          key={selected.id}
+          webhook={selected}
+          readOnly={acting}
+          onEdit={() => setEditing(selected)}
+        />
       </div>
     )
   }
@@ -663,12 +690,21 @@ export function WebhooksSection() {
         <h2 id="h-webhooks" className="flex-auto text-lg">
           {t('Webhooks')}
         </h2>
-        <Button className={cn(!desktop && 'h-11')} onClick={() => setAdding(true)}>
-          <PlusIcon />
-          {t('Add webhook')}
-        </Button>
+        {acting ? null : (
+          <Button className={cn(!desktop && 'h-11')} onClick={() => setAdding(true)}>
+            <PlusIcon />
+            {t('Add webhook')}
+          </Button>
+        )}
       </div>
       {body}
+      {acting ? (
+        <ReadOnlyNote>
+          {t(
+            '“Add webhook”, “Send a test event”, “Edit” and “Send again”, which are here otherwise, don’t show while signed in as someone.',
+          )}
+        </ReadOnlyNote>
+      ) : null}
       {adding ? <WebhookDialog open onOpenChange={setAdding} onSaved={choose} /> : null}
       {editing ? (
         <WebhookDialog
