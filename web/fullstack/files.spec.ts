@@ -238,10 +238,28 @@ test('the overview, the vault and the account count the files apart', async ({
   const account = await linked(page, server, icloud)
   const drive = await backedUp(page, server, account)
   await page.goto('/settings/overview')
-  await expect(page.getByText(zhT('Files (iCloud Drive)'))).toBeVisible()
   await expect(page.getByRole('link', { name: new RegExp("Ming's iCloud") }).first()).toContainText(
     zhT('Files'),
   )
+  // The storage card shows photos and files apart, unless the disk the test runs on is short
+  // of space (under 5% free): then it shows that disk's warning instead.
+  const storage = await callApi<{ roots: { totalBytes: number; freeBytes: number }[] }>(
+    page,
+    'GET',
+    '/storage',
+  )
+  const short = storage.body.roots.some(
+    (root) => root.totalBytes > 0 && root.freeBytes < root.totalBytes * 0.05,
+  )
+  const backupHere = zhT("{account}'s backup folder is here, using {size}", {
+    account: "Ming's iCloud",
+    size: 'SIZE',
+  })
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace('SIZE', '.+')
+  await expect(
+    short ? page.getByText(new RegExp(backupHere)) : page.getByText(zhT('Files (iCloud Drive)')),
+  ).toBeVisible()
   await page.goto('/settings/vault')
   await expect(page.getByText(zhT('Files only in the vault'))).toBeVisible()
   await page.goto(`/settings/accounts/${account.id}`)

@@ -285,7 +285,7 @@ export async function callApi<T = unknown>(
 export interface SeedAccount {
   name: string
   appleId: string
-  /** Its backup folder, under the allowed root. */
+  /** Its account folder, under the allowed root (photos go into its `photos/`). */
   folder: string
 }
 
@@ -305,7 +305,7 @@ export function seedAccounts(...accounts: SeedAccount[]): NonNullable<ServerOpti
         account.name,
         '--apple-id',
         account.appleId,
-        '--backup-dir',
+        '--folder',
         dir,
       )
     }
