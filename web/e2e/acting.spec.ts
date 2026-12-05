@@ -148,6 +148,33 @@ test.describe('signing in as someone', () => {
     await scan(page)
   })
 
+  test("other users' security and channel tests stay in place, with the reason", async ({
+    page,
+  }) => {
+    // Signed in as Meiling, an administrator: the user page's actions on someone's security.
+    await open(page, '/settings/users/u_hua', 'super-admin', 'acting-meiling')
+    await page
+      .getByRole('button', { name: zhT('More actions for {name}', { name: 'Hua Wang' }) })
+      .click()
+    const reset = page.getByRole('menuitem', { name: new RegExp(zhT('Reset password')) })
+    await expect(reset).toHaveAttribute('aria-disabled', 'true')
+    await expect(reset).toContainText(
+      zhT("You're signed in as {name}, so this isn't available. Return to your account to do it.", {
+        name: 'Meiling Chen',
+      }),
+    )
+    await scan(page)
+    await page.keyboard.press('Escape')
+    // A notification channel's test.
+    await open(page, '/settings/system/notifications', 'super-admin', 'acting-meiling')
+    const row = page.getByRole('listitem').filter({ hasText: 'wang-family-vault' })
+    await expect(row.getByRole('button', { name: zhT('Send a test') })).toBeDisabled()
+    await expect(row).toContainText(
+      zhT("Tests aren't sent while signed in as {name}.", { name: 'Meiling Chen' }),
+    )
+    await scan(page)
+  })
+
   test('the hidden photos ask for the super administrator’s own password', async ({ page }) => {
     await open(page, '/hidden', 'super-admin', 'acting-meiling')
     await expect(

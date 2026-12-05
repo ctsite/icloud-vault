@@ -42,6 +42,7 @@ import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from '@/com
 import { Pill, StatusPill } from '@/components/ui/status'
 import { toast } from '@/components/ui/toast'
 import { formatComing, formatPast } from '@/features/admin/accounts/format'
+import { foldersBusy } from '@/features/admin/accounts/text'
 import { formatDay, formatNumber, formatTime } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -712,6 +713,9 @@ function SyncRow({
   let action: ReactNode = null
   if (!manager) {
     action = <Badge>{t('Viewer')}</Badge>
+  } else if (foldersBusy(account)) {
+    // Its folders are moving (or stuck): nothing starts until they are in place.
+    action = null
   } else if (state === 'ok' || state === 'new') {
     action = (
       <Button size="sm" disabled={pending} onClick={() => void act('start')}>
@@ -740,9 +744,12 @@ function SyncRow({
     )
   }
 
+  const move = account.folderMove
   const pill =
     state === 'paused' ? (
       <Pill tone="off">{t('Paused', { context: 'sync' })}</Pill>
+    ) : move?.state === 'moving' || (move?.state === 'waiting' && move.cause === 'owner') ? (
+      <Pill tone="sync">{t('Moving folders')}</Pill>
     ) : state === 'syncing' ? (
       <StatusPill status="syncing" />
     ) : (

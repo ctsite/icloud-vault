@@ -174,6 +174,17 @@ test.describe("an account's folders", () => {
     await scan(page)
   })
 
+  test('the owner and the administrators are told of a failed move', async ({ page }) => {
+    await open(page, '/', 'super-admin', 'move-failed')
+    await page.getByRole('button', { name: new RegExp(`^${zhT('Notifications')}`) }).click()
+    const panel = page.getByRole('dialog', { name: zhT('Notifications') })
+    await expect(panel).toContainText(
+      zhT('The folders of {account} did not move', { account: "Ming's iCloud" }),
+    )
+    await expect(panel).toContainText(accountFolder)
+    await scan(page)
+  })
+
   test('the overview counts a failed move as needing attention', async ({ page }) => {
     await open(page, '/settings/overview', 'super-admin', 'move-failed')
     await expect(

@@ -137,6 +137,25 @@ describe('the overview', () => {
     expect(canAct(account('x', { access: 'none' }), 'admin')).toBe(true)
   })
 
+  it('leaves out accounts whose folders move or are stuck', () => {
+    const moving = (state: 'waiting' | 'moving' | 'stuck' | 'failed', cause = 'upgrade') =>
+      account(`${state}-${cause}`, {
+        folderMove: { state, cause, reason: null } as AccountSummary['folderMove'],
+      })
+    const o = syncOverview(
+      [
+        moving('moving'),
+        moving('stuck'),
+        moving('waiting', 'owner'),
+        moving('waiting'),
+        moving('failed'),
+      ],
+      'super_admin',
+    )
+    // An upgrade's wait syncs as before; a failed move syncs in the old place.
+    expect(o.toStart.map((a) => a.id)).toEqual(['waiting-upgrade', 'failed-upgrade'])
+  })
+
   it('shows "Sync all" only for two accounts or more to act on', () => {
     expect(syncOverview([account('a')], 'user').showSyncAll).toBe(false)
     expect(syncOverview([account('a'), account('b')], 'user').showSyncAll).toBe(true)

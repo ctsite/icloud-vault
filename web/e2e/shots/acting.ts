@@ -122,6 +122,7 @@ function shots(tr: Translate): ShotTuple[] {
       'super-admin',
       ended('acting-ends-disabled'),
     ],
+    ['acting-overview', '/settings/overview?tweak=acting-meiling', 'super-admin'],
     ['acting-security', '/settings/security?tweak=acting-meiling', 'super-admin'],
     ['acting-vault', '/settings/vault?tweak=acting-meiling', 'super-admin'],
     ['acting-hidden', '/hidden?tweak=acting-meiling', 'super-admin'],

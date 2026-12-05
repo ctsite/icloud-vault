@@ -50,6 +50,14 @@ test.describe('the sync status in the top bar', () => {
     await expect(syncPanel(page, tr)).toHaveCount(0)
   })
 
+  test("offers nothing to start while an account's folders move", async ({ page }) => {
+    await open(page, '/', 'super-admin', 'move-moving')
+    await openSyncStatus(page, tr)
+    const row = syncRow(page, tr, "Ming's iCloud")
+    await expect(row.getByText(tr('Moving folders'), { exact: true })).toBeVisible()
+    await expect(row.getByRole('button')).toHaveCount(0)
+  })
+
   test('starts a sync now and shows its progress in place, without closing', async ({ page }) => {
     await open(page, '/', 'super-admin')
     await openSyncStatus(page, tr)

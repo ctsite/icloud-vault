@@ -5,6 +5,7 @@
  * and which accounts "Sync all" starts. No words here (sync-status.tsx).
  */
 import type { AccountSummary, Role, SyncProgress } from '@/api/types'
+import { foldersBusy } from '@/features/admin/accounts/text'
 
 /** The ring around the button: none, dashed (a total not known yet) or a share done (0–1). */
 export type SyncRing = { kind: 'none' } | { kind: 'count' } | { kind: 'progress'; value: number }
@@ -74,9 +75,14 @@ export function runWaitEnd(sync: SyncProgress | null, now: number): number | nul
   return Number.isFinite(until) && until > now ? until : null
 }
 
-/** Can a manual sync of the account start now ("Sync now" and "Sync all")? */
+/**
+ * Can a manual sync of the account start now ("Sync now" and "Sync all")? Not
+ * while its folders move or are stuck (the server answers `409 account.folder_moving`).
+ */
 export function startable(account: AccountSummary): boolean {
-  return (account.status === 'ok' || account.status === 'new') && !account.sync
+  return (
+    (account.status === 'ok' || account.status === 'new') && !account.sync && !foldersBusy(account)
+  )
 }
 
 export interface SyncOverview {
