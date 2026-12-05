@@ -18,6 +18,7 @@ import type { AccountSummary, SharedAlbumDetail, SharedBatch } from '@/api/types
 import { paths } from '@/app/paths'
 import {
   AlbumIcon,
+  AlertCircleIcon,
   CalendarIcon,
   ChevronDownIcon,
   DownloadIcon,
@@ -508,8 +509,7 @@ function SharedAlbumView({ album }: { album: SharedAlbumDetail }) {
   const problems = (
     <>
       {album.held ? (
-        <Alert tone="warn" className="max-md:mx-4">
-          <PauseCircleIcon className="shrink-0" />
+        <Alert tone="warn" icon={<PauseCircleIcon />} className="max-md:mx-4">
           <div className="flex flex-col gap-1">
             <p className="font-semibold">{t('Paused first: this album waits for a decision')}</p>
             <p>
@@ -537,7 +537,7 @@ function SharedAlbumView({ album }: { album: SharedAlbumDetail }) {
         </Alert>
       ) : null}
       {album.error ? (
-        <Alert tone="warn" className="max-md:mx-4">
+        <Alert tone="warn" icon={<AlertCircleIcon />} className="max-md:mx-4">
           <p>{serverText(t, album.error.message, album.error.args)}</p>
         </Alert>
       ) : null}

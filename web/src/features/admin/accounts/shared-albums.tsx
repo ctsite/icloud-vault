@@ -131,8 +131,7 @@ export function SharedAlbumsCard({ account }: { account: AccountDetail }) {
           </p>
         </SwitchRow>
         {shared.blocked ? (
-          <Alert tone="warn">
-            <AlertCircleIcon className="shrink-0" />
+          <Alert tone="warn" icon={<AlertCircleIcon />}>
             <span>
               {serverText(t, shared.blocked.message, shared.blocked.args)}{' '}
               <Link
