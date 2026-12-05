@@ -7,6 +7,12 @@
   },
   {
     "args": [
+      "count"
+    ],
+    "message": "A shared album is no longer shared with this account. Its {count} items stay in the vault until you decide."
+  },
+  {
+    "args": [
       "target"
     ],
     "message": "A sign-in as {target} failed."
@@ -537,6 +543,10 @@
   },
   {
     "args": [],
+    "message": "Shared albums are kept only in an account folder. Move this account's folders into one to sync them."
+  },
+  {
+    "args": [],
     "message": "Sign in to Apple again before this account can sync."
   },
   {
@@ -786,6 +796,10 @@
   {
     "args": [],
     "message": "The last check could not reach GitHub. It is tried again later."
+  },
+  {
+    "args": [],
+    "message": "The last sync could not read this shared album. The next one tries again."
   },
   {
     "args": [],
@@ -1789,6 +1803,12 @@
     "args": [
       "actor"
     ],
+    "message": "{actor} kept the items held in a shared album of an iCloud account."
+  },
+  {
+    "args": [
+      "actor"
+    ],
     "message": "{actor} kept the photos held for an iCloud account."
   },
   {
@@ -1796,6 +1816,12 @@
       "actor"
     ],
     "message": "{actor} let the files held for an iCloud account go to the trash."
+  },
+  {
+    "args": [
+      "actor"
+    ],
+    "message": "{actor} let the items held in a shared album of an iCloud account go to the trash."
   },
   {
     "args": [
@@ -2210,6 +2236,12 @@
       "days"
     ],
     "message": "{count} item of {account} was deleted from the NAS after {days} days in the trash."
+  },
+  {
+    "args": [
+      "count"
+    ],
+    "message": "{count} items left a shared album in iCloud at once, so they stay in the vault until you decide."
   },
   {
     "args": [

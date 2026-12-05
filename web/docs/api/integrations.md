@@ -35,6 +35,11 @@ integration.account_not_visible`), who then becomes its `createdBy`: its
   Session). Listing tokens, webhooks and deliveries works as for that user.
 - API tokens never see hidden photos: a hidden item answers as a missing one
   (`404`), and events about hidden photos are neither delivered nor pulled.
+- API tokens never see shared albums (**addition**,
+  [shared-albums.md](shared-albums.md)): their list is empty, an album, its
+  items and their files answer `404`, and no event is delivered or pulled
+  for their items. Events and annotations are about the photo libraries
+  only.
 
 ## API tokens
 

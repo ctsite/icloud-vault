@@ -309,8 +309,57 @@ pub struct AccountDetail {
     pub vault: VaultFigures,
     pub free_space: FreeSpaceView,
     pub held: Option<HeldView>,
+    /// The account's shared albums: the switch, following iCloud's
+    /// deletions, figures (no names) and what waits for a person.
+    pub shared_albums: SharedAlbumsSettingsView,
     /// Administrators and the owner.
     pub can_manage: bool,
+}
+
+/// An account's shared albums in its settings.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedAlbumsSettingsView {
+    /// The switch: the account's shared albums are synced (default on).
+    pub enabled: bool,
+    /// Their items follow iCloud's deletions to the vault's trash (from
+    /// `followSince` on; default off).
+    pub follow: bool,
+    pub follow_since: Option<String>,
+    /// Why they are not synced although the switch is on (code
+    /// `shared_albums.needs_account_folder`: the account still has the
+    /// older layout). Null otherwise.
+    pub blocked: Option<MessageView>,
+    /// Albums shared with the account or by it, kept in the vault.
+    pub albums: i64,
+    pub owned: i64,
+    pub subscribed: i64,
+    /// Albums no longer shared with the account (their items stay).
+    pub not_shared: i64,
+    /// Their items in the vault (not in the trash).
+    pub items: i64,
+    /// Bytes of their files in the account's `shared-albums/` folder.
+    pub bytes: i64,
+    /// Albums the last run could not sync.
+    pub failing: i64,
+    /// Albums whose deletions wait for someone to confirm or keep them
+    /// (`/shared-albums/{id}/held/confirm`, `…/keep`).
+    pub held: Vec<SharedAlbumHeldView>,
+}
+
+/// A shared album whose deletions wait for someone.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedAlbumHeldView {
+    /// The shared album's id.
+    pub id: String,
+    /// Its name, for those who see the account's photos; null otherwise.
+    pub name: Option<String>,
+    pub since: String,
+    /// Items that would go to the trash.
+    pub count: i64,
+    /// The whole album is no longer shared with the account.
+    pub whole: bool,
 }
 
 /// A list of accounts.
@@ -711,9 +760,19 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
     let id = a.id;
     let now = state.now_ms();
     let mirror_before = a.policy.mirror_before(now).unwrap_or(now);
-    let (figures, only, held, usual, password) = state
+    let sees = l.standing.sees_photos();
+    let (figures, only, held, usual, password, shared, shared_names) = state
         .db(move |c| {
             let r = c.reader()?;
+            let shared = r.shared_albums_figures(id)?;
+            let mut names = HashMap::new();
+            if sees {
+                for row in r.shared_album_rows(id)? {
+                    if shared.held.iter().any(|h| h.library == row.library) {
+                        names.insert(row.library, row.name);
+                    }
+                }
+            }
             let figures = r.account_figures(id)?;
             let only = r.vault_only_of_account(id)?;
             let held = if a.deletions_held_at.is_some() {
@@ -730,7 +789,7 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
             let password = r
                 .account_secret(id, crate::link::PASSWORD_SECRET)?
                 .is_some();
-            Ok((figures, only, held, usual, password))
+            Ok((figures, only, held, usual, password, shared, names))
         })
         .await?;
     let next = state
@@ -810,6 +869,33 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
                 notified,
             }),
             _ => None,
+        },
+        shared_albums: SharedAlbumsSettingsView {
+            enabled: a.shared_albums,
+            follow: a.shared_follow,
+            follow_since: rfc3339_opt(a.shared_follow_since.filter(|_| a.shared_follow)),
+            blocked: (a.shared_albums && a.base_dir.is_none()).then(|| {
+                let code = icv_engine::shared::NEEDS_ACCOUNT_FOLDER;
+                MessageView::new(code, Message::new(crate::messages::of_code(code)))
+            }),
+            albums: shared.albums,
+            owned: shared.owned,
+            subscribed: shared.subscribed,
+            not_shared: shared.unshared,
+            items: shared.items,
+            bytes: shared.bytes,
+            failing: shared.failing,
+            held: shared
+                .held
+                .iter()
+                .map(|h| SharedAlbumHeldView {
+                    id: h.library.to_string(),
+                    name: shared_names.get(&h.library).cloned().flatten(),
+                    since: rfc3339(h.since),
+                    count: h.items,
+                    whole: h.whole,
+                })
+                .collect(),
         },
         can_manage: l.standing.may_manage(),
         summary,
@@ -1064,9 +1150,16 @@ pub struct AccountChange {
     /// `false` forgets the stored Apple ID password (addition). To keep
     /// one, sign in again with it.
     pub save_password: Option<bool>,
+    /// The switch for the account's shared albums (addition). Off: they
+    /// are no longer synced; what was synced stays.
+    pub shared_albums: Option<bool>,
+    /// Shared albums follow iCloud's deletions to the vault's trash, from
+    /// now on (addition).
+    pub shared_albums_follow: Option<bool>,
 }
 
-/// Changes an account: its name, schedule, sync mode, versions, filters;
+/// Changes an account: its name, schedule, sync mode, versions, filters,
+/// its shared albums' switch and whether they follow iCloud's deletions;
 /// administrators also turn it off and on. Turning mirror mode on needs
 /// `confirmMirror` (`409 account.mirror_unconfirmed`); it applies to
 /// photos that leave iCloud from then on.
@@ -1212,6 +1305,7 @@ pub async fn update_account(
     let enabled = req.enabled;
     let forget_password = req.save_password == Some(false);
     let template = req.template.clone();
+    let (shared_albums, shared_follow) = (req.shared_albums, req.shared_albums_follow);
     state
         .db(move |c| {
             let mut w = c.writer()?;
@@ -1222,6 +1316,8 @@ pub async fn update_account(
                 filters: filters.clone(),
                 options: options.clone(),
                 save_password: forget_password.then_some(false),
+                shared_albums,
+                shared_follow,
                 ..AccountUpdate::default()
             };
             let any = update.display_name.is_some()
@@ -1229,7 +1325,9 @@ pub async fn update_account(
                 || update.schedule.is_some()
                 || update.filters.is_some()
                 || update.options.is_some()
-                || update.save_password.is_some();
+                || update.save_password.is_some()
+                || update.shared_albums.is_some()
+                || update.shared_follow.is_some();
             if any {
                 w.update_account(&actor, account, &update, now)?;
             }

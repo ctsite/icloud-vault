@@ -53,6 +53,7 @@ AssetDetail = {
   albums: AlbumRef[],
   annotations: Annotation[],
   people: PhotoPerson[],              // server addition: the named people in it, from iCloud
+  sharedAlbum: SharedAlbumItem | null,  // addition: the shared album it is in (shared-albums.md, "In the viewer"); null otherwise
   renditions: Renditions,             // server addition
   downloads: DownloadOption[],        // server addition
   archive: { url: string, name: string }  // server addition

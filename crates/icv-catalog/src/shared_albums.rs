@@ -567,13 +567,18 @@ impl Writer<'_> {
             &tx,
             actor,
             &AuditEntry::new(if keep {
-                "shared_album.deletions_dismiss"
+                "deletions.dismiss"
             } else {
-                "shared_album.deletions_confirm"
+                "deletions.confirm"
             })
             .target("account", account.get())
             .account(account)
-            .detail(json!({ "shared_album": library, "kept": kept, "whole": whole })),
+            .detail(json!({
+                "what": "shared_album",
+                "shared_album": library,
+                "kept": kept,
+                "whole": whole
+            })),
             now,
         )?;
         tx.commit()?;

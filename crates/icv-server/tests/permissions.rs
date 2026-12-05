@@ -606,6 +606,27 @@ fn table() -> Vec<Route> {
         route(Method::GET, "/api/v1/downloads/{token}", UserOrToken, None),
         route(Method::GET, "/api/v1/albums", UserOrToken, None),
         route(Method::GET, "/api/v1/albums/{id}", UserOrToken, None),
+        // Shared albums: tokens get an empty list and 404s.
+        route(Method::GET, "/api/v1/shared-albums", UserOrToken, None),
+        route(Method::GET, "/api/v1/shared-albums/{id}", UserOrToken, None),
+        route(
+            Method::POST,
+            "/api/v1/shared-albums/{id}/remove",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/shared-albums/{id}/held/confirm",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/shared-albums/{id}/held/keep",
+            User,
+            None,
+        ),
         route(Method::GET, "/api/v1/search/suggestions", UserOrToken, None),
         route(Method::GET, "/api/v1/search/options", UserOrToken, None),
         route(Method::GET, "/api/v1/people", UserOrToken, None),

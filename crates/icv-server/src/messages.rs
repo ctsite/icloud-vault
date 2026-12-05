@@ -208,6 +208,8 @@ messages! {
     SYNC_WRITE_FAILED = "Files could not be written to the backup folder. Check the folder and its disk, then retry.";
     SYNC_CONFIG_INVALID = "This account's settings cannot be used. Check the backup folder and the options.";
     SYNC_ICLOUD_ERROR = "The answer from iCloud was unexpected. The next sync tries again.";
+    SHARED_ALBUMS_NEED_ACCOUNT_FOLDER = "Shared albums are kept only in an account folder. Move this account's folders into one to sync them.";
+    SHARED_ALBUM_SYNC_FAILED = "The last sync could not read this shared album. The next one tries again.";
     SYNC_FAILED = "The sync stopped because of an error. See the details, then retry.";
     SYNC_CANCELLED = "The sync was cancelled.";
     SYNC_INTERRUPTED = "The service stopped during this sync; the next one went on from there.";
@@ -334,6 +336,8 @@ messages! {
     NOTE_HELD_TITLE = "{account} is on hold";
     NOTE_HELD_BODY = "{count} photos were deleted in iCloud at once, so mirror mode paused until you decide.";
     NOTE_FILES_HELD_BODY = "{count} files were deleted in iCloud at once, so mirror mode paused until you decide.";
+    NOTE_SHARED_HELD_BODY = "{count} items left a shared album in iCloud at once, so they stay in the vault until you decide.";
+    NOTE_SHARED_GONE_BODY = "A shared album is no longer shared with this account. Its {count} items stay in the vault until you decide.";
     NOTE_TLS_EXPIRING_TITLE = "HTTPS certificate expires in {days} days";
     NOTE_TLS_EXPIRING_ONE_TITLE = "HTTPS certificate expires in {days} day";
     NOTE_TLS_EXPIRING_TODAY_TITLE = "HTTPS certificate expires today";
@@ -456,6 +460,8 @@ messages! {
     AUDIT_DELETIONS_DISMISS = "{actor} kept the photos held for an iCloud account.";
     AUDIT_FILES_HELD_CONFIRM = "{actor} let the files held for an iCloud account go to the trash.";
     AUDIT_FILES_HELD_DISMISS = "{actor} kept the files held for an iCloud account.";
+    AUDIT_SHARED_HELD_CONFIRM = "{actor} let the items held in a shared album of an iCloud account go to the trash.";
+    AUDIT_SHARED_HELD_DISMISS = "{actor} kept the items held in a shared album of an iCloud account.";
     AUDIT_CHANNEL_CREATE = "{actor} added the notification channel {name}.";
     AUDIT_CHANNEL_UPDATE = "{actor} changed the notification channel {name}.";
     AUDIT_CHANNEL_DELETE = "{actor} removed the notification channel {name}.";
@@ -658,6 +664,8 @@ pub fn of_code(code: &str) -> Key {
         "sync.cancelled" => SYNC_CANCELLED,
         "sync.interrupted" => SYNC_INTERRUPTED,
         "sync.already_running" => SYNC_ALREADY_RUNNING,
+        "shared_albums.needs_account_folder" => SHARED_ALBUMS_NEED_ACCOUNT_FOLDER,
+        "shared_album.sync_failed" => SHARED_ALBUM_SYNC_FAILED,
         _ => SYNC_FAILED,
     }
 }

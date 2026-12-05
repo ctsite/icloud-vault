@@ -11,6 +11,9 @@ The shapes follow the catalog's read API (`crates/icv-catalog/src/query.rs`:
 `AlbumSummary`, `Reader::albums`, `Reader::album`, `Reader::album_assets`,
 `Counts`, `SearchQuery`; `model.rs`: `SmartAlbum`). The server has all of them (the album API); the website's types are checked against its description (`src/api/generated/compat.ts`) and `fullstack/library.spec.ts` drives the pages against it with a synced library. Fields and parameters marked **server addition** are what was added beyond the catalog's first read API.
 
+iCloud's Shared Albums (albums shared with other people, not the shared
+library) are their own section of the album list: [shared-albums.md](shared-albums.md).
+
 ## Who sees what
 
 Everything here is narrowed to the iCloud accounts whose photos the user

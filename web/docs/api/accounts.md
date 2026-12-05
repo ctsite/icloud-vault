@@ -92,6 +92,7 @@ AccountDetail = AccountSummary & {
   freeSpace: { allowed: boolean, reason: Message | null },
   sync: SyncProgress | null,
   held: HeldDeletions | null,
+  sharedAlbums: SharedAlbumsSettings,  // (addition) the switch, following deletions, figures (shared-albums.md)
   canManage: boolean
 }
 
@@ -488,7 +489,9 @@ AccountUpdate = {
   enabled?: boolean,             // administrators only
   template?: string,             // the file layout for files from now on
   concurrency?: number | null,   // 1 to the service's limit (4 by default); null: the default
-  savePassword?: boolean         // false forgets the stored password; true only while one is kept
+  savePassword?: boolean,        // false forgets the stored password; true only while one is kept
+  sharedAlbums?: boolean,        // (addition) the switch for its shared albums (shared-albums.md)
+  sharedAlbumsFollow?: boolean   // (addition) shared albums follow iCloud's deletions, from now on
 }
 ```
 
@@ -699,31 +702,33 @@ starts; `notified` lists who was told.
 
 ## Messages
 
-| Code                          | Message                                                                                                                                             |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `account.session_expired`     | Apple's sign-in expired on {expiredAt} and syncing is paused. The code will go to {owner}'s trusted devices.                                        |
-| `sync.disk_full`              | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed. Free up space or choose another backup folder, then retry. |
-| `sync.download_timeout`       | Download: the connection timed out, retried {attempts} times.                                                                                       |
-| `sync.size_mismatch`          | Verify: the size differs from iCloud's, so the file was not written.                                                                                |
-| `sync.already_running`        | A sync is already running for this account.                                                                                                         |
-| `sync.not_running`            | No sync is running for this account.                                                                                                                |
-| `sync.too_soon`               | Apple asked to slow down. Wait {minutes} minutes before syncing this account again; trying sooner only makes the wait longer.                       |
-| `account.needs_reauth`        | Sign in to Apple again before this account can sync.                                                                                                |
-| `account.disabled`            | This account is turned off. Turn it on first.                                                                                                       |
-| `free_space.not_owner`        | Only the owner, {owner}, can free iCloud space; the photos stay in the vault.                                                                       |
-| `free_space.mirror_mode`      | Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.                                                                 |
-| `account.no_session`          | No Apple sign-in is kept for this account. Sign in to Apple again.                                                                                  |
-| `account.remove_confirmation` | Type the account's name to confirm.                                                                                                                 |
-| `account.owner_is_not_viewer` | The owner sees the account already.                                                                                                                 |
-| `access.self_grant_forbidden` | You can't give yourself access to an iCloud account. Its owner can share it with you.                                                               |
-| `account.mirror_unconfirmed`  | Confirm turning on mirror mode: photos deleted in iCloud will then be deleted here too.                                                             |
-| `account.freeing_space`       | This account is freeing up iCloud storage. Turn on mirror mode once that has finished.                                                              |
-| `account.nothing_held`        | Nothing is waiting for a decision on this account.                                                                                                  |
-| `account.folder_moving`       | This account's folders are moving. It syncs again when they are in their new place.                                                                 |
-| `folder.not_empty`            | This folder already exists and is not empty. Choose a new or empty folder.                                                                          |
-| `folder.unchanged`            | The account already uses this folder.                                                                                                               |
-| `folder.nothing_to_retry`     | No move of this account's folders failed, so there is nothing to try again.                                                                         |
-| `upgrade.folders_moving`      | An iCloud account's folders are moving. Try again in a minute.                                                                                      |
+| Code                                 | Message                                                                                                                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account.session_expired`            | Apple's sign-in expired on {expiredAt} and syncing is paused. The code will go to {owner}'s trusted devices.                                                        |
+| `sync.disk_full`                     | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed. Free up space or choose another backup folder, then retry.                 |
+| `sync.download_timeout`              | Download: the connection timed out, retried {attempts} times.                                                                                                       |
+| `sync.size_mismatch`                 | Verify: the size differs from iCloud's, so the file was not written.                                                                                                |
+| `sync.already_running`               | A sync is already running for this account.                                                                                                                         |
+| `sync.not_running`                   | No sync is running for this account.                                                                                                                                |
+| `sync.too_soon`                      | Apple asked to slow down. Wait {minutes} minutes before syncing this account again; trying sooner only makes the wait longer.                                       |
+| `account.needs_reauth`               | Sign in to Apple again before this account can sync.                                                                                                                |
+| `account.disabled`                   | This account is turned off. Turn it on first.                                                                                                                       |
+| `free_space.not_owner`               | Only the owner, {owner}, can free iCloud space; the photos stay in the vault.                                                                                       |
+| `free_space.mirror_mode`             | Not in mirror mode: photos taken out of iCloud would be deleted from the vault too.                                                                                 |
+| `account.no_session`                 | No Apple sign-in is kept for this account. Sign in to Apple again.                                                                                                  |
+| `account.remove_confirmation`        | Type the account's name to confirm.                                                                                                                                 |
+| `account.owner_is_not_viewer`        | The owner sees the account already.                                                                                                                                 |
+| `access.self_grant_forbidden`        | You can't give yourself access to an iCloud account. Its owner can share it with you.                                                                               |
+| `account.mirror_unconfirmed`         | Confirm turning on mirror mode: photos deleted in iCloud will then be deleted here too.                                                                             |
+| `account.freeing_space`              | This account is freeing up iCloud storage. Turn on mirror mode once that has finished.                                                                              |
+| `account.nothing_held`               | Nothing is waiting for a decision on this account.                                                                                                                  |
+| `account.folder_moving`              | This account's folders are moving. It syncs again when they are in their new place.                                                                                 |
+| `folder.not_empty`                   | This folder already exists and is not empty. Choose a new or empty folder.                                                                                          |
+| `folder.unchanged`                   | The account already uses this folder.                                                                                                                               |
+| `folder.nothing_to_retry`            | No move of this account's folders failed, so there is nothing to try again.                                                                                         |
+| `upgrade.folders_moving`             | An iCloud account's folders are moving. Try again in a minute.                                                                                                      |
+| `shared_albums.needs_account_folder` | Shared albums are kept only in an account folder. Move this account's folders into one to sync them. (`sharedAlbums.blocked`, [shared-albums.md](shared-albums.md)) |
+| `shared_album.sync_failed`           | The last sync could not read this shared album. The next one tries again. (a shared album's `error`)                                                                |
 
 Every one is the server's.
 
@@ -775,6 +780,8 @@ for the account, also its removal.
 | `deletions.dismiss`                                   | held photos kept                                                             | {actor} kept the photos held for an iCloud account.                                                 |
 | `deletions.confirm` (`detail.what: 'files'`)          | held files confirmed ([files.md](files.md))                                  | {actor} let the files held for an iCloud account go to the trash.                                   |
 | `deletions.dismiss` (`detail.what: 'files'`)          | held files kept                                                              | {actor} kept the files held for an iCloud account.                                                  |
+| `deletions.confirm` (`detail.what: 'shared_album'`)   | a shared album's held items confirmed ([shared-albums.md](shared-albums.md)) | {actor} let the items held in a shared album of an iCloud account go to the trash.                  |
+| `deletions.dismiss` (`detail.what: 'shared_album'`)   | a shared album's held items kept                                             | {actor} kept the items held in a shared album of an iCloud account.                                 |
 | `access.grant`                                        | a viewer added                                                               | {actor} gave {target} access to an iCloud account.                                                  |
 | `access.grant` (`detail.role: 'owner'`)               | another owner                                                                | {actor} made {target} the owner of an iCloud account.                                               |
 | `access.self_grant`                                   | an administrator added themself (older entries only)                         | {actor} gave themself access to an iCloud account.                                                  |

@@ -249,6 +249,15 @@ fn audit_message(r: &AuditRecord, names: &Names) -> Message {
                     m::AUDIT_FILES_HELD_DISMISS
                 }
             }
+            "deletions.confirm" | "deletions.dismiss"
+                if r.detail.get("what").and_then(Value::as_str) == Some("shared_album") =>
+            {
+                if r.action == "deletions.confirm" {
+                    m::AUDIT_SHARED_HELD_CONFIRM
+                } else {
+                    m::AUDIT_SHARED_HELD_DISMISS
+                }
+            }
             "free_space.run" => pick(m::AUDIT_FREE_SPACE_RUN, m::AUDIT_FREE_SPACE_RUN_ONE),
             "free_space.cancel" => m::AUDIT_FREE_SPACE_CANCEL,
             // Taken back when nobody could give themself access any more.
@@ -468,6 +477,7 @@ fn needs_action(code: &str) -> bool {
         code,
         "account.needs_reauth"
             | "account.deletions_held"
+            | "shared_album.deletions_held"
             | "account.folder_move_failed"
             | "files.deletions_held"
             | "sync.failed"
@@ -563,6 +573,23 @@ fn notice(code: &str, payload: &Value, account: Option<&Named>) -> Notice {
                 "count",
                 payload.get("due").cloned().unwrap_or(Value::from(0)),
             ),
+        // No album name: administrators who do not see the account get
+        // it too.
+        "shared_album.deletions_held" => {
+            let whole = payload.get("whole").and_then(Value::as_bool) == Some(true);
+            Notice::new(
+                m::NOTE_HELD_TITLE,
+                Some(if whole {
+                    m::NOTE_SHARED_GONE_BODY
+                } else {
+                    m::NOTE_SHARED_HELD_BODY
+                }),
+            )
+            .arg(
+                "count",
+                payload.get("items").cloned().unwrap_or(Value::from(0)),
+            )
+        }
         "account.folder_moved" => {
             Notice::new(m::NOTE_FOLDER_MOVED_TITLE, Some(m::NOTE_FOLDER_MOVED_BODY))
                 .arg("folder", moved_to(payload))
@@ -876,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn held_files_are_worded_as_files() {
+    fn held_files_and_shared_albums_are_worded_as_such() {
         let names = Names::new();
         let cases = [
             (
@@ -898,6 +925,16 @@ mod tests {
                 "deletions.confirm",
                 json!({"kept": 0, "what": "files"}),
                 m::AUDIT_FILES_HELD_CONFIRM,
+            ),
+            (
+                "deletions.dismiss",
+                json!({"kept": 2, "what": "shared_album", "shared_album": 7, "whole": true}),
+                m::AUDIT_SHARED_HELD_DISMISS,
+            ),
+            (
+                "deletions.confirm",
+                json!({"kept": 0, "what": "shared_album", "shared_album": 7, "whole": false}),
+                m::AUDIT_SHARED_HELD_CONFIRM,
             ),
         ];
         for (action, detail, want) in cases {

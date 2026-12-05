@@ -21,6 +21,7 @@ pub mod photos;
 pub mod session;
 pub mod settings;
 pub mod setup;
+pub mod shared_albums;
 pub mod stream;
 pub mod updates;
 pub mod users;
@@ -349,6 +350,11 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(albums::get_album))
         .routes(routes!(albums::search_suggestions))
         .routes(routes!(albums::search_options))
+        .routes(routes!(shared_albums::list_shared_albums))
+        .routes(routes!(shared_albums::get_shared_album))
+        .routes(routes!(shared_albums::remove_shared_album))
+        .routes(routes!(shared_albums::confirm_shared_held))
+        .routes(routes!(shared_albums::keep_shared_held))
         .routes(routes!(people::list_people))
         .routes(routes!(people::get_person))
         .routes(routes!(people::get_avatar))

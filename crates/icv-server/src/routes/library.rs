@@ -49,8 +49,9 @@ pub struct ListParams {
     pub account: Option<String>,
     /// `library` (default), `hidden`, `trash`.
     pub area: Option<String>,
-    /// `taken` (default), `removed` (the trash's default), `left`. An album
-    /// without it lists in its own order.
+    /// `taken` (default), `removed` (the trash's default), `left`, `added`
+    /// (when items were added to a shared album; a shared album's
+    /// default). An album without it lists in its own order.
     pub order: Option<String>,
     /// `photo` or `video`.
     pub kind: Option<String>,
@@ -68,6 +69,13 @@ pub struct ListParams {
     pub album: Option<String>,
     /// A shared library's id.
     pub library: Option<String>,
+    /// A shared album's id (`/shared-albums`): its items. Not with
+    /// `album`, `library` or `sharedAlbums`.
+    pub shared_album: Option<String>,
+    /// `true`: the shared albums' items instead of the library's (one copy
+    /// of each album the caller sees), as the search's part for shared
+    /// albums. API tokens see none.
+    pub shared_albums: Option<String>,
     /// Search words.
     pub q: Option<String>,
     /// Comma-separated: `photo`, `video`, `live`, `screenshot`.
@@ -239,12 +247,28 @@ impl ListParams {
             Some(_) => return Err(invalid("area")),
         };
         let album = parse_ref(&self.album)?.map(AlbumId::new);
+        let shared_album = parse_ref(&self.shared_album)?.map(LibraryId::new);
+        let shared_albums = parse_bool("sharedAlbums", &self.shared_albums)? == Some(true);
+        if (shared_album.is_some() || shared_albums)
+            && (album.is_some() || non_empty(&self.library).is_some())
+        {
+            return Err(invalid(if shared_album.is_some() {
+                "sharedAlbum"
+            } else {
+                "sharedAlbums"
+            }));
+        }
+        if shared_album.is_some() && shared_albums {
+            return Err(invalid("sharedAlbums"));
+        }
         let order = match non_empty(&self.order) {
             None if album.is_some() => ListOrder::Album,
+            None if shared_album.is_some() && area != Area::Trash => ListOrder::Added,
             None if area == Area::Trash => ListOrder::Removed,
             None | Some("taken") => ListOrder::Taken,
             Some("removed") => ListOrder::Removed,
             Some("left") => ListOrder::Left,
+            Some("added") => ListOrder::Added,
             Some(_) => return Err(invalid("order")),
         };
         let kind = match non_empty(&self.kind) {
@@ -287,8 +311,8 @@ impl ListParams {
             }
         };
         Ok(OwnedList {
-            shared_album: None,
-            shared_albums: false,
+            shared_album,
+            shared_albums,
             area,
             order,
             accounts: parse_accounts(&self.accounts, &self.account),

@@ -497,21 +497,22 @@ Notification = {
 Messages the website translates today (more can come; untranslated ones show
 in English):
 
-| Code                         | Title                                     | Body                                                                                               | `args`                              |
-| ---------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `account.needs_reauth`       | {account} needs sign-in                   | Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.      | `account`, `owner`                  |
-| `account.deletions_held`     | {account} is on hold                      | {count} photos were deleted in iCloud at once, so mirror mode paused until you decide.             | `account`, `count`                  |
-| `files.deletions_held`       | {account} is on hold                      | {count} files were deleted in iCloud at once, so mirror mode paused until you decide.              | `account`, `count`                  |
-| `sync.failed`                | {account} stopped after repeated failures | Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry. | `account`, `failures`               |
-| `sync.failed` (disk full)    | {account} stopped after repeated failures | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.           | `account`, `freeBytes`, `failures`  |
-| `sync.completed`             | {account} finished syncing                | {added} added, {updated} updated.                                                                  | `account`, `added`, `updated`       |
-| `sync.started`               | {account} started its first sync          | {owner} just linked this account. Photos will appear as they arrive.                               | `account`, `owner`                  |
-| `upgrade.succeeded`          | Upgraded to {version}                     | Syncing has continued. See what's new in About and updates.                                        | `version`                           |
-| `upgrade.rolled_back`        | The upgrade to {version} didn't finish    | {from} was put back and nothing changed. See why in About and updates.                             | `version`, `from`                   |
-| `tls.expiring`               | HTTPS certificate expires in {days} days  | The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.   | `days`, `domain`, `expiresAt`       |
-| `update.available`           | Version {version} is available            | See what's new in About and updates.                                                               | `version`                           |
-| `account.folder_moved`       | The folders of {account} moved            | They are now in {folder}. Update backup jobs or other programs that used the old place.            | `account`, `folder`                 |
-| `account.folder_move_failed` | The folders of {account} did not move     | By reason ([api/accounts.md](api/accounts.md), "Messages")                                         | `account`, `path`, `name`, `reason` |
+| Code                          | Title                                     | Body                                                                                                                                                           | `args`                              |
+| ----------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `account.needs_reauth`        | {account} needs sign-in                   | Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.                                                                  | `account`, `owner`                  |
+| `account.deletions_held`      | {account} is on hold                      | {count} photos were deleted in iCloud at once, so mirror mode paused until you decide.                                                                         | `account`, `count`                  |
+| `files.deletions_held`        | {account} is on hold                      | {count} files were deleted in iCloud at once, so mirror mode paused until you decide.                                                                          | `account`, `count`                  |
+| `shared_album.deletions_held` | {account} is on hold                      | {count} items left a shared album in iCloud at once, so they stay in the vault until you decide. (A whole album: [api/shared-albums.md](api/shared-albums.md)) | `account`, `count`                  |
+| `sync.failed`                 | {account} stopped after repeated failures | Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry.                                                             | `account`, `failures`               |
+| `sync.failed` (disk full)     | {account} stopped after repeated failures | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.                                                                       | `account`, `freeBytes`, `failures`  |
+| `sync.completed`              | {account} finished syncing                | {added} added, {updated} updated.                                                                                                                              | `account`, `added`, `updated`       |
+| `sync.started`                | {account} started its first sync          | {owner} just linked this account. Photos will appear as they arrive.                                                                                           | `account`, `owner`                  |
+| `upgrade.succeeded`           | Upgraded to {version}                     | Syncing has continued. See what's new in About and updates.                                                                                                    | `version`                           |
+| `upgrade.rolled_back`         | The upgrade to {version} didn't finish    | {from} was put back and nothing changed. See why in About and updates.                                                                                         | `version`, `from`                   |
+| `tls.expiring`                | HTTPS certificate expires in {days} days  | The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.                                                               | `days`, `domain`, `expiresAt`       |
+| `update.available`            | Version {version} is available            | See what's new in About and updates.                                                                                                                           | `version`                           |
+| `account.folder_moved`        | The folders of {account} moved            | They are now in {folder}. Update backup jobs or other programs that used the old place.                                                                        | `account`, `folder`                 |
+| `account.folder_move_failed`  | The folders of {account} did not move     | By reason ([api/accounts.md](api/accounts.md), "Messages")                                                                                                     | `account`, `path`, `name`, `reason` |
 
 `POST /notifications/{id}/read` → `204`. `POST /notifications/read-all` → `204`.
 
@@ -600,23 +601,24 @@ Each area adds its events to its own document below.
 The rest of the API is described per area; the backend is written from these
 documents too.
 
-| Area                                                                | Document                                   |
-| ------------------------------------------------------------------- | ------------------------------------------ |
-| iCloud accounts: detail, sync, history, settings, viewers           | [api/accounts.md](api/accounts.md)         |
-| Linking an iCloud account, signing in to Apple again                | [api/link.md](api/link.md)                 |
-| Users and access                                                    | [api/users.md](api/users.md)               |
-| Passkeys: signing in, confirming it's you, managing them (addition) | [api/passkeys.md](api/passkeys.md)         |
-| API tokens and webhooks                                             | [api/integrations.md](api/integrations.md) |
-| Audit log                                                           | [api/audit.md](api/audit.md)               |
-| System settings, network and HTTPS                                  | [api/system.md](api/system.md)             |
-| About, update checks, upgrading                                     | [api/updates.md](api/updates.md)           |
-| Freeing iCloud space                                                | [api/free-space.md](api/free-space.md)     |
-| Administration overview                                             | [api/overview.md](api/overview.md)         |
-| Photo lists (every grid), thumbnails                                | [api/library.md](api/library.md)           |
-| Albums, smart albums, search, the hidden photos                     | [api/albums.md](api/albums.md)             |
-| The viewer: detail, files, downloads                                | [api/viewer.md](api/viewer.md)             |
-| Removing from the vault, the trash, what left iCloud                | [api/trash.md](api/trash.md)               |
-| Files: the backup of iCloud Drive, its trash, settings, search      | [api/files.md](api/files.md)               |
+| Area                                                                | Document                                     |
+| ------------------------------------------------------------------- | -------------------------------------------- |
+| iCloud accounts: detail, sync, history, settings, viewers           | [api/accounts.md](api/accounts.md)           |
+| Linking an iCloud account, signing in to Apple again                | [api/link.md](api/link.md)                   |
+| Users and access                                                    | [api/users.md](api/users.md)                 |
+| Passkeys: signing in, confirming it's you, managing them (addition) | [api/passkeys.md](api/passkeys.md)           |
+| API tokens and webhooks                                             | [api/integrations.md](api/integrations.md)   |
+| Audit log                                                           | [api/audit.md](api/audit.md)                 |
+| System settings, network and HTTPS                                  | [api/system.md](api/system.md)               |
+| About, update checks, upgrading                                     | [api/updates.md](api/updates.md)             |
+| Freeing iCloud space                                                | [api/free-space.md](api/free-space.md)       |
+| Administration overview                                             | [api/overview.md](api/overview.md)           |
+| Photo lists (every grid), thumbnails                                | [api/library.md](api/library.md)             |
+| Albums, smart albums, search, the hidden photos                     | [api/albums.md](api/albums.md)               |
+| Shared albums: the list, an album, following iCloud's deletions     | [api/shared-albums.md](api/shared-albums.md) |
+| The viewer: detail, files, downloads                                | [api/viewer.md](api/viewer.md)               |
+| Removing from the vault, the trash, what left iCloud                | [api/trash.md](api/trash.md)                 |
+| Files: the backup of iCloud Drive, its trash, settings, search      | [api/files.md](api/files.md)                 |
 
 Where the server already has an endpoint (see its OpenAPI description,
 `GET /api/v1/openapi.json`), these documents follow it and mark what they

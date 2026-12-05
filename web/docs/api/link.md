@@ -337,7 +337,8 @@ NewAccountRequest = {
   schedule?: Schedule,       // default once a day, starting between 02:00 and 06:00
   versions?: Versions,       // default everything
   filters?: Filters,         // default none
-  firstRun?: 'sync' | 'dry_run' | 'none'   // default sync
+  firstRun?: 'sync' | 'dry_run' | 'none',  // default sync
+  sharedAlbums?: boolean     // (addition) sync its shared albums; default true (shared-albums.md)
 }
 ```
 
@@ -357,6 +358,9 @@ The website sends every field, as the person chose them.
   `new` until its first real sync, at the next scheduled time or when
   someone starts one. `'none'` (the server's own addition; the website does
   not offer it) starts nothing: the schedule runs the first sync.
+- `sharedAlbums: false` (**addition**) links the account with the switch
+  for its shared albums off ([shared-albums.md](shared-albums.md)); it can
+  be turned on later in its settings.
 - The audit log gets `account.create`, "{actor} added an iCloud account."
   (args `actor`), `account.vault_policy` ("{actor} changed an iCloud
   account.") for the sync mode, and a grant per viewer (`access.grant`).

@@ -12,6 +12,10 @@ The other parts of the album site have their own documents:
 - [viewer.md](viewer.md): one item's detail, its files and renditions, downloads.
 - [albums.md](albums.md): albums, folders, smart albums, search, the hidden photos.
 - [trash.md](trash.md): removing from the vault, the trash, the review of what left iCloud.
+- [shared-albums.md](shared-albums.md): iCloud's shared albums, listed
+  apart: `sharedAlbum=<id>` lists one (newest addition first, `order=added`),
+  `sharedAlbums=true` is the search's part for them. Without these, lists
+  hold the photo libraries only (the trash holds both).
 
 The shapes follow the catalog's read API (`crates/icv-catalog/src/query.rs`:
 `AssetSummary`, `Bucket`, `Cursor`, `AssetFilter`, `SearchQuery`) and model
@@ -229,11 +233,12 @@ with the results in two parts. The search page has three tabs, all, photos
 and files (`?scope=all|photos|files` in its own address, `all` by
 default), and asks:
 
-| Part              | Request                                                                     | Count for the tab    |
-| ----------------- | --------------------------------------------------------------------------- | -------------------- |
-| Photos and videos | the lists above with `q` and the filters ([albums.md](albums.md), "Search") | the buckets' `total` |
-| Files and folders | `GET /files/search?q=&accounts=` ([files.md](files.md), "Search")           | its `total`          |
-| Suggestions       | `GET /search/suggestions?q=&scope=` ([albums.md](albums.md), "Suggestions") |                      |
+| Part                     | Request                                                                            | Count for the tab    |
+| ------------------------ | ---------------------------------------------------------------------------------- | -------------------- |
+| Photos and videos        | the lists above with `q` and the filters ([albums.md](albums.md), "Search")        | the buckets' `total` |
+| Shared albums (addition) | the same with `sharedAlbums=true` ([shared-albums.md](shared-albums.md), "Search") | its buckets' `total` |
+| Files and folders        | `GET /files/search?q=&accounts=` ([files.md](files.md), "Search")                  | its `total`          |
+| Suggestions              | `GET /search/suggestions?q=&scope=` ([albums.md](albums.md), "Suggestions")        |                      |
 
 - `scope=photos` asks only for photos, `files` only for files, `all` both.
   The photo lists stay photo lists (their cursors and buckets are by

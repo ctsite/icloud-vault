@@ -106,5 +106,7 @@
   "{owner} just linked this account. Photos will appear as they arrive.": "{owner}剛連結這個帳號，照片會陸續出現。",
   "{path} already exists and is not this account's folder, so nothing moved. The account syncs in its old place. Rename or move that folder, or choose another account folder.": "{path}已經存在，而且不是這個帳號的資料夾。為了不蓋掉裡面的東西，這個帳號沒有搬，照常在原來的位置同步。請把那個資料夾改名或移走，或選別的帳號資料夾。",
   "{path} is not there, so nothing moved. Check that its volume is mounted, then try again.": "找不到{path}，所以什麼都沒有搬。請確認它的磁碟區已經掛載，再試一次。",
-  "{path} overlaps another account's folders, so nothing moved. The account syncs in its old place. Choose another account folder.": "{path}和另一個帳號的資料夾重疊，所以什麼都沒有搬，這個帳號照常在原來的位置同步。請選別的帳號資料夾。"
+  "{path} overlaps another account's folders, so nothing moved. The account syncs in its old place. Choose another account folder.": "{path}和另一個帳號的資料夾重疊，所以什麼都沒有搬，這個帳號照常在原來的位置同步。請選別的帳號資料夾。",
+  "A shared album is no longer shared with this account. Its {count} items stay in the vault until you decide.": "有一本共享的相簿已經不再和這個帳號共享，裡面的{count}個項目先留在保管庫，等你決定。",
+  "{count} items left a shared album in iCloud at once, so they stay in the vault until you decide.": "iCloud 上一本共享的相簿一次少了{count}個項目，它們先留在保管庫，等你決定。"
 }

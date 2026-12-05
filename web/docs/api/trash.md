@@ -54,6 +54,11 @@ as `utcOffset` (minutes east, [library.md](library.md)) with both, so the
 days are the browser's; without it they are the server's. `accounts` (or `account`) narrows it to
 some accounts; the page takes `?account=<id>` in its own address for that.
 
+The trash holds the items of shared albums too
+([shared-albums.md](shared-albums.md)), every copy of the user's: removed
+from the vault, or following iCloud's deletions (`trashedBy: null`, like
+mirror mode). They are restored, cleared and purged like the others.
+
 Items in the trash carry, besides `trashedAt` (server additions):
 
 ```ts

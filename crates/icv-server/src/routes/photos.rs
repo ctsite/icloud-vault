@@ -716,6 +716,61 @@ pub struct AssetDetailView {
     pub renditions: RenditionsView,
     pub downloads: Vec<DownloadOption>,
     pub archive: ArchiveLink,
+    /// An item of a shared album: who added it, when, and where its file
+    /// is; null for the library's items.
+    pub shared_album: Option<SharedAlbumItemView>,
+}
+
+/// What the viewer says about an item of a shared album.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedAlbumItemView {
+    /// The shared album (the copy the item is in).
+    pub id: String,
+    pub name: Option<String>,
+    /// The account shares the album (else it subscribed).
+    pub owned: bool,
+    pub owner_name: Option<String>,
+    /// Who added it, when known.
+    pub added_by: Option<String>,
+    /// The account itself added it.
+    pub added_by_account: bool,
+    pub added_at: Option<String>,
+    /// Items added with it (itself included).
+    pub batch_count: i64,
+    /// Its place in the album (from 1) and the album's size.
+    pub index: Option<i64>,
+    pub total: i64,
+    /// Its file is a reduced copy (iCloud keeps no original for the older
+    /// kind of shared album); else the original.
+    pub reduced: bool,
+    /// The album is no longer shared with the account (the website marks
+    /// it as not shared now).
+    pub not_shared_since: Option<String>,
+    /// Other accounts of the caller's that have it too.
+    pub other_account_ids: Vec<String>,
+    /// Where its file is, from the account folder
+    /// (`shared-albums/<album>/<file>`); null until it is written.
+    pub path: Option<String>,
+}
+
+fn shared_item_view(i: &icv_catalog::SharedItemInfo) -> SharedAlbumItemView {
+    SharedAlbumItemView {
+        id: i.library.to_string(),
+        name: i.album_name.clone(),
+        owned: i.owned,
+        owner_name: i.owner_name.clone(),
+        added_by: i.contributor_name.clone(),
+        added_by_account: i.by_account,
+        added_at: rfc3339_opt(i.added_at),
+        batch_count: i.batch_count,
+        index: i.index,
+        total: i.total,
+        reduced: i.reduced,
+        not_shared_since: rfc3339_opt(i.unshared_since),
+        other_account_ids: i.other_accounts.iter().map(ToString::to_string).collect(),
+        path: i.path.clone(),
+    }
 }
 
 fn icloud_word(s: IcloudState) -> &'static str {
@@ -825,6 +880,7 @@ fn detail_view(
     view: &icv_catalog::AssetView,
     item: &MediaItem,
     users: &HashMap<icv_catalog::UserId, UserSummary>,
+    shared: Option<&icv_catalog::SharedItemInfo>,
 ) -> AssetDetailView {
     let d = &view.detail;
     let in_trash = d.summary.area == Area::Trash;
@@ -963,6 +1019,7 @@ fn detail_view(
             url: format!("/api/v1/assets/{id}/archive"),
             name: format!("{}.zip", stem(item)),
         },
+        shared_album: shared.map(shared_item_view),
     }
 }
 
@@ -981,7 +1038,7 @@ pub async fn get_asset(
 ) -> ApiResult<Response> {
     let id = asset_id(&id)?;
     let viewer = viewer_of(&caller)?;
-    let (view, item, users) = state
+    let (view, item, users, shared) = state
         .db(move |c| {
             let r = c.reader()?;
             let Some(view) = r.asset_view(&viewer, id)? else {
@@ -1007,11 +1064,12 @@ pub async fn get_asset(
                 Err(e) => return Err(e),
             };
             let users = crate::routes::library::user_summaries(&r, view.trashed_by)?;
-            Ok(Some((view, item, users)))
+            let shared = r.shared_item_info(&viewer, id)?;
+            Ok(Some((view, item, users, shared)))
         })
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let body = detail_view(&view, &item, &users);
+    let body = detail_view(&view, &item, &users, shared.as_ref());
     let text = serde_json::to_vec(&body).map_err(ApiError::internal)?;
     let etag = format!("\"{}\"", hex(&sha256(&text)[..12]));
     let mut h = HeaderMap::new();

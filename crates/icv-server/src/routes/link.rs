@@ -469,6 +469,8 @@ pub struct NewAccountRequest {
     pub filters: Option<FiltersView>,
     /// `sync` (default) or `dry_run`; `none` (addition): no run now.
     pub first_run: Option<String>,
+    /// Sync the account's shared albums (addition; default on).
+    pub shared_albums: Option<bool>,
 }
 
 /// Makes the account of a verified sign-in: owner and viewers, settings,
@@ -654,6 +656,7 @@ pub async fn create_account(
     let folder_text = folder.display().to_string();
     let (apple_id, realm, owner) = (verified.apple_id.clone(), verified.realm, owner_user.id);
     let keep = matches!(verified.password, link::PasswordChoice::Store(_));
+    let shared_albums = req.shared_albums;
     let created = state
         .db(move |c| {
             let mut w = c.writer()?;
@@ -690,6 +693,17 @@ pub async fn create_account(
                 if *v != owner {
                     w.grant_access(&actor, id, *v, AccessRole::Viewer, now)?;
                 }
+            }
+            if shared_albums == Some(false) {
+                w.update_account(
+                    &actor,
+                    id,
+                    &icv_catalog::AccountUpdate {
+                        shared_albums: Some(false),
+                        ..icv_catalog::AccountUpdate::default()
+                    },
+                    now,
+                )?;
             }
             Ok(id)
         })

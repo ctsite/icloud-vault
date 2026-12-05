@@ -2671,5 +2671,11 @@
   "The file system refused a step of the move, so nothing moved. The account syncs in its old place. Try again, or choose another account folder.": "檔案系統拒絕了搬移中的一個步驟，所以什麼都沒有搬，這個帳號照常在原來的位置同步。請再試一次，或選別的帳號資料夾。",
   "Moving the folders stopped half way and could not be undone. The account does not sync until its folders are put right; see the account's page.": "搬資料夾搬到一半停下來，而且沒辦法復原。資料夾整理好以前這個帳號不會同步，請看帳號的頁面。",
   "{actor} moved the folders of {target} to {folder}.": "{actor}把{target}的資料夾搬到{folder}。",
-  "The folders of {target} did not move to {folder}.": "{target}的資料夾沒有搬到{folder}。"
+  "The folders of {target} did not move to {folder}.": "{target}的資料夾沒有搬到{folder}。",
+  "A shared album is no longer shared with this account. Its {count} items stay in the vault until you decide.": "有一本共享的相簿已經不再和這個帳號共享，裡面的{count}個項目先留在保管庫，等你決定。",
+  "Shared albums are kept only in an account folder. Move this account's folders into one to sync them.": "共享的相簿只存放在帳號資料夾裡。請先把這個帳號的資料夾搬進帳號資料夾，才會同步共享的相簿。",
+  "The last sync could not read this shared album. The next one tries again.": "上次同步讀不到這本共享的相簿，下次同步會再試。",
+  "{actor} kept the items held in a shared album of an iCloud account.": "{actor}保留了一個 iCloud 帳號的共享相簿裡先停下來的項目。",
+  "{actor} let the items held in a shared album of an iCloud account go to the trash.": "{actor}讓一個 iCloud 帳號的共享相簿裡先停下來的項目進入垃圾桶。",
+  "{count} items left a shared album in iCloud at once, so they stay in the vault until you decide.": "iCloud 上一本共享的相簿一次少了{count}個項目，它們先留在保管庫，等你決定。"
 }
