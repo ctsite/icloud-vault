@@ -202,9 +202,7 @@ function CreateTokenDialog({
           ))}
           {accountsError ? <p className={errorClass}>{accountsError}</p> : null}
           <p id="token-accounts-hint" className={hintClass}>
-            {t(
-              'Only accounts you can see yourself. For another account, first add yourself as its viewer.',
-            )}
+            {t('Only accounts you can see yourself: those you own and those shared with you.')}
           </p>
         </fieldset>
         <Field label={t('Expires')} error={fieldMessage(dt, create.error, 'expiresAt')}>

@@ -249,11 +249,12 @@ export async function viewerReturnShowsLastViewed(page: Page, tr: Translate) {
 }
 
 export async function accountFilter(page: Page, tr: Translate) {
-  // The super administrator sees every account, own and others'.
+  // The super administrator sees his own accounts and those shared with him, not Dad's.
   await open(page, '/', 'super-admin')
   await settled(page, tr)
   const chips = page.getByRole('group', { name: tr('Filter by iCloud account') })
-  await expect(chips.getByRole('button')).toHaveCount(6)
+  await expect(chips.getByRole('button')).toHaveCount(5)
+  await expect(chips.getByRole('button', { name: "Dad's iCloud" })).toHaveCount(0)
   const all = chips.getByRole('button', { name: tr('All'), exact: true })
   await expect(all).toHaveAttribute('aria-pressed', 'true')
   await chips.getByRole('button', { name: "Hua's iCloud", exact: true }).click()
@@ -396,20 +397,12 @@ export async function removalByAViewer(page: Page, tr: Translate) {
 }
 
 export async function removalByTheSuperAdministrator(page: Page, tr: Translate) {
-  // Ming is a viewer of Meiling's account, and the super administrator: he may remove.
+  // Ming is a viewer of Meiling's account: being the super administrator, he still may not remove.
   await open(page, '/', 'super-admin')
   await settled(page, tr)
   await selectFrom(page, tr, "Meiling's iCloud", 2)
   const remove = page.getByRole('button', { name: tr('Remove from the vault') })
-  await expect(remove).not.toHaveAttribute('aria-disabled')
-  await remove.click()
-  await page
-    .getByRole('alertdialog')
-    .getByRole('button', { name: tr('Move to the trash') })
-    .click()
-  await expect(
-    page.getByText(tr('{count} items moved to the trash', { count: 2 }), { exact: true }),
-  ).toBeVisible()
+  await expect(remove).toHaveAttribute('aria-disabled', 'true')
 }
 
 export async function download(page: Page, tr: Translate) {

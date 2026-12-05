@@ -57,9 +57,7 @@ test.describe('navigation by role', () => {
     }
   })
 
-  test('the super administrator sees all accounts and is not warned about themselves', async ({
-    page,
-  }) => {
+  test('the super administrator is named as such in the menu', async ({ page }) => {
     await open(page, '/settings/accounts', 'super-admin')
     await openAvatarMenu(page, zhT)
     await expect(
@@ -72,25 +70,17 @@ test.describe('navigation by role', () => {
     await expect(
       page.getByRole('navigation', { name: zhT('Settings and administration') }),
     ).toBeVisible()
-    await expect(
-      page.getByText(
-        zhT("The super administrator, {name}, can see this account's photos.", {
-          name: 'Ming Wang',
-        }),
-      ),
-    ).toHaveCount(0)
   })
 
-  test('a user is told the super administrator can see their account', async ({ page }) => {
-    await open(page, '/settings/accounts', 'user')
+  test('a user is told the super administrator can sign in as them', async ({ page }) => {
+    await open(page, '/settings/security', 'user')
     await expect(
-      page
-        .getByText(
-          zhT("The super administrator, {name}, can see this account's photos.", {
-            name: 'Ming Wang',
-          }),
-        )
-        .first(),
+      page.getByText(
+        zhT(
+          "The super administrator, {name}, can sign in as you, for example to help with a setting; each time is written to the audit log. Meanwhile this page can't be seen or changed.",
+          { name: 'Ming Wang' },
+        ),
+      ),
     ).toBeVisible()
   })
 

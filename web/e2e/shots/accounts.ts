@@ -107,14 +107,11 @@ function shots(tr: Translate): ShotTuple[] {
       },
     ],
     [
-      'accounts-self-grant',
+      // An administrator who manages the account without seeing it: no way to add themself.
+      'accounts-access-managed',
       '/settings/accounts/a_hua',
       'admin',
-      async (page) => {
-        await tab('Who can see it')(page)
-        await page.getByRole('button', { name: tr('Add yourself as a viewer') }).click()
-        await expect(page.getByRole('alertdialog')).toBeVisible()
-      },
+      tab('Who can see it'),
     ],
     [
       'accounts-held-confirm',
@@ -201,7 +198,6 @@ export const accountsShots: ShotList = {
     'accounts-schedule-dialog',
     'accounts-mode-dialog',
     'accounts-viewer-dialog',
-    'accounts-self-grant',
     'accounts-held-confirm',
     'accounts-filters-dialog',
     'accounts-turn-off-dialog',

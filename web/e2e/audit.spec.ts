@@ -74,7 +74,7 @@ test.describe('the audit log', () => {
     )
     await choose(page, zhT('iCloud account'), zhT('All iCloud accounts'))
     await choose(page, zhT('Who'), 'Hua Wang')
-    await expect(page).toHaveURL(/actor=u_hua/)
+    await expect(page).toHaveURL(/person=u_hua/)
     await expect
       .poll(async () => {
         const texts = await entries(page).allInnerTexts()

@@ -234,7 +234,9 @@ export async function detailFlow(page: Page, tr: Tr, locale: string) {
     '/free-space?account=a_ming',
   )
   await expect(
-    page.getByRole('region', { name: tr('Backup folder') }).getByText('/icloud/ming'),
+    page
+      .getByRole('region', { name: tr('Where it backs up') })
+      .getByText('/icloud/ming/ming.wang@example.com/photos'),
   ).toBeVisible()
   await scan(page)
   await page.getByRole('tab', { name: tr('Who can see it') }).click()

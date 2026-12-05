@@ -2,14 +2,15 @@
  * The cards beside the current sync on an account's page: schedule, sync
  * mode, iCloud space, Apple sign-in, who can see it and the backup folder.
  */
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
+import { ChooseFolderDialog } from './folder-move'
 import { formatPast } from './format'
 import { useMirrorText, useNextRunText } from './hooks'
 import { CardSection, Kv } from './parts'
-import { scheduleText } from './text'
+import { foldersBusy, scheduleText } from './text'
 import { LastVerified } from './shared'
 
 import { serverText } from '@/api/errors'
@@ -246,6 +247,7 @@ export function BackupCard({ account }: { account: AccountDetail }) {
   const id = useId()
   const folder = account.folder
   const photos = account.backupFolder
+  const [moving, setMoving] = useState(false)
   const sub = (path: string, note: string) => (
     <>
       <span className="mono block break-all">{path}</span>
@@ -268,7 +270,16 @@ export function BackupCard({ account }: { account: AccountDetail }) {
             <p className="text-[13px] leading-5 font-semibold text-muted-foreground">
               {t('Account folder')}
             </p>
-            <p className="mono rounded-lg bg-muted px-3 py-2 text-sm break-all">{folder.path}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="mono min-w-0 flex-[1_1_280px] rounded-lg bg-muted px-3 py-2 text-sm break-all">
+                {folder.path}
+              </p>
+              {account.canManage && !foldersBusy(account) ? (
+                <Button variant="secondary" size="sm" onClick={() => setMoving(true)}>
+                  {t('Move elsewhere…')}
+                </Button>
+              ) : null}
+            </div>
             <p className="text-cap text-muted-foreground">
               {t(
                 "This account's photos, files and shared albums are all in this folder; the subfolders' names are fixed.",
@@ -312,6 +323,14 @@ export function BackupCard({ account }: { account: AccountDetail }) {
           </span>
         </p>
       </div>
+      {moving ? (
+        <ChooseFolderDialog
+          account={account}
+          open={moving}
+          onOpenChange={setMoving}
+          title={t('Move the account folder')}
+        />
+      ) : null}
     </CardSection>
   )
 }

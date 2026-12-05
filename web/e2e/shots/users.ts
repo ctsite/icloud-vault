@@ -22,20 +22,8 @@ function shots(tr: Translate): ShotTuple[] {
         await expect(page.getByRole('alertdialog')).toBeVisible()
       },
     ],
-    [
-      'users-grant-self',
-      '/settings/users/u_meiling',
-      'admin',
-      async (page) => {
-        await page
-          .getByRole('region', { name: 'Meiling Chen' })
-          .getByRole('listitem')
-          .filter({ hasText: "Dad's iCloud" })
-          .getByRole('button', { name: tr('Add as viewer') })
-          .click()
-        await expect(page.getByRole('alertdialog')).toBeVisible()
-      },
-    ],
+    // Meiling's own page: nobody adds themself as a viewer.
+    ['users-self', '/settings/users/u_meiling', 'admin'],
     ['users-list', '/settings/users', 'admin'],
     ['users-disabled', '/settings/users/u_hua?tweak=hua-disabled&tweak=require-totp', 'admin'],
     [

@@ -18,7 +18,7 @@ import { passwordTooLong } from '@/lib/password'
 
 /**
  * Setup step 2: the first account, which is the super administrator. The page
- * says plainly that this account sees everyone's photos.
+ * says plainly that this account manages every user and iCloud account.
  */
 const strong = { strong: <span className="font-semibold text-foreground" /> }
 

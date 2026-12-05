@@ -95,11 +95,14 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
     )
   }, apple.code)
 
-  // The folder: the owner's user name, made free with -2; a small disk warns.
-  await expect(heading(page, tr, 'Choose a backup folder')).toBeVisible()
-  await expect(page.getByLabel(tr('Folder name'))).toHaveValue('hua-2')
+  // The account folder: by default in the owner's folder, named after the Apple ID.
+  await expect(heading(page, tr, 'Account folder')).toBeVisible()
+  await expect(page.getByText('/icloud/hua/hua.family@example.com', { exact: true })).toBeVisible()
   await check()
+  // Another location: a small disk warns.
+  await page.getByRole('button', { name: tr('Change location') }).click()
   await page.locator('input[name="link-root"][value="/icloud-2"]').check()
+  await page.getByLabel(tr('Folder name')).fill('hua-family')
   await expect(
     page.getByText(
       tr(
@@ -110,12 +113,11 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
   ).toBeVisible()
   await check()
   await page.locator('input[name="link-root"][value="/icloud"]').check()
-  await page.getByLabel(tr('Folder name')).fill('hua-family')
   await nextButton(page, tr).click()
 
   // Sync settings: mirror with its warning, a template with live examples.
   await expect(heading(page, tr, 'Sync settings')).toBeVisible()
-  await expect(page.getByText('/icloud/hua-family/2026/11/23/IMG_5012.HEIC')).toBeVisible()
+  await expect(page.getByText('/icloud/hua-family/photos/2026/11/23/IMG_5012.HEIC')).toBeVisible()
   await check()
   await page.getByRole('radio', { name: new RegExp(`^${tr('Mirror')}`) }).check()
   await expect(
@@ -139,7 +141,7 @@ export async function linkWithMouse(page: Page, tr: Translate, { checkA11y = tru
   await expect(template).toBeFocused()
   await template.fill('{yyyy}/{album}/{filename}')
   // The examples are the server's: the photo of 2025-08-10 is in the album Summer.
-  await expect(page.getByText('/icloud/hua-family/2025/Summer/IMG_3301.JPG')).toBeVisible()
+  await expect(page.getByText('/icloud/hua-family/photos/2025/Summer/IMG_3301.JPG')).toBeVisible()
   await check()
   await page.getByRole('button', { name: startsWith(tr('Filters')) }).click()
   const filters = page.getByRole('dialog', { name: tr('Filters') })
@@ -234,18 +236,16 @@ export async function linkWithKeyboard(page: Page, tr: Translate) {
   await expect(page.getByLabel(tr('Digit {n}', { n: 1 }))).toBeFocused()
   await page.keyboard.type(apple.code)
 
-  await expect(heading(page, tr, 'Choose a backup folder')).toBeFocused()
-  // Another location and back, with the arrows.
+  await expect(heading(page, tr, 'Account folder')).toBeFocused()
+  // Another location: the name field takes focus; another root and back, with the arrows.
+  await press(page, page.getByRole('button', { name: tr('Change location') }))
+  await expect(page.getByLabel(tr('Folder name'))).toBeFocused()
+  await page.keyboard.type('hua-keys')
   await tabTo(page, page.locator('input[name="link-root"][value="/icloud"]'))
   await page.keyboard.press('ArrowDown')
   await expect(page.locator('input[name="link-root"][value="/icloud-2"]')).toBeChecked()
   await page.keyboard.press('ArrowUp')
-  // An existing folder, then a new one with its own name.
-  await tabTo(page, page.locator('input[name="link-folder"][value=""]'))
-  await page.keyboard.press('ArrowDown')
-  await expect(page.locator('input[name="link-folder"][value="/icloud/old-iphone"]')).toBeChecked()
-  await page.keyboard.press('ArrowUp')
-  await typeInto(page, page.getByLabel(tr('Folder name')), 'hua-keys')
+  await expect(page.locator('input[name="link-root"][value="/icloud"]')).toBeChecked()
   await press(page, nextButton(page, tr))
 
   await expect(heading(page, tr, 'Sync settings')).toBeFocused()
@@ -286,8 +286,8 @@ export async function linkWithKeyboard(page: Page, tr: Translate) {
   await expect(page.getByText(tr('Password not stored'))).toBeVisible()
   await typeInto(page, page.getByLabel(tr('Name'), { exact: true }), 'Hua keys')
   // Change the folder from the summary, and come back.
-  await press(page, page.getByRole('button', { name: tr('Change the backup folder') }))
-  await expect(heading(page, tr, 'Choose a backup folder')).toBeFocused()
+  await press(page, page.getByRole('button', { name: tr('Change the account folder') }))
+  await expect(heading(page, tr, 'Account folder')).toBeFocused()
   await press(page, nextButton(page, tr))
   await press(page, nextButton(page, tr))
   await expect(heading(page, tr, 'Check and start')).toBeFocused()
@@ -302,7 +302,8 @@ export async function linkWithKeyboard(page: Page, tr: Translate) {
   expect(detail).toMatchObject({
     name: 'Hua keys',
     signIn: { passwordStored: false },
-    backupFolder: { path: '/icloud/hua-keys' },
+    folder: { path: '/icloud/hua-keys', photos: '/icloud/hua-keys/photos' },
+    backupFolder: { path: '/icloud/hua-keys/photos' },
     policy: { mode: 'mirror', mirrorAfterDays: 7 },
     schedule: { everyMinutes: 360 },
     versions: { liveVideos: false },
@@ -336,19 +337,21 @@ export async function linkForSomeoneElseWithKeyboard(page: Page, tr: Translate) 
 
   // The owner from the list, and a viewer.
   await expect(heading(page, tr, 'Owner and viewers')).toBeFocused()
-  const owner = page.getByRole('combobox', { name: tr('Owner') })
-  await press(page, owner)
-  await expect(page.getByRole('listbox')).toBeVisible()
-  await arrowTo(page, page.getByRole('option', { name: 'Qiang Wang' }))
-  await page.keyboard.press('Enter')
-  await expect(owner).toHaveText('Qiang Wang')
+  const owner = page.getByRole('radio', { name: new RegExp('^Qiang Wang') })
+  await tabTo(page, page.getByRole('radio').first())
+  await arrowTo(page, owner)
+  await page.keyboard.press('Space')
+  await expect(owner).toBeChecked()
   const viewer = page.getByRole('checkbox', { name: 'Hua Wang' })
   await press(page, viewer, 'Space')
   await expect(viewer).toBeChecked()
   await press(page, nextButton(page, tr))
 
-  await expect(heading(page, tr, 'Choose a backup folder')).toBeFocused()
-  await expect(page.getByLabel(tr('Folder name'))).toHaveValue('qiang')
+  // The new owner's folder.
+  await expect(heading(page, tr, 'Account folder')).toBeFocused()
+  await expect(
+    page.getByText('/icloud/qiang/qiang.work@example.com', { exact: true }),
+  ).toBeVisible()
   await press(page, nextButton(page, tr))
   await expect(heading(page, tr, 'Sync settings')).toBeFocused()
   await press(page, nextButton(page, tr))
@@ -419,21 +422,21 @@ export async function linkForSomeoneElse(page: Page, tr: Translate) {
   await nextButton(page, tr).click()
   await expect(page.getByText(tr('Choose who owns this iCloud account.'))).toBeVisible()
   await scan(page)
-  await page.getByRole('combobox', { name: tr('Owner') }).click()
-  await page.getByRole('option', { name: 'Qiang Wang' }).click()
-  await page.getByRole('checkbox', { name: tr('{name} (you)', { name: 'Meiling Chen' }) }).check()
-  await expect(
-    page.getByText(tr('Adding yourself as a viewer is written to the audit log.')),
-  ).toBeVisible()
+  await page.getByRole('radio', { name: new RegExp('^Qiang Wang') }).check()
+  // Nobody adds themself as a viewer of someone else's account.
+  await expect(page.getByRole('checkbox', { name: 'Meiling Chen' })).toBeDisabled()
+  await page.getByRole('checkbox', { name: 'Hua Wang' }).check()
   await scan(page)
   await nextButton(page, tr).click()
-  await expect(page.getByLabel(tr('Folder name'))).toHaveValue('qiang')
+  await expect(
+    page.getByText('/icloud/qiang/qiang.work@example.com', { exact: true }),
+  ).toBeVisible()
   await nextButton(page, tr).click()
   await nextButton(page, tr).click()
   await expect(page.getByLabel(tr('Name'), { exact: true })).toHaveValue(
     tr("{name}'s iCloud", { name: 'Qiang' }),
   )
-  await expect(page.getByText(tr('Viewers: {names}', { names: 'Meiling Chen' }))).toBeVisible()
+  await expect(page.getByText(tr('Viewers: {names}', { names: 'Hua Wang' }))).toBeVisible()
   await page.getByRole('button', { name: tr('Dry run first') }).click()
   await expect(page).toHaveURL(/\/settings\/accounts\/a_\d+$/)
   await expect(

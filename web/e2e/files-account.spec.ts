@@ -5,10 +5,32 @@ function toast(page: import('@playwright/test').Page, text: string) {
 }
 
 test.describe('an account’s files', () => {
-  test('turns the backup on in four steps; nothing is downloaded before the last', async ({
-    page,
-  }) => {
-    await open(page, '/settings/accounts/a_dad/files', 'super-admin')
+  test('turns the backup on in three steps, into the account folder’s files/', async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming_old/files', 'super-admin')
+    await page.getByRole('button', { name: zhT('Turn on the backup of files') }).click()
+    const flow = page.getByRole('region', { name: zhT('Turn on the backup of files') })
+    await expect(flow.getByRole('list', { name: zhT('Steps') }).getByRole('listitem')).toHaveCount(
+      3,
+    )
+    // Where: nothing to choose, said before the start.
+    await expect(flow).toContainText('/icloud/ming/ming.old@example.com/files')
+    await expect(flow.getByLabel(zhT('Files folder'))).toHaveCount(0)
+    await scan(page)
+    await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+    await expect(flow.getByRole('checkbox', { name: 'Downloads' })).toBeChecked()
+    await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
+    await expect(flow).toContainText(
+      zhT("The account folder's fixed files/, as iCloud Drive arranges it"),
+    )
+    await scan(page)
+    await flow.getByRole('button', { name: zhT('Start the first sync') }).click()
+    await expect(
+      toast(page, zhT('The backup of files is on; the first sync started.')),
+    ).toBeVisible()
+  })
+
+  test('an account of the older layout chooses its folder, in four steps', async ({ page }) => {
+    await open(page, '/settings/accounts/a_ming_old/files', 'super-admin', 'folders-older')
     await page.getByRole('button', { name: zhT('Turn on the backup of files') }).click()
     const flow = page.getByRole('region', { name: zhT('Turn on the backup of files') })
     await expect(flow.getByRole('list', { name: zhT('Steps') })).toBeVisible()
@@ -18,7 +40,7 @@ test.describe('an account’s files', () => {
     await scan(page)
     await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
     // Where: the default beside the photos folder.
-    await expect(flow.getByLabel(zhT('Files folder'))).toHaveValue('/icloud-2/dad-files')
+    await expect(flow.getByLabel(zhT('Files folder'))).toHaveValue('/icloud/ming-old-files')
     await scan(page)
     await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
     // Which folders: as iCloud has them now, all chosen.
@@ -41,7 +63,7 @@ test.describe('an account’s files', () => {
   })
 
   test('a folder that overlaps another backup is refused at its step', async ({ page }) => {
-    await open(page, '/settings/accounts/a_dad/files', 'super-admin')
+    await open(page, '/settings/accounts/a_ming_old/files', 'super-admin', 'folders-older')
     await page.getByRole('button', { name: zhT('Turn on the backup of files') }).click()
     const flow = page.getByRole('region', { name: zhT('Turn on the backup of files') })
     await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
@@ -58,10 +80,9 @@ test.describe('an account’s files', () => {
   test.describe('while iCloud is busy', () => {
     test.use({ serverMayBeBusy: true })
     test('the folders can’t be listed yet, and say when to try', async ({ page }) => {
-      await open(page, '/settings/accounts/a_dad/files', 'super-admin', 'files-estimate-busy')
+      await open(page, '/settings/accounts/a_ming_old/files', 'super-admin', 'files-estimate-busy')
       await page.getByRole('button', { name: zhT('Turn on the backup of files') }).click()
       const flow = page.getByRole('region', { name: zhT('Turn on the backup of files') })
-      await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
       await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
       await expect(flow.getByRole('alert')).toContainText(
         zhT('iCloud is busy. Try again in {n} minutes.', { n: 2 }),
@@ -72,7 +93,9 @@ test.describe('an account’s files', () => {
 
   test('the settings: a viewer given the files through the bar of changes', async ({ page }) => {
     await open(page, '/settings/accounts/a_ming/files', 'super-admin')
-    await expect(page.getByLabel(zhT('Files folder'))).toHaveValue('/icloud/ming-files')
+    await expect(page.getByLabel(zhT('Files folder'))).toHaveValue(
+      '/icloud/ming/ming.wang@example.com/files',
+    )
     await expect(page.getByRole('checkbox', { name: 'Scans' })).toBeChecked()
     await scan(page)
     await page.getByRole('switch', { name: zhT('Sees the files too') }).click()
@@ -113,7 +136,9 @@ test.describe('an account’s files', () => {
       'aria-selected',
       'true',
     )
-    await expect(page.getByLabel(zhT('Files folder'))).toHaveValue('/icloud/ming-files')
+    await expect(page.getByLabel(zhT('Files folder'))).toHaveValue(
+      '/icloud/ming/ming.wang@example.com/files',
+    )
   })
 
   test('the account’s overview counts its files', async ({ page }) => {
@@ -183,7 +208,7 @@ test.describe('mirror mode and files', () => {
     await expect(
       page.getByText(
         zhT(
-          "You manage this account but don't see its files, so its folders aren't named here and every top-level folder is backed up. To choose some, add yourself as a viewer with the files first (it is written to the audit log).",
+          "You manage this account but don't see its files, so its folders aren't named here and every top-level folder is backed up. To choose some, the owner chooses, or another administrator lets you see the files first; nobody adds themself.",
         ),
       ),
     ).toBeVisible()

@@ -193,9 +193,7 @@ export const integrationMessages = {
   nameRequired: msg('Enter a name.'),
   scopesRequired: msg('Choose at least one permission.'),
   accountsRequired: msg('Choose at least one iCloud account.'),
-  accountNotVisible: msg(
-    'You can only choose iCloud accounts you can see. Add yourself as a viewer first.',
-  ),
+  accountNotVisible: msg('You can only choose iCloud accounts you can see.'),
   namespaceRequired: msg('Writing annotations needs a namespace.'),
   namespaceInvalid: msg('Use 1 to 64 letters, digits, dots, dashes or underscores.'),
   expiryPast: msg('Choose a date in the future.'),

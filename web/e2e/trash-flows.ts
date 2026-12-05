@@ -111,12 +111,26 @@ export async function emptyFlow(page: Page, tr: Translate) {
   await expect(dialog).toContainText(
     tr(
       "The {n} items in the trash are deleted from the NAS and can't be restored. Photos in iCloud aren't affected.",
-      { n: 14 },
+      { n: 5 },
+    ),
+  )
+  // Meiling's nine are hers to decide: Ming only views her account, super administrator or not.
+  await expect(dialog).toContainText(
+    tr(
+      '{n} more items belong to iCloud accounts you only view; they stay in the trash for their owner to decide.',
+      { n: 9 },
     ),
   )
   await scan(page)
   await dialog.getByRole('button', { name: tr('Empty the trash') }).click()
-  await expect(toastText(page, tr('Cleared {n} items', { n: 14 }))).toBeVisible()
+  await expect(toastText(page, tr('Cleared {n} items', { n: 5 }))).toBeVisible()
+  const empty = page.getByRole('button', { name: tr('Empty the trash') })
+  await expect(empty).toBeDisabled()
+  await expect(empty).toHaveAccessibleDescription(
+    tr("Only the account's owner can clear its trash."),
+  )
+  // Once nothing is left, the page says how things get here.
+  await open(page, '/trash', 'super-admin', 'trash-empty')
   await expect(
     page.getByRole('heading', { level: 2, name: tr('The trash is empty') }),
   ).toBeVisible()
@@ -196,8 +210,8 @@ export async function restoreAndClearFlow(page: Page, tr: Translate) {
   await expect(page.getByText(tr('{n} items', { n: 3 }), { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: tr('Select'), exact: true })).toBeVisible()
 
-  // Meiling's photos follow the three of Ming's that are left.
-  await choose(page, tr, tr('Trash'), [3, 4, 5])
+  // The three of Ming's that are left (Meiling's follow, hers to clear).
+  await choose(page, tr, tr('Trash'), [0, 1, 2])
   const clearNow = page.getByRole('button', { name: tr('Clear now') })
   await clearNow.click()
   await expect(clearNow).toHaveAttribute('aria-expanded', 'true')
@@ -212,7 +226,8 @@ export async function restoreAndClearFlow(page: Page, tr: Translate) {
   await scan(page)
   await question.getByRole('button', { name: tr('Clear {n} items', { n: 3 }) }).click()
   await expect(toastText(page, tr('Cleared {n} items', { n: 3 }))).toBeVisible()
-  await expect(page.getByText(tr('{n} items', { n: 6 }), { exact: true })).toBeVisible()
+  await expect(dayHeading(page, tr('Removed today'))).toHaveCount(0)
+  await expect(page.getByText(tr('{n} items', { n: 9 }), { exact: true })).toBeVisible()
 }
 
 /** Removing three photos that left iCloud, from the review narrowed to Ming's account. */

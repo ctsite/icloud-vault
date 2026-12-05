@@ -14,7 +14,7 @@ import {
 } from './format'
 import { useDialogs } from './hooks'
 import { LastVerified, RemoveAccountDialog, TurnOffDialog } from './shared'
-import { filterLabel, nextLine } from './text'
+import { filterLabel, foldersBusy, nextLine } from './text'
 
 import { useManagedAccounts, useSyncControl, useUpdateAccount } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
@@ -179,6 +179,7 @@ function useRowActions(
 
   const canStart =
     !account.sync &&
+    !foldersBusy(account) &&
     (account.status === 'ok' || account.status === 'new' || account.status === 'error')
   const menu = (
     <DropdownMenu>

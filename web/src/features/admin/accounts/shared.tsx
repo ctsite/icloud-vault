@@ -117,7 +117,8 @@ export function RemoveAccountDialog({
     }
     onOpenChange(next)
   }
-  const path = preview.data?.backupFolder ?? backupPath
+  // The account folder holds its photos, files and shared albums; the older layout, the photos folder.
+  const path = preview.data ? (preview.data.accountFolder ?? preview.data.backupFolder) : backupPath
   const fileCount = preview.data?.files
   const points: ReactNode[] = [
     t('Syncing stops, and the account, its sync history and who can see it are removed.'),

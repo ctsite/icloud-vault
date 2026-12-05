@@ -10,22 +10,22 @@ test.describe('the sync status in the top bar', () => {
   }) => {
     await open(page, '/', 'super-admin')
     const button = syncButton(page, tr)
-    // Hua's first sync runs; Meiling's iCloud needs signing in again and Dad's stopped.
+    // Hua's first sync runs; Meiling's iCloud needs signing in again. Dad's isn't Ming's to see.
     await expect(button).toHaveAccessibleName(
       tr('Sync status: {details}', {
-        details: `${tr('{count} accounts syncing', { count: 1 })}、${tr('{count} need attention', { count: 2 })}`,
+        details: `${tr('{count} accounts syncing', { count: 1 })}、${tr('{count} need attention', { count: 1 })}`,
       }),
     )
     await expect(button.locator('svg[data-ring="progress"]')).toHaveCount(1)
     await expect(button).toHaveAttribute('data-sync-alert', 'true')
 
     const panel = await openSyncStatus(page, tr)
-    await expect(panel.getByRole('listitem')).toHaveCount(5)
+    await expect(panel.getByRole('listitem')).toHaveCount(4)
     await expect(
       panel.getByText(
         tr('{accounts}: {details}', {
-          accounts: tr('{n} iCloud accounts', { n: 5 }),
-          details: `${tr('{count} syncing', { count: 1 })}、${tr('{count} need attention', { count: 2 })}`,
+          accounts: tr('{n} iCloud accounts', { n: 4 }),
+          details: `${tr('{count} syncing', { count: 1 })}、${tr('{count} need attention', { count: 1 })}`,
         }),
       ),
     ).toBeVisible()
@@ -35,9 +35,7 @@ test.describe('the sync status in the top bar', () => {
     await expect(
       syncRow(page, tr, "Meiling's iCloud").getByRole('link', { name: tr('Sign in again') }),
     ).toHaveAttribute('href', '/accounts/a_meiling/verify')
-    await expect(
-      syncRow(page, tr, "Dad's iCloud").getByRole('button', { name: tr('Retry') }),
-    ).toBeEnabled()
+    await expect(panel.getByRole('listitem').filter({ hasText: "Dad's iCloud" })).toHaveCount(0)
     // The disabled account has no button; the running one shows its photos' progress.
     await expect(syncRow(page, tr, "Ming's old iCloud").getByRole('button')).toHaveCount(0)
     await expect(
@@ -90,12 +88,12 @@ test.describe('the sync status in the top bar', () => {
     await open(page, '/', 'super-admin')
     const panel = await openSyncStatus(page, tr)
     await panel.getByRole('button', { name: tr('Sync all') }).click()
-    // Only Ming's iCloud could start: Hua's runs, Meiling's and Dad's need someone, the old one is off.
+    // Only Ming's iCloud could start: Hua's runs, Meiling's needs someone, the old one is off.
     await expect(
       page.getByText(
         tr('{done}, {count} more need attention first', {
           done: tr('Started syncing {count} accounts', { count: 1 }),
-          count: 2,
+          count: 1,
         }),
         { exact: true },
       ),
@@ -106,7 +104,7 @@ test.describe('the sync status in the top bar', () => {
     await expect(
       panel.getByText(
         tr('{details}, none can start now', {
-          details: `${tr('{count} syncing', { count: 2 })}、${tr('{count} need attention first', { count: 2 })}`,
+          details: `${tr('{count} syncing', { count: 2 })}、${tr('{count} need attention first', { count: 1 })}`,
         }),
       ),
     ).toBeVisible()
@@ -121,7 +119,7 @@ test.describe('the sync status in the top bar', () => {
     const panel = await openSyncStatus(page, tr)
     await panel.getByRole('button', { name: tr('Sync all') }).click()
     await expect(
-      page.getByText(tr('Started syncing {count} accounts', { count: 4 }), { exact: true }),
+      page.getByText(tr('Started syncing {count} accounts', { count: 3 }), { exact: true }),
     ).toBeVisible()
     await expect(panel.getByRole('button', { name: tr('Sync now') })).toHaveCount(0)
     // The ring counts until listing is done.
@@ -166,12 +164,12 @@ test.describe('the sync status in the top bar', () => {
   test('learns of a wait from a refusal, in the row and not as an error', async ({ page }) => {
     await open(page, '/?tweak=sync-throttled-unlisted', 'super-admin')
     await openSyncStatus(page, tr)
-    const dad = syncRow(page, tr, "Dad's iCloud")
-    const retry = dad.getByRole('button', { name: tr('Retry') })
+    const ming = syncRow(page, tr, "Ming's iCloud")
+    const retry = ming.getByRole('button', { name: tr('Retry') })
     await retry.click()
     await expect(retry).toBeDisabled()
-    await expect(dad.getByText(retryAfter)).toBeVisible()
-    await expect(dad.getByRole('alert')).toHaveCount(0)
+    await expect(ming.getByText(retryAfter)).toBeVisible()
+    await expect(ming.getByRole('alert')).toHaveCount(0)
   })
 
   test("the account's own Retry says how long to wait when the server refuses", async ({
@@ -275,7 +273,7 @@ test.describe('the sync status in the top bar', () => {
   test('is on the files pages too', async ({ page }) => {
     await open(page, '/files/drives/a_ming', 'super-admin')
     const panel = await openSyncStatus(page, tr)
-    await expect(panel.getByRole('listitem')).toHaveCount(5)
+    await expect(panel.getByRole('listitem')).toHaveCount(4)
   })
 })
 

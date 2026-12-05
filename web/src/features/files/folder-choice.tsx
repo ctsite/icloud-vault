@@ -104,7 +104,7 @@ export function FolderChoice({
           <Alert tone="info" icon={<InfoCircleIcon />}>
             <span>
               {t(
-                "You manage this account but don't see its files, so its folders aren't named here and every top-level folder is backed up. To choose some, add yourself as a viewer with the files first (it is written to the audit log).",
+                "You manage this account but don't see its files, so its folders aren't named here and every top-level folder is backed up. To choose some, the owner chooses, or another administrator lets you see the files first; nobody adds themself.",
               )}
             </span>
           </Alert>

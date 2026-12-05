@@ -485,6 +485,12 @@ describe('viewers', () => {
     expect(answer.body.items.map((u) => u.id)).toEqual(['u_hua', 'u_qiang'])
   })
 
+  it('never offers the caller', async () => {
+    mock.reset('admin')
+    const answer = await call<ViewerCandidates>('GET', '/accounts/a_hua/viewer-candidates')
+    expect(answer.body.items.map((u) => u.id)).toEqual(['u_qiang'])
+  })
+
   it('leaves disabled users out, and refuses to give them access', async () => {
     mock.reset('admin', 'hua-disabled')
     const answer = await call<ViewerCandidates>('GET', '/accounts/a_ming/viewer-candidates')

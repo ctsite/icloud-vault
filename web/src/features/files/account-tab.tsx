@@ -139,7 +139,12 @@ function TurnedOff({
   const { t } = useTranslation()
   const id = useId()
   const update = useUpdateFilesSettings(account.id)
-  const before = settings.folder !== null
+  // Turned on before: it synced, or (older layout) its folder was set. The
+  // account folder's files/ is named even before the first time.
+  const before =
+    settings.lastSyncAt !== null ||
+    settings.figures.files > 0 ||
+    (!settings.folderFixed && settings.folder !== null)
   return (
     <div className="flex max-w-[880px] flex-col gap-4">
       <section
@@ -328,9 +333,15 @@ function TurnedOn({ account, settings }: { account: AccountDetail; settings: Fil
       <CardSection id={ids.where} title={t('Where it backs up')}>
         <Field
           label={t('Files folder')}
-          hint={t(
-            "It can't be changed once set. Inside an allowed backup root, apart from the photos folders.",
-          )}
+          hint={
+            settings.folderFixed
+              ? t(
+                  "Always the account folder's files/: it moves with the account folder and can't be changed on its own.",
+                )
+              : t(
+                  "It can't be changed once set. Inside an allowed backup root, apart from the photos folders.",
+                )
+          }
         >
           <Input value={settings.folder ?? ''} readOnly className="mono" />
         </Field>

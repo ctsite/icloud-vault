@@ -178,11 +178,22 @@ for (const scheme of ['light', 'dark'] as const) {
       }
       await password.fill(apple.password)
       await page.getByRole('button', { name: zhT('Sign in'), exact: true }).click()
-      await expect(page.getByRole('alert')).toHaveText(
+      const paused = page.getByRole('alert')
+      await expect(paused).toContainText(
         zhT(
           'Vault for iCloud paused signing in to this Apple ID after Apple refused {count} sign-ins to it in the last 24 hours. Check the password by signing in at icloud.com, then try again in {hours} hours. The wait keeps Apple from locking the Apple ID.',
           { count: 2, hours: 24 },
         ),
+      )
+      // When, in the reader's time, and the way to check the password.
+      await expect(paused).toContainText(
+        zhT('You can try again after {time}.', { time: '' })
+          .replace(/[。.]$/, '')
+          .trim(),
+      )
+      await expect(paused.getByRole('link', { name: zhT('Open icloud.com') })).toHaveAttribute(
+        'href',
+        'https://www.icloud.com/',
       )
       await scan(page)
     })

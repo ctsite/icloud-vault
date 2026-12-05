@@ -328,7 +328,10 @@ test('shows the info as designed, with face boxes on the photo on demand', async
   await expect(info.getByText(zhT('Edited version'), { exact: true })).toBeVisible()
   await expect(info.getByText(zhT('Verified')).first()).toBeVisible()
   const path = detail.files.find((f) => f.kind === 'original')?.path ?? ''
-  await expect(info.getByText(zhT('Location in the backup folder: {path}', { path }))).toBeVisible()
+  // The path is the photos folder's; the account folder holds it under photos/.
+  await expect(
+    info.getByText(zhT('Location in the account folder: {path}', { path: `photos/${path}` })),
+  ).toBeVisible()
   // Face boxes.
   await expect(page.getByTestId('viewer-box')).toHaveCount(0)
   await info.getByRole('switch', { name: zhT('Show face boxes on the photo') }).click()
@@ -385,11 +388,7 @@ test.describe('removing from the vault', () => {
     const remove = page.getByRole('menuitem', { name: new RegExp(zhT('Remove from the vault')) })
     await expect(remove).toHaveAttribute('aria-disabled', 'true')
     await expect(
-      remove.getByText(
-        zhT(
-          "Only the account's owner or the super administrator can remove its photos from the vault.",
-        ),
-      ),
+      remove.getByText(zhT("Only the account's owner can remove its photos from the vault.")),
     ).toBeVisible()
     await scan(page)
     await remove.press('Enter')
@@ -429,17 +428,15 @@ test.describe('removing from the vault', () => {
     expect(trash.map((i) => i.id)).toContain(item?.id)
   })
 
-  test("lets the super administrator remove anyone's item", async ({ page }) => {
+  test("doesn't let the super administrator remove an item of an account he only views", async ({
+    page,
+  }) => {
     const [item] = await openFromList(page, 'super-admin', 'accounts=a_meiling')
     await page.getByRole('button', { name: zhT('More actions') }).click()
-    await page.getByRole('menuitem', { name: new RegExp(zhT('Remove from the vault')) }).click()
-    await page
-      .getByRole('alertdialog')
-      .getByRole('button', { name: zhT('Move to the trash') })
-      .click()
-    await expect(page).not.toHaveURL(at(item?.id ?? ''))
-    const trash = await listItems(page, 'area=trash', 50)
-    expect(trash.map((i) => i.id)).toContain(item?.id)
+    const remove = page.getByRole('menuitem', { name: new RegExp(zhT('Remove from the vault')) })
+    await expect(remove).toHaveAttribute('aria-disabled', 'true')
+    const refused = await api(page, 'POST', '/library/remove', { ids: [item?.id] })
+    expect(refused.status).toBe(403)
   })
 })
 

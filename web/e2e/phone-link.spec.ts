@@ -64,7 +64,7 @@ test.describe('linking on a phone', () => {
     await expectNoHorizontalScroll(page)
     // The header goes back a step; the first step's cancels.
     await page.getByRole('button', { name: zhT('Back', {}, 'step') }).click()
-    await expect(heading(page, zhT, 'Choose a backup folder')).toBeVisible()
+    await expect(heading(page, zhT, 'Account folder')).toBeVisible()
   })
 
   test('the code step and its error, in dark mode', async ({ page }) => {

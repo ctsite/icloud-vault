@@ -32,7 +32,7 @@ function flows(tr: Translate) {
   test('lets the owner remove photos from the vault', ({ page }) => removalByTheOwner(page, tr))
   test('shows a viewer why removing is unavailable, and the mock refuses it', ({ page }) =>
     removalByAViewer(page, tr))
-  test('lets the super administrator remove another account’s photos', ({ page }) =>
+  test('keeps the super administrator from removing another account’s photos', ({ page }) =>
     removalByTheSuperAdministrator(page, tr))
   test('downloads the chosen items as one archive', ({ page }) => download(page, tr))
   test('says what to do with no account, and before the first sync', ({ page }) =>

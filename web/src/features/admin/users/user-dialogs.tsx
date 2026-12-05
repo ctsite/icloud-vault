@@ -572,7 +572,7 @@ export function TransferDialog({
       <Alert tone="warn" role="note">
         <p className="text-sm">
           {t(
-            '{name} will see the photos of every iCloud account, and only {name} can hand the role on again. You become an administrator and see only the accounts you own or were given access to.',
+            '{name} will manage every user and may sign in as them, and only {name} can hand the role on again. You become an administrator; you still see only the accounts you own or that are shared with you.',
             { name: next.displayName },
           )}
         </p>

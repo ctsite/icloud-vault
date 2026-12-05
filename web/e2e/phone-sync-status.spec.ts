@@ -69,6 +69,6 @@ test.describe('the sync status on phones', () => {
     await first.tap()
     const sheet = syncPanel(page, tr)
     await expect(sheet).toBeVisible()
-    await expect(sheet.getByRole('listitem')).toHaveCount(5)
+    await expect(sheet.getByRole('listitem')).toHaveCount(4)
   })
 })

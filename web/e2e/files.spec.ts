@@ -64,7 +64,9 @@ test.describe('files', () => {
     ).toBeVisible()
     await expect(info.getByTestId('file-stored')).toHaveText(zhT('Only in the vault'))
     await expect(
-      info.getByText('/icloud/ming-files/Documents/Taxes/Mortgage interest statement.pdf'),
+      info.getByText(
+        '/icloud/ming/ming.wang@example.com/files/Documents/Taxes/Mortgage interest statement.pdf',
+      ),
     ).toBeVisible()
     await scan(page)
     await expectNoHorizontalScroll(page)
@@ -101,14 +103,11 @@ test.describe('files', () => {
       })
       .click()
     const menu = page.getByRole('menu')
-    await expect(
-      menu.getByRole('menuitem', {
-        name: new RegExp(zhT('{name} Drive', { name: "Hua's iCloud" })),
-      }),
-    ).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: /Dad's iCloud/ })).toContainText(
+    // Only the drives of the accounts whose files Ming sees: his own.
+    await expect(menu.getByRole('menuitem', { name: /Ming's old iCloud/ })).toContainText(
       zhT('Not turned on yet'),
     )
+    await expect(menu.getByRole('menuitem', { name: /Hua's iCloud|Dad's iCloud/ })).toHaveCount(0)
     await expect(
       menu.getByRole('menuitem', { name: new RegExp(zhT('Recently deleted in iCloud')) }),
     ).toContainText(zhT('{n} in the last 30 days, still in the vault', { n: 5 }))
@@ -337,7 +336,7 @@ test.describe('the files pages’ states', () => {
       .getByRole('link', { name: zhT('Turn on the backup of files') })
       .first()
       .click()
-    await expect(page).toHaveURL(/\/settings\/accounts\/a_dad\/files$/)
+    await expect(page).toHaveURL(/\/settings\/accounts\/a_ming\/files$/)
   })
 
   test('the first sync: a line of progress, files waiting to be downloaded', async ({ page }) => {

@@ -34,8 +34,9 @@ test.describe('the trash on a phone', () => {
     await expect(dialog).toBeVisible()
     await scan(page)
     await dialog.getByRole('button', { name: zhT('Empty the trash') }).tap()
-    await expect(toastText(page, zhT('Cleared {n} items', { n: 14 }))).toBeVisible()
-    await expect(page.getByRole('heading', { name: zhT('The trash is empty') })).toBeVisible()
+    await expect(toastText(page, zhT('Cleared {n} items', { n: 5 }))).toBeVisible()
+    // Meiling's nine stay for her to decide.
+    await expect(page.getByRole('button', { name: zhT('Empty the trash') })).toBeDisabled()
     await expectNoHorizontalScroll(page)
     // Back to Albums, where the trash belongs.
     await page

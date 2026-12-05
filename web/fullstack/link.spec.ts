@@ -161,7 +161,7 @@ test('a sign-in the server no longer has is refused as expired', async ({ page, 
     session: 'as_not_a_session',
     name: 'Mei',
     ownerId: '1',
-    backupFolder: `${server.backups}/mei`,
+    accountFolder: `${server.backups}/mei`,
   })
   expect(create.status).toBe(410)
   expect(create.body.code).toBe('link.session_expired')

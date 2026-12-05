@@ -437,7 +437,8 @@ export async function linkAccount(
     session: started.body.id,
     name: account.name,
     ownerId: account.ownerId ?? me.body.id,
-    backupFolder: folder,
+    // The account folder: photos, files and shared albums go into its fixed subfolders.
+    accountFolder: folder,
     firstRun: account.firstRun ?? 'sync',
   })
   expect(created.status, JSON.stringify(created.body)).toBe(201)

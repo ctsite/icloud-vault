@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router'
 import { recentConfirmation, useBeginActing, type ActingProof } from './acting'
 import { ActingPair } from './acting-bar'
 
-import { errorMessage, fieldMessage, hasCode } from '@/api/errors'
+import { errorMessage, fieldMessage, hasCode, isApiError } from '@/api/errors'
 import { useCurrentUser, useSession } from '@/api/queries'
 import type { UserListItem } from '@/api/types'
 import { paths } from '@/app/paths'
@@ -16,6 +16,7 @@ import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
 import { Field } from '@/components/ui/field'
 import { PasswordInput } from '@/components/ui/password-input'
 import { UsePasskeyInstead } from '@/features/passkeys/confirm'
+import { usePasskeyOffer } from '@/features/passkeys/hooks'
 import { formatTime } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 
@@ -67,7 +68,16 @@ export function ActingConfirmDialog({
   const [asked, setAsked] = useState(false)
   const recent = asked ? null : recentConfirmation(session?.confirmedAt)
   const name = user.displayName
-  const passwordError = fieldMessage(t, begin.error, 'password')
+  const passkey = usePasskeyOffer() === 'offer'
+  const wrong = fieldMessage(t, begin.error, 'password')
+  // A wrong password: the field says so, and where a passkey works, that it may be used instead.
+  const passwordError =
+    wrong &&
+    passkey &&
+    isApiError(begin.error) &&
+    begin.error.field('password')?.code === 'auth.password_incorrect'
+      ? t('{reason} Enter it again, or use a passkey.', { reason: wrong })
+      : wrong
   const refusedAgain = hasCode(begin.error, 'auth.reauth_required')
   const otherError =
     begin.error && !passwordError && !refusedAgain ? errorMessage(t, begin.error) : null

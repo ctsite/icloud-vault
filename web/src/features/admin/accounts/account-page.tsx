@@ -46,7 +46,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
-import { StatusPill } from '@/components/ui/status'
+import { Pill, StatusPill } from '@/components/ui/status'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from '@/components/ui/toast'
 import { formatBytes, formatNumber } from '@/lib/format'
@@ -215,7 +215,14 @@ function Header({ account, onDialog }: { account: AccountDetail; onDialog: OpenD
         <div className="min-w-0 flex-[1_1_280px]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h1 className="text-xl break-words">{account.name}</h1>
-            <StatusPill status={account.status} size="lg" />
+            {account.folderMove?.state === 'moving' ||
+            (account.folderMove?.state === 'waiting' && account.folderMove.cause === 'owner') ? (
+              <Pill tone="sync" size="lg">
+                {t('Moving folders')}
+              </Pill>
+            ) : (
+              <StatusPill status={account.status} size="lg" />
+            )}
           </div>
           <p className="text-sm break-words text-muted-foreground tabular-nums">
             {account.owner
@@ -446,7 +453,7 @@ function Loaded({ account }: { account: AccountDetail }) {
       <TurnOffDialog {...dialogProps('off')} />
       <RemoveAccountDialog
         {...dialogProps('remove')}
-        backupPath={account.backupFolder.path}
+        backupPath={account.folder.path ?? account.backupFolder.path}
         onRemoved={() => void navigate(back.to)}
       />
       <RemoveViewerDialog

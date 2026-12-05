@@ -49,7 +49,9 @@ const flows = {
     // The super administrator, administrators, users.
     await expect(rows.nth(1)).toContainText('Ming Wang')
     await expect(rows.nth(1)).toContainText(tr('Super administrator'))
-    await expect(rows.nth(1)).toContainText(tr('All'))
+    // Everyone sees only their own accounts and those shared with them, the super administrator too.
+    await expect(rows.nth(1)).not.toContainText(tr('All'))
+    await expect(page.getByRole('columnheader', { name: tr('Last used') })).toBeVisible()
     await expect(rows.nth(2)).toContainText('Meiling Chen')
     await expect(rows.nth(2)).toHaveAttribute('aria-selected', 'true')
     await expect(rows.nth(3)).toContainText('Hua Wang')
@@ -140,32 +142,14 @@ test.describe('users and access', () => {
     )
   })
 
-  test('an administrator giving themself access is told it is written to the audit log', async ({
-    page,
-  }) => {
+  test("an administrator can't add themself as a viewer", async ({ page }) => {
     await open(page, '/settings/users/u_meiling', 'admin')
     const row = panel(page, 'Meiling Chen').getByRole('listitem').filter({ hasText: dad })
-    await row.getByRole('button', { name: zhT('Add as viewer') }).click()
-    const confirm = page.getByRole('alertdialog', {
-      name: zhT('See {account} yourself?', { account: dad }),
-    })
-    await expect(confirm).toContainText(
-      zhT(
-        'You will see the {n} photos and videos of this account (hidden photos need your password again). Administrators see photos only this way, so it is written to the audit log.',
-        { n: '9,870' },
-      ),
-    )
+    await expect(
+      row.getByText(zhT("Can't see it; you can't add yourself as a viewer")),
+    ).toBeVisible()
+    await expect(row.getByRole('button', { name: zhT('Add as viewer') })).toHaveCount(0)
     await scan(page)
-    await page.keyboard.press('Escape')
-    await expect(confirm).toBeHidden()
-    await expect(row.getByRole('button', { name: zhT('Add as viewer') })).toBeFocused()
-    await row.getByRole('button', { name: zhT('Add as viewer') }).click()
-    await confirm.getByRole('button', { name: zhT('Give access') }).click()
-    await expect(row.getByText(zhT('Viewer'), { exact: true })).toBeVisible()
-    await page.goto('/settings/audit')
-    await expect(page.getByRole('row').nth(1)).toContainText(
-      zhT('{actor} gave themself access to an iCloud account.', { actor: 'Meiling Chen' }),
-    )
   })
 
   test('adds a user with a password shown once, who must change it at the first sign-in', async ({
@@ -444,7 +428,7 @@ test.describe('users and access', () => {
     await dialog.getByRole('radio', { name: /Meiling Chen/ }).check()
     await expect(dialog).toContainText(
       zhT(
-        '{name} will see the photos of every iCloud account, and only {name} can hand the role on again. You become an administrator and see only the accounts you own or were given access to.',
+        '{name} will manage every user and may sign in as them, and only {name} can hand the role on again. You become an administrator; you still see only the accounts you own or that are shared with you.',
         { name: 'Meiling Chen' },
       ),
     )

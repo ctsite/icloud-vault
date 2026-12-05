@@ -71,13 +71,14 @@ export function Component() {
   const [emptying, setEmptying] = useState(false)
   const empty = useEmptyTrash()
   const reasonId = useId()
-  // Once the trash is empty, its button is gone: focus goes to the page's heading.
+  // Once the trash is empty its button is gone, and once only others' items are
+  // left it is off: either way focus goes to the page's heading.
   const refocus = useRef(false)
   useEffect(() => {
-    if (!refocus.current || emptying || buckets.isFetching) return
+    if (!refocus.current || emptying || buckets.isFetching || clearable.isFetching) return
     refocus.current = false
-    if (total === 0) focusHeading()
-  }, [emptying, buckets.isFetching, total])
+    if (total === 0 || mayClear === 0) focusHeading()
+  }, [emptying, buckets.isFetching, clearable.isFetching, total, mayClear])
 
   const now = new Date()
   const header = (day: string, items: readonly AssetSummary[]) => {

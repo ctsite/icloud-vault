@@ -63,10 +63,10 @@ async function driveReady(page: Page, accountId: string): Promise<Drive> {
 }
 
 /** Turns the backup on through the API and waits for the first sync. */
-async function backedUp(page: Page, server: RunningServer, account: LinkedAccount) {
+async function backedUp(page: Page, _server: RunningServer, account: LinkedAccount) {
   const turned = await callApi(page, 'PUT', `/accounts/${account.id}/files`, {
+    // No folder: the account folder's files/ is the only one.
     enabled: true,
-    folder: join(server.backups, 'ming-files'),
     startSync: true,
   })
   expect(turned.status, JSON.stringify(turned.body)).toBe(200)
@@ -81,7 +81,7 @@ async function signIn(page: Page, username: string, password: string) {
   await expect(page).not.toHaveURL(/\/login/)
 }
 
-test('turns the backup on in four steps, and the first sync brings the drive in', async ({
+test('turns the backup on in three steps, and the first sync brings the drive in', async ({
   page,
   server,
   icloud,
@@ -90,9 +90,9 @@ test('turns the backup on in four steps, and the first sync brings the drive in'
   await page.goto(`/settings/accounts/${account.id}/files`)
   await page.getByRole('button', { name: zhT('Turn on the backup of files') }).click()
   const flow = page.getByRole('region', { name: zhT('Turn on the backup of files') })
-  await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
-  // The server's default: beside the photos folder.
-  await expect(flow.getByLabel(zhT('Files folder'))).toHaveValue(join(server.backups, 'ming-files'))
+  // The account folder's files/: nothing to choose, so no step for it.
+  await expect(flow).toContainText(join(account.folder, 'files'))
+  await expect(flow.getByLabel(zhT('Files folder'))).toHaveCount(0)
   await flow.getByRole('button', { name: zhT('Next', {}, 'step') }).click()
   // The top level as iCloud has it now: the user's folders and the apps' own.
   for (const name of ['Documents', 'Empty', 'Pages', 'Numbers']) {
@@ -124,7 +124,7 @@ test('turns the backup on in four steps, and the first sync brings the drive in'
   await documents.getByRole('row', { name: /Notes\.txt/ }).click()
   const info = page.getByRole('complementary', { name: zhT('Info') })
   await expect(info.getByTestId('file-stored')).toHaveText(zhT('In the vault and iCloud'))
-  await expect(info).toContainText(join(server.backups, 'ming-files', 'Documents', 'Notes.txt'))
+  await expect(info).toContainText(join(server.backups, 'ming', 'files', 'Documents', 'Notes.txt'))
   // The empty folder says where its content comes from.
   await page.goto(`/files/drives/${account.id}`)
   await top.getByRole('link', { name: 'Empty', exact: true }).click()

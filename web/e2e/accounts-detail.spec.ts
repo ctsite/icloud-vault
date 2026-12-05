@@ -503,9 +503,7 @@ test.describe('an iCloud account', () => {
 })
 
 test.describe('who can see an iCloud account', () => {
-  test('an administrator gives themself access only after a confirmation about the audit log', async ({
-    page,
-  }) => {
+  test("an administrator who doesn't see the account can't add themself", async ({ page }) => {
     await open(page, '/settings/accounts/a_hua', 'admin')
     await page.getByRole('tab', { name: zhT('Who can see it') }).click()
     // The tab is in the address, so a reload or a link comes back to it.
@@ -515,42 +513,26 @@ test.describe('who can see an iCloud account', () => {
       'aria-selected',
       'true',
     )
-    await page.getByRole('button', { name: zhT('Add yourself as a viewer') }).click()
-    const dialog = page.getByRole('alertdialog', {
-      name: zhT('Give yourself access to {account}?', { account: "Hua's iCloud" }),
-    })
+    await expect(region(page, zhT('Can administrators see it?'))).toContainText(
+      zhT('No, unless they are in the lists above'),
+    )
+    await expect(page.getByRole('button', { name: /yourself/i })).toHaveCount(0)
+    await page
+      .getByRole('region', { name: new RegExp(`^${zhT('Viewers')}`) })
+      .getByRole('button', { name: zhT('Add viewer') })
+      .click()
+    const dialog = page.getByRole('dialog', { name: zhT('Add a viewer') })
+    await expect(dialog.getByRole('radio', { name: 'Meiling Chen' })).toHaveCount(0)
     await expect(
-      dialog.getByText(
-        zhT(
-          "You'll see this account's {n} photos and videos (hidden photos ask for your password again). This is written to the audit log.",
-          { n: '3,208' },
-        ),
-      ),
+      dialog.getByText(zhT("You aren't in the list: nobody can add themself as a viewer.")),
     ).toBeVisible()
     await scan(page)
-    await dialog.getByRole('button', { name: zhT('Give access') }).click()
-    await expect(
-      page.getByText(zhT('You can see {account} now.', { account: "Hua's iCloud" }), {
-        exact: true,
-      }),
-    ).toBeVisible()
-    await expect(page.getByText(zhT('{name} (you)', { name: 'Meiling Chen' }))).toBeVisible()
-    await expect(page.getByRole('button', { name: zhT('Add yourself as a viewer') })).toHaveCount(0)
-
-    // Taken away again.
-    await page.getByRole('button', { name: zhT('Remove {name}', { name: 'Meiling Chen' }) }).click()
-    await page
-      .getByRole('alertdialog', { name: zhT("Remove {name}'s access?", { name: 'Meiling Chen' }) })
-      .getByRole('button', { name: zhT('Remove access') })
-      .click()
-    await expect(page.getByText(zhT('No viewers yet.'))).toBeVisible()
   })
 
   test('adds another user as a viewer from the list of candidates', async ({ page }) => {
     await open(page, '/settings/accounts/a_ming/access', 'super-admin')
-    await region(page, zhT('Who can see it'))
-      .getByRole('button', { name: zhT('Add viewer') })
-      .click()
+    const viewers = page.getByRole('region', { name: new RegExp(`^${zhT('Viewers')}`) })
+    await viewers.getByRole('button', { name: zhT('Add viewer') }).click()
     const dialog = page.getByRole('dialog', { name: zhT('Add a viewer') })
     // The people to choose from (the segmented choice below is what they see).
     await expect(dialog.getByRole('group', { name: zhT('Who') }).getByRole('radio')).toHaveCount(2)
@@ -565,7 +547,7 @@ test.describe('who can see an iCloud account', () => {
     ).toBeVisible()
     await scan(page)
     await dialog.getByRole('button', { name: zhT('Give access') }).click()
-    await expect(region(page, zhT('Who can see it')).getByText('Qiang Wang')).toBeVisible()
+    await expect(viewers.getByText('Qiang Wang')).toBeVisible()
   })
 
   test('the accounts list leads the owner to the viewers of their account', async ({ page }) => {

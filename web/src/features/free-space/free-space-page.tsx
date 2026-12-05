@@ -55,7 +55,7 @@ function WhileActing({ name }: { name: string }) {
       }
     >
       <ActingBlock
-        headingLevel="h2"
+        headingLevel="h1"
         title={t("While signed in as {name}, iCloud storage can't be freed", { name })}
       >
         <p>

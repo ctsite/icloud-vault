@@ -167,7 +167,7 @@ for (const scheme of ['light', 'dark'] as const) {
       // The sign-in before was dropped first, so this one is not refused as under way.
       await expect(heading(page, zhT, 'Enter the code')).toBeVisible()
       await typeCode(page, zhT)
-      await expect(heading(page, zhT, 'Choose a backup folder')).toBeVisible()
+      await expect(heading(page, zhT, 'Account folder')).toBeVisible()
     })
 
     test('the wrong region is found after the code', async ({ page }) => {
@@ -293,7 +293,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: zhT('Back', {}, 'step') }).click()
       await expect(heading(page, zhT, 'Signed in to Apple')).toBeVisible()
       await nextButton(page, zhT).click()
-      await expect(heading(page, zhT, 'Choose a backup folder')).toBeVisible()
+      await expect(heading(page, zhT, 'Account folder')).toBeVisible()
     })
   })
 
@@ -327,19 +327,17 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(status).toEqual({ status: 403, code: 'link.not_allowed' })
     })
 
-    test('administrators may link even then, and the super administrator is told they see it', async ({
+    test('administrators may link even then, and the super administrator is told who sees the photos', async ({
       page,
     }) => {
       await open(page, '/link?tweak=users-may-not-link', 'admin')
       await expect(heading(page, zhT, 'Before you start')).toBeVisible()
       await open(page, '/link', 'super-admin')
-      await expect(
-        page.getByText(
-          zhT(
-            "You are the owner. As the super administrator, you see every account's photos anyway. Others see them once you or an administrator add them as viewers.",
-          ),
-        ),
-      ).toBeVisible()
+      await expect(page.getByRole('main')).toContainText(
+        zhT(
+          "You, as the owner, and the viewers you or an administrator add later; nobody else. <strong>Administrators and the super administrator manage the account's settings and syncing but don't see its photos.</strong> The super administrator can sign in as you, and each time is written to the audit log.",
+        ).replace(/<\/?strong>/g, ''),
+      )
       await scan(page)
     })
 
@@ -365,7 +363,9 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page).toHaveURL(/\/setup\/icloud$/)
       await page.getByRole('button', { name: zhT('Link an iCloud account') }).click()
       await pastCode(page, zhT, 'ming.family@example.com')
-      await expect(page.getByLabel(zhT('Folder name'))).toHaveValue('ming-2')
+      await expect(
+        page.getByText('/icloud/ming/ming.family@example.com', { exact: true }),
+      ).toBeVisible()
       await nextButton(page, zhT).click()
       await nextButton(page, zhT).click()
       await page.getByRole('button', { name: zhT('Start the first sync') }).click()

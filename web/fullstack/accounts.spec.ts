@@ -116,7 +116,9 @@ test('the list and an account as the super administrator', async ({ page, server
   await page.getByRole('tab', { name: zhT('Sign-in and schedule') }).click()
   await expect(region(page, zhT('Apple sign-in'))).toContainText(zhT('Expired', {}, 'trust'))
   await page.getByRole('tab', { name: zhT('Photos', {}, 'account') }).click()
-  await expect(region(page, zhT('Backup folder'))).toContainText(join(server.backups, hua.folder))
+  await expect(region(page, zhT('Where it backs up'))).toContainText(
+    join(server.backups, hua.folder, 'photos'),
+  )
   await scan(page)
 })
 
@@ -219,13 +221,13 @@ test('the file layout preview shows where files would go, and refuses a layout i
     page,
     'POST',
     '/accounts/layout-preview',
-    { template: '{yyyy}/{mm}/{filename}', backupFolder: folder },
+    { template: '{yyyy}/{mm}/{filename}', accountFolder: folder },
   )
   expect(preview.status).toBe(200)
   expect(preview.body.examples.length).toBeGreaterThan(0)
   for (const example of preview.body.examples) {
     expect(example).toMatch(
-      new RegExp(`^${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\d{4}/\\d{2}/`),
+      new RegExp(`^${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/photos/\\d{4}/\\d{2}/`),
     )
   }
   const refused = await callApi<{ code: string; fields: Record<string, { code: string }> }>(
@@ -422,12 +424,18 @@ test('removing an account keeps its files; erasing deletes only what the service
 
   // Through the API: what removing would do, then an erase, confirmed by name.
   const other = await accountId(page, ming.name)
-  const preview = await callApi<{ name: string; backupFolder: string; files: number }>(
-    page,
-    'GET',
-    `/accounts/${other}/removal`,
-  )
-  expect(preview.body).toMatchObject({ name: ming.name, backupFolder: mingFolder, files: 0 })
+  const preview = await callApi<{
+    name: string
+    accountFolder: string | null
+    backupFolder: string
+    files: number
+  }>(page, 'GET', `/accounts/${other}/removal`)
+  expect(preview.body).toMatchObject({
+    name: ming.name,
+    accountFolder: mingFolder,
+    backupFolder: join(mingFolder, 'photos'),
+    files: 0,
+  })
   const unconfirmed = await callApi<{ fields: Record<string, { code: string }> }>(
     page,
     'DELETE',

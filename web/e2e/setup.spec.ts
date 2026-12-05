@@ -22,7 +22,9 @@ test('first-run setup: code, super administrator, two-step verification, iCloud 
   await page.getByRole('button', { name: zhT('Continue') }).click()
 
   await expect(page).toHaveURL(/\/setup\/admin$/)
-  await expect(page.getByText(zhT("This account sees everyone's photos"))).toBeVisible()
+  await expect(
+    page.getByText(zhT('This account manages every user and iCloud account')),
+  ).toBeVisible()
   await page.getByLabel(zhT('User name'), { exact: true }).fill('ming')
   await page.getByLabel(zhT('Display name')).fill('Ming Wang')
   // Any password that is not empty is accepted; the meter only advises.

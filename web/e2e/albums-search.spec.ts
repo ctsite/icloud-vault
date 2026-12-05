@@ -1,4 +1,3 @@
-import { callApi } from './admin-api'
 import {
   get,
   ready,
@@ -104,12 +103,14 @@ test.describe('who is searched', () => {
   test('an administrator filters and is suggested only the accounts given to her', async ({
     page,
   }) => {
+    // Dad's album "Fishing" is Qiang's: not even the super administrator sees it.
     await open(page, '/albums', 'super-admin')
     const all = await get<AlbumList>(page, '/albums')
-    const dad = all.albums.find((a) => a.accountId === 'a_dad')
-    if (!dad) throw new Error("Dad's album")
+    expect(all.albums.filter((a) => a.accountId === 'a_dad')).toEqual([])
 
     await open(page, '/search', 'admin')
+    const hers = await get<AlbumList>(page, '/albums')
+    expect(hers.albums.filter((a) => a.accountId === 'a_dad')).toEqual([])
     await page
       .getByRole('toolbar', { name: zhT('Filters') })
       .getByRole('button', { name: zhT('iCloud account'), exact: true })
@@ -122,11 +123,9 @@ test.describe('who is searched', () => {
     await expect(accounts).not.toContainText("Hua's iCloud")
 
     const box = page.getByRole('combobox', { name: zhT('Search photos') })
-    await box.fill(dad.name ?? '')
-    await expect(page.getByRole('option', { name: new RegExp(dad.name ?? '') })).toHaveCount(0)
-    // Nor by the address or the API.
-    const refused = await callApi(page, 'GET', `/library/assets?album=${dad.id}&order=taken`)
-    expect(refused.status).toBe(404)
+    await box.fill('Fishing')
+    await expect(page.getByRole('option', { name: /Fishing/ })).toHaveCount(0)
+    // Nor by the API.
     const narrowed = await get<{ total: number }>(
       page,
       '/library/buckets?granularity=none&q=a&accounts=a_dad',

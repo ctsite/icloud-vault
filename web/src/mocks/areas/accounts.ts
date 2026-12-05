@@ -6,6 +6,7 @@
  */
 import { http, HttpResponse, type HttpHandler } from 'msw'
 
+import { actingAs } from '../acting'
 import { runState, type MockRun } from '../accounts-seed'
 import type { MockAccount, MockDb, MockUser } from '../db'
 import { nextScheduled, progressBody } from '../sync-sim'
@@ -1049,19 +1050,21 @@ export function handlers(kit: MockKit): HttpHandler[] {
       }),
     ),
 
-    // Who could be added as a viewer: enabled users other than the owner and the viewers.
+    // Who could be added as a viewer: enabled users other than the owner, the viewers and
+    // the caller (while signed in as someone, the super administrator too).
     http.get(
       `${base}/accounts/:id/viewer-candidates`,
       route(({ params }) => {
         const found = loadToManage(params)
         if ('error' in found) return found.error
-        const { db, account } = found
+        const { db, account, user } = found
+        const left = new Set([account.ownerId, ...account.viewerIds, user.id])
+        const impersonator = actingAs(db)
+        if (impersonator) left.add(impersonator.id)
         // As the server: enabled users only, by display name.
         const body: ViewerCandidates = {
           items: db.users
-            .filter(
-              (u) => !u.disabled && u.id !== account.ownerId && !account.viewerIds.includes(u.id),
-            )
+            .filter((u) => !u.disabled && !left.has(u.id))
             .sort((a, b) => a.displayName.localeCompare(b.displayName))
             .map(kit.summary),
         }
@@ -1358,11 +1361,23 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     }
     hua.detail.syncWait = { until: now + 14 * minute, fromApple: false }
   },
-  /** Dad's iCloud was stopped by Apple too, but the list does not say so yet: only "Retry" finds out. */
+  /**
+   * Ming's iCloud stopped (the disk was full), and Apple asked to slow down
+   * too, but the list does not say so yet: only "Retry" finds out.
+   */
   'sync-throttled-unlisted': (db) => {
-    const dad = db.accounts.find((a) => a.id === 'a_dad')
-    if (dad)
-      dad.detail.syncWait = { until: Date.now() + 9 * minute, fromApple: true, unlisted: true }
+    const account = ming(db)
+    if (!account) return
+    const now = Date.now()
+    account.detail.run = null
+    account.status = 'error'
+    account.statusSince = now - 30 * minute
+    account.detail.statusDetail = {
+      code: 'sync.disk_full',
+      message: accountMessages.diskFull,
+      args: { freeBytes: 2_100_000_000, failures: 5 },
+    }
+    account.detail.syncWait = { until: now + 9 * minute, fromApple: true, unlisted: true }
   },
   /** Ming's manual sync waits: Apple asked to slow down for two minutes. */
   'sync-waiting': (db) => {

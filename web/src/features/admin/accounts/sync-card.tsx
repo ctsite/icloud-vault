@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next'
 import { syncStages } from './format'
 import { useNextRunText } from './hooks'
 import { CardSection } from './parts'
-import { stageLabel, startedLine, timeLeftText } from './text'
+import { foldersBusy, stageLabel, startedLine, timeLeftText } from './text'
 
 import { useSyncControl } from '@/api/accounts'
 import { errorMessage } from '@/api/errors'
@@ -86,10 +86,17 @@ function Idle({ account }: { account: AccountDetail }) {
   const { t } = useTranslation()
   const control = useSyncControl(account.id)
   const next = useNextRunText(account)
-  // An account stopped after failures is retried from the notice at the top.
-  const canStart = account.canManage && (account.status === 'ok' || account.status === 'new')
-  const line =
-    account.status === 'disabled'
+  // An account stopped after failures is retried from the notice at the top; one whose
+  // folders are moving waits for the move (the notice at the top says so).
+  const move = account.folderMove
+  const moving = move?.state === 'moving' || (move?.state === 'waiting' && move.cause === 'owner')
+  const canStart =
+    account.canManage &&
+    !foldersBusy(account) &&
+    (account.status === 'ok' || account.status === 'new')
+  const line = moving
+    ? t('No sync is running: the folders are moving, and syncing goes on by itself afterwards.')
+    : account.status === 'disabled'
       ? t('Nothing syncs while the account is turned off.')
       : account.status === 'needs_reauth'
         ? t("Syncing waits until Apple's sign-in is renewed.")

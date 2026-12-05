@@ -18,7 +18,7 @@ export function ActingBlock({
   className,
 }: {
   title: string
-  headingLevel?: 'h2' | 'h3'
+  headingLevel?: 'h1' | 'h2' | 'h3'
   children: ReactNode
   className?: string
 }) {

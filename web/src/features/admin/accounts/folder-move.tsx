@@ -29,15 +29,16 @@ function Rows({ move }: { move: FolderMove }) {
   const { t } = useTranslation()
   const what = (row: FolderMoveRow) =>
     row.what === 'photos' ? t('Photos') : row.what === 'files' ? t('Files') : t('Account folder')
-  // The server says how far the move is, not each folder: every row shows it.
-  const state =
-    move.state === 'waiting'
+  // The server says how far the move is, not each folder: every row shows it. An owner
+  // change moves at once, so its wait reads as moving too.
+  const moving = move.state === 'moving' || (move.state === 'waiting' && move.cause === 'owner')
+  const state = moving
+    ? t('Moving')
+    : move.state === 'waiting'
       ? t('Waiting to move')
-      : move.state === 'moving'
-        ? t('Moving')
-        : move.state === 'done'
-          ? t('Moved')
-          : t('Not moved')
+      : move.state === 'done'
+        ? t('Moved')
+        : t('Not moved')
   return (
     <ul
       aria-label={t('Folders to move')}
@@ -48,7 +49,7 @@ function Rows({ move }: { move: FolderMove }) {
           key={`${row.what}-${row.to}`}
           className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5 py-2.5 [&+&]:border-t [&+&]:border-border"
         >
-          <span className="w-16 shrink-0 font-semibold">{what(row)}</span>
+          <span className="min-w-16 shrink-0 font-semibold whitespace-nowrap">{what(row)}</span>
           <span className="mono min-w-0 break-all text-muted-foreground">
             {row.from ? `${row.from}${row.entries ? '/*' : ''}` : '—'}
           </span>
@@ -58,6 +59,7 @@ function Rows({ move }: { move: FolderMove }) {
             className={cn(
               'ml-auto shrink-0 text-muted-foreground',
               move.state === 'done' && 'text-st-ok',
+              moving && 'text-st-sync',
             )}
           >
             {state}
@@ -122,14 +124,17 @@ function Frame({
 }
 
 /** Another account folder for an account whose move failed (`PUT …/folder`). */
-function ChooseFolderDialog({
+export function ChooseFolderDialog({
   account,
   open,
   onOpenChange,
+  title,
 }: {
   account: AccountDetail
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** In place of "Choose another account folder" (after a failed move). */
+  title?: string
 }) {
   const { t } = useTranslation()
   const { move } = useFolderMove(account.id)
@@ -143,7 +148,7 @@ function ChooseFolderDialog({
         if (!next) move.reset()
         onOpenChange(next)
       }}
-      title={t('Choose another account folder')}
+      title={title ?? t('Choose another account folder')}
       description={t(
         'The account folder moves there as a whole, with its photos, files and shared albums. It has to be new or empty, under one of the folders Vault for iCloud may use.',
       )}

@@ -126,7 +126,7 @@ test.describe('the trash and who may change it', () => {
     const empty = page.getByRole('button', { name: zhT('Empty the trash') })
     await expect(empty).toBeDisabled()
     await expect(empty).toHaveAccessibleDescription(
-      zhT("Only the account's owner or the super administrator can clear its trash."),
+      zhT("Only the account's owner can clear its trash."),
     )
     await scan(page)
 
@@ -149,21 +149,22 @@ test.describe('the trash and who may change it', () => {
     expect([removing.status, removing.body?.code]).toEqual([403, 'library.remove_forbidden'])
   })
 
-  test('the super administrator clears an account he only views', async ({ page }) => {
+  test("the super administrator can't clear an account he only views", async ({ page }) => {
     await page.clock.install({ time: morning })
-    // Ming is a viewer of Meiling's account, and the super administrator.
+    // Ming is a viewer of Meiling's account: as for anyone, her trash is hers to clear.
     await open(page, '/trash?account=a_meiling', 'super-admin', 'trash-filled')
     await expect(
       page.getByText(zhT('Showing {account} only.', { account: "Meiling's iCloud" })),
     ).toBeVisible()
-    await page.getByRole('button', { name: zhT('Empty the trash') }).click()
-    await page
-      .getByRole('alertdialog')
-      .getByRole('button', { name: zhT('Empty the trash') })
-      .click()
-    await expect(toastText(page, zhT('Cleared {n} items', { n: 9 }))).toBeVisible()
-    await page.getByRole('button', { name: zhT('Show all iCloud accounts') }).click()
-    await expect(page.getByText(zhT('{n} items', { n: 5 }), { exact: true })).toBeVisible()
+    const empty = page.getByRole('button', { name: zhT('Empty the trash') })
+    await expect(empty).toBeDisabled()
+    await expect(empty).toHaveAccessibleDescription(
+      zhT("Only the account's owner can clear its trash."),
+    )
+    const hers = await itemIds(page, 'area=trash&accounts=a_meiling')
+    const refused = await callApi(page, 'POST', '/library/purge', { ids: hers.slice(0, 1) })
+    expect(refused.status).toBe(403)
+    await scan(page)
   })
 
   test("a user's trash shows only their accounts, also by a direct address", async ({ page }) => {
@@ -200,7 +201,9 @@ test.describe('the trash and who may change it', () => {
     await page.keyboard.press('Tab')
     await expect(dialog.getByRole('button', { name: zhT('Empty the trash') })).toBeFocused()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('heading', { name: zhT('The trash is empty') })).toBeVisible()
+    // Ming's five are cleared; Meiling's stay, so the button is off and focus goes to the heading.
+    await expect(toastText(page, zhT('Cleared {n} items', { n: 5 }))).toBeVisible()
+    await expect(empty).toBeDisabled()
     await expect(page.getByRole('heading', { level: 1, name: zhT('Trash') })).toBeFocused()
   })
 
@@ -347,7 +350,7 @@ test.describe('choosing in the trash and the review', () => {
     // Ming's photos come first (removed today); Meiling only views his account.
     await choose(page, zhT, zhT('Trash'), [0, 5])
     const reason = zhT(
-      '{n} of the chosen items belong to iCloud accounts you only view. Only the owner or the super administrator can restore or clear them.',
+      '{n} of the chosen items belong to iCloud accounts you only view. Only the owner can restore or clear them.',
       { n: 1 },
     )
     for (const name of [zhT('Restore'), zhT('Clear now')]) {
@@ -366,7 +369,7 @@ test.describe('choosing in the trash and the review', () => {
     await expect(remove).toBeDisabled()
     await expect(remove).toHaveAccessibleDescription(
       zhT(
-        '{n} of the chosen photos belong to iCloud accounts you only view. Only the owner or the super administrator can remove them from the vault.',
+        '{n} of the chosen photos belong to iCloud accounts you only view. Only the owner can remove them from the vault.',
         { n: 2 },
       ),
     )

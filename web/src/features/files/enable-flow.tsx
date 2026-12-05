@@ -149,6 +149,13 @@ export function EnableFlow({
             'With it, iCloud Drive is end-to-end encrypted and can’t be read on the web, so it can’t be backed up. The next steps check this account.',
           )}
         </Point>
+        {fixed ? (
+          <Point icon={<ServerIcon size={18} />} title={t("Stored in the account folder's files/")}>
+            {t('In {path}, as iCloud Drive arranges it; there is no folder to choose.', {
+              path: settings.defaultFolder,
+            })}
+          </Point>
+        ) : null}
         <Point icon={<UsersIcon size={18} />} title={t('Who sees these files')}>
           {viewers.length > 0
             ? t(
@@ -162,13 +169,6 @@ export function EnableFlow({
               )
             : t('The owner; viewers are given the files on their own.')}
         </Point>
-        {fixed ? (
-          <Point icon={<ServerIcon size={18} />} title={t("Stored in the account folder's files/")}>
-            {t('In {path}, as iCloud Drive arranges it; there is no folder to choose.', {
-              path: settings.defaultFolder,
-            })}
-          </Point>
-        ) : null}
       </ul>
     )
   } else if (step === 1) {

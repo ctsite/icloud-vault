@@ -52,7 +52,7 @@ function UserTable({ users, selected }: { users: UserListItem[]; selected: strin
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card">
       <TableScroll label={t('Users')} className="relative">
-        <Table className="min-w-[720px]">
+        <Table className="min-w-[600px]">
           <thead>
             <tr>
               <Th>{t('User', { context: 'column' })}</Th>

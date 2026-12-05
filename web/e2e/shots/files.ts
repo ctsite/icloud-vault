@@ -70,13 +70,23 @@ function shots(tr: Translate): ShotTuple[] {
         await expect(page.getByRole('checkbox', { name: 'Scans' })).toBeVisible()
       },
     ],
+    // Into the account folder's files/: three steps (board FilesEnable).
     [
-      'files-enable',
-      '/settings/accounts/a_dad/files',
+      'files-enable-start',
+      '/settings/accounts/a_ming_old/files',
       'super-admin',
       async (page) => {
         await page.getByRole('button', { name: tr('Turn on the backup of files') }).click()
-        for (let i = 0; i < 3; i += 1) {
+        await expect(page.getByRole('button', { name: tr('Next', {}, 'step') })).toBeVisible()
+      },
+    ],
+    [
+      'files-enable',
+      '/settings/accounts/a_ming_old/files',
+      'super-admin',
+      async (page) => {
+        await page.getByRole('button', { name: tr('Turn on the backup of files') }).click()
+        for (let i = 0; i < 2; i += 1) {
           await page.getByRole('button', { name: tr('Next', {}, 'step') }).click()
           await page.waitForTimeout(150)
         }
@@ -102,6 +112,7 @@ export const filesShots: ShotList = {
     'files-preview',
     'files-trash',
     'files-account',
+    'files-enable-start',
     'files-enable',
     'files-search',
   ],

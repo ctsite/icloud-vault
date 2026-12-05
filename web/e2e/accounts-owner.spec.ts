@@ -8,6 +8,11 @@ const languages: [string, Translate, string][] = [
   ['English', enT, 'en-US'],
 ]
 
+/** The viewers' card: its heading carries their count. */
+function viewersRegion(page: Page, tr: Translate) {
+  return page.getByRole('region', { name: new RegExp(`^${tr('Viewers')}`) }).first()
+}
+
 function region(page: Page, name: string) {
   return page.getByRole('region', { name, exact: true }).first()
 }
@@ -31,8 +36,10 @@ for (const [language, tr, locale] of languages) {
     }) => {
       await open(page, '/settings/accounts/a_hua', 'admin')
       await page.getByRole('tab', { name: tr('Who can see it') }).click()
-      const viewers = region(page, tr('Who can see it'))
-      await viewers.getByRole('button', { name: tr('Change owner…') }).click()
+      const viewers = viewersRegion(page, tr)
+      await region(page, tr('Owner'))
+        .getByRole('button', { name: tr('Change owner…') })
+        .click()
       const dialog = page.getByRole('dialog', {
         name: tr('Change the owner of {account}', { account: "Hua's iCloud" }),
       })
@@ -41,11 +48,13 @@ for (const [language, tr, locale] of languages) {
       await expect(
         dialog.getByText(
           tr(
-            '{name} becomes the owner. {previous} stays as a viewer and still sees the photos; remove them as a viewer afterwards if they should not. This is written to the audit log.',
+            '{name} becomes the owner and sees the photos and files; {previous} stays as a viewer. Remove them as a viewer afterwards if they should not see it.',
             { name: 'Qiang Wang', previous: 'Hua Wang' },
           ),
         ),
       ).toBeVisible()
+      // The account folder is the owner's default, so it moves into Qiang's folder.
+      await expect(dialog).toContainText('/icloud/qiang/hua.wang@example.com')
       await scan(page)
       await dialog.getByRole('button', { name: tr('Make owner') }).click()
       await expect(
@@ -59,9 +68,7 @@ for (const [language, tr, locale] of languages) {
       const after = await account(page, 'a_hua')
       expect(after.owner?.id).toBe('u_qiang')
       expect(after.viewers.map((v) => v.id)).toContain('u_hua')
-      await expect(viewers.getByRole('listitem').filter({ hasText: 'Hua Wang' })).toContainText(
-        tr('Viewer'),
-      )
+      await expect(viewers.getByRole('listitem').filter({ hasText: 'Hua Wang' })).toBeVisible()
       // The audit log words it as the server does.
       await page.goto('/settings/audit')
       await expect(
@@ -82,7 +89,7 @@ test.describe('another owner for an iCloud account', () => {
   test('works with the keyboard alone, and Escape gives focus back', async ({ page }) => {
     await open(page, '/settings/accounts/a_dad', 'super-admin')
     await page.getByRole('tab', { name: zhT('Who can see it') }).click()
-    const change = region(page, zhT('Who can see it')).getByRole('button', {
+    const change = region(page, zhT('Owner')).getByRole('button', {
       name: zhT('Change owner…'),
     })
     await change.focus()
@@ -115,7 +122,7 @@ test.describe('another owner for an iCloud account', () => {
   }) => {
     await open(page, '/settings/accounts/a_hua', 'user')
     await page.getByRole('tab', { name: zhT('Who can see it') }).click()
-    await expect(region(page, zhT('Who can see it'))).toBeVisible()
+    await expect(region(page, zhT('Owner'))).toBeVisible()
     await expect(page.getByRole('button', { name: zhT('Change owner…') })).toHaveCount(0)
     const status = await page.evaluate(async () => {
       const session = (await (await fetch('/api/v1/session')).json()) as { csrfToken: string }
@@ -137,24 +144,24 @@ test.describe('another owner for an iCloud account', () => {
       .getByRole('link', { name: "Ming's iCloud" })
       .click()
     await page.getByRole('tab', { name: zhT('Who can see it') }).click()
-    const viewers = region(page, zhT('Who can see it'))
-    await expect(viewers.getByText(zhT('No owner'), { exact: true })).toBeVisible()
+    const owner = region(page, zhT('Owner'))
+    await expect(owner.getByText(zhT('No owner'), { exact: true })).toBeVisible()
     await scan(page)
-    await viewers.getByRole('button', { name: zhT('Choose an owner…') }).click()
+    await owner.getByRole('button', { name: zhT('Choose an owner…') }).click()
     const dialog = page.getByRole('dialog', {
       name: zhT('Choose an owner for {account}', { account: "Ming's iCloud" }),
     })
-    await dialog.getByRole('radio', { name: zhT('{name} (you)', { name: 'Ming Wang' }) }).check()
+    // Nobody makes themself the owner: the super administrator isn't in the list.
+    await expect(dialog.getByRole('radio', { name: 'Ming Wang' })).toHaveCount(0)
+    await dialog.getByRole('radio', { name: 'Hua Wang' }).check()
     await expect(
       dialog.getByText(
-        zhT('{name} becomes the owner. This is written to the audit log.', {
-          name: zhT('{name} (you)', { name: 'Ming Wang' }),
-        }),
+        zhT('{name} becomes the owner and sees the photos and files.', { name: 'Hua Wang' }),
       ),
     ).toBeVisible()
     await dialog.getByRole('button', { name: zhT('Make owner') }).click()
-    await expect(viewers.getByText(zhT('Owner'), { exact: true })).toBeVisible()
-    expect((await account(page, 'a_ming')).owner?.id).toBe('u_ming')
+    await expect(owner.getByText('Hua Wang')).toBeVisible()
+    expect((await account(page, 'a_ming')).owner?.id).toBe('u_hua')
   })
 })
 

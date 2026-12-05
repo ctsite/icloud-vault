@@ -518,7 +518,7 @@ export function TurnOffAndRemove({
       <TurnOffDialog account={account} {...dialogs.props('off')} />
       <RemoveAccountDialog
         account={account}
-        backupPath={account.backupFolder.path}
+        backupPath={account.folder.path ?? account.backupFolder.path}
         {...dialogs.props('remove')}
         onRemoved={onRemoved}
       />

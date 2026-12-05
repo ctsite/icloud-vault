@@ -61,7 +61,7 @@ export async function pastCode(page: Page, tr: Translate, appleId = apple.id) {
 
 export async function toFolder(page: Page, tr: Translate) {
   await pastCode(page, tr)
-  await expect(heading(page, tr, 'Choose a backup folder')).toBeVisible()
+  await expect(heading(page, tr, 'Account folder')).toBeVisible()
 }
 
 export async function toOptions(page: Page, tr: Translate) {
