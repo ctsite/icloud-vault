@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+  <url>
+    <loc>https://icloud-vault.ctsite.cc/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://icloud-vault.ctsite.cc/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://icloud-vault.ctsite.cc/zh-Hant/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://icloud-vault.ctsite.cc/"/>
+    <video:video>
+      <video:thumbnail_loc>https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.jpg</video:thumbnail_loc>
+      <video:title>Vault for iCloud in 30 seconds</video:title>
+      <video:description>Your family's iCloud photos, backed up at home: Vault for iCloud keeps the photos, iCloud Drive files and shared albums of every family member on your own storage, and a photo deleted in iCloud stays safe in your vault. Free, open source and self-hosted, with Docker or on a QNAP NAS.</video:description>
+      <video:content_loc>https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.mp4</video:content_loc>
+      <video:duration>30</video:duration>
+      <video:publication_date>2026-12-13T00:00:00+08:00</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://icloud-vault.ctsite.cc/zh-Hant/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://icloud-vault.ctsite.cc/"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://icloud-vault.ctsite.cc/zh-Hant/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://icloud-vault.ctsite.cc/"/>
+    <video:video>
+      <video:thumbnail_loc>https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.jpg</video:thumbnail_loc>
+      <video:title>30 秒看懂 Vault for iCloud</video:title>
+      <video:description>全家的 iCloud 照片備份在家裡：Vault for iCloud 把每位家人的照片、iCloud 雲碟的檔案與共享的相簿存在你自己的儲存空間，在 iCloud 上刪掉的照片也還留在保管庫裡。以 Docker 或在 QNAP NAS 上自行架設，免費開源。</video:description>
+      <video:content_loc>https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.mp4</video:content_loc>
+      <video:duration>30</video:duration>
+      <video:publication_date>2026-12-13T00:00:00+08:00</video:publication_date>
+    </video:video>
+  </url>
+  <url>
+    <loc>https://icloud-vault.ctsite.cc/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://icloud-vault.ctsite.cc/privacy"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://icloud-vault.ctsite.cc/zh-Hant/privacy"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://icloud-vault.ctsite.cc/privacy"/>
+  </url>
+  <url>
+    <loc>https://icloud-vault.ctsite.cc/zh-Hant/privacy</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://icloud-vault.ctsite.cc/privacy"/>
+    <xhtml:link rel="alternate" hreflang="zh-Hant" href="https://icloud-vault.ctsite.cc/zh-Hant/privacy"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://icloud-vault.ctsite.cc/privacy"/>
+  </url>
+</urlset>

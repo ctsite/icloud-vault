@@ -162,6 +162,7 @@ scripts/container-test.sh -p icv-media       # one crate
 ```
 
 - The website is in [`web/`](web/README.md) (`npm run dev` runs it against a mock of the API).
+- The product site, [icloud-vault.ctsite.cc](https://icloud-vault.ctsite.cc/), is plain HTML in `site/`, with no build step.
 - The image: `docker build -t icloud-vault .` (BuildKit), or `scripts/build-image.sh --prebuilt`, which builds the parts in resource-limited containers first; `scripts/image-test.sh` tests an image.
 - `examples/webhook-tagger` is a small analysis service to start an integration from.
 - [CONTRIBUTING.md](CONTRIBUTING.md) says how to propose a change; [docs/releasing.md](docs/releasing.md) how a release is made.

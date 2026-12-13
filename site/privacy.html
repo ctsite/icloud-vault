@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<title>Vault for iCloud privacy policy</title>
+<meta name="description" content="What Vault for iCloud and this website do with your data: your photos stay on your own storage, and the program connects only to Apple, GitHub and the services you set up.">
+<link rel="canonical" href="https://icloud-vault.ctsite.cc/privacy">
+<link rel="alternate" hreflang="en" href="https://icloud-vault.ctsite.cc/privacy">
+<link rel="alternate" hreflang="zh-Hant" href="https://icloud-vault.ctsite.cc/zh-Hant/privacy">
+<link rel="alternate" hreflang="x-default" href="https://icloud-vault.ctsite.cc/privacy">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F7F8F8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131617" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Vault for iCloud">
+<meta property="og:title" content="Vault for iCloud privacy policy">
+<meta property="og:description" content="Your photos stay on your own storage. The program connects only to Apple, GitHub and the services you set up; this website sets no cookies.">
+<meta property="og:url" content="https://icloud-vault.ctsite.cc/privacy">
+<meta property="og:image" content="https://icloud-vault.ctsite.cc/assets/icons/icon-512.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="The Vault for iCloud icon: a white dial on a teal square">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="zh_TW">
+<meta name="twitter:card" content="summary">
+<link rel="preload" href="assets/fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="assets/icons/favicon.svg" width="28" height="28" alt="">Vault for iCloud</a>
+    <nav class="nav" aria-label="Site">
+      <a href="./#features">Features</a>
+      <a href="./#how">How it works</a>
+      <a href="./#get">Get started</a>
+      <a href="https://github.com/ctsite/icloud-vault">GitHub</a>
+    </nav>
+    <nav class="lang-nav" aria-label="Language"><a href="privacy" hreflang="en" lang="en" aria-current="page">English</a> <a href="zh-Hant/privacy" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a></nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap">
+    <article class="doc">
+      <h1>Privacy</h1>
+      <p class="lead">Vault for iCloud runs on your own hardware. There is no Vault for iCloud account and no Vault for iCloud server: your photos, files and Apple sign-ins stay on the machine you install it on.</p>
+      <p class="small">Effective 13 December 2026. When this page changes, this date changes with it.</p>
+
+      <h2 id="program">The program</h2>
+      <p>Photos, videos and iCloud Drive files are stored as ordinary files in the backup folders you choose, and everything iCloud says about them is kept in a database on the same machine. The Apple sign-ins it keeps are encrypted with a key that also stays there. The names of the places photos were taken at are worked out with place data built into the program, so locations are not sent anywhere for that.</p>
+      <p>It connects to:</p>
+      <ul>
+        <li><strong>Apple</strong>, for the accounts you linked: the same web services icloud.com uses.</li>
+        <li><strong>GitHub’s API</strong> (api.github.com), to check for new releases: anonymously, with nothing about your installation besides its IP address. The check can be turned off on About and updates.</li>
+        <li>The <strong>notification channels and webhooks</strong> you set up, such as ntfy, email, Telegram or Discord.</li>
+        <li>The <strong>QNAP app</strong>’s manager, when the QNAP app installed it.</li>
+      </ul>
+      <p>Nothing else: no telemetry, no analytics, and no fonts or scripts from elsewhere in its website. Who can see which photos on that website, what is encrypted and what is left to you are described in <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/security.md">Privacy and security</a>.</p>
+
+      <h2 id="website">This website</h2>
+      <p>icloud-vault.ctsite.cc is a static site hosted on Cloudflare Pages. Cloudflare keeps standard logs of requests, including IP addresses, under its own policies.</p>
+      <p>The site sets no cookies, has no analytics or trackers and runs no scripts. Its fonts, pictures and video are served from this site. Links to GitHub take you to GitHub, under GitHub’s own privacy policy.</p>
+
+      <h2 id="contact">Contact</h2>
+      <p>Questions about privacy can go to the <a href="https://github.com/ctsite/icloud-vault/issues">issue tracker</a>. Security problems should be reported privately, through GitHub’s private vulnerability reporting on the repository’s Security tab, as <a href="https://github.com/ctsite/icloud-vault/blob/main/SECURITY.md">SECURITY.md</a> describes.</p>
+    </article>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <nav class="links" aria-label="More">
+      <a href="https://github.com/ctsite/icloud-vault">Source code</a>
+      <a href="https://github.com/ctsite/icloud-vault/releases">Releases</a>
+      <a href="https://github.com/ctsite/icloud-vault#documentation">Documentation</a>
+      <a href="https://github.com/ctsite/icloud-vault/issues">Report a problem</a>
+      <a href="privacy">Privacy</a>
+    </nav>
+    <nav class="family" aria-label="More from ctsite.cc">
+      <p class="family-title"><a href="https://www.ctsite.cc/">More from ctsite.cc</a></p>
+      <ul>
+        <li><a href="https://turnout.ctsite.cc/"><strong>Turnout</strong> WireGuard VPN client for Mac and Windows</a></li>
+        <li><a href="https://inputweave.ctsite.cc/"><strong>InputWeave</strong> One keyboard and mouse for every computer on your desk</a></li>
+        <li><a href="https://peaberry.ctsite.cc/"><strong>Peaberry</strong> Keeps your Mac awake while AI agents work</a></li>
+        <li><a href="https://wata.ctsite.cc/"><strong>Wata</strong> Water reminders for iPhone and Apple Watch</a></li>
+        <li><a href="https://www.ctsite.cc/#smart-home"><strong>Homebridge plugins</strong> Daikin, Hitachi, Panasonic and Roborock in Apple Home</a></li>
+        <li><a href="https://developers.homebridge.io/qnap-homebridge-manager/"><strong>QNAP Homebridge Manager</strong> Several Homebridges on one QNAP NAS</a></li>
+      </ul>
+    </nav>
+    <div class="legal">
+      <p>© 2026 tasict. Free and open source under the MIT or Apache-2.0 license.</p>
+      <p>Vault for iCloud is not affiliated with, endorsed by or sponsored by Apple Inc. or QNAP Systems, Inc. Apple, iCloud, iPhone, iPad and Mac are trademarks of Apple Inc., registered in the U.S. and other countries. QNAP and QTS are trademarks of QNAP Systems, Inc.</p>
+      <p>Set in Instrument Sans by the Instrument Sans Project Authors, under the <a href="assets/fonts/OFL.txt">SIL Open Font License</a>.</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

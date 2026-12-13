@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://icloud-vault.ctsite.cc/sitemap.xml

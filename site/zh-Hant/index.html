@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<title>Vault for iCloud：把全家的 iCloud 照片備份到自己的 NAS</title>
+<meta name="description" content="把全家 Apple ID 的 iCloud 照片與 iCloud 雲碟備份到自己的 NAS 或伺服器，在私人的相簿網站上瀏覽。自行架設，免費開源。">
+<link rel="canonical" href="https://icloud-vault.ctsite.cc/zh-Hant/">
+<link rel="alternate" hreflang="en" href="https://icloud-vault.ctsite.cc/">
+<link rel="alternate" hreflang="zh-Hant" href="https://icloud-vault.ctsite.cc/zh-Hant/">
+<link rel="alternate" hreflang="x-default" href="https://icloud-vault.ctsite.cc/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F7F8F8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131617" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../assets/icons/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../assets/icons/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Vault for iCloud">
+<meta property="og:title" content="Vault for iCloud：把全家的 iCloud 照片備份到自己的 NAS">
+<meta property="og:description" content="全家的 iCloud 照片與檔案備份在家裡，在私人的相簿網站上瀏覽。自行架設，免費開源。">
+<meta property="og:url" content="https://icloud-vault.ctsite.cc/zh-Hant/">
+<meta property="og:image" content="https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="720">
+<meta property="og:image:alt" content="一家人用手機拍照的插畫：照片上傳到 iCloud，再存到書架上的 NAS，下方寫著：Your family's iCloud photos, backed up at home.">
+<meta property="og:locale" content="zh_TW">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="../assets/fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Vault for iCloud",
+  "alternateName": "icloud-vault",
+  "description": "把全家 Apple ID 的 iCloud 照片與 iCloud 雲碟備份到自己的 NAS 或伺服器，在私人的相簿網站上瀏覽。自行架設，免費開源。",
+  "url": "https://icloud-vault.ctsite.cc/zh-Hant/",
+  "image": "https://icloud-vault.ctsite.cc/assets/icons/icon-512.png",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Docker (Linux, amd64 or arm64), QNAP QTS 5.0 or later (x86_64)",
+  "inLanguage": "zh-Hant",
+  "license": ["https://opensource.org/license/mit", "https://www.apache.org/licenses/LICENSE-2.0"],
+  "isAccessibleForFree": true,
+  "publisher": {
+    "@type": "Organization",
+    "name": "ctsite.cc",
+    "url": "https://www.ctsite.cc/"
+  },
+  "video": {
+    "@type": "VideoObject",
+    "name": "30 秒看懂 Vault for iCloud",
+    "description": "全家的 iCloud 照片備份在家裡：Vault for iCloud 把每位家人的照片、iCloud 雲碟的檔案與共享的相簿存在你自己的儲存空間，在 iCloud 上刪掉的照片也還留在保管庫裡。以 Docker 或在 QNAP NAS 上自行架設，免費開源。",
+    "thumbnailUrl": "https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.jpg",
+    "contentUrl": "https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.mp4",
+    "uploadDate": "2026-12-13T00:00:00+08:00",
+    "duration": "PT30S",
+    "inLanguage": "en"
+  }
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">跳到內容</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="../assets/icons/favicon.svg" width="28" height="28" alt="">Vault for iCloud</a>
+    <nav class="nav" aria-label="網站">
+      <a href="#features">功能</a>
+      <a href="#how">運作方式</a>
+      <a href="#get">開始使用</a>
+      <a href="https://github.com/ctsite/icloud-vault">GitHub</a>
+    </nav>
+    <nav class="lang-nav" aria-label="語言"><a href="../" hreflang="en" lang="en">English</a> <a href="./" hreflang="zh-Hant" lang="zh-Hant" aria-current="page">繁體中文</a></nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap">
+      <div class="text">
+        <p class="eyebrow">自行架設・免費開源</p>
+        <h1><span class="phrase">全家的 iCloud 照片，</span><span class="phrase">備份在家裡。</span></h1>
+        <p class="lead">Vault for iCloud 把全家每個 Apple ID 的照片與 iCloud 雲碟檔案存在你自己的儲存空間，每個人在私人的相簿網站上看自己的照片，也能釋出 iCloud 空間，一張都不會少。</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="#get">開始使用</a>
+          <a class="btn btn-line" href="https://github.com/ctsite/icloud-vault">GitHub 上的原始碼</a>
+        </div>
+        <p class="small note">一個 Docker 容器，支援 amd64 與 arm64，另有 QNAP NAS 的 App。這是獨立的專案，和 Apple 沒有關係。</p>
+      </div>
+      <figure class="hero-shot">
+        <div class="frame"><img src="../assets/img/overview.png" width="1600" height="1010" fetchpriority="high" alt="一家人四個 iCloud 帳號的照片時間軸，分別在電腦與手機上"></div>
+        <figcaption>網站的示意圖，人物與照片都是虛構的。</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="video">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>30 秒看懂 Vault for iCloud</h2>
+        <p>全家的 iCloud 照片，備份在家裡；每位家人的照片、iCloud 雲碟的檔案與共享的相簿都在；在 iCloud 上刪掉的照片，在保管庫裡還好好的。</p>
+      </div>
+      <figure class="film">
+        <div class="frame">
+          <video controls playsinline preload="none" width="1920" height="1080" poster="../assets/video/vault-for-icloud.jpg">
+            <source src="../assets/video/vault-for-icloud.mp4" type="video/mp4">
+            <a href="../assets/video/vault-for-icloud.mp4">觀看 Vault for iCloud 的 30 秒影片（MP4）</a>
+          </video>
+        </div>
+        <figcaption>影片長 30 秒，字幕為英文。</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="features">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>iCloud 裡的一切，存在你自己的空間</h2>
+        <p>每個人連結自己的 Apple ID。每張照片的每個版本都會下載下來，與 iCloud 的總和檢查碼比對，再以一般的資料夾存放，每個帳號一個資料夾、依日期排列。不管這個程式以後怎樣，檔案都是你的。</p>
+      </div>
+      <div class="features">
+        <div class="feature">
+          <div class="copy">
+            <h3>保管庫，不是鏡像</h3>
+            <p>在 iCloud 上刪除的照片，這裡照樣留著：在原本的相簿、時間軸與搜尋裡，和以前一樣。「最近從 iCloud 刪除的」列出近 30 天在 iCloud 上刪除的照片，想在這裡也刪掉時可以處理；從保管庫移除的照片會先在垃圾桶放 30 天。改成鏡像模式的帳號，則會跟著 iCloud 刪除。</p>
+          </div>
+          <figure class="frame"><img src="../assets/img/vault.png" width="1440" height="1005" loading="lazy" alt="保管庫頁面：iCloud 已釋出 128 GB，9,412 張照片與 214 個檔案只在這裡，依帳號列出，還有釋出 iCloud 空間、查看最近在 iCloud 刪除的項目與清空垃圾桶的入口"></figure>
+        </div>
+        <div class="feature">
+          <div class="copy">
+            <h3>安全地釋出 iCloud 空間</h3>
+            <p>iCloud 滿了的時候，依時間與類型挑選照片，先看清楚會發生什麼，再輸入照片張數與你的密碼。只有已經下載並驗證過的照片能選。它們會移到 iCloud 的「最近刪除」，iCloud 30 天後才清除，而保管庫裡一直都在。也可以先試跑，只列出照片、不搬動任何東西。</p>
+          </div>
+          <figure class="frame"><img src="../assets/img/free-up-icloud-storage.png" width="1440" height="1075" loading="lazy" alt="挑選要移出 iCloud 的照片：一年以上的 2,148 張、38.3 GB，以及目前還不能選的照片與原因"></figure>
+        </div>
+        <div class="feature">
+          <div class="copy">
+            <h3>iCloud 對每張照片知道的一切</h3>
+            <p>原始檔、編輯後的版本與 Live Photo 的影片，都和 iCloud 的總和檢查碼比對過；日期與時區、相機、標題與說明、關鍵字與相簿。在某個地方拍的照片會標上地名，在你自己的機器上算出來，位置不會送到任何地方。你在「照片」裡命名的人物也一起帶過來，搜尋名字就能找到他們的照片。</p>
+          </div>
+          <figure class="frame"><img src="../assets/img/viewer.png" width="1440" height="900" loading="lazy" alt="在檢視器打開的照片，顯示日期、地點、相機、關鍵字、相簿、整合加上的標籤，以及驗證過的原始檔、編輯版與 Live Photo 檔案"></figure>
+        </div>
+        <div class="feature">
+          <div class="copy">
+            <h3>和 iCloud 一樣的相簿</h3>
+            <p>相簿與資料夾照 iCloud 的順序與封面排列；iCloud 共享的相簿與共享圖庫；影片、Live Photo、自拍、螢幕截圖、全景與其他媒體類型。已隱藏的照片要輸入密碼才看得到。</p>
+          </div>
+          <figure class="frame"><img src="../assets/img/albums.png" width="1440" height="1090" loading="lazy" alt="相簿頁面：家人的相簿與資料夾和它們的封面，以及 iCloud 共享圖庫"></figure>
+        </div>
+        <div class="feature">
+          <div class="copy">
+            <h3>iCloud 雲碟也一起</h3>
+            <p>為某個帳號打開後，它的 iCloud 雲碟會逐個資料夾備份，可以瀏覽、預覽與下載，也能把整個資料夾打包成 ZIP 下載。檔案在 iCloud 上變更時，變更前的版本會保留 30 天。</p>
+          </div>
+          <figure class="frame"><img src="../assets/img/files.png" width="1440" height="930" loading="lazy" alt="iCloud 雲碟的一個資料夾，以及一個 PDF 的詳細資訊：存放位置、總和檢查碼與先前的版本"></figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="how">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>運作方式</h2>
+      </div>
+      <ol class="steps">
+        <li><h3>連結 Apple ID</h3><p>在網站上登入 Apple，輸入 iPhone、iPad 或 Mac 上顯示的驗證碼。每個人可以連結自己的帳號。</p></li>
+        <li><h3>全部下載</h3><p>每張照片的每個版本，之後依排程只下載新的：預設一天一次。</p></li>
+        <li><h3>瀏覽、搜尋與下載</h3><p>在電腦或手機上都可以。iCloud 滿了的時候，把已經安全備份的照片移出 iCloud，留在這裡。</p></li>
+      </ol>
+      <p class="only-reads">Vault for iCloud 只讀取 iCloud。唯一的例外是「釋出 iCloud 空間」：由你自己啟動、只處理你自己的帳號，而且要確認三次。</p>
+    </div>
+  </section>
+
+  <section class="band" id="more">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>還有</h2>
+      </div>
+      <div class="facts">
+        <div class="fact"><h3>使用者與權限</h3><p>每個人只看得到自己的 iCloud 帳號與分享給他的帳號，管理者也一樣。最高管理者可以登入為其他使用者，並記在稽核紀錄裡。登入用密碼加驗證器 App，或用 Passkey。</p></div>
+        <div class="fact"><h3>通知</h3><p>Apple ID 需要重新登入，或同步有事要回報時，會在網站上通知，也能經 ntfy、email、Telegram、Discord 或 webhook 送出。</p></div>
+        <div class="fact"><h3>整合</h3><p>有新照片時通知其他服務，也讓它們把自己的資訊（標籤、描述、臉孔）寫回目錄。</p></div>
+        <div class="fact"><h3>升級</h3><p>新版本會在網站上提示；在 QNAP 上或掛載了 Docker socket 時由網站自己安裝，其他情況則列出要執行的兩道指令。</p></div>
+        <div class="fact"><h3>英文與繁體中文</h3><p>網站本身，以及替照片標上的地名：國家、地區、城市或區。</p></div>
+        <div class="fact"><h3>開放原始碼</h3><p>以 Rust 寫成，網站用 React。免費，採用 MIT 或 Apache-2.0 授權，任你選擇。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="before">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>開始之前</h2>
+        <p>這些限制來自 iCloud 的運作方式，值得先知道。</p>
+      </div>
+      <ul class="limits">
+        <li><strong>Apple 沒有提供 iCloud 照片的公開 API。</strong>和其他同類工具一樣，Vault for iCloud 使用和 icloud.com 相同的網路服務，Apple 可能隨時更動。</li>
+        <li><strong>不支援開啟「進階資料保護」的帳號。</strong>這類帳號的照片無法經網頁版 iCloud 讀取，而且必須開啟「在網頁上取用 iCloud 資料」。</li>
+        <li><strong>Apple ID 需要一台受信任的裝置</strong>（iPhone、iPad 或 Mac）來收驗證碼。只用簡訊收驗證碼，或用安全密鑰登入的帳號，目前還不能連結。</li>
+        <li><strong>需要容得下整個圖庫的空間</strong>，另加一些放縮圖與預覽。</li>
+      </ul>
+      <p class="license-line">詳細說明見 <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/accounts.md" hreflang="en">iCloud accounts</a>（英文）。</p>
+    </div>
+  </section>
+
+  <section class="band" id="get">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>開始使用</h2>
+        <p>在任何伺服器上用 Docker 執行，或在 QNAP NAS 上安裝 App。接著打開它的網站，輸入設定碼、建立第一位管理者，再連結 iCloud 帳號。</p>
+      </div>
+      <div class="ways">
+        <div class="way">
+          <h3>Docker</h3>
+          <p>同一個映像檔支援 amd64 與 arm64。用 Docker Compose 或 <code>docker run</code>，準備三個資料夾：一個放資料庫、一個放縮圖與預覽、一個放備份本身。</p>
+          <pre><code>docker compose up -d</code></pre>
+          <a class="btn btn-primary" href="https://github.com/ctsite/icloud-vault/blob/main/docs/installation.md" hreflang="en">安裝說明（英文）</a>
+        </div>
+        <div class="way">
+          <h3>QNAP NAS</h3>
+          <p>在 QTS 5.0 以上（x86_64），QNAP 的 App 透過 Container Station 安裝 Vault for iCloud，並在 QTS 桌面上的頁面管理它：網站的位址、是否在執行、紀錄與升級。</p>
+          <a class="btn btn-primary" href="https://github.com/ctsite/icloud-vault-qnap" hreflang="en">QNAP 的 App</a>
+        </div>
+      </div>
+      <p class="small license-line"><a href="https://github.com/ctsite/icloud-vault/releases">版本</a> · <a href="https://github.com/ctsite/icloud-vault#documentation" hreflang="en">文件（英文）</a> · <a href="https://github.com/ctsite/icloud-vault/blob/main/CHANGELOG.md" hreflang="en">更新紀錄（英文）</a></p>
+    </div>
+  </section>
+
+  <section class="band" id="faq">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>常見問題</h2>
+      </div>
+      <div class="faq">
+        <div><h3>這是備份還是同步？</h3><p>是備份，上面再加一個相簿網站。預設不跟著 iCloud 刪除，所以可以放心釋出 iCloud 空間。想跟著刪除的話，可以為個別帳號打開鏡像模式。</p></div>
+        <div><h3>如果這個專案不再維護，我的照片會怎樣？</h3><p>不會怎樣。照片與檔案都是一般的檔案，依日期放在你自己磁碟上的資料夾裡。目錄提供搜尋與相簿，但檔案本身不依賴這個程式。</p></div>
+        <div><h3>它完成到什麼程度？</h3><p>還沒到 1.0 版：可以用、作者每天在用，也還在改。把唯一的一份資料交給它之前，先讀安裝與疑難排解的說明；而且和任何備份一樣，它本來就不該是唯一的一份。</p></div>
+        <div><h3>這是 Apple 做的嗎？</h3><p>不是。Vault for iCloud 是獨立的專案，和 Apple Inc. 沒有關係，也沒有得到 Apple 的認可或贊助。</p></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <nav class="links" aria-label="更多">
+      <a href="https://github.com/ctsite/icloud-vault">原始碼</a>
+      <a href="https://github.com/ctsite/icloud-vault/releases">版本</a>
+      <a href="https://github.com/ctsite/icloud-vault#documentation" hreflang="en">文件</a>
+      <a href="https://github.com/ctsite/icloud-vault/issues">回報問題</a>
+      <a href="privacy">隱私權</a>
+    </nav>
+    <nav class="family" aria-label="ctsite.cc 的其他產品">
+      <p class="family-title"><a href="https://www.ctsite.cc/" hreflang="en">ctsite.cc 的其他產品</a></p>
+      <ul>
+        <li><a href="https://turnout.ctsite.cc/zh-Hant/"><strong>Turnout</strong> Mac 與 Windows 的 WireGuard VPN 用戶端</a></li>
+        <li><a href="https://inputweave.ctsite.cc/zh-Hant/"><strong>InputWeave</strong> 一組鍵盤滑鼠，控制桌上的每一台電腦</a></li>
+        <li><a href="https://peaberry.ctsite.cc/zh-Hant/"><strong>Peaberry</strong> AI agent 還在工作，Mac 就不睡</a></li>
+        <li><a href="https://wata.ctsite.cc/zh-Hant/"><strong>Wata</strong> iPhone 與 Apple Watch 的喝水提醒</a></li>
+        <li><a href="https://www.ctsite.cc/#smart-home" hreflang="en"><strong>Homebridge 外掛</strong> 把 Daikin、Hitachi、Panasonic、Roborock 帶進 Apple 家庭</a></li>
+        <li><a href="https://developers.homebridge.io/qnap-homebridge-manager/" hreflang="en"><strong>QNAP Homebridge Manager</strong> 一台 QNAP NAS 跑好幾個 Homebridge</a></li>
+      </ul>
+    </nav>
+    <div class="legal">
+      <p>© 2026 tasict。免費開源，採用 MIT 或 Apache-2.0 授權。</p>
+      <p>Vault for iCloud 和 Apple Inc. 與 QNAP Systems, Inc. 沒有關係，也沒有得到它們的認可或贊助。Apple、iCloud、iPhone、iPad 與 Mac 是 Apple Inc. 在美國及其他國家註冊的商標。QNAP 與 QTS 是 QNAP Systems, Inc. 的商標。</p>
+      <p>英文字體為 Instrument Sans Project Authors 的 Instrument Sans，採用 <a href="../assets/fonts/OFL.txt">SIL Open Font License</a>。</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
