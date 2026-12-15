@@ -1,7 +1,8 @@
 //! Checking the vault's files again, as a sync does at its end: what a
 //! verdict changes, the byte budget, accounts whose folders are moving,
-//! files that change while they are checked, and the statements a batch
-//! costs. `recheck_perf.rs` measures it on a large catalog.
+//! files that change while they are checked, the statements a batch
+//! costs, and checking again on request the files that can no longer be
+//! retrieved from iCloud. `recheck_perf.rs` measures it on a large catalog.
 
 mod common;
 
@@ -14,7 +15,7 @@ use icv_catalog::{
     MoveCause, NewFolderMove, Readiness, RunStatus, StatementCounts,
 };
 use icv_engine::hooks::{HookFuture, HookPoint, Hooks};
-use icv_engine::{Engine, FileSessionStore, SyncMode, VerifyReport};
+use icv_engine::{Engine, EngineError, FileSessionStore, SyncMode, VerifyReport};
 use sha2::{Digest, Sha256};
 
 /// Confirmed long ago, and the time the checks below count as recent.
@@ -353,8 +354,7 @@ fn a_file_that_changes_while_it_is_checked_keeps_what_changed_it() {
                 .unwrap()
                 .record_verification(
                     file,
-                    false,
-                    Some("verification: missing"),
+                    Some(icv_catalog::CheckProblem::Missing),
                     icv_catalog::time::now_ms(),
                 )
                 .unwrap();
@@ -495,4 +495,125 @@ fn a_file_whose_item_goes_to_the_trash_while_it_is_checked_gets_its_verdict() {
     for (f, _) in &files {
         assert_eq!(file_state(&h, *f).0, "pending");
     }
+}
+
+#[test]
+fn files_no_longer_in_icloud_are_checked_again_on_request() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 3);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    h.fake.expunge(&a[0]);
+    h.fake.expunge(&a[1]);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
+    conn.execute(
+        "UPDATE asset_files SET verified_at = ?1 WHERE destination = 'backup'",
+        [LONG_AGO],
+    )
+    .unwrap();
+    let files: Vec<(FileId, String)> = conn
+        .prepare("SELECT id, local_path FROM asset_files WHERE destination = 'backup' ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let by_name = |n: &str| files.iter().find(|f| f.1.ends_with(n)).unwrap().clone();
+    let (hurt, hurt_path) = by_name("IMG_0000.HEIC");
+    let (lost, lost_path) = by_name("IMG_0001.HEIC");
+    let good = std::fs::read(h.backup.join(&hurt_path)).unwrap();
+    damage(&h, &hurt_path);
+    std::fs::remove_file(h.backup.join(&lost_path)).unwrap();
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let r = recheck(&h, &engine, 100, u64::MAX);
+    assert_eq!(r.unrecoverable, 2, "{r:?}");
+    let health = |h: &Harness| {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .account_health(h.account, RECENT)
+            .unwrap()
+            .photos
+    };
+    assert_eq!(health(&h).unrecoverable, 2);
+    // Refused while other work holds the account.
+    let hold = engine.hold(h.account).unwrap();
+    assert!(matches!(
+        rt.block_on(engine.recheck_unrecoverable(h.account, 100, u64::MAX)),
+        Err(EngineError::Busy)
+    ));
+    drop(hold);
+    // Within the limits: the longest known first, the rest remain.
+    let r = rt
+        .block_on(engine.recheck_unrecoverable(h.account, 1, u64::MAX))
+        .unwrap();
+    assert_eq!((r.report.checked, r.remaining), (1, 1), "{r:?}");
+    // One is put back from a backup of the NAS: it leaves the list; the
+    // other is still missing and stays.
+    std::fs::write(h.backup.join(&hurt_path), &good).unwrap();
+    let r = rt
+        .block_on(engine.recheck_unrecoverable(h.account, 100, u64::MAX))
+        .unwrap();
+    assert_eq!(
+        (
+            r.report.checked,
+            r.report.ok,
+            r.report.missing,
+            r.report.unrecoverable
+        ),
+        (2, 1, 1, 1),
+        "{r:?}"
+    );
+    assert_eq!(r.remaining, 0);
+    let (state, at, error) = file_state(&h, hurt);
+    assert_eq!((state.as_str(), error), ("verified", None));
+    assert!(at.is_some_and(|t| t > RECENT));
+    assert_eq!(
+        file_state(&h, lost).2.as_deref(),
+        Some("verification: missing; no longer in iCloud")
+    );
+    let f = health(&h);
+    assert_eq!((f.unrecoverable, f.intact), (1, 2));
+}
+
+#[test]
+fn checking_again_on_request_waits_for_moving_folders() {
+    let (h, files) = synced(1);
+    let cat = h.catalog();
+    cat.writer()
+        .unwrap()
+        .record_verification(
+            files[0].0,
+            Some(icv_catalog::CheckProblem::Missing),
+            icv_catalog::time::now_ms(),
+        )
+        .unwrap();
+    let to = h.dir.path().join("icloud").join("elsewhere");
+    let m = cat
+        .writer()
+        .unwrap()
+        .request_folder_move(
+            &Actor::system(),
+            &NewFolderMove {
+                account: h.account,
+                cause: MoveCause::Upgrade,
+                to: Folders::of_base(to.to_str().unwrap()),
+                to_custom: false,
+                plan_seq: 0,
+                plan_group: 0,
+                not_before: 0,
+                owner_before: None,
+                owner_after: None,
+            },
+            0,
+        )
+        .unwrap();
+    cat.writer().unwrap().start_folder_move(m, 0).unwrap();
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    assert!(matches!(
+        rt.block_on(engine.recheck_unrecoverable(h.account, 100, u64::MAX)),
+        Err(EngineError::FolderMoving)
+    ));
 }

@@ -80,7 +80,7 @@ pub use schedule::{Cron, Schedule, Window};
 pub use scheduler::Scheduler;
 pub use session::{FileSessionStore, SessionStore};
 pub use sync::{DryRunPlan, LibraryReport, SyncMode, SyncReport, SyncRequest, WalkKind};
-pub use verify::VerifyReport;
+pub use verify::{RecheckReport, VerifyReport};
 
 /// The engine. Cheap to clone; clones share everything.
 #[derive(Clone)]

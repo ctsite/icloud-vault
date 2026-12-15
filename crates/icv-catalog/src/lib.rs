@@ -48,6 +48,7 @@ mod files;
 mod folders;
 mod free_space;
 mod fts;
+mod health;
 pub mod ids;
 mod impersonation;
 mod ingest;
@@ -110,6 +111,9 @@ pub use free_space::{
     FreeSpaceRun, KeptFile, NewFreeSpaceRun, NewRunItem, Readiness, RunItem, StateCount,
     UNSUPPORTED_FLAGS, item_state, run_state,
 };
+pub use health::{
+    AccountHealth, HealthFigures, ProblemCount, UnrecoverableFile, UnrecoverablePage,
+};
 pub use ids::*;
 pub use impersonation::{
     ActingEnd, END_ACTION as ACTING_END_ACTION, START_ACTION as ACTING_START_ACTION,
@@ -124,9 +128,9 @@ pub use list::{
     MediaTypes, PageAt,
 };
 pub use model::{
-    AccessRole, AccountStatus, Area, CkDatabase, DerivativeSource, DerivativeState, Destination,
-    DriveKind, FileKind, FileState, IcloudState, LibraryKind, MediaFlags, MediaKind, Purpose,
-    Realm, RetryPolicy, Role, SmartAlbum, TokenScope, TrashReason, VaultMode, VaultPolicy,
+    AccessRole, AccountStatus, Area, CheckProblem, CkDatabase, DerivativeSource, DerivativeState,
+    Destination, DriveKind, FileKind, FileState, IcloudState, LibraryKind, MediaFlags, MediaKind,
+    Purpose, Realm, RetryPolicy, Role, SmartAlbum, TokenScope, TrashReason, VaultMode, VaultPolicy,
 };
 pub use notifications::{Channel, Notification};
 pub use passkeys::{AddRefused, NewPasskey, Passkey, PasskeySummary};

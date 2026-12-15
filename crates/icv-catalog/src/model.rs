@@ -217,6 +217,29 @@ word_enum! {
 }
 
 word_enum! {
+    /// What checking a written file again found wrong with it.
+    CheckProblem {
+        /// It is not there.
+        Missing = "missing",
+        /// It is not of the recorded size.
+        Size = "size",
+        /// Its content is not the recorded one (another SHA-256).
+        Hash = "hash",
+    }
+}
+
+impl CheckProblem {
+    /// The file's error as recorded (`last_error`).
+    pub fn error(self) -> &'static str {
+        match self {
+            Self::Missing => "verification: missing",
+            Self::Size => "verification: size",
+            Self::Hash => "verification: hash",
+        }
+    }
+}
+
+word_enum! {
     /// What a derivative is for.
     Purpose {
         /// Grid thumbnail.

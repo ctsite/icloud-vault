@@ -130,6 +130,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "shared_albums",
         sql: include_str!("../migrations/0020_shared_albums.sql"),
     },
+    Migration {
+        version: 21,
+        name: "backup_health",
+        sql: include_str!("../migrations/0021_backup_health.sql"),
+    },
 ];
 
 /// The schema version this build writes.
@@ -680,6 +685,60 @@ mod tests {
             .unwrap();
         // Half signed in does not count.
         assert_eq!(got, vec![Some(500), None, None]);
+    }
+
+    #[test]
+    fn problems_found_by_earlier_checks_are_taken_over() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..20], None).unwrap();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, display_name, apple_id, backup_dir, layout_template,
+                 created_at, updated_at)
+             VALUES (1, 'A', 'a@example.invalid', '/b', '{yyyy}/{filename}', 0, 0);
+             INSERT INTO libraries (id, account_id, ck_database, zone_name, kind, created_at,
+                 updated_at)
+             VALUES (1, 1, 'private', 'PrimarySync', 'primary', 0, 0);
+             INSERT INTO masters (id, library_id, account_id, record_name, first_seen_at,
+                 updated_at)
+             VALUES (1, 1, 1, 'm1', 0, 0), (2, 1, 1, 'm2', 0, 0), (3, 1, 1, 'm3', 0, 0),
+                    (4, 1, 1, 'm4', 0, 0), (5, 1, 1, 'm5', 0, 0), (6, 1, 1, 'm6', 0, 0);
+             INSERT INTO asset_files (id, account_id, library_id, master_id, kind, destination,
+                 state, last_error, local_path, verified_at, created_at, updated_at)
+             VALUES
+                 (1, 1, 1, 1, 'original', 'backup', 'pending', 'verification: hash', 'a', NULL,
+                  0, 10),
+                 (2, 1, 1, 2, 'original', 'backup', 'verified',
+                  'verification: missing; no longer in iCloud', 'b', NULL, 0, 20),
+                 (3, 1, 1, 3, 'original', 'shared_albums', 'downloaded',
+                  'verification: size; no longer in iCloud', 'c', NULL, 0, 30),
+                 -- Downloaded again since, or another error took its place.
+                 (4, 1, 1, 4, 'original', 'backup', 'verified', NULL, 'd', 40, 0, 40),
+                 (5, 1, 1, 5, 'original', 'backup', 'failed', 'http 500', 'e', NULL, 0, 50),
+                 -- Confirmed again later.
+                 (6, 1, 1, 6, 'original', 'backup', 'verified', 'verification: hash', 'f', 60,
+                  0, 60);",
+        )
+        .unwrap();
+        migrate(&mut conn, MIGRATIONS, None).unwrap();
+        let got: Vec<(Option<String>, Option<i64>)> = conn
+            .prepare("SELECT check_problem, check_failed_at FROM asset_files ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                (Some("hash".to_owned()), Some(10)),
+                (Some("missing".to_owned()), Some(20)),
+                (Some("size".to_owned()), Some(30)),
+                (None, None),
+                (None, None),
+                (None, None),
+            ]
+        );
     }
 
     #[test]

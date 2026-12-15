@@ -24,8 +24,8 @@ use crate::events;
 use crate::ids::{AccountId, AssetId, DerivativeId, FileId, LibraryId, SyncRunId};
 use crate::ingest::{ApplyStats, Ctx, RemoteFile};
 use crate::model::{
-    Area, CkDatabase, DerivativeSource, DerivativeState, Destination, FileKind, FileState,
-    LibraryKind, MediaKind, Purpose, RetryPolicy, parse_word,
+    Area, CheckProblem, CkDatabase, DerivativeSource, DerivativeState, Destination, FileKind,
+    FileState, LibraryKind, MediaKind, Purpose, RetryPolicy, parse_word,
 };
 use crate::time::Day;
 
@@ -454,6 +454,9 @@ pub struct CheckFile {
     pub state: FileState,
     /// When it was last written.
     pub downloaded_at: Option<i64>,
+    /// What an earlier check found wrong with it, until it is confirmed
+    /// again or written anew.
+    pub problem: Option<CheckProblem>,
 }
 
 /// What became of the verdict of a check (see [`Writer::record_check`]).
@@ -463,9 +466,9 @@ pub enum CheckRecorded {
     Confirmed,
     /// The file did not match: it is queued for download again.
     Queued,
-    /// The file did not match and its item is no longer in iCloud: it
-    /// cannot be downloaded again, so it keeps its state, with the error
-    /// noted.
+    /// The file did not match and its item is no longer in iCloud (or its
+    /// shared album is no longer shared with the account): it cannot be
+    /// downloaded again, so it keeps its state, with the problem noted.
     Unrecoverable,
     /// Nothing was recorded: the file changed since it was read (written
     /// again, moved, removed, its state changed), or it matched but is not
@@ -729,10 +732,11 @@ fn with_layout_info(conn: &Connection, mut rows: Vec<LocalFile>) -> Result<Vec<L
 
 /// The columns [`check_file_from_row`] reads.
 const CHECK_FILE_COLUMNS: &str =
-    "SELECT id, account_id, destination, local_path, local_size, sha256, state, downloaded_at
+    "SELECT id, account_id, destination, local_path, local_size, sha256, state, downloaded_at,
+            check_problem
      FROM asset_files";
 
-fn check_file_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CheckFile> {
+pub(crate) fn check_file_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CheckFile> {
     let dest: String = r.get(2)?;
     let state: String = r.get(6)?;
     Ok(CheckFile {
@@ -744,6 +748,7 @@ fn check_file_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CheckFile> {
         sha256: r.get(5)?,
         state: parse_word(&state, FileState::parse)?,
         downloaded_at: r.get(7)?,
+        problem: r.get(8)?,
     })
 }
 
@@ -765,38 +770,53 @@ fn same_file_params(f: &CheckFile) -> [&dyn rusqlite::ToSql; 6] {
 
 /// Records that a written file no longer matches: queued for download
 /// again when its item is still in iCloud (`in_icloud`), otherwise left in
-/// its state with the error noted. Either way it is no longer confirmed.
+/// its state with the error noted. Either way it is no longer confirmed,
+/// and the problem is kept (found when it was first found, until the file
+/// is confirmed or written again).
 fn record_mismatch(
     conn: &Connection,
     file: FileId,
     in_icloud: bool,
-    error: Option<&str>,
+    problem: CheckProblem,
     now: i64,
 ) -> Result<usize> {
-    let error = error.unwrap_or("verification failed");
+    let error = problem.error();
     Ok(if in_icloud {
         conn.prepare_cached(
             "UPDATE asset_files SET state = 'pending', attempts = 0, next_attempt_at = NULL,
-                 last_error = ?3, verified_at = NULL, updated_at = ?2
+                 last_error = ?3, verified_at = NULL, check_problem = ?4,
+                 check_failed_at = coalesce(check_failed_at, ?2), updated_at = ?2
              WHERE id = ?1",
         )?
-        .execute(params![file, now, error])?
+        .execute(params![file, now, error, problem])?
     } else {
         conn.prepare_cached(
-            "UPDATE asset_files SET last_error = ?3, verified_at = NULL, updated_at = ?2
+            "UPDATE asset_files SET last_error = ?3, verified_at = NULL, check_problem = ?4,
+                 check_failed_at = coalesce(check_failed_at, ?2), updated_at = ?2
              WHERE id = ?1",
         )?
-        .execute(params![file, now, format!("{error}; no longer in iCloud")])?
+        .execute(params![
+            file,
+            now,
+            format!("{error}; no longer in iCloud"),
+            problem
+        ])?
     })
 }
 
-/// Whether the item of a file is still in iCloud, from a query whose
-/// `FROM asset_files f` names it.
-const IN_ICLOUD: &str = "SELECT f.remote_removed_at IS NULL
+/// Whether the item of the file `f` can still be downloaded from iCloud:
+/// the file and its item are still in iCloud (Recently Deleted counts). A
+/// shared album no longer shared with the account has its items marked
+/// gone, so they are not.
+pub(crate) const IN_ICLOUD_OF_F: &str = "(f.remote_removed_at IS NULL
             AND coalesce((SELECT icloud_state FROM assets WHERE id = f.asset_id),
                          (SELECT icloud_state FROM masters WHERE id = f.master_id),
-                         0) < 2
-     FROM asset_files f";
+                         0) < 2)";
+
+/// [`IN_ICLOUD_OF_F`], from a query whose `FROM asset_files f` names it.
+fn in_icloud_query(condition: &str) -> String {
+    format!("SELECT {IN_ICLOUD_OF_F} FROM asset_files f WHERE {condition}")
+}
 
 impl Writer<'_> {
     /// Claims up to `limit` files of an account that are due, for
@@ -997,7 +1017,8 @@ impl Writer<'_> {
                  checksum_ok = ?6, downloaded_at = ?7,
                  verified_at = CASE WHEN ?2 = 'verified' THEN ?7 END,
                  partial_path = NULL, partial_bytes = NULL, lease_until = NULL,
-                 next_attempt_at = NULL, last_error = NULL, updated_at = ?7
+                 next_attempt_at = NULL, last_error = NULL, check_problem = NULL,
+                 check_failed_at = NULL, updated_at = ?7
              WHERE id = ?1",
         )?
         .execute(params![
@@ -1603,37 +1624,40 @@ impl Writer<'_> {
         Ok(n)
     }
 
-    /// Records a later check of a written file (a scrub). A file that no
+    /// Records a later check of a written file (a scrub): `problem` is
+    /// what it found wrong, `None` when the file matched. A file that no
     /// longer matches is queued for download again when iCloud still has
     /// it; one of an item no longer in iCloud cannot be, so it keeps its
-    /// state with the error noted. Returns whether it was queued again.
+    /// state with the problem noted. Returns whether it was queued again.
     pub fn record_verification(
         &mut self,
         file: FileId,
-        ok: bool,
-        error: Option<&str>,
+        problem: Option<CheckProblem>,
         now: i64,
     ) -> Result<bool> {
         let tx = self.tx()?;
-        let (n, queued) = if ok {
-            let n = tx.execute(
-                "UPDATE asset_files SET state = 'verified', verified_at = ?2, last_error = NULL,
-                     updated_at = ?2
-                 WHERE id = ?1 AND state IN ('downloaded', 'verified')",
-                params![file, now],
-            )?;
-            (n, false)
-        } else {
-            let in_icloud: Option<bool> = tx
-                .prepare_cached(&format!("{IN_ICLOUD} WHERE f.id = ?1"))?
-                .query_row([file], |r| r.get(0))
-                .optional()?;
-            match in_icloud {
-                None => (0, false),
-                Some(in_icloud) => (
-                    record_mismatch(&tx, file, in_icloud, error, now)?,
-                    in_icloud,
-                ),
+        let (n, queued) = match problem {
+            None => {
+                let n = tx.execute(
+                    "UPDATE asset_files SET state = 'verified', verified_at = ?2, last_error = NULL,
+                         check_problem = NULL, check_failed_at = NULL, updated_at = ?2
+                     WHERE id = ?1 AND state IN ('downloaded', 'verified')",
+                    params![file, now],
+                )?;
+                (n, false)
+            }
+            Some(problem) => {
+                let in_icloud: Option<bool> = tx
+                    .prepare_cached(&in_icloud_query("f.id = ?1"))?
+                    .query_row([file], |r| r.get(0))
+                    .optional()?;
+                match in_icloud {
+                    None => (0, false),
+                    Some(in_icloud) => (
+                        record_mismatch(&tx, file, in_icloud, problem, now)?,
+                        in_icloud,
+                    ),
+                }
             }
         };
         if n == 0 {
@@ -1646,49 +1670,72 @@ impl Writer<'_> {
     /// Records the verdict of a check of a written file, read as `f`
     /// before the check, unless the file changed since: written again,
     /// moved, removed, or in another state. Then the verdict is about a
-    /// file that is no longer there, and nothing is recorded.
+    /// file that is no longer there, and nothing is recorded. `problem` is
+    /// what the check found wrong, `None` when the file matched.
     ///
     /// Otherwise the rules of [`Writer::record_verification`] apply: a
     /// match confirms a written file (downloaded or verified) now; a
     /// mismatch queues the file for download again when its item is still
-    /// in iCloud, or notes the error when it is not.
+    /// in iCloud, or notes the problem when it is not. A match also
+    /// confirms a file with a problem from an earlier check that is no
+    /// longer counted as written (queued again, failed, or its item left
+    /// iCloud before it came again): it was put back as it was, so it is
+    /// written and confirmed again, and no longer downloaded.
     pub fn record_check(
         &mut self,
         f: &CheckFile,
-        ok: bool,
-        error: Option<&str>,
+        problem: Option<CheckProblem>,
         now: i64,
     ) -> Result<CheckRecorded> {
         let tx = self.tx()?;
         let same = same_file_params(f);
-        let outcome = if ok {
-            let mut args: Vec<&dyn rusqlite::ToSql> = same.to_vec();
-            args.push(&now);
-            let n = tx
-                .prepare_cached(&format!(
-                    "UPDATE asset_files SET state = 'verified', verified_at = ?7,
-                         last_error = NULL, updated_at = ?7
-                     WHERE {SAME_FILE} AND state IN ('downloaded', 'verified')"
-                ))?
-                .execute(args.as_slice())?;
-            if n == 0 {
-                CheckRecorded::Changed
-            } else {
-                CheckRecorded::Confirmed
+        let outcome = match problem {
+            None => {
+                let mut args: Vec<&dyn rusqlite::ToSql> = same.to_vec();
+                args.push(&now);
+                let n = tx
+                    .prepare_cached(&format!(
+                        "UPDATE asset_files SET state = 'verified', verified_at = ?7,
+                             last_error = NULL, check_problem = NULL, check_failed_at = NULL,
+                             attempts = CASE WHEN state IN ('downloaded', 'verified')
+                                             THEN attempts ELSE 0 END,
+                             next_attempt_at = NULL, lease_until = NULL, partial_path = NULL,
+                             partial_bytes = NULL, updated_at = ?7
+                         WHERE {SAME_FILE}
+                           AND (state IN ('downloaded', 'verified')
+                                OR (check_problem IS NOT NULL
+                                    AND state IN ('pending', 'failed', 'removed')))"
+                    ))?
+                    .execute(args.as_slice())?;
+                if n == 0 {
+                    CheckRecorded::Changed
+                } else {
+                    if !matches!(f.state, FileState::Downloaded | FileState::Verified) {
+                        // A file that was queued again leaves the failures
+                        // it collected on the way.
+                        tx.prepare_cached(
+                            "UPDATE sync_failures SET resolved_at = ?2
+                             WHERE file_id = ?1 AND resolved_at IS NULL",
+                        )?
+                        .execute(params![f.file, now])?;
+                    }
+                    CheckRecorded::Confirmed
+                }
             }
-        } else {
-            let in_icloud: Option<bool> = tx
-                .prepare_cached(&format!("{IN_ICLOUD} WHERE {SAME_FILE}"))?
-                .query_row(same.as_slice(), |r| r.get(0))
-                .optional()?;
-            match in_icloud {
-                None => CheckRecorded::Changed,
-                Some(in_icloud) => {
-                    record_mismatch(&tx, f.file, in_icloud, error, now)?;
-                    if in_icloud {
-                        CheckRecorded::Queued
-                    } else {
-                        CheckRecorded::Unrecoverable
+            Some(problem) => {
+                let in_icloud: Option<bool> = tx
+                    .prepare_cached(&in_icloud_query(SAME_FILE))?
+                    .query_row(same.as_slice(), |r| r.get(0))
+                    .optional()?;
+                match in_icloud {
+                    None => CheckRecorded::Changed,
+                    Some(in_icloud) => {
+                        record_mismatch(&tx, f.file, in_icloud, problem, now)?;
+                        if in_icloud {
+                            CheckRecorded::Queued
+                        } else {
+                            CheckRecorded::Unrecoverable
+                        }
                     }
                 }
             }
@@ -1890,9 +1937,13 @@ impl Writer<'_> {
 }
 
 impl crate::db::Reader<'_> {
-    /// Written files of an account's backup folder last confirmed before
-    /// `verified_before` (or never), least recently confirmed first: what
-    /// a sync checks again. Up to `max_files` files and about `max_bytes`
+    /// Written files of an account's backup and shared-albums folders last
+    /// confirmed before `verified_before` (or never), least recently
+    /// confirmed first: what a sync checks again. A file a check found
+    /// missing or damaged that is no longer in iCloud is left out: it is
+    /// checked again on request (see
+    /// [`crate::db::Reader::unrecoverable_to_check`]), so that it does not
+    /// take up every sync's checks. Up to `max_files` files and about `max_bytes`
     /// bytes: files are taken while the sizes of those before them add up
     /// to less than `max_bytes`, so the first one always is (unless the
     /// budget is 0), however big. One query, read only as far as needed.
@@ -1906,9 +1957,9 @@ impl crate::db::Reader<'_> {
         self.snapshot(|c| {
             let mut stmt = c.prepare_cached(&format!(
                 "{CHECK_FILE_COLUMNS}
-                 WHERE account_id = ?1 AND destination = 'backup' AND local_path IS NOT NULL
-                   AND state IN ('downloaded', 'verified')
-                   AND coalesce(verified_at, 0) < ?2
+                 WHERE account_id = ?1 AND destination IN ('backup', 'shared_albums')
+                   AND local_path IS NOT NULL AND state IN ('downloaded', 'verified')
+                   AND check_problem IS NULL AND coalesce(verified_at, 0) < ?2
                  ORDER BY coalesce(verified_at, 0), id LIMIT ?3"
             ))?;
             let mut rows = stmt.query(params![

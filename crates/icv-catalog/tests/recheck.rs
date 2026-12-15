@@ -227,12 +227,7 @@ fn a_verdict_is_recorded_by_the_rules_of_a_check() {
     set(&w, "last_error", f[0], "verification: hash");
     for file in [f[0], f[1]] {
         let c = read(&w, file);
-        let got = w
-            .cat
-            .writer()
-            .unwrap()
-            .record_check(&c, true, None, now)
-            .unwrap();
+        let got = w.cat.writer().unwrap().record_check(&c, None, now).unwrap();
         assert_eq!(got, CheckRecorded::Confirmed);
         let (state, at, error): (String, Option<i64>, Option<String>) = raw(&w)
             .query_row(
@@ -250,7 +245,7 @@ fn a_verdict_is_recorded_by_the_rules_of_a_check() {
         .cat
         .writer()
         .unwrap()
-        .record_check(&c, false, Some("verification: hash"), now)
+        .record_check(&c, Some(CheckProblem::Hash), now)
         .unwrap();
     assert_eq!(got, CheckRecorded::Queued);
     let (state, at, error, attempts): (String, Option<i64>, Option<String>, i64) = raw(&w)
@@ -271,7 +266,7 @@ fn a_verdict_is_recorded_by_the_rules_of_a_check() {
         .cat
         .writer()
         .unwrap()
-        .record_check(&c, false, Some("verification: missing"), now)
+        .record_check(&c, Some(CheckProblem::Missing), now)
         .unwrap();
     assert_eq!(got, CheckRecorded::Unrecoverable);
     let (state, at, error): (String, Option<i64>, Option<String>) = raw(&w)
@@ -306,7 +301,7 @@ fn a_file_without_a_recorded_hash_or_size_can_be_confirmed() {
         .cat
         .writer()
         .unwrap()
-        .record_check(&c, true, None, T0 + 1)
+        .record_check(&c, None, T0 + 1)
         .unwrap();
     assert_eq!(got, CheckRecorded::Confirmed);
     assert!(stale(&w, T0 + 1, 10, u64::MAX).is_empty());
@@ -353,7 +348,7 @@ fn a_verdict_about_a_file_that_changed_since_it_was_read_is_dropped() {
                 w.cat
                     .writer()
                     .unwrap()
-                    .record_verification(file, false, Some("verification: missing"), T0 + 5)
+                    .record_verification(file, Some(CheckProblem::Missing), T0 + 5)
                     .unwrap();
             }),
         ),
@@ -384,7 +379,7 @@ fn a_verdict_about_a_file_that_changed_since_it_was_read_is_dropped() {
                 .cat
                 .writer()
                 .unwrap()
-                .record_check(&c, ok, (!ok).then_some("verification: hash"), T0 + DAY)
+                .record_check(&c, (!ok).then_some(CheckProblem::Hash), T0 + DAY)
                 .unwrap();
             assert_eq!(got, CheckRecorded::Changed, "{what}, ok: {ok}");
             assert_eq!(row(&w, f[0]), after, "{what}, ok: {ok}");
@@ -403,7 +398,7 @@ fn a_match_confirms_only_a_written_file() {
         .cat
         .writer()
         .unwrap()
-        .record_check(&c, true, None, T0 + DAY)
+        .record_check(&c, None, T0 + DAY)
         .unwrap();
     assert_eq!(got, CheckRecorded::Changed);
     assert_eq!(row(&w, f[0]), before);

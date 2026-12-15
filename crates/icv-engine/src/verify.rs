@@ -10,14 +10,17 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use icv_catalog::{Account, AccountId, CheckFile, CheckRecorded, Destination, FileId, FileState};
+use icv_catalog::{
+    Account, AccountId, CheckFile, CheckProblem, CheckRecorded, Destination, FileId, FileState,
+};
 use serde::Serialize;
 
 use crate::Engine;
 use crate::download::hash_file;
-use crate::error::Result;
+use crate::error::{EngineError, Result};
 use crate::fsx;
 use crate::hooks::{self, HookPoint};
+use crate::progress::Cancel;
 
 /// What a check found.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -38,6 +41,18 @@ pub struct VerifyReport {
     /// Files that changed while they were checked (written again, moved,
     /// removed): their verdict was not recorded.
     pub changed: u64,
+}
+
+/// What checking the files that cannot be retrieved from iCloud again
+/// found ([`Engine::recheck_unrecoverable`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RecheckReport {
+    /// `ok`: confirmed (they leave the list); `requeued`: in iCloud again
+    /// and queued for download; `unrecoverable`: still missing or damaged.
+    pub report: VerifyReport,
+    /// Files of the list not checked this time (over the limits, or the
+    /// check was stopped).
+    pub remaining: usize,
 }
 
 impl Engine {
@@ -126,6 +141,59 @@ impl Engine {
         Ok(report)
     }
 
+    /// Checks again, now, the account's files that cannot be retrieved
+    /// from iCloud (a check found them missing or damaged and their item is
+    /// no longer there; see [`icv_catalog::Reader::unrecoverable_to_check`]),
+    /// the longest known first, up to `max_files` files and about
+    /// `max_bytes` bytes. One that matches again (put back from a backup of
+    /// the NAS) is confirmed, whatever became of it since; one whose item
+    /// is in iCloud again is queued for download. Refused while other work
+    /// on the account runs ([`EngineError::Busy`]) or its folders are
+    /// moving ([`EngineError::FolderMoving`]); a sync does not start
+    /// meanwhile.
+    pub async fn recheck_unrecoverable(
+        &self,
+        account: AccountId,
+        max_files: usize,
+        max_bytes: u64,
+    ) -> Result<RecheckReport> {
+        let cancel = Cancel::default();
+        let _active = self.activate(account, cancel.clone())?;
+        let found = self
+            .inner
+            .db(move |c| {
+                c.reader()?.consistent(|r| {
+                    if r.accounts_moving_folders()?.contains(&account) {
+                        return Ok(None);
+                    }
+                    let acct = r.account(account)?;
+                    let (files, total) = r.unrecoverable_to_check(account, max_files, max_bytes)?;
+                    Ok(Some((acct, files, total)))
+                })
+            })
+            .await?;
+        let Some((acct, files, total)) = found else {
+            return Err(EngineError::FolderMoving);
+        };
+        let mut out = RecheckReport {
+            remaining: total.saturating_sub(files.len()),
+            ..RecheckReport::default()
+        };
+        let mut roots: HashMap<AccountId, Option<Account>> = HashMap::from([(account, acct)]);
+        for (n, f) in files.iter().enumerate() {
+            if cancel.is_cancelled() {
+                out.remaining += files.len() - n;
+                break;
+            }
+            let Some(root) = self.root_of(f, &mut roots).await? else {
+                out.remaining += 1;
+                continue;
+            };
+            self.check_file(f, &root, false, &mut out.report).await?;
+        }
+        Ok(out)
+    }
+
     /// The folder of a file's destination; `None` when it cannot be found
     /// (see [`Inner::library_root`]).
     async fn root_of(
@@ -162,33 +230,39 @@ impl Engine {
         let expected_size = f.size.and_then(|s| u64::try_from(s).ok());
         let expected_hash = f.sha256.clone();
         let path = fsx::check_no_links(root, &f.local_path);
-        let verdict: std::result::Result<(), &'static str> = match path {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("missing"),
+        let verdict: Verdict = match path {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Verdict::Problem(CheckProblem::Missing)
+            }
             // A link on the way, or no clear answer: not touched.
-            Err(_) => Err("unreadable"),
+            Err(_) => Verdict::Unreadable,
             Ok(path) => {
                 let len = fsx::metadata(&path).map(|m| m.len());
                 match len {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("missing"),
-                    Err(_) => Err("unreadable"),
-                    Ok(l) if expected_size.is_some_and(|s| s != l) => Err("size"),
-                    Ok(_) if quick => Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        Verdict::Problem(CheckProblem::Missing)
+                    }
+                    Err(_) => Verdict::Unreadable,
+                    Ok(l) if expected_size.is_some_and(|s| s != l) => {
+                        Verdict::Problem(CheckProblem::Size)
+                    }
+                    Ok(_) if quick => Verdict::Ok,
                     Ok(_) => match &expected_hash {
                         None => {
                             report.unhashed += 1;
-                            Ok(())
+                            Verdict::Ok
                         }
                         Some(h) => {
                             let h = h.clone();
                             let hashed =
                                 tokio::task::spawn_blocking(move || hash_file(&path, None)).await?;
                             match hashed {
-                                Ok((_, d, _)) if d == h => Ok(()),
-                                Ok(_) => Err("hash"),
+                                Ok((_, d, _)) if d == h => Verdict::Ok,
+                                Ok(_) => Verdict::Problem(CheckProblem::Hash),
                                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                                    Err("missing")
+                                    Verdict::Problem(CheckProblem::Missing)
                                 }
-                                Err(_) => Err("unreadable"),
+                                Err(_) => Verdict::Unreadable,
                             }
                         }
                     },
@@ -196,13 +270,20 @@ impl Engine {
             }
         };
         let file = f.file;
-        if verdict == Err("unreadable") {
-            // No clear answer: nothing is recorded.
-            report.unreadable += 1;
-            tracing::warn!(file = file.get(), "a written file cannot be read");
-            return Ok(());
-        }
-        if verdict.is_ok() && !matches!(f.state, FileState::Downloaded | FileState::Verified) {
+        let problem = match verdict {
+            Verdict::Unreadable => {
+                // No clear answer: nothing is recorded.
+                report.unreadable += 1;
+                tracing::warn!(file = file.get(), "a written file cannot be read");
+                return Ok(());
+            }
+            Verdict::Ok => None,
+            Verdict::Problem(p) => Some(p),
+        };
+        if problem.is_none()
+            && f.problem.is_none()
+            && !matches!(f.state, FileState::Downloaded | FileState::Verified)
+        {
             // A copy kept while the file is downloaded again (iCloud has a
             // new one): intact, but nothing to confirm.
             report.ok += 1;
@@ -210,15 +291,11 @@ impl Engine {
         }
         hooks::reach(&inner.config.hooks, HookPoint::Checked { file: file.get() }).await;
         let now = icv_catalog::time::now_ms();
-        let msg = verdict.err().map(|why| format!("verification: {why}"));
         let read = f.clone();
         let recorded = inner
-            .db(move |c| {
-                c.writer()?
-                    .record_check(&read, msg.is_none(), msg.as_deref(), now)
-            })
+            .db(move |c| c.writer()?.record_check(&read, problem, now))
             .await?;
-        match (verdict, recorded) {
+        match (problem, recorded) {
             (_, CheckRecorded::Changed) => {
                 report.changed += 1;
                 tracing::debug!(
@@ -226,16 +303,16 @@ impl Engine {
                     "a file changed while it was checked; the verdict is dropped"
                 );
             }
-            (Ok(()), _) => report.ok += 1,
-            (Err(why), recorded) => {
+            (None, _) => report.ok += 1,
+            (Some(why), recorded) => {
                 match why {
-                    "missing" => report.missing += 1,
-                    "size" => report.wrong_size += 1,
-                    _ => report.wrong_hash += 1,
+                    CheckProblem::Missing => report.missing += 1,
+                    CheckProblem::Size => report.wrong_size += 1,
+                    CheckProblem::Hash => report.wrong_hash += 1,
                 }
                 tracing::warn!(
                     file = file.get(),
-                    problem = why,
+                    problem = why.as_str(),
                     "a written file does not match"
                 );
                 if recorded == CheckRecorded::Queued {
@@ -247,4 +324,14 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// What reading a file found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Ok,
+    Problem(CheckProblem),
+    /// No clear answer (a link on the way, an error other than "not
+    /// found").
+    Unreadable,
 }

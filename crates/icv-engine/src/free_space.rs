@@ -326,31 +326,27 @@ impl FreeSpaceSession {
         for f in files {
             has_file.insert(f.asset);
             let root = self.backup_dir.clone();
-            let ok = tokio::task::spawn_blocking(move || {
-                fsx::check_no_links(&root, &f.local_path)
-                    .and_then(|p| fsx::metadata(&p))
-                    .map(|m| {
-                        f.local_size
-                            .is_none_or(|s| u64::try_from(s).is_ok_and(|s| s == m.len()))
-                    })
-                    .unwrap_or(false)
+            let problem = tokio::task::spawn_blocking(move || {
+                match fsx::check_no_links(&root, &f.local_path).and_then(|p| fsx::metadata(&p)) {
+                    Ok(m)
+                        if f.local_size
+                            .is_none_or(|s| u64::try_from(s).is_ok_and(|s| s == m.len())) =>
+                    {
+                        None
+                    }
+                    Ok(_) => Some(icv_catalog::CheckProblem::Size),
+                    Err(_) => Some(icv_catalog::CheckProblem::Missing),
+                }
             })
             .await
             .map_err(|e| EngineError::Task(e.to_string()))?;
-            if !ok {
+            if let Some(problem) = problem {
                 bad.insert(f.asset);
                 let file = f.file;
                 let now = icv_catalog::time::now_ms();
                 // Downloaded again by the next sync.
                 let _ = inner
-                    .db(move |c| {
-                        c.writer()?.record_verification(
-                            file,
-                            false,
-                            Some("verification: missing"),
-                            now,
-                        )
-                    })
+                    .db(move |c| c.writer()?.record_verification(file, Some(problem), now))
                     .await;
             }
         }
