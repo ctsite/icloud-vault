@@ -140,6 +140,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "remote_changed",
         sql: include_str!("../migrations/0022_remote_changed.sql"),
     },
+    Migration {
+        version: 23,
+        name: "storage_days",
+        sql: include_str!("../migrations/0023_storage_days.sql"),
+    },
 ];
 
 /// The schema version this build writes.
@@ -788,6 +793,119 @@ mod tests {
     }
 
     #[test]
+    fn the_last_30_days_of_written_files_are_counted_on_their_days() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..22], None).unwrap();
+        let day = 86_400_000i64;
+        let today = now_ms() / day;
+        // Midday of `n` days ago.
+        let at = |n: i64| (today - n) * day + day / 2;
+        conn.execute_batch(&format!(
+            "INSERT INTO accounts (id, display_name, apple_id, backup_dir, layout_template,
+                 created_at, updated_at)
+             VALUES (1, 'A', 'a@example.invalid', '/b', '{{yyyy}}/{{filename}}', 0, 0),
+                    (2, 'B', 'b@example.invalid', '/c', '{{yyyy}}/{{filename}}', 0, 0);
+             INSERT INTO libraries (id, account_id, ck_database, zone_name, kind, created_at,
+                 updated_at)
+             VALUES (1, 1, 'private', 'PrimarySync', 'primary', 0, 0),
+                    (2, 2, 'private', 'PrimarySync', 'primary', 0, 0);
+             INSERT INTO masters (id, library_id, account_id, record_name, first_seen_at,
+                 updated_at)
+             VALUES (1, 1, 1, 'm1', 0, 0), (2, 1, 1, 'm2', 0, 0), (3, 1, 1, 'm3', 0, 0),
+                    (4, 1, 1, 'm4', 0, 0), (5, 1, 1, 'm5', 0, 0), (6, 1, 1, 'm6', 0, 0),
+                    (7, 2, 2, 'm7', 0, 0);
+             INSERT INTO assets (id, library_id, account_id, record_name, master_record,
+                 sort_key, area, first_seen_at, updated_at)
+             VALUES (1, 1, 1, 'a1', 'm1', 1, 0, 0, 0);
+             INSERT INTO asset_files (id, account_id, library_id, master_id, kind, destination,
+                 state, local_path, local_size, downloaded_at, created_at, updated_at)
+             VALUES
+                 (1, 1, 1, 1, 'original', 'backup', 'verified', 'a', 100, {d0}, 0, 0),
+                 (2, 1, 1, 2, 'original', 'backup', 'verified', 'b', 20, {d0}, 0, 0),
+                 (3, 1, 1, 3, 'original', 'shared_albums', 'verified', 'c', 7, {d29}, 0, 0),
+                 (4, 1, 1, 4, 'thumb', 'cache', 'verified', 'd', 3, {d5}, 0, 0),
+                 -- Older than 30 days, never written, or no longer kept.
+                 (5, 1, 1, 5, 'original', 'backup', 'verified', 'e', 1000, {d30}, 0, 0),
+                 (6, 1, 1, 6, 'original', 'backup', 'pending', NULL, NULL, NULL, 0, 0),
+                 (7, 2, 2, 7, 'original', 'backup', 'pending', NULL, 50, {d0}, 0, 0);
+             INSERT INTO derivatives (asset_id, account_id, purpose, source, path, size, state,
+                 created_at, updated_at)
+             VALUES (1, 1, 'thumb', 'local', 'x.webp', 9, 'ready', 0, {d5}),
+                    (1, 1, 'preview', 'apple', NULL, 400, 'ready', 0, {d5}),
+                    (1, 1, 'video', 'local', 'y.mp4', 80, 'ready', 0, {d40});
+             INSERT INTO drive_zones (id, account_id, ck_database, zone_name, created_at,
+                 updated_at)
+             VALUES (1, 2, 'private', 'com.apple.CloudDocs', 0, 0);
+             INSERT INTO drive_items (id, account_id, zone_id, doc, kind, first_seen_at,
+                 updated_at)
+             VALUES (1, 2, 1, 'doc1', 'file', 0, 0);
+             INSERT INTO drive_files (item_id, account_id, state, local_path, local_size,
+                 downloaded_at, created_at)
+             VALUES (1, 2, 'verified', 'f.pdf', 11, {d1}, 0),
+                    (1, 2, 'verified', 'f.v1.pdf', 5, {d1}, 0);",
+            d0 = at(0),
+            d1 = at(1),
+            d5 = at(5),
+            d29 = at(29),
+            d30 = at(30),
+            d40 = at(40),
+        ))
+        .unwrap();
+        migrate(&mut conn, MIGRATIONS, None).unwrap();
+        let got: Vec<(i64, i64, String, i64, i64)> = conn
+            .prepare(
+                "SELECT ?1 - day, account_id, kind, added, removed FROM storage_days
+                 ORDER BY day DESC, account_id, kind",
+            )
+            .unwrap()
+            .query_map([today], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let row = |ago: i64, account: i64, kind: &str, added: i64| {
+            (ago, account, kind.to_owned(), added, 0)
+        };
+        assert_eq!(
+            got,
+            vec![
+                row(0, 1, "originals", 120),
+                row(1, 2, "drive", 16),
+                // Apple's rendition in the cache and a derivative made here.
+                row(5, 1, "cache", 12),
+                row(29, 1, "shared_albums", 7),
+            ]
+        );
+        let since: String = conn
+            .query_row(
+                "SELECT value FROM server_state WHERE key = 'storage.since_day'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(since.parse::<i64>().unwrap(), today - 29);
+        // From now on the triggers count; a file that only moves does not.
+        conn.execute_batch(
+            "UPDATE asset_files SET local_path = 'moved' WHERE id = 1;
+             UPDATE asset_files SET local_path = 'g', local_size = 40, downloaded_at = 1
+             WHERE id = 6;
+             DELETE FROM masters WHERE id = 2;",
+        )
+        .unwrap();
+        let (added, removed): (i64, i64) = conn
+            .query_row(
+                "SELECT added, removed FROM storage_days
+                 WHERE day = ?1 AND account_id = 1 AND kind = 'originals'",
+                [today],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((added, removed), (160, 20));
+    }
+
+    #[test]
     fn the_real_schema_applies_from_empty() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", true).unwrap();
@@ -835,6 +953,7 @@ mod tests {
             "channel_subscriptions",
             "notification_deliveries",
             "server_state",
+            "storage_days",
             "schema_migrations",
         ] {
             assert!(names.contains(&t.to_string()), "missing table {t}");

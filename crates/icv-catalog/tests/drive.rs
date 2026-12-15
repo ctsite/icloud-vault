@@ -537,3 +537,86 @@ fn what_leaves_icloud_stays_and_is_listed_once() {
         2
     );
 }
+
+/// The bytes of account A's files of iCloud Drive: what the catalog
+/// records, and the sum of the daily figures.
+fn drive_bytes(w: &World) -> (i64, i64) {
+    let r = w.cat.reader().unwrap();
+    let usage = r
+        .storage_usage()
+        .unwrap()
+        .get(&w.acc_a)
+        .map_or(0, |u| u.drive);
+    let ledger = r
+        .storage_days(0)
+        .unwrap()
+        .iter()
+        .filter(|d| d.account == w.acc_a && d.kind == StorageKind::Drive)
+        .map(StorageDay::net)
+        .sum();
+    (usage, ledger)
+}
+
+#[test]
+fn the_daily_figures_follow_new_contents_and_earlier_ones_dropped() {
+    let d = drive();
+    let w = &d.w;
+    assert_eq!(drive_bytes(w), (320, 320));
+    // New contents: Report's earlier one is kept, Notes' replaced.
+    let mut changes: Vec<DriveChange> = file("F1", "D1", "Report", "pdf", "3", 400).into();
+    changes.extend(file("F2", "root", "Notes", "txt", "4", 30));
+    w.cat
+        .writer()
+        .unwrap()
+        .apply_drive_changes(
+            d.zone,
+            &DriveBatch {
+                changes: &changes,
+                token: Some("tok-2"),
+                enumeration: None,
+                complete: false,
+            },
+            None,
+            T0 + HOUR,
+        )
+        .unwrap();
+    let queue = w
+        .cat
+        .reader()
+        .unwrap()
+        .drive_download_queue(w.acc_a, T0 + HOUR, 100)
+        .unwrap();
+    assert_eq!(queue.len(), 2);
+    let mut wr = w.cat.writer().unwrap();
+    for t in queue {
+        let keep = t.local_path.ends_with(".pdf");
+        wr.record_drive_download(
+            w.acc_a,
+            &DriveDownloaded {
+                item: t.item,
+                content_tag: t.content_tag.as_deref(),
+                size: t.size.unwrap(),
+                checksum: t.checksum.as_deref(),
+                mtime_ms: t.mtime_ms,
+                local_path: &t.local_path,
+                sha256: &[4, 5, 6],
+                checksum_ok: Some(true),
+                previous_path: keep.then_some(".versions/Report.pdf"),
+                keep_days: 30,
+            },
+            None,
+            T0 + HOUR,
+        )
+        .unwrap();
+    }
+    drop(wr);
+    assert_eq!(drive_bytes(w), (300 + 400 + 30, 730));
+    // The earlier content past its keeping time is dropped.
+    let mut wr = w.cat.writer().unwrap();
+    let due = wr.drive_versions_due(w.acc_a, T0 + 40 * DAY).unwrap();
+    assert_eq!(due.len(), 1);
+    let ids: Vec<DriveFileId> = due.into_iter().map(|(id, _)| id).collect();
+    wr.drop_drive_files(&ids).unwrap();
+    drop(wr);
+    assert_eq!(drive_bytes(w), (430, 430));
+}

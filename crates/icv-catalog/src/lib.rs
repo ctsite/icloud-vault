@@ -66,6 +66,7 @@ mod settings;
 mod shared_albums;
 mod site;
 mod sql;
+mod storage;
 pub mod time;
 mod tokens;
 mod users;
@@ -154,6 +155,7 @@ pub use site::{
     AlbumPlace, AnnotationSource, AssetView, LabelSuggestion, MediaFileRef, MediaItem, Rendition,
     RenditionFile, SearchOptions, SharedLibrarySummary, Suggestions, VaultItem,
 };
+pub use storage::{STORAGE_DAYS_KEPT, STORAGE_SINCE_DAY, StorageDay, StorageKind, StorageUsage};
 pub use tokens::{Annotation, ApiToken, MAX_ANNOTATION_BYTES, NewApiToken};
 pub use users::{NewUser, SuperAdministrator, TotpSecret, User, UserCredentials};
 pub use vault::{
