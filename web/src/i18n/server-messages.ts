@@ -217,4 +217,72 @@ export const notificationMessages = {
       "Moving the folders stopped half way and could not be undone. The account does not sync until its folders are put right; see the account's page.",
     ),
   },
+  // A disk running low: by the title and body the server picked
+  // (docs/api.md, "A disk running low").
+  'storage.running_low': {
+    title: msg('{path} is on a disk that will be full in about {days} days'),
+    body: msg(
+      '{freeBytes} free, growing {dailyBytes} a day on average over the last 30 days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.',
+    ),
+  },
+  'storage.running_low.one_day': {
+    title: msg('{path} is on a disk that will be full in about {days} day'),
+    body: msg(
+      '{freeBytes} free, growing {dailyBytes} a day on average over the last 30 days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.',
+    ),
+  },
+  'storage.running_low.today': {
+    title: msg('{path} is on a disk that may be full within a day'),
+    body: msg(
+      '{freeBytes} free, growing {dailyBytes} a day on average over the last 30 days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.',
+    ),
+  },
+  'storage.running_low.percent': {
+    title: msg('{path} is on a disk with only {percent}% free'),
+    body: msg(
+      '{freeBytes} free, growing {dailyBytes} a day on average over the last 30 days; at this pace the disk is full in about {days} days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.',
+    ),
+  },
+  'storage.running_low.percent_still': {
+    title: msg('{path} is on a disk with only {percent}% free'),
+    body: msg(
+      '{freeBytes} free. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.',
+    ),
+  },
+  'storage.running_low.owner': {
+    title: msg('{path} is on a disk that will be full in about {days} days'),
+    body: msg(
+      'Your account "{account}" is on this disk and uses {usedBytes}. The disk has {freeBytes} free and grows {dailyBytes} a day on average over the last 30 days. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
+    ),
+  },
+  'storage.running_low.owner_percent': {
+    title: msg('{path} is on a disk with only {percent}% free'),
+    body: msg(
+      'Your account "{account}" is on this disk and uses {usedBytes}. The disk has {freeBytes} free and grows {dailyBytes} a day on average over the last 30 days; at this pace it is full in about {days} days. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
+    ),
+  },
+  'storage.running_low.owner_still': {
+    title: msg('{path} is on a disk with only {percent}% free'),
+    body: msg(
+      'Your account "{account}" is on this disk and uses {usedBytes}. The disk has {freeBytes} free. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
+    ),
+  },
+  'storage.running_low.owner_many': {
+    title: msg('{path} is on a disk that will be full in about {days} days'),
+    body: msg(
+      '{count} of your accounts are on this disk and use {usedBytes} together. The disk has {freeBytes} free and grows {dailyBytes} a day on average over the last 30 days. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
+    ),
+  },
+  'storage.running_low.owner_many_percent': {
+    title: msg('{path} is on a disk with only {percent}% free'),
+    body: msg(
+      '{count} of your accounts are on this disk and use {usedBytes} together. The disk has {freeBytes} free and grows {dailyBytes} a day on average over the last 30 days; at this pace it is full in about {days} days. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
+    ),
+  },
+  'storage.running_low.owner_many_still': {
+    title: msg('{path} is on a disk with only {percent}% free'),
+    body: msg(
+      '{count} of your accounts are on this disk and use {usedBytes} together. The disk has {freeBytes} free. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
+    ),
+  },
 } as const
