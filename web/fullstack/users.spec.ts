@@ -1,4 +1,13 @@
-import { createUserViaApi, expect, scan, setUpServer, signOutViaApi, test, zhT } from './fixtures'
+import {
+  callApi,
+  createUserViaApi,
+  expect,
+  scan,
+  setUpServer,
+  signOutViaApi,
+  test,
+  zhT,
+} from './fixtures'
 
 const hua = {
   username: 'hua',
@@ -46,4 +55,46 @@ test('a user an administrator created with a temporary password chooses a new on
   await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(zhT('Overview'))
   const users = await page.evaluate(async () => (await fetch('/api/v1/users')).status)
   expect(users).toBe(403)
+})
+
+test('the super administrator signs in as a user with a confirmation and no password', async ({
+  page,
+  server,
+}) => {
+  await setUpServer(page, server)
+  await createUserViaApi(page, hua)
+  const users = await callApi<{ items: { id: string; username: string }[] }>(page, 'GET', '/users')
+  const id = users.body.items.find((user) => user.username === hua.username)?.id ?? ''
+  await page.goto(`/settings/users/${id}`)
+  const offer = page.getByRole('button', {
+    name: zhT('Sign in as {name}', { name: hua.displayName }),
+  })
+  await offer.click()
+  const dialog = page.getByRole('dialog', {
+    name: zhT('Sign in as {name}?', { name: hua.displayName }),
+  })
+  await expect(dialog.getByRole('button', { name: zhT('Cancel') })).toBeFocused()
+  await expect(dialog.getByRole('textbox')).toHaveCount(0)
+  await scan(page)
+  // The website sends no body, and the server asks for nothing more.
+  const begun = page.waitForResponse((response) =>
+    response.url().endsWith(`/users/${id}/impersonate`),
+  )
+  await dialog
+    .getByRole('button', { name: zhT('Sign in as {name}', { name: hua.displayName }) })
+    .click()
+  const response = await begun
+  expect(response.status()).toBe(200)
+  expect(response.request().postData() ?? '').toBe('')
+  const banner = page.getByRole('complementary', { name: zhT('Signed in as someone else') })
+  await expect(banner).toContainText(hua.displayName)
+  await expect(page).toHaveURL(/\/$/)
+  const session = await callApi<{ user: { username: string }; elevatedUntil: string | null }>(
+    page,
+    'GET',
+    '/session',
+  )
+  expect([session.body.user.username, session.body.elevatedUntil]).toEqual([hua.username, null])
+  await banner.getByRole('button', { name: zhT('Return to your account') }).click()
+  await expect(banner).toHaveCount(0)
 })

@@ -55,6 +55,18 @@ export function roleLabel(t: TFunction, role: Role): string {
   }
 }
 
+/** The role inside a sentence ("meiling, administrator."), lower case in English. */
+export function roleInSentence(t: TFunction, role: Role): string {
+  switch (role) {
+    case 'super_admin':
+      return t('super administrator', { context: 'role' })
+    case 'admin':
+      return t('administrator', { context: 'role' })
+    case 'user':
+      return t('user', { context: 'role' })
+  }
+}
+
 /** The state of an iCloud account, in the words the whole product uses. */
 export function statusLabel(t: TFunction, status: AccountStatus): string {
   switch (status) {

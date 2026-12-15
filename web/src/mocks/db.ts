@@ -139,9 +139,6 @@ export interface MockSession {
   impersonatorId?: string | null
   /** Since when (ms). */
   actingSince?: number
-  /** The session's own user last proved it was them (ms), and how: for the 15-minute window. */
-  confirmedAt?: number
-  confirmedWith?: 'password' | 'passkey' | null
   /** The last request that counts as activity (not the website's polls), for the 60-minute idle end. */
   lastActiveAt?: number
   /** Why the session's user last changed, for `409 auth.user_changed`. */

@@ -1,24 +1,27 @@
-import { useState, type ReactNode, type SubmitEvent } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 
-import { recentConfirmation, useBeginActing, type ActingProof } from './acting'
-import { ActingPair } from './acting-bar'
+import { useBeginActing } from './acting'
+import { ActingIcon } from './acting-icon'
 
-import { errorMessage, fieldMessage, hasCode, isApiError } from '@/api/errors'
-import { useCurrentUser, useSession } from '@/api/queries'
-import type { UserListItem } from '@/api/types'
+import { errorMessage } from '@/api/errors'
+import { useCurrentUser } from '@/api/queries'
+import type { AvatarColor, UserListItem } from '@/api/types'
 import { paths } from '@/app/paths'
 import { CalendarIcon, CheckIcon, CloseIcon, HistoryIcon, LockIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
+import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { ResponsiveDialog } from '@/components/ui/responsive-dialog'
-import { Field } from '@/components/ui/field'
-import { PasswordInput } from '@/components/ui/password-input'
-import { UsePasskeyInstead } from '@/features/passkeys/confirm'
-import { usePasskeyOffer } from '@/features/passkeys/hooks'
-import { formatTime } from '@/lib/format'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { roleInSentence } from '@/i18n/labels'
 import { useIsDesktop } from '@/lib/hooks'
+
+interface Face {
+  displayName: string
+  avatarColor: AvatarColor
+}
 
 function ListItem({ yes, children }: { yes: boolean; children: ReactNode }) {
   return (
@@ -42,11 +45,29 @@ function Point({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   )
 }
 
+/** The person's avatar, large, with the super administrator's own on it, as the top bar shows them meanwhile. */
+function Faces({ person, admin }: { person: Face; admin: Face }) {
+  return (
+    <span aria-hidden="true" className="relative inline-grid shrink-0">
+      <Avatar
+        name={person.displayName}
+        colorIndex={person.avatarColor}
+        className="size-[60px] text-[23px]"
+      />
+      <Avatar
+        name={admin.displayName}
+        colorIndex={admin.avatarColor}
+        className="absolute -right-1.5 -bottom-1 size-[26px] text-[12.5px] shadow-[0_0_0_2px_var(--popover)]"
+      />
+    </span>
+  )
+}
+
 /**
- * "Sign in as {name}?": what the super administrator may and may not do as
- * the person, what the audit log keeps, and, unless they confirmed it's
- * them within 15 minutes, their own password or a passkey. Beginning goes
- * to the timeline, as the person.
+ * "Sign in as {name}?": whom it is for, what the super administrator may and
+ * may not do as the person, and what the audit log keeps. A confirmation is
+ * all it takes (no password); Cancel has the focus when it opens, so Enter
+ * does not begin. Beginning goes to the timeline, as the person.
  */
 export function ActingConfirmDialog({
   user,
@@ -57,218 +78,181 @@ export function ActingConfirmDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const desktop = useIsDesktop()
   const navigate = useNavigate()
   const me = useCurrentUser()
-  const session = useSession().data
   const begin = useBeginActing()
-  const [password, setPassword] = useState('')
-  // A 403 auth.reauth_required (the window closed meanwhile) brings the field back.
-  const [asked, setAsked] = useState(false)
-  const recent = asked ? null : recentConfirmation(session?.confirmedAt)
+  const cancel = useRef<HTMLButtonElement>(null)
   const name = user.displayName
-  const passkey = usePasskeyOffer() === 'offer'
-  const wrong = fieldMessage(t, begin.error, 'password')
-  // A wrong password: the field says so, and where a passkey works, that it may be used instead.
-  const passwordError =
-    wrong &&
-    passkey &&
-    isApiError(begin.error) &&
-    begin.error.field('password')?.code === 'auth.password_incorrect'
-      ? t('{reason} Enter it again, or use a passkey.', { reason: wrong })
-      : wrong
-  const refusedAgain = hasCode(begin.error, 'auth.reauth_required')
-  const otherError =
-    begin.error && !passwordError && !refusedAgain ? errorMessage(t, begin.error) : null
+  const error = begin.error ? errorMessage(t, begin.error) : null
 
   function close(next: boolean) {
-    if (!next) {
-      setPassword('')
-      setAsked(false)
-      begin.reset()
-    }
+    if (!next) begin.reset()
     onOpenChange(next)
   }
 
-  function start(proof?: ActingProof) {
-    begin.mutate(
-      { userId: user.id, proof },
-      {
-        onSuccess: () => {
-          setPassword('')
-          void navigate(paths.timeline)
-        },
-        onError: (error) => {
-          if (hasCode(error, 'auth.reauth_required')) setAsked(true)
-          setPassword('')
-        },
-      },
-    )
+  function start() {
+    begin.mutate(user.id, { onSuccess: () => void navigate(paths.timeline) })
   }
 
-  function submit(event: SubmitEvent<HTMLFormElement>) {
+  /** Cancel, not the page's first control, has the focus when it opens. */
+  function focusCancel(event: Event) {
     event.preventDefault()
-    if (recent !== null) start()
-    else if (password) start({ password })
+    cancel.current?.focus({ preventScroll: true })
   }
 
-  const can = desktop ? (
-    <>
-      <ListItem yes>
-        {t('See the photos and files they can see, and change their settings')}
-      </ListItem>
-      <ListItem yes>{t('Start syncing, re-authenticate or link their iCloud accounts')}</ListItem>
-      <ListItem yes>{t('Remove photos from the vault (to the 30-day trash)')}</ListItem>
-    </>
-  ) : (
-    <ListItem yes>
-      {t(
-        'See the photos and files they can see, change their settings, start syncing, link iCloud accounts, remove photos from the vault',
-      )}
-    </ListItem>
+  const title = t('Sign in as {name}?', { name })
+  const who = t('{login}, {role}. You are {me}.', {
+    login: user.username,
+    role: roleInSentence(t, user.role),
+    me: me.displayName,
+  })
+  const description = t(
+    "You'll see the photos, files and settings they can see, and what you do is done in their account.",
   )
-  const cannot = (
-    <>
-      <ListItem yes={false}>
-        {desktop
-          ? t(
-              'See or change their sign-in and security: password, two-step verification, passkeys, signed-in browsers',
-            )
-          : t('See or change their sign-in and security')}
-      </ListItem>
-      <ListItem yes={false}>{t('Free up iCloud storage')}</ListItem>
-      <ListItem yes={false}>{t('Create or change API tokens and webhooks in their name')}</ListItem>
-    </>
+  const noPassword = t(
+    "No password needed: it starts as soon as you press the button. Only {name}'s hidden photos ask for your own password or passkey.",
+    { name },
   )
   const audit = t(
     'The start and the end are written to the audit log; what you do meanwhile is written as “{admin} (as {name})”. {name} isn’t notified.',
     { admin: me.displayName, name },
   )
-  const points = desktop ? (
-    <ul className="m-0 flex list-none flex-col gap-2.5 border-t border-border p-0 pt-4 text-sm">
-      <Point icon={<LockIcon size={18} />}>
-        {t('To see their hidden photos, you enter your own password or use a passkey.')}
-      </Point>
-      <Point icon={<HistoryIcon size={18} />}>{audit}</Point>
-      <Point icon={<CalendarIcon size={18} />}>
-        {t(
-          'It ends after 60 minutes without activity; every tab of this browser switches to {name} together.',
-          { name },
-        )}
-      </Point>
-    </ul>
-  ) : (
-    <p className="border-t border-border pt-3 text-cap text-muted-foreground">
-      {t('Hidden photos need your own password or a passkey.')} {audit}{' '}
-      {t('It ends after 60 minutes without activity.')}
-    </p>
-  )
-
-  const proof =
-    recent === null ? (
-      <div className="flex flex-col gap-3 border-t border-border pt-4">
-        <Field
-          label={t("First confirm it's you: your Vault for iCloud password")}
-          error={passwordError}
-          hint={t(
-            "The password you sign in to this site with, not your Apple ID's. After confirming, signing in as someone within 15 minutes doesn't ask again.",
-          )}
-        >
-          <PasswordInput
-            size="lg"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </Field>
-      </div>
-    ) : (
-      <p className="flex items-start gap-2 border-t border-border pt-4 text-sm text-muted-foreground tabular-nums">
-        <LockIcon size={16} className="mt-0.5 shrink-0" />
-        <span>
-          {session?.confirmedWith === 'passkey'
-            ? t("You used a passkey at {time}; within 15 minutes you needn't confirm again.", {
-                time: formatTime(recent, i18n.language),
-              })
-            : t(
-                "You entered your password at {time}; within 15 minutes you needn't enter it again.",
-                { time: formatTime(recent, i18n.language) },
-              )}
-        </span>
-      </p>
-    )
-
   const startLabel = t('Sign in as {name}', { name })
-  const footer = (
-    <>
-      <Button variant="ghost" onClick={() => close(false)}>
-        {t('Cancel')}
-      </Button>
-      {recent === null ? (
-        <UsePasskeyInstead
-          disabled={begin.isPending}
-          onProof={(confirmation) => start(confirmation)}
-          className="max-md:contents"
-        />
-      ) : null}
-      <Button
-        type="submit"
-        form="acting-confirm"
-        variant="primary"
-        disabled={begin.isPending || (recent === null && !password)}
-      >
-        {startLabel}
-      </Button>
-    </>
+  const faces = <Faces person={user} admin={me} />
+  const failed = error ? (
+    <Alert tone="err" role="alert">
+      <p className="text-sm">{error}</p>
+    </Alert>
+  ) : null
+
+  const lists = (can: ReactNode, cannot: ReactNode) => (
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-x-6 gap-y-[18px] max-md:gap-3">
+      <div>
+        <h3 className="mb-2 text-[13px] leading-5 font-semibold text-muted-foreground">
+          {t('You can')}
+        </h3>
+        <ul className="m-0 flex list-none flex-col gap-2 p-0 text-sm">{can}</ul>
+      </div>
+      <div>
+        <h3 className="mb-2 text-[13px] leading-5 font-semibold text-muted-foreground">
+          {t("You can't")}
+        </h3>
+        <ul className="m-0 flex list-none flex-col gap-2 p-0 text-sm">{cannot}</ul>
+      </div>
+    </div>
   )
+
+  if (desktop) {
+    return (
+      <Dialog open={open} onOpenChange={close}>
+        <DialogContent className="max-w-[600px] gap-[18px] p-6" onOpenAutoFocus={focusCancel}>
+          <div className="flex items-center gap-[18px]">
+            {faces}
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <DialogTitle className="text-xl">{title}</DialogTitle>
+              <p className="text-sm text-muted-foreground">{who}</p>
+            </div>
+          </div>
+          <DialogDescription className="text-body text-foreground">{description}</DialogDescription>
+          {lists(
+            <>
+              <ListItem yes>
+                {t('See the photos and files they can see, and change their settings')}
+              </ListItem>
+              <ListItem yes>
+                {t('Start syncing, re-authenticate or link their iCloud accounts')}
+              </ListItem>
+              <ListItem yes>{t('Remove photos from the vault (to the 30-day trash)')}</ListItem>
+            </>,
+            <>
+              <ListItem yes={false}>
+                {t(
+                  'See or change their sign-in and security: password, two-step verification, passkeys, signed-in browsers',
+                )}
+              </ListItem>
+              <ListItem yes={false}>{t('Free up iCloud storage')}</ListItem>
+              <ListItem yes={false}>
+                {t('Create or change API tokens and webhooks in their name')}
+              </ListItem>
+            </>,
+          )}
+          <ul className="m-0 flex list-none flex-col gap-2.5 border-t border-border p-0 pt-4 text-sm">
+            <Point icon={<LockIcon size={18} />}>{noPassword}</Point>
+            <Point icon={<HistoryIcon size={18} />}>{audit}</Point>
+            <Point icon={<CalendarIcon size={18} />}>
+              {t(
+                'It ends after 60 minutes without activity; every tab of this browser switches to {name} together.',
+                { name },
+              )}
+            </Point>
+          </ul>
+          {failed}
+          <div className="flex flex-wrap justify-end gap-3">
+            {/* The ring shows wherever the dialog was opened from: it says where Enter goes. */}
+            <Button
+              ref={cancel}
+              variant="secondary"
+              className="min-w-24 focus:outline-2 focus:outline-offset-2 focus:outline-ring"
+              onClick={() => close(false)}
+            >
+              {t('Cancel')}
+            </Button>
+            <Button variant="primary" disabled={begin.isPending} onClick={start}>
+              <ActingIcon />
+              {startLabel}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    )
+  }
 
   return (
-    <ResponsiveDialog
-      open={open}
-      onOpenChange={close}
-      title={
-        <span className="flex items-center gap-4">
-          <ActingPair acting={{ admin: me, person: user }} size="default" />
-          <span className="min-w-0">{t('Sign in as {name}?', { name })}</span>
-        </span>
-      }
-      description={t(
-        "You'll see the photos, files and settings they can see, and what you do is done in their account.",
-      )}
-      footer={footer}
-      className="md:max-w-[600px]"
-    >
-      <form id="acting-confirm" noValidate onSubmit={submit} className="flex flex-col gap-4">
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-x-6 gap-y-4">
-          <div>
-            <h3 className="mb-2 text-[13px] leading-5 font-semibold text-muted-foreground">
-              {t('You can')}
-            </h3>
-            <ul className="m-0 flex list-none flex-col gap-2 p-0 text-sm">{can}</ul>
+    <Sheet open={open} onOpenChange={close}>
+      <SheetContent onOpenAutoFocus={focusCancel}>
+        <div className="flex flex-col gap-3.5 px-4 pt-3.5 pb-4">
+          <div className="flex items-center gap-4">
+            {faces}
+            <div className="flex min-w-0 flex-col">
+              <SheetTitle className="text-xl">{title}</SheetTitle>
+              <p className="text-sm text-muted-foreground">{who}</p>
+            </div>
           </div>
-          <div>
-            <h3 className="mb-2 text-[13px] leading-5 font-semibold text-muted-foreground">
-              {t("You can't")}
-            </h3>
-            <ul className="m-0 flex list-none flex-col gap-2 p-0 text-sm">{cannot}</ul>
+          <SheetDescription className="text-sm">{description}</SheetDescription>
+          {lists(
+            <ListItem yes>
+              {t(
+                'See the photos and files they can see, change their settings, start syncing, link iCloud accounts, remove photos from the vault',
+              )}
+            </ListItem>,
+            <>
+              <ListItem yes={false}>{t('See or change their sign-in and security')}</ListItem>
+              <ListItem yes={false}>{t('Free up iCloud storage')}</ListItem>
+              <ListItem yes={false}>
+                {t('Create or change API tokens and webhooks in their name')}
+              </ListItem>
+            </>,
+          )}
+          <p className="border-t border-border pt-3 text-cap text-muted-foreground">
+            {[noPassword, audit, t('It ends after 60 minutes without activity.')].reduce(
+              // A space between sentences in English, none in Chinese.
+              (first, second) => t('{first} {second}', { first, second }),
+            )}
+          </p>
+          {failed}
+          <div className="flex flex-col gap-2">
+            <Button variant="primary" size="lg" block disabled={begin.isPending} onClick={start}>
+              <ActingIcon />
+              {startLabel}
+            </Button>
+            <Button ref={cancel} variant="secondary" size="lg" block onClick={() => close(false)}>
+              {t('Cancel')}
+            </Button>
           </div>
         </div>
-        {points}
-        {proof}
-        {refusedAgain ? (
-          <Alert tone="warn" role="alert">
-            <p className="text-sm">
-              {t('More than 15 minutes have passed: enter your password, or use a passkey.')}
-            </p>
-          </Alert>
-        ) : null}
-        {otherError ? (
-          <Alert tone={hasCode(begin.error, 'auth.locked') ? 'warn' : 'err'} role="alert">
-            <p className="text-sm">{otherError}</p>
-          </Alert>
-        ) : null}
-      </form>
-    </ResponsiveDialog>
+      </SheetContent>
+    </Sheet>
   )
 }

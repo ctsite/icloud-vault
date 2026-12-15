@@ -657,8 +657,6 @@ function actAs(db: MockDb, personId: string, minutesAgo: number) {
   if (actingAs(db)) return
   const at = Date.now() - minutesAgo * minute
   db.session.userId = admin.id
-  db.session.confirmedAt = at
-  db.session.confirmedWith = 'password'
   beginActing(db, admin, person, at)
   db.session.lastActiveAt = Date.now()
 }
@@ -687,16 +685,6 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
   'acting-meiling': (db) => actAs(db, 'u_meiling', 10),
   /** The super administrator (Ming) signed in as Hua, a user, ten minutes ago. */
   'acting-hua': (db) => actAs(db, 'u_hua', 10),
-  /** Ming confirmed his password three minutes ago: beginning asks for nothing. */
-  'confirmed-recently': (db) => {
-    db.session.confirmedAt = Date.now() - 3 * minute
-    db.session.confirmedWith = 'password'
-  },
-  /** No confirmation counts any more: beginning asks for the password or a passkey. */
-  'not-confirmed': (db) => {
-    db.session.confirmedAt = 0
-    db.session.confirmedWith = null
-  },
   /** Ming went back to his own account in another tab. */
   'acting-ends-stopped': (db) => endActing(db, 'stopped'),
   /** Signing in as someone ended after an hour without activity. */

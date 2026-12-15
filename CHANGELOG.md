@@ -14,7 +14,8 @@ the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 ## 0.2.1 - Unreleased
 
 Checking the vault's files again at the end of a sync no longer holds
-up other writes, and never undoes a file written meanwhile.
+up other writes, and never undoes a file written meanwhile. Signing in as
+another user takes a confirmation instead of a password.
 
 ### Fixed
 
@@ -32,6 +33,21 @@ up other writes, and never undoes a file written meanwhile.
   `verify` on the command line reads the files the same way, and no
   longer stops with an error at a file whose newer version from iCloud
   is still to be downloaded.
+
+### Before you upgrade
+
+- Signing in as another user no longer asks for the super
+  administrator's password or passkey: the dialog says whom it is for and
+  what it means, and its "Sign in as" button starts it at once. "Cancel"
+  has the focus when the dialog opens, so pressing Enter does not start
+  it. Whoever can use a computer where the super administrator is signed
+  in can now see other users' photos with one click, so lock it when you
+  step away. The audit log still records the start and the end, and
+  hidden photos still ask for the super administrator's own password or
+  passkey.
+- API: `POST /api/v1/users/{id}/impersonate` takes no body and no longer
+  answers `403 auth.reauth_required`; the session no longer has
+  `confirmedAt` and `confirmedWith`.
 
 ## 0.2.0 - 2026-12-05
 

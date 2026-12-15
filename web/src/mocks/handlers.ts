@@ -6,7 +6,7 @@
 import { http, HttpResponse, sse, type HttpResponseResolver } from 'msw'
 
 import { areaHandlers } from './areas'
-import { confirmPasskey, confirmPassword, passkeyCount } from './areas/passkeys'
+import { confirmPasskey, passkeyCount } from './areas/passkeys'
 import { preferencesRefusal } from './areas/personal'
 import { validChat, validEmail } from './areas/system'
 import { accountFiles, filesProgress } from './areas/files'
@@ -24,14 +24,7 @@ import {
   type MockUser,
 } from './db'
 import { publish, subscribe } from './events'
-import {
-  actingAs,
-  actingIdleMs,
-  beginActing,
-  confirmation,
-  endActing,
-  unavailableWhileActing,
-} from './acting'
+import { actingAs, actingIdleMs, beginActing, endActing, unavailableWhileActing } from './acting'
 import { moveBrief, tickFolders } from './folders'
 import { progressBody, tick } from './sync-sim'
 import type { AuditInput, MockKit, MockStore } from './kit'
@@ -149,7 +142,6 @@ function sessionBody(db: MockDb): Session {
   if (db.session.state === 'authenticated' && user) {
     const impersonator = actingAs(db)
     const own = impersonator ?? user
-    const confirmed = confirmation(db)
     return {
       state: 'authenticated',
       csrfToken: db.session.csrfToken,
@@ -169,8 +161,6 @@ function sessionBody(db: MockDb): Session {
         ? { id: impersonator.id, displayName: impersonator.displayName }
         : null,
       actingSince: impersonator ? iso(db.session.actingSince ?? Date.now()) : null,
-      confirmedAt: confirmed ? new Date(confirmed.at).toISOString() : null,
-      confirmedWith: confirmed?.with ?? null,
     }
   }
   if (db.session.state === 'totp_required' && user) {
@@ -627,8 +617,6 @@ export function createHandlers(store: MockStore) {
         }
         db.session.signedInAt = Date.now()
         db.session.elevatedUntil = 0
-        db.session.confirmedAt = user.totpEnabled ? 0 : now
-        db.session.confirmedWith = 'password'
         db.session.lastActiveAt = now
         rotate(db)
         return HttpResponse.json(sessionBody(db))
@@ -655,8 +643,6 @@ export function createHandlers(store: MockStore) {
         db.session.state = 'authenticated'
         user.lastLoginAt = Date.now()
         user.lastActiveAt = Date.now()
-        db.session.confirmedAt = Date.now()
-        db.session.confirmedWith = 'password'
         rotate(db)
         return HttpResponse.json(sessionBody(db))
       }),
@@ -678,7 +664,7 @@ export function createHandlers(store: MockStore) {
     // The super administrator signs in as someone else (docs/api/users.md).
     http.post(
       `${base}/users/:id/impersonate`,
-      route(async ({ request, params }) => {
+      route(({ params }) => {
         const db = store.get()
         const user = signedIn(db)
         if (!user) return problem(401, 'auth.unauthenticated')
@@ -701,32 +687,8 @@ export function createHandlers(store: MockStore) {
             args: { name: user.displayName },
           })
         }
-        const body = await readJson<{ password: string; passkey: unknown }>(request)
-        const now = Date.now()
-        if (body.passkey !== undefined) {
-          const refused = await confirmPasskey({ problem, audit }, db, own, body.passkey)
-          if (refused) return refused
-          db.session.confirmedAt = now
-          db.session.confirmedWith = 'passkey'
-        } else if (body.password !== undefined) {
-          // Counted towards the super administrator's sign-in lock, as every confirmation.
-          const refused = confirmPassword(kit, db, own, body.password)
-          if (refused) return refused
-          audit(db, {
-            actor: own,
-            action: 'auth.elevate',
-            message: '{actor} confirmed their password.',
-            args: { actor: own.username },
-            targetType: 'user',
-            targetId: own.id,
-            detail: { method: 'password' },
-          })
-          db.session.confirmedAt = now
-          db.session.confirmedWith = 'password'
-        } else if (!confirmation(db)) {
-          return problem(403, 'auth.reauth_required')
-        }
-        beginActing(db, own, person, now)
+        // No password or passkey (docs/api/users.md); a body is not read.
+        beginActing(db, own, person, Date.now())
         return HttpResponse.json(sessionBody(db))
       }),
     ),
@@ -937,11 +899,9 @@ export function createHandlers(store: MockStore) {
           // Addition: a passkey instead of the password (docs/api/passkeys.md).
           const refused = await confirmPasskey({ problem, audit }, db, user, body.passkey)
           if (refused) return refused
-          db.session.confirmedWith = 'passkey'
         } else if (body.password !== user.password) {
           return validation({ password: 'auth.password_incorrect' })
-        } else db.session.confirmedWith = 'password'
-        db.session.confirmedAt = Date.now()
+        }
         db.session.elevatedUntil = Date.now() + 15 * 60_000
         rotate(db)
         return HttpResponse.json(sessionBody(db))

@@ -5,7 +5,6 @@ import {
   enT,
   expect,
   expectNoHorizontalScroll,
-  mock,
   open,
   scan,
   test,
@@ -28,20 +27,35 @@ async function tweak(page: Page, name: string) {
   }, name)
 }
 
+/** Draws the focus ring (2 px of `--ring`, 2 px out), whatever focused it. */
+async function expectRing(target: Locator) {
+  const ring = await target.evaluate((el) => {
+    const style = getComputedStyle(el)
+    return [style.outlineStyle, style.outlineWidth, style.outlineOffset]
+  })
+  expect(ring).toEqual(['solid', '2px', '2px'])
+}
+
 async function beginWithKeyboard(page: Page, tr: Translate, name: string) {
   await tabTo(page, page.getByRole('button', { name: tr('Sign in as {name}', { name }) }))
   await page.keyboard.press('Enter')
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText(tr('Sign in as {name}?', { name }))
-  await tabTo(page, dialog.getByLabel(tr("First confirm it's you: your Vault for iCloud password")))
-  await page.keyboard.type(mock.password)
+  const dialog = page.getByRole('dialog', { name: tr('Sign in as {name}?', { name }) })
+  await expect(dialog).toBeVisible()
+  // No password: Cancel has the focus, the next Tab is the way in.
+  const cancel = dialog.getByRole('button', { name: tr('Cancel') })
+  await expect(cancel).toBeFocused()
+  await expectRing(cancel)
+  await page.keyboard.press('Tab')
+  await expect(
+    dialog.getByRole('button', { name: tr('Sign in as {name}', { name }) }),
+  ).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(banner(page, tr)).toContainText(name)
   await expect(page).toHaveURL(/\/$/)
 }
 
 async function signInAsAndBack(page: Page, tr: Translate) {
-  await open(page, '/settings/users/u_meiling', 'super-admin', 'not-confirmed')
+  await open(page, '/settings/users/u_meiling', 'super-admin')
   await expect(page.getByRole('heading', { name: 'Meiling Chen' }).first()).toBeVisible()
   await beginWithKeyboard(page, tr, 'Meiling Chen')
   await expect(avatarButton(page, tr).first()).toHaveAccessibleName(
@@ -72,30 +86,57 @@ test.describe('signing in as someone', () => {
     await signInAsAndBack(page, zhT)
   })
 
-  test('a wrong password says so, and nothing begins', async ({ page }) => {
-    await open(page, '/settings/users/u_hua', 'super-admin', 'not-confirmed')
-    await page.getByRole('button', { name: zhT('Sign in as {name}', { name: 'Hua Wang' }) }).click()
-    const dialog = page.getByRole('dialog')
-    await dialog
-      .getByLabel(zhT("First confirm it's you: your Vault for iCloud password"))
-      .fill('not the password')
-    await dialog
-      .getByRole('button', { name: zhT('Sign in as {name}', { name: 'Hua Wang' }) })
-      .click()
-    await expect(dialog.getByText(zhT('That password is not right.'))).toBeVisible()
-    await expect(banner(page, zhT)).toHaveCount(0)
-    await scan(page)
-  })
-
-  test('within 15 minutes of a confirmation nothing is asked', async ({ page }) => {
-    await open(page, '/settings/users/u_hua', 'super-admin', 'confirmed-recently')
-    await page.getByRole('button', { name: zhT('Sign in as {name}', { name: 'Hua Wang' }) }).click()
-    const dialog = page.getByRole('dialog')
+  test('asks for no password, says whom it is for, and Enter or Esc cancel', async ({ page }) => {
+    await open(page, '/settings/users/u_hua', 'super-admin')
+    const offer = page.getByRole('button', { name: zhT('Sign in as {name}', { name: 'Hua Wang' }) })
+    // Opened with the mouse: the focus and its ring are on Cancel all the same.
+    await offer.click()
+    const dialog = page.getByRole('dialog', {
+      name: zhT('Sign in as {name}?', { name: 'Hua Wang' }),
+    })
     await expect(
-      dialog.getByLabel(zhT("First confirm it's you: your Vault for iCloud password")),
-    ).toHaveCount(0)
-    await expect(dialog).toContainText(zhT('You can'))
+      dialog.getByText(
+        zhT('{login}, {role}. You are {me}.', {
+          login: 'hua',
+          role: zhT('user', {}, 'role'),
+          me: 'Ming Wang',
+        }),
+      ),
+    ).toBeVisible()
+    await expect(
+      dialog.getByText(
+        zhT(
+          "No password needed: it starts as soon as you press the button. Only {name}'s hidden photos ask for your own password or passkey.",
+          { name: 'Hua Wang' },
+        ),
+      ),
+    ).toBeVisible()
+    await expect(dialog.getByRole('textbox')).toHaveCount(0)
+    await expect(dialog.getByRole('button')).toHaveText([
+      zhT('Cancel'),
+      zhT('Sign in as {name}', { name: 'Hua Wang' }),
+    ])
+    const cancel = dialog.getByRole('button', { name: zhT('Cancel') })
+    await expect(cancel).toBeFocused()
+    await expectRing(cancel)
     await scan(page)
+    // Enter right away is Cancel.
+    await page.keyboard.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(offer).toBeFocused()
+    await offer.click()
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    // A click outside cancels too (Radix listens for it a moment after opening).
+    await offer.click()
+    await expect(dialog.getByRole('button', { name: zhT('Cancel') })).toBeFocused()
+    await expect(async () => {
+      await page.mouse.click(8, 8)
+      await expect(dialog).toHaveCount(0, { timeout: 1000 })
+    }).toPass()
+    await expect(banner(page, zhT)).toHaveCount(0)
+    await offer.click()
     await dialog
       .getByRole('button', { name: zhT('Sign in as {name}', { name: 'Hua Wang' }) })
       .click()
@@ -235,7 +276,7 @@ test.describe('signing in as someone, in dark mode', () => {
   test.use({ colorScheme: 'dark' })
 
   test('the dialog, the banner and the menu pass axe', async ({ page }) => {
-    await open(page, '/settings/users/u_meiling', 'super-admin', 'not-confirmed')
+    await open(page, '/settings/users/u_meiling', 'super-admin')
     await page
       .getByRole('button', { name: zhT('Sign in as {name}', { name: 'Meiling Chen' }) })
       .click()

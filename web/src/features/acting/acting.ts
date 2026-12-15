@@ -8,7 +8,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { apiRequest, applySession } from '@/api/client'
 import { queryKeys, useSession } from '@/api/queries'
-import type { AvatarColor, Confirmation, CurrentUser, Session } from '@/api/types'
+import type { AvatarColor, CurrentUser, Session } from '@/api/types'
 
 /** The super administrator at the keyboard, and the person they are signed in as. */
 export interface Acting {
@@ -46,13 +46,10 @@ export function useActing(): Acting | null {
   return actingOf(useSession().data)
 }
 
-/** The proof that it's the super administrator: their password, or a passkey's answer. */
-export type ActingProof = { password: string } | Confirmation
-
 export const actingApi = {
-  /** `POST /users/{id}/impersonate`: without a proof when one counts already (15 minutes). */
-  begin: (userId: string, proof?: ActingProof) =>
-    apiRequest<Session>('POST', `/users/${encodeURIComponent(userId)}/impersonate`, proof),
+  /** `POST /users/{id}/impersonate`: no body; the dialog's confirmation is all it takes. */
+  begin: (userId: string) =>
+    apiRequest<Session>('POST', `/users/${encodeURIComponent(userId)}/impersonate`),
   /** `DELETE /session/impersonation`: the super administrator's own session again. */
   stop: () => apiRequest<Session>('DELETE', '/session/impersonation'),
 }
@@ -70,8 +67,7 @@ export function useTakeSession() {
 export function useBeginActing() {
   const take = useTakeSession()
   return useMutation({
-    mutationFn: ({ userId, proof }: { userId: string; proof?: ActingProof }) =>
-      actingApi.begin(userId, proof),
+    mutationFn: (userId: string) => actingApi.begin(userId),
     onSuccess: take,
   })
 }
@@ -88,16 +84,4 @@ export function useStopActing() {
 export function actingMinutes(since: string | null, now: number = Date.now()): number {
   const start = since ? Date.parse(since) : now
   return Math.max(1, Math.round((now - start) / 60_000))
-}
-
-/** How long a confirmation counts (docs/api/users.md, "Confirming it's them first"). */
-const windowMs = 15 * 60_000
-
-/** The last confirmation that still counts, from the session; null when the password is needed. */
-export function recentConfirmation(
-  confirmedAt: string | null | undefined,
-  now: number = Date.now(),
-): number | null {
-  const at = confirmedAt ? Date.parse(confirmedAt) : NaN
-  return Number.isFinite(at) && at + windowMs > now ? at : null
 }

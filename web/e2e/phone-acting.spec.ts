@@ -5,7 +5,6 @@ import {
   enT,
   expect,
   expectNoHorizontalScroll,
-  mock,
   open,
   scan,
   test,
@@ -35,18 +34,31 @@ async function expectTouchTarget(target: Locator) {
   expect(size.height).toBeGreaterThanOrEqual(44)
 }
 
-async function beginAndReturn(page: Page, tr: Translate) {
-  await open(page, '/settings/users/u_meiling', 'super-admin', 'not-confirmed')
+/** Meiling's page, with the sheet that begins signing in as her open. */
+async function openSheet(page: Page, tr: Translate) {
+  await open(page, '/settings/users/u_meiling', 'super-admin')
   await expect(page.getByRole('heading', { level: 1, name: 'Meiling Chen' })).toBeVisible()
-  await page.getByRole('button', { name: tr('Sign in as {name}', { name: 'Meiling Chen' }) }).tap()
-  const sheet = page.getByRole('dialog')
-  await expect(sheet).toContainText(tr('Sign in as {name}?', { name: 'Meiling Chen' }))
+  const offer = page.getByRole('button', {
+    name: tr('Sign in as {name}', { name: 'Meiling Chen' }),
+  })
+  await offer.tap()
+  const sheet = page.getByRole('dialog', {
+    name: tr('Sign in as {name}?', { name: 'Meiling Chen' }),
+  })
+  await expect(sheet).toBeVisible()
+  const start = sheet.getByRole('button', {
+    name: tr('Sign in as {name}', { name: 'Meiling Chen' }),
+  })
+  const cancel = sheet.getByRole('button', { name: tr('Cancel') })
+  return { offer, sheet, start, cancel }
+}
+
+async function beginAndReturn(page: Page, tr: Translate) {
+  const { sheet, start } = await openSheet(page, tr)
   await expectNoHorizontalScroll(page)
   await scan(page)
-  await sheet
-    .getByLabel(tr("First confirm it's you: your Vault for iCloud password"))
-    .fill(mock.password)
-  await sheet.getByRole('button', { name: tr('Sign in as {name}', { name: 'Meiling Chen' }) }).tap()
+  await expect(sheet.getByRole('textbox')).toHaveCount(0)
+  await start.tap()
   await expect(banner(page, tr)).toContainText('Meiling Chen')
   await expectNoHorizontalScroll(page)
   const back = banner(page, tr).getByRole('button', { name: tr('Return to your account') })
@@ -72,6 +84,21 @@ async function beginAndReturn(page: Page, tr: Translate) {
 test.describe('signing in as someone on a phone', () => {
   test('begins from the user page and goes back from the menu', async ({ page }) => {
     await beginAndReturn(page, zhT)
+  })
+
+  test('the sheet has the way in on top and Cancel, focused, below it', async ({ page }) => {
+    const { offer, sheet, start, cancel } = await openSheet(page, zhT)
+    await expect(cancel).toBeFocused()
+    const box = async (target: Locator) =>
+      (await target.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 }
+    const [top, bottom, wide] = [await box(start), await box(cancel), await box(sheet)]
+    expect(top.y + top.height).toBeLessThanOrEqual(bottom.y)
+    expect([top.height, bottom.height]).toEqual([48, 48])
+    expect(top.width).toBeGreaterThan(wide.width - 40)
+    await cancel.tap()
+    await expect(sheet).toHaveCount(0)
+    await expect(offer).toBeVisible()
+    await expect(banner(page, zhT)).toHaveCount(0)
   })
 
   test('the sign-in and security page says why it is closed', async ({ page }) => {

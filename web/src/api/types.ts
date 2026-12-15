@@ -124,15 +124,6 @@ export interface Session {
   impersonator?: SuperAdministrator | null
   /** While signed in as someone else: since when. */
   actingSince?: string | null
-  /**
-   * When the session's own user (the super administrator, also while signed
-   * in as someone) last proved it was them, while that still counts (15
-   * minutes): a sign-in, `POST /session/elevate`, or the confirmation that
-   * began signing in as someone. Null otherwise.
-   */
-  confirmedAt?: string | null
-  /** How it was proved; null with `confirmedAt`. */
-  confirmedWith?: 'password' | 'passkey' | null
 }
 
 export interface SignInRequest {

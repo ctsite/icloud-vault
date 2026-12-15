@@ -2699,13 +2699,6 @@ export type SessionView = {
   impersonator?: null | SuperAdministratorRef
   /** While signed in as `user`: since when. */
   actingSince?: string | null
-  /** When the session's own user (the super administrator, while signed
-   * in as someone) last proved it was them, while that still counts (15
-   * minutes): signing in, `POST /session/elevate`, or a confirmation
-   * when beginning to sign in as someone. Null otherwise. */
-  confirmedAt?: string | null
-  /** How: `password` or `passkey`. Null with `confirmedAt`. */
-  confirmedWith?: string | null
 }
 
 /** The setup code. */

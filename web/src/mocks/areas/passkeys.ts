@@ -420,8 +420,6 @@ export function handlers(kit: MockKit): HttpHandler[] {
         db.session.state = 'authenticated'
         db.session.signedInAt = now
         db.session.elevatedUntil = 0
-        db.session.confirmedAt = now
-        db.session.confirmedWith = 'passkey'
         db.session.lastActiveAt = now
         user.lastLoginAt = now
         kit.rotate(db)

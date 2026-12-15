@@ -1,8 +1,7 @@
 /**
  * Signing in as someone else in the mock (docs/api.md, "Signing in as
- * someone else"): who the session's own user is, the confirmation window,
- * beginning and ending (audited with the reason), and what is unavailable
- * meanwhile.
+ * someone else"): who the session's own user is, beginning and ending
+ * (audited with the reason), and what is unavailable meanwhile.
  */
 import type { MockDb, MockUser } from './db'
 
@@ -16,18 +15,8 @@ export function actingAs(db: MockDb): MockUser | null {
   return db.users.find((u) => u.id === id) ?? null
 }
 
-/** How long a confirmation counts (a sign-in, `POST /session/elevate`, a start's confirmation). */
-export const confirmationMs = 15 * 60_000
 /** Signing in as someone ends after this long without activity. */
 export const actingIdleMs = 60 * 60_000
-
-/** The session's own user's last proof that still counts, if any. */
-export function confirmation(db: MockDb): { at: number; with: 'password' | 'passkey' } | null {
-  const now = Date.now()
-  const at = db.session.confirmedAt ?? 0
-  if (at > now - confirmationMs) return { at, with: db.session.confirmedWith ?? 'password' }
-  return null
-}
 
 /**
  * Ends signing in as someone else: the session is the super administrator's

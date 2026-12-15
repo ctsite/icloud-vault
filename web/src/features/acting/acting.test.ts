@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { actingMinutes, actingOf, recentConfirmation, rememberOwnColor } from './acting'
+import { actingMinutes, actingOf, rememberOwnColor } from './acting'
 
 import type { CurrentUser, Session } from '@/api/types'
 
@@ -19,8 +19,6 @@ function session(partial: Partial<Session>): Session {
     csrfToken: 'csrf',
     impersonator: null,
     actingSince: null,
-    confirmedAt: null,
-    confirmedWith: null,
     ...partial,
   } as Session
 }
@@ -57,12 +55,5 @@ describe('signing in as someone', () => {
     const since = '2026-12-05T02:18:00Z'
     expect(actingMinutes(since, Date.parse('2026-12-05T02:41:20Z'))).toBe(23)
     expect(actingMinutes(since, Date.parse('2026-12-05T02:18:05Z'))).toBe(1)
-  })
-
-  it('lets a confirmation count for 15 minutes', () => {
-    const at = '2026-12-05T02:10:00Z'
-    expect(recentConfirmation(at, Date.parse('2026-12-05T02:24:59Z'))).toBe(Date.parse(at))
-    expect(recentConfirmation(at, Date.parse('2026-12-05T02:25:00Z'))).toBeNull()
-    expect(recentConfirmation(null)).toBeNull()
   })
 })

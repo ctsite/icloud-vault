@@ -67,7 +67,9 @@ only when given the photos and files, not the photos only
 
 Everyone is told that the super administrator can sign in as them and so
 see their photos; the audit log records when, and everything done
-meanwhile. Other administrators cannot reset the super administrator's password or remove
+meanwhile. Beginning takes a confirmation, not a password, so the super
+administrator should lock the computer whenever they step away from it;
+hidden photos still ask for their own password or passkey. Other administrators cannot reset the super administrator's password or remove
 its second factor; the commands on the host can
 ([configuration.md](configuration.md#getting-back-in)), so whoever controls
 the host controls the vault.

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-import { avatarButton, expect, mock, type Translate } from '../fixtures'
+import { avatarButton, expect, type Translate } from '../fixtures'
 import { fillSignIn, toSignIn } from '../link-steps'
 import { settled } from '../timeline-flows'
 
@@ -42,44 +42,13 @@ function shots(tr: Translate): ShotTuple[] {
     ['acting-user', '/settings/users/u_meiling?tweak=users-as-drawn', 'super-admin'],
     ['acting-user-disabled', '/settings/users/u_hua?tweak=hua-disabled', 'super-admin'],
     ['acting-user-self', '/settings/users/u_ming', 'super-admin'],
-    [
-      'acting-confirm',
-      '/settings/users/u_meiling?tweak=not-confirmed',
-      'super-admin',
-      confirm(tr, 'Meiling Chen'),
-    ],
-    [
-      'acting-confirm-wrong',
-      '/settings/users/u_meiling?tweak=not-confirmed',
-      'super-admin',
-      async (page) => {
-        await confirm(tr, 'Meiling Chen')(page)
-        const dialog = page.getByRole('dialog')
-        await dialog
-          .getByLabel(tr("First confirm it's you: your Vault for iCloud password"))
-          .fill('not the password')
-        await dialog
-          .getByRole('button', { name: tr('Sign in as {name}', { name: 'Meiling Chen' }) })
-          .click()
-        await expect(dialog.getByText(tr('That password is not right.'))).toBeVisible()
-      },
-    ],
-    [
-      'acting-confirm-recent',
-      '/settings/users/u_meiling?tweak=confirmed-recently',
-      'super-admin',
-      confirm(tr, 'Meiling Chen'),
-    ],
+    ['acting-confirm', '/settings/users/u_meiling', 'super-admin', confirm(tr, 'Meiling Chen')],
     [
       'acting-returned',
-      '/settings/users/u_meiling?tweak=not-confirmed',
+      '/settings/users/u_meiling',
       'super-admin',
       async (page) => {
         await confirm(tr, 'Meiling Chen')(page)
-        await page
-          .getByRole('dialog')
-          .getByLabel(tr("First confirm it's you: your Vault for iCloud password"))
-          .fill(mock.password)
         await page
           .getByRole('dialog')
           .getByRole('button', { name: tr('Sign in as {name}', { name: 'Meiling Chen' }) })
@@ -193,8 +162,6 @@ export const actingShots: ShotList = {
   overlays: [
     'acting-timeline',
     'acting-confirm',
-    'acting-confirm-wrong',
-    'acting-confirm-recent',
     'acting-menu',
     'acting-ended-idle',
     'acting-ended-disabled',
