@@ -13,6 +13,9 @@
 //! `verify` found damaged, missing or unreadable files; 9 a sync was
 //! stopped (Ctrl-C or SIGTERM) at a safe point before it finished (the next
 //! one carries on). `healthcheck` exits 0 when healthy and 1 otherwise.
+//! `restore-check` has its own: 0 when everything passed, 1 when something
+//! is missing or does not match, 2 when the copy cannot be used (see
+//! [`restore_check`]).
 //!
 //! `serve` runs the website, its API and the scheduled syncs (the
 //! container's command). The rescue commands (`setup-code`, `user`,
@@ -28,6 +31,7 @@
 //! `icv`; both are the same command line.
 
 mod output;
+mod restore_check;
 mod serve;
 mod settings;
 
@@ -185,6 +189,16 @@ enum Command {
     Network(serve::NetworkCommand),
     /// Print the OpenAPI description of the HTTP API.
     Openapi,
+    /// Rehearse a restore from a backup, read only: check that a copy of
+    /// the data folder and of the account folders can be used. It checks
+    /// the catalog's version (an older one is upgraded on a temporary
+    /// copy), that the master key opens the saved Apple sign-ins (without
+    /// contacting Apple), that each account's folders are there, and that
+    /// every file is there with its recorded size, with the SHA-256 of a
+    /// sample. It lists the problem files by path. Exit 0: everything
+    /// passed; 1: something is missing or does not match; 2: the copy
+    /// cannot be used.
+    RestoreCheck(restore_check::RestoreCheckArgs),
     /// Replace this service's container with a new version (run by the
     /// service itself, in a short-lived container of the new image, during
     /// an upgrade from the website).
@@ -510,6 +524,18 @@ fn lock(settings: &Settings) -> Result<DataLock> {
     }
 }
 
+/// Notes this program's version in the catalog it works on, so that a
+/// restore rehearsal with an older version can say which one a copy needs.
+fn note_program(catalog: &Catalog) {
+    let now = icv_catalog::time::now_ms();
+    if let Err(e) = catalog
+        .writer()
+        .and_then(|mut w| w.note_program(VERSION, now))
+    {
+        tracing::warn!(error = %e, "cannot note the program's version in the catalog");
+    }
+}
+
 /// The engine's settings from the program's.
 fn engine_config(settings: &Settings, stop_on_throttle: bool) -> EngineConfig {
     let mut config = EngineConfig::new(&settings.cache_dir);
@@ -628,6 +654,11 @@ impl Ctx {
 }
 
 async fn run(cli: Cli) -> Result<u8> {
+    // A copy of a data folder, not this container's: no settings, no lock,
+    // nothing opened to write.
+    if let Command::RestoreCheck(args) = &cli.command {
+        return Ok(restore_check::run(args, cli.json));
+    }
     let settings = Settings::load(
         &cli.data_dir,
         cli.cache_dir.as_deref(),
@@ -664,7 +695,7 @@ async fn run(cli: Cli) -> Result<u8> {
             | Command::LeftIcloud { .. }
             | Command::Mirror(MirrorCommand::Held { .. })
     );
-    let _lock = if read_only {
+    let held = if read_only {
         None
     } else {
         Some(lock(&settings)?)
@@ -674,6 +705,9 @@ async fn run(cli: Cli) -> Result<u8> {
     }
     let catalog = Catalog::open(settings.catalog_path())
         .with_context(|| format!("cannot open {}", settings.catalog_path().display()))?;
+    if held.is_some() {
+        note_program(&catalog);
+    }
     let ctx = Ctx {
         settings,
         catalog,
@@ -816,7 +850,8 @@ async fn run(cli: Cli) -> Result<u8> {
         | Command::User(_)
         | Command::SuperAdmin(_)
         | Command::Network(_)
-        | Command::UpgradeHelper { .. } => unreachable!(),
+        | Command::UpgradeHelper { .. }
+        | Command::RestoreCheck(_) => unreachable!(),
     }
 }
 

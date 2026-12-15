@@ -88,6 +88,7 @@ pub async fn serve(settings: Settings) -> Result<u8> {
     );
     let _lock = crate::lock(&settings)?;
     let catalog = open_catalog(&settings)?;
+    crate::note_program(&catalog);
     #[cfg(debug_assertions)]
     if std::env::var_os("ICV_TEST_BREAK_AFTER_MIGRATION").is_some() {
         return broken_after_migration(&settings).await;

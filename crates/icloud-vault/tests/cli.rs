@@ -193,6 +193,19 @@ fn commands_and_exit_codes() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("succeeded"));
     assert_eq!(cli.h.files_in_backup(), 20);
     cli.h.check_invariants();
+    // The program notes its version in the catalog it worked on (for a
+    // restore rehearsal with an older one to name it).
+    let note: String = rusqlite::Connection::open(&cli.h.catalog_path)
+        .unwrap()
+        .query_row(
+            "SELECT value FROM server_state WHERE key = 'program'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let note: Value = serde_json::from_str(&note).unwrap();
+    assert_eq!(note["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(note["schema"], icv_catalog::migrations::latest_version());
     let r = cli.json(&["sync", "Family"]);
     assert_eq!(r["status"], "succeeded");
     assert_eq!(r["downloads"]["files"], 0);
