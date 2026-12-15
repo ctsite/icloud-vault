@@ -476,6 +476,239 @@ fn a_lost_file_whose_item_comes_back_is_checked_by_the_syncs_again() {
     );
 }
 
+/// A sync sees a new version of the original of item `a{i}` in iCloud at
+/// `at`.
+fn new_version(w: &World, i: usize, at: i64) {
+    let name = format!("a{i:03}");
+    let mut m = master(&name, &format!("IMG_{i:03}.HEIC"));
+    m.change_tag = Some(format!("t-{at}"));
+    m.files[0] = file(
+        FileKind::Original,
+        Destination::Backup,
+        &format!("orig-{name}-{at}"),
+    );
+    w.cat
+        .writer()
+        .unwrap()
+        .apply_changes(
+            &ChangeBatch {
+                library: w.lib_a,
+                changes: &[RecordChange::Master(Box::new(m))],
+                sync_token: None,
+                run: None,
+                extract_version: 1,
+                enumeration: None,
+            },
+            at,
+        )
+        .unwrap();
+}
+
+/// State, iCloud's checksum and the problem of a file.
+fn file_row(w: &World, file: FileId) -> (String, Option<String>, Option<String>) {
+    raw(w)
+        .query_row(
+            "SELECT state, checksum, check_problem FROM asset_files WHERE id = ?1",
+            [file],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+}
+
+fn queued(w: &World, at: i64) -> Vec<FileId> {
+    w.cat
+        .writer()
+        .unwrap()
+        .claim_downloads(w.acc_a, 50, 60_000, at)
+        .unwrap()
+        .iter()
+        .map(|t| t.file)
+        .collect()
+}
+
+#[test]
+fn a_copy_older_than_icloud_s_version_is_not_put_back() {
+    let (w, f) = written(4);
+    // Found missing while iCloud has it: queued again. The next sync sees
+    // a new version in iCloud; then the old copy is back, as written.
+    assert_eq!(
+        found(&w, f[0], Some(CheckProblem::Missing), T0 + DAY),
+        CheckRecorded::Queued
+    );
+    // A check that read the file before the new version came: nothing is
+    // recorded.
+    let before = read(&w, f[0]);
+    assert!(!before.outdated);
+    new_version(&w, 0, T0 + 2 * DAY);
+    let waiting = (
+        "pending".to_owned(),
+        Some(format!("orig-a000-{}", T0 + 2 * DAY)),
+        Some("missing".to_owned()),
+    );
+    assert_eq!(file_row(&w, f[0]), waiting);
+    assert_eq!(
+        w.cat
+            .writer()
+            .unwrap()
+            .record_check(&before, None, T0 + 3 * DAY)
+            .unwrap(),
+        CheckRecorded::Changed
+    );
+    // Nor for one that reads it now.
+    assert!(read(&w, f[0]).outdated);
+    assert_eq!(found(&w, f[0], None, T0 + 3 * DAY), CheckRecorded::Changed);
+    assert_eq!(file_row(&w, f[0]), waiting);
+
+    // Found missing after its item left iCloud; the item comes back with a
+    // new version.
+    leaves_icloud(&w, f[1]);
+    assert_eq!(
+        found(&w, f[1], Some(CheckProblem::Missing), T0 + DAY),
+        CheckRecorded::Unrecoverable
+    );
+    new_version(&w, 1, T0 + 2 * DAY);
+    assert_eq!(file_row(&w, f[1]).0, "pending");
+    assert_eq!(found(&w, f[1], None, T0 + 3 * DAY), CheckRecorded::Changed);
+
+    // A new version first, then the old copy found missing, then back.
+    new_version(&w, 2, T0 + DAY);
+    assert_eq!(
+        found(&w, f[2], Some(CheckProblem::Missing), T0 + 2 * DAY),
+        CheckRecorded::Queued
+    );
+    assert_eq!(found(&w, f[2], None, T0 + 3 * DAY), CheckRecorded::Changed);
+
+    // All three wait for their new version, which is downloaded.
+    let h = health(&w).photos;
+    assert_eq!(
+        (h.intact, h.awaiting, h.unrecoverable, h.size_only),
+        (1, 3, 0, 0)
+    );
+    let mut due = queued(&w, T0 + 3 * DAY);
+    due.sort();
+    assert_eq!(due, [f[0], f[1], f[2]]);
+    for (i, file) in due.into_iter().enumerate() {
+        w.cat
+            .writer()
+            .unwrap()
+            .complete_download(
+                file,
+                &Downloaded {
+                    local_path: &format!("2023/11/new-{i}"),
+                    size: 1_000_000,
+                    sha256: &[9u8; 32],
+                    checksum_ok: Some(true),
+                    verified: true,
+                },
+                None,
+                T0 + 4 * DAY,
+            )
+            .unwrap();
+        assert!(!read(&w, file).outdated);
+    }
+    let h = health(&w).photos;
+    assert_eq!(
+        (h.intact, h.awaiting, h.unrecoverable, h.size_only),
+        (4, 0, 0, 0)
+    );
+    // Written anew, a later problem can be put right by the copy again.
+    found(&w, f[0], Some(CheckProblem::Hash), T0 + 5 * DAY);
+    assert_eq!(
+        found(&w, f[0], None, T0 + 6 * DAY),
+        CheckRecorded::Confirmed
+    );
+}
+
+#[test]
+fn a_copy_older_than_icloud_s_lost_version_stays_lost() {
+    let (w, f) = written(2);
+    found(&w, f[0], Some(CheckProblem::Missing), T0 + DAY);
+    new_version(&w, 0, T0 + 2 * DAY);
+    // Deleted in iCloud before the new version was downloaded.
+    w.cat
+        .writer()
+        .unwrap()
+        .apply_changes(
+            &ChangeBatch {
+                library: w.lib_a,
+                changes: &[
+                    RecordChange::Gone {
+                        record_name: "a000".into(),
+                    },
+                    RecordChange::Gone {
+                        record_name: "m-a000".into(),
+                    },
+                ],
+                sync_token: None,
+                run: None,
+                extract_version: 1,
+                enumeration: None,
+            },
+            T0 + 3 * DAY,
+        )
+        .unwrap();
+    assert_eq!(file_row(&w, f[0]).0, "removed");
+    let h = health(&w).photos;
+    assert_eq!((h.intact, h.awaiting, h.unrecoverable), (1, 0, 1));
+    // Checked again on request, the copy found as written stays lost:
+    // what the vault lacks is the newer version.
+    let r = w.cat.reader().unwrap();
+    let (files, total) = r.unrecoverable_to_check(w.acc_a, 10, u64::MAX).unwrap();
+    assert_eq!(total, 1);
+    assert!(files[0].outdated);
+    assert_eq!(found(&w, f[0], None, T0 + 4 * DAY), CheckRecorded::Changed);
+    assert_eq!(health(&w).photos.unrecoverable, 1);
+    let alice = viewer(&w.cat, w.alice);
+    let page = r
+        .unrecoverable_files(&alice, w.acc_a, Destination::Backup, 0, 10)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        page.items.iter().map(|i| i.file).collect::<Vec<_>>(),
+        [f[0]]
+    );
+    // Without a new version, the copy put back is confirmed.
+    leaves_icloud(&w, f[1]);
+    found(&w, f[1], Some(CheckProblem::Missing), T0 + DAY);
+    assert_eq!(
+        found(&w, f[1], None, T0 + 4 * DAY),
+        CheckRecorded::Confirmed
+    );
+}
+
+#[test]
+fn a_skipped_file_with_a_problem_counts_once_its_item_is_gone() {
+    let (w, f) = written(2);
+    // Queued again, then the account no longer wants originals: left to
+    // its filters while the item is in iCloud.
+    found(&w, f[0], Some(CheckProblem::Missing), T0 + DAY);
+    w.cat
+        .writer()
+        .unwrap()
+        .set_kind_wanted(w.acc_a, FileKind::Original, false, T0 + DAY)
+        .unwrap();
+    assert_eq!(file_row(&w, f[0]).0, "skipped");
+    let h = health(&w).photos;
+    assert_eq!((h.files(), h.awaiting, h.unrecoverable), (1, 0, 0));
+    assert_eq!(found(&w, f[0], None, T0 + 2 * DAY), CheckRecorded::Changed);
+    // Its item is deleted in iCloud (nothing of it is wanted then): lost,
+    // listed, and checked again on request.
+    leaves_icloud(&w, f[0]);
+    let h = health(&w).photos;
+    assert_eq!((h.files(), h.unrecoverable), (2, 1));
+    let r = w.cat.reader().unwrap();
+    let (files, _) = r.unrecoverable_to_check(w.acc_a, 10, u64::MAX).unwrap();
+    assert_eq!(files.iter().map(|c| c.file).collect::<Vec<_>>(), [f[0]]);
+    // Put back as it was: confirmed.
+    assert_eq!(
+        found(&w, f[0], None, T0 + 3 * DAY),
+        CheckRecorded::Confirmed
+    );
+    assert_eq!(file_row(&w, f[0]).0, "verified");
+    let h = health(&w).photos;
+    assert_eq!((h.intact, h.unrecoverable), (2, 0));
+}
+
 #[test]
 fn files_to_check_again_are_the_longest_known_within_the_limits() {
     let (w, f) = written(4);

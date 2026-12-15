@@ -305,4 +305,29 @@ async fn backup_health_follows_what_checks_found_and_who_looks() {
     let r = w.ada.post_empty(&path(&w, "backup-health/recheck")).await;
     assert_eq!(r.status, 200, "{}", r.text);
     assert_eq!(r.body["stillUnrecoverable"], 1);
+
+    // A copy older than the version iCloud last had (which the vault never
+    // got) stays on the list, even found as written.
+    rusqlite::Connection::open(w.t.catalog.path().unwrap())
+        .unwrap()
+        .execute(
+            "UPDATE asset_files SET state = 'removed', check_problem = 'missing',
+                 check_failed_at = 1, remote_removed_at = 1, remote_changed_at = downloaded_at
+             WHERE id = ?1",
+            [f[0].0],
+        )
+        .unwrap();
+    let r = w.ann.post_empty(&path(&w, "backup-health/recheck")).await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    assert_eq!(
+        (
+            r.body["confirmed"].as_u64(),
+            r.body["stillUnrecoverable"].as_u64()
+        ),
+        (Some(0), Some(2)),
+        "{}",
+        r.text
+    );
+    let r = w.ann.get(&path(&w, "backup-health/unrecoverable")).await;
+    assert_eq!(r.body["items"].as_array().unwrap().len(), 2);
 }

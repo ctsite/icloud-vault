@@ -2462,7 +2462,9 @@ export type RecheckResult = {
   checked: number
   /** There and as written: they leave the list. */
   confirmed: number
-  /** Still missing or damaged. */
+  /** Still missing or damaged, or there as written but older than the
+   * version iCloud last had (which the vault never got): they stay on
+   * the list. */
   stillUnrecoverable: number
   /** Missing or damaged, but iCloud has them again: the next sync
    * downloads them. */

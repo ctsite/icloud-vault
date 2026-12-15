@@ -318,7 +318,9 @@ pub struct RecheckResult {
     pub checked: u64,
     /// There and as written: they leave the list.
     pub confirmed: u64,
-    /// Still missing or damaged.
+    /// Still missing or damaged, or there as written but older than the
+    /// version iCloud last had (which the vault never got): they stay on
+    /// the list.
     pub still_unrecoverable: u64,
     /// Missing or damaged, but iCloud has them again: the next sync
     /// downloads them.
@@ -335,11 +337,12 @@ pub struct RecheckResult {
 /// Checks again, now, the account's files that can no longer be retrieved
 /// from iCloud (both groups), after they were put back from a backup of
 /// the NAS: one that is there and as it was written is confirmed and
-/// leaves the list. Up to 200 files (about 2 GiB) per request, the longest
-/// known first; `remaining` says how many are left. Its owner and
-/// administrators. Refused while a sync or other work on the account runs
-/// (`409 sync.already_running`) or its folders are moving (`409
-/// account.folder_moving`).
+/// leaves the list, unless iCloud had a newer version of it since it was
+/// written (the vault never got that one). Up to 200 files (about 2 GiB)
+/// per request, the longest known first; `remaining` says how many are
+/// left. Its owner and administrators. Refused while a sync or other work
+/// on the account runs (`409 sync.already_running`) or its folders are
+/// moving (`409 account.folder_moving`).
 #[utoipa::path(post, path = "/api/v1/accounts/{id}/backup-health/recheck", tag = "accounts",
     params(("id" = String, Path)),
     responses((status = 200, body = RecheckResult), (status = 401, body = Problem),
@@ -370,7 +373,9 @@ pub async fn recheck_unrecoverable(
     Ok(Json(RecheckResult {
         checked: v.checked,
         confirmed: v.ok,
-        still_unrecoverable: v.unrecoverable,
+        // Every file checked here is no longer in iCloud: an older copy
+        // of one stays lost.
+        still_unrecoverable: v.unrecoverable + v.outdated,
         requeued: v.requeued,
         unreadable: v.unreadable,
         changed: v.changed,

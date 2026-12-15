@@ -384,7 +384,8 @@ BackupHealth = {
   of the wrong size or of other content, until it is confirmed again or
   downloaded anew. A file with a problem whose item is in the vault's trash
   is left out (it was removed from the vault), as is one the account's
-  filters no longer want.
+  filters no longer want while its item is in iCloud (once the item is
+  deleted there, nothing of it is wanted, and the file counts as lost).
 - **`sizeOnly`** counts the files without a problem whose download could
   not be compared with iCloud's checksum (iCloud gave none of a known
   kind), only with the size iCloud gave. Checking them again compares them
@@ -471,13 +472,15 @@ the NAS at the paths the list gives, it reads them again now (both groups,
 the longest known first, up to 200 files or about 2 GiB per request): one
 that is there and as it was written is confirmed and leaves the list,
 whatever its state was; one whose item is in iCloud again is queued for
-download.
+download. A copy older than the version iCloud last had (a sync saw a new
+version before the vault downloaded it) stays on the list even as
+written: what the vault lacks is the newer version.
 
 ```ts
 {
   checked: number,
   confirmed: number,                 // there and as written: out of the list
-  stillUnrecoverable: number,
+  stillUnrecoverable: number,       // still missing or damaged, or older than iCloud's last version
   requeued: number,                  // in iCloud again: the next sync downloads them
   unreadable: number,                // no clear answer (left as they were)
   changed: number,                   // changed while being read (left as the change made them)

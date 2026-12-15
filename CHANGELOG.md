@@ -37,7 +37,8 @@ takes a confirmation instead of a password.
 - The files that can no longer be retrieved from iCloud can be listed,
   each with its name, date, kind of problem and its path in the account
   folder, to put it back from a backup of the NAS; then checking them
-  again takes back those that are there and as they were written
+  again takes back those that are there and as they were written (not an
+  older copy of a file iCloud had a newer version of)
   (`GET /api/v1/accounts/{id}/backup-health/unrecoverable`, `POST
   /api/v1/accounts/{id}/backup-health/recheck`). Administrators who do not
   see an account's photos get the counts only, and only the owner and

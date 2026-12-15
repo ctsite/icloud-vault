@@ -41,6 +41,11 @@ pub struct VerifyReport {
     /// Files that changed while they were checked (written again, moved,
     /// removed): their verdict was not recorded.
     pub changed: u64,
+    /// Copies found as written, but older than iCloud's version of their
+    /// file, of files an earlier check found a problem with: not put back,
+    /// so that the newer version is downloaded (or, no longer in iCloud,
+    /// stays lost). Nothing is recorded.
+    pub outdated: u64,
 }
 
 /// What checking the files that cannot be retrieved from iCloud again
@@ -146,11 +151,13 @@ impl Engine {
     /// no longer there; see [`icv_catalog::Reader::unrecoverable_to_check`]),
     /// the longest known first, up to `max_files` files and about
     /// `max_bytes` bytes. One that matches again (put back from a backup of
-    /// the NAS) is confirmed, whatever became of it since; one whose item
-    /// is in iCloud again is queued for download. Refused while other work
-    /// on the account runs ([`EngineError::Busy`]) or its folders are
-    /// moving ([`EngineError::FolderMoving`]); a sync does not start
-    /// meanwhile.
+    /// the NAS) is confirmed, whatever became of it since, unless iCloud's
+    /// version of it changed after the copy was written (the newer one is
+    /// lost, and the copy does not stand in for it: counted `outdated`);
+    /// one whose item is in iCloud again is queued for download. Refused
+    /// while other work on the account runs ([`EngineError::Busy`]) or its
+    /// folders are moving ([`EngineError::FolderMoving`]); a sync does not
+    /// start meanwhile.
     pub async fn recheck_unrecoverable(
         &self,
         account: AccountId,
@@ -246,7 +253,10 @@ impl Engine {
                     Ok(l) if expected_size.is_some_and(|s| s != l) => {
                         Verdict::Problem(CheckProblem::Size)
                     }
-                    Ok(_) if quick => Verdict::Ok,
+                    // A file a check found a problem with is read in
+                    // full, quick or not: its size alone does not show it
+                    // is as written again.
+                    Ok(_) if quick && f.problem.is_none() => Verdict::Ok,
                     Ok(_) => match &expected_hash {
                         None => {
                             report.unhashed += 1;
@@ -280,14 +290,19 @@ impl Engine {
             Verdict::Ok => None,
             Verdict::Problem(p) => Some(p),
         };
-        if problem.is_none()
-            && f.problem.is_none()
-            && !matches!(f.state, FileState::Downloaded | FileState::Verified)
-        {
-            // A copy kept while the file is downloaded again (iCloud has a
-            // new one): intact, but nothing to confirm.
-            report.ok += 1;
-            return Ok(());
+        if problem.is_none() && !matches!(f.state, FileState::Downloaded | FileState::Verified) {
+            if f.problem.is_none() {
+                // A copy kept while the file is downloaded again (iCloud has
+                // a new one): intact, but nothing to confirm.
+                report.ok += 1;
+                return Ok(());
+            }
+            if f.outdated {
+                // As written, but iCloud's version changed since: the newer
+                // one is what the vault wants (or lost), not this copy.
+                report.outdated += 1;
+                return Ok(());
+            }
         }
         hooks::reach(&inner.config.hooks, HookPoint::Checked { file: file.get() }).await;
         let now = icv_catalog::time::now_ms();

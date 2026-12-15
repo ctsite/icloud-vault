@@ -161,6 +161,7 @@ pub(crate) fn sync_files(
                          partial_path = CASE WHEN ?10 THEN NULL ELSE partial_path END,
                          partial_bytes = CASE WHEN ?10 THEN NULL ELSE partial_bytes END,
                          checksum_ok = CASE WHEN ?10 THEN NULL ELSE checksum_ok END,
+                         remote_changed_at = CASE WHEN ?10 THEN ?11 ELSE remote_changed_at END,
                          updated_at = ?11
                      WHERE id = ?1",
                 )?
@@ -457,6 +458,10 @@ pub struct CheckFile {
     /// What an earlier check found wrong with it, until it is confirmed
     /// again or written anew.
     pub problem: Option<CheckProblem>,
+    /// iCloud's version of the file changed since this copy was written
+    /// (see [`outdated`]): the copy is older than iCloud's, so finding it
+    /// as written confirms nothing.
+    pub outdated: bool,
 }
 
 /// What became of the verdict of a check (see [`Writer::record_check`]).
@@ -471,8 +476,10 @@ pub enum CheckRecorded {
     /// downloaded again, so it keeps its state, with the problem noted.
     Unrecoverable,
     /// Nothing was recorded: the file changed since it was read (written
-    /// again, moved, removed, its state changed), or it matched but is not
-    /// a written file.
+    /// again, moved, removed, its state changed, iCloud has a new version),
+    /// or it matched but cannot be confirmed: not written and without a
+    /// problem, skipped while its item is in iCloud, or a copy older than
+    /// iCloud's version.
     Changed,
 }
 
@@ -730,11 +737,26 @@ fn with_layout_info(conn: &Connection, mut rows: Vec<LocalFile>) -> Result<Vec<L
     Ok(rows)
 }
 
-/// The columns [`check_file_from_row`] reads.
-const CHECK_FILE_COLUMNS: &str =
-    "SELECT id, account_id, destination, local_path, local_size, sha256, state, downloaded_at,
-            check_problem
-     FROM asset_files";
+/// The columns [`check_file_from_row`] reads, of the file row `t`.
+pub(crate) fn check_file_columns(t: &str) -> String {
+    format!(
+        "{t}.id, {t}.account_id, {t}.destination, {t}.local_path, {t}.local_size, {t}.sha256,
+         {t}.state, {t}.downloaded_at, {t}.check_problem, {}",
+        outdated(t)
+    )
+}
+
+/// Whether the copy on the disk of the file row `t` is older than iCloud's
+/// version of the file: a sync saw that version change since the copy was
+/// written. The copy waits to be replaced by the newer version, or, once
+/// that is no longer in iCloud, is all the vault has of a file it lost; a
+/// check that finds it as written does not confirm it.
+pub(crate) fn outdated(t: &str) -> String {
+    format!(
+        "({t}.remote_changed_at IS NOT NULL
+          AND ({t}.downloaded_at IS NULL OR {t}.remote_changed_at >= {t}.downloaded_at))"
+    )
+}
 
 pub(crate) fn check_file_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CheckFile> {
     let dest: String = r.get(2)?;
@@ -749,6 +771,7 @@ pub(crate) fn check_file_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Che
         state: parse_word(&state, FileState::parse)?,
         downloaded_at: r.get(7)?,
         problem: r.get(8)?,
+        outdated: r.get(9)?,
     })
 }
 
@@ -1687,8 +1710,14 @@ impl Writer<'_> {
     /// in iCloud, or notes the problem when it is not. A match also
     /// confirms a file with a problem from an earlier check that is no
     /// longer counted as written (queued again, failed, or its item left
-    /// iCloud before it came again): it was put back as it was, so it is
-    /// written and confirmed again, and no longer downloaded.
+    /// iCloud before it came again, which leaves it removed, or skipped
+    /// when the item is deleted there): it was put back as it was, so it is
+    /// written and confirmed again, and no longer downloaded. One skipped
+    /// while its item is in iCloud is left to the account's filters. Nor
+    /// when iCloud's version of the file changed since the copy was written
+    /// ([`CheckFile::outdated`]): the newer version is what is downloaded
+    /// (or lost), and the older copy does not stand in for it; nothing is
+    /// recorded.
     pub fn record_check(
         &mut self,
         f: &CheckFile,
@@ -1712,7 +1741,11 @@ impl Writer<'_> {
                          WHERE {SAME_FILE}
                            AND (state IN ('downloaded', 'verified')
                                 OR (check_problem IS NOT NULL
-                                    AND state IN ('pending', 'failed', 'removed')))"
+                                    AND (state IN ('pending', 'failed', 'removed')
+                                         OR (state = 'skipped' AND NOT {}))
+                                    AND NOT {}))",
+                        in_icloud("asset_files"),
+                        outdated("asset_files")
                     ))?
                     .execute(args.as_slice())?;
                 if n == 0 {
@@ -1966,12 +1999,13 @@ impl crate::db::Reader<'_> {
     ) -> Result<Vec<CheckFile>> {
         self.snapshot(|c| {
             let mut stmt = c.prepare_cached(&format!(
-                "{CHECK_FILE_COLUMNS}
+                "SELECT {} FROM asset_files
                  WHERE account_id = ?1 AND destination IN ('backup', 'shared_albums')
                    AND local_path IS NOT NULL AND state IN ('downloaded', 'verified')
                    AND (check_problem IS NULL OR {})
                    AND coalesce(verified_at, 0) < ?2
                  ORDER BY coalesce(verified_at, 0), id LIMIT ?3",
+                check_file_columns("asset_files"),
                 in_icloud("asset_files")
             ))?;
             let mut rows = stmt.query(params![
@@ -2004,9 +2038,10 @@ impl crate::db::Reader<'_> {
     ) -> Result<Vec<CheckFile>> {
         self.snapshot(|c| {
             Ok(c.prepare_cached(&format!(
-                "{CHECK_FILE_COLUMNS}
+                "SELECT {} FROM asset_files
                  WHERE local_path IS NOT NULL AND (?1 IS NULL OR account_id = ?1) AND id > ?2
-                 ORDER BY id LIMIT ?3"
+                 ORDER BY id LIMIT ?3",
+                check_file_columns("asset_files")
             ))?
             .query_map(
                 params![

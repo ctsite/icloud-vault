@@ -15,7 +15,9 @@ use icv_catalog::{
     FreeSpaceRules, MoveCause, NewFolderMove, Readiness, RunStatus, StatementCounts,
 };
 use icv_engine::hooks::{HookFuture, HookPoint, Hooks};
-use icv_engine::{Engine, EngineError, FileSessionStore, SyncMode, VerifyReport};
+use icv_engine::{
+    Engine, EngineError, FileSessionStore, SyncMode, SyncReport, SyncRequest, VerifyReport,
+};
 use icv_testkit::collections::other_user;
 use sha2::{Digest, Sha256};
 
@@ -686,4 +688,300 @@ fn checking_again_on_request_waits_for_moving_folders() {
         rt.block_on(engine.recheck_unrecoverable(h.account, 100, u64::MAX)),
         Err(EngineError::FolderMoving)
     ));
+}
+
+/// A sync whose failed downloads are due again at once.
+fn sync_now(h: &Harness) -> SyncReport {
+    let rt = runtime();
+    let mut c = h.config();
+    c.retry.base_delay_ms = 0;
+    let engine = h.engine_with(c, &rt);
+    rt.block_on(engine.sync_account(h.account, SyncRequest::new(SyncMode::Auto)))
+        .unwrap()
+}
+
+/// State, whether the download matched iCloud's checksum, and the problem
+/// of a file.
+fn check_row(h: &Harness, file: FileId) -> (String, Option<bool>, Option<String>) {
+    rusqlite::Connection::open(&h.catalog_path)
+        .unwrap()
+        .query_row(
+            "SELECT state, checksum_ok, check_problem FROM asset_files WHERE id = ?1",
+            [file],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+}
+
+/// The backup files of a synced account by name: id and path.
+fn backup_files(h: &Harness) -> Vec<(FileId, String)> {
+    rusqlite::Connection::open(&h.catalog_path)
+        .unwrap()
+        .prepare("SELECT id, local_path FROM asset_files WHERE destination = 'backup' ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+#[test]
+fn a_check_does_not_put_back_a_copy_older_than_icloud_s_version() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 3);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    let files = backup_files(&h);
+    let by_name = |n: &str| files.iter().find(|f| f.1.ends_with(n)).unwrap().clone();
+    let (kept, kept_path) = by_name("IMG_0000.HEIC");
+    let (lost, lost_path) = by_name("IMG_0001.HEIC");
+    let (fine, _) = by_name("IMG_0002.HEIC");
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let verify = || rt.block_on(engine.verify(Some(h.account), false)).unwrap();
+    let health = || {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .account_health(h.account, RECENT)
+            .unwrap()
+            .photos
+    };
+    // 1. Found missing while iCloud has them: queued again.
+    let old: Vec<Vec<u8>> = [&kept_path, &lost_path]
+        .iter()
+        .map(|p| std::fs::read(h.backup.join(p)).unwrap())
+        .collect();
+    for p in [&kept_path, &lost_path] {
+        std::fs::remove_file(h.backup.join(p)).unwrap();
+    }
+    let v = verify();
+    assert_eq!((v.missing, v.requeued), (2, 2), "{v:?}");
+    // 2. iCloud has new versions; their downloads fail for now.
+    let mut keys = Vec::new();
+    for item in &a[..2] {
+        h.fake.replace_original(item);
+        let key = h.fake.item(item).original;
+        h.fake.fail_file(&key, Fault::Corrupt);
+        keys.push(key);
+    }
+    let r = sync_now(&h);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    assert_eq!(
+        (r.downloads.files, r.downloads.failed),
+        (0, 2),
+        "{:?}",
+        r.downloads
+    );
+    // 3. The old copies are back on the disk, as they were written.
+    for (p, bytes) in [&kept_path, &lost_path].iter().zip(&old) {
+        std::fs::write(h.backup.join(p), bytes).unwrap();
+    }
+    let rows = |h: &Harness| [kept, lost].map(|f| row_at(&h.catalog_path, f));
+    let before = rows(&h);
+    // 4. `verify` finds them as written, and puts neither back.
+    let v = verify();
+    assert_eq!(
+        (v.outdated, v.changed, v.requeued, v.unrecoverable),
+        (2, 0, 0, 0),
+        "{v:?}"
+    );
+    assert_eq!(v.ok + v.outdated, v.checked, "{v:?}");
+    assert_eq!(rows(&h), before);
+    // Nor does a sync's check: it reads written files only.
+    rusqlite::Connection::open(&h.catalog_path)
+        .unwrap()
+        .execute(
+            "UPDATE asset_files SET verified_at = ?1 WHERE id = ?2",
+            rusqlite::params![LONG_AGO, fine],
+        )
+        .unwrap();
+    let r = recheck(&h, &engine, 100, u64::MAX);
+    assert_eq!((r.checked, r.ok), (1, 1), "{r:?}");
+    assert_eq!(rows(&h), before);
+    let f = health();
+    assert_eq!(
+        (f.intact, f.awaiting, f.unrecoverable, f.size_only),
+        (1, 2, 0, 0)
+    );
+    // One of them leaves iCloud before its new version is downloaded:
+    // checked again on request, its old copy does not take its place.
+    h.fake.expunge(&a[1]);
+    assert_eq!(sync_now(&h).status, RunStatus::Succeeded);
+    let r = rt
+        .block_on(engine.recheck_unrecoverable(h.account, 100, u64::MAX))
+        .unwrap();
+    assert_eq!(
+        (r.report.checked, r.report.outdated, r.remaining),
+        (1, 1, 0),
+        "{r:?}"
+    );
+    assert_eq!(r.report.ok, 0);
+    let f = health();
+    assert_eq!((f.awaiting, f.unrecoverable), (1, 1));
+    // 5. The other one's new version is downloaded once iCloud gives it.
+    h.fake.clear_file_faults();
+    pause(1100);
+    let r = sync_now(&h);
+    assert_eq!(r.downloads.files, 1, "{:?}", r.downloads);
+    assert_eq!(check_row(&h, kept), ("verified".into(), Some(true), None));
+    let path: String = rusqlite::Connection::open(&h.catalog_path)
+        .unwrap()
+        .query_row(
+            "SELECT local_path FROM asset_files WHERE id = ?1",
+            [kept],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        std::fs::read(h.backup.join(path)).unwrap(),
+        *h.fake.file(&keys[0])
+    );
+    let f = health();
+    assert_eq!(
+        (f.intact, f.awaiting, f.unrecoverable, f.size_only),
+        (2, 0, 1, 0)
+    );
+    assert_eq!(check_row(&h, lost).2.as_deref(), Some("missing"));
+}
+
+#[test]
+fn a_file_lost_then_back_in_icloud_with_a_new_version_is_not_put_back() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 1);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    let (file, path) = backup_files(&h).remove(0);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let verify = || rt.block_on(engine.verify(Some(h.account), false)).unwrap();
+    // Found missing after its item left iCloud: it cannot be downloaded.
+    let old = std::fs::read(h.backup.join(&path)).unwrap();
+    h.fake.expunge(&a[0]);
+    assert_eq!(sync_now(&h).status, RunStatus::Succeeded);
+    std::fs::remove_file(h.backup.join(&path)).unwrap();
+    let v = verify();
+    assert_eq!((v.missing, v.unrecoverable), (1, 1), "{v:?}");
+    // The item is back, with a new version whose download fails for now.
+    h.fake.restore(&a[0]);
+    h.fake.replace_original(&a[0]);
+    let key = h.fake.item(&a[0]).original;
+    h.fake.fail_file(&key, Fault::Corrupt);
+    let r = sync_now(&h);
+    assert_eq!(r.downloads.failed, 1, "{:?}", r.downloads);
+    // The old copy is back: `verify` does not put it back.
+    std::fs::write(h.backup.join(&path), &old).unwrap();
+    let before = row_at(&h.catalog_path, file);
+    let v = verify();
+    assert_eq!(
+        (v.outdated, v.changed, v.unrecoverable, v.missing),
+        (1, 0, 0, 0),
+        "{v:?}"
+    );
+    assert_eq!(row_at(&h.catalog_path, file), before);
+    assert_eq!(check_row(&h, file).2.as_deref(), Some("missing"));
+    h.fake.clear_file_faults();
+    pause(1100);
+    assert_eq!(sync_now(&h).downloads.files, 1);
+    assert_eq!(check_row(&h, file), ("verified".into(), Some(true), None));
+}
+
+#[test]
+fn a_file_queued_again_whose_item_is_deleted_is_lost_until_put_back() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 1);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    let (file, path) = backup_files(&h).remove(0);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let health = || {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .account_health(h.account, RECENT)
+            .unwrap()
+            .photos
+    };
+    // Found missing while iCloud has it; its download fails for now, and
+    // then the item is deleted in iCloud.
+    let old = std::fs::read(h.backup.join(&path)).unwrap();
+    std::fs::remove_file(h.backup.join(&path)).unwrap();
+    let v = rt.block_on(engine.verify(Some(h.account), false)).unwrap();
+    assert_eq!(v.requeued, 1, "{v:?}");
+    h.fake
+        .fail_file(&h.fake.item(&a[0]).original, Fault::Corrupt);
+    assert_eq!(sync_now(&h).downloads.failed, 1);
+    h.fake.expunge(&a[0]);
+    assert_eq!(sync_now(&h).status, RunStatus::Succeeded);
+    assert_eq!(check_row(&h, file).0, "skipped");
+    let f = health();
+    assert_eq!((f.files(), f.awaiting, f.unrecoverable), (1, 0, 1));
+    // Put back from a backup of the NAS, and checked again on request.
+    std::fs::write(h.backup.join(&path), &old).unwrap();
+    let r = rt
+        .block_on(engine.recheck_unrecoverable(h.account, 100, u64::MAX))
+        .unwrap();
+    assert_eq!((r.report.checked, r.report.ok), (1, 1), "{r:?}");
+    assert_eq!(check_row(&h, file), ("verified".into(), Some(true), None));
+    let f = health();
+    assert_eq!((f.intact, f.unrecoverable), (1, 0));
+}
+
+#[test]
+fn a_quick_check_does_not_put_back_a_file_with_a_problem() {
+    let h = Harness::new();
+    let a = h.fake.add_photos(0, 2);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    let files = backup_files(&h);
+    let by_name = |n: &str| files.iter().find(|f| f.1.ends_with(n)).unwrap().clone();
+    let (queued, queued_path) = by_name("IMG_0000.HEIC");
+    let (lost, lost_path) = by_name("IMG_0001.HEIC");
+    // One item leaves iCloud; both files are damaged, keeping their size.
+    h.fake.expunge(&a[1]);
+    assert_eq!(sync_now(&h).status, RunStatus::Succeeded);
+    damage(&h, &queued_path);
+    damage(&h, &lost_path);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let v = rt.block_on(engine.verify(Some(h.account), false)).unwrap();
+    assert_eq!(
+        (v.wrong_hash, v.requeued, v.unrecoverable),
+        (2, 1, 1),
+        "{v:?}"
+    );
+    // The download fails for now.
+    h.fake
+        .fail_file(&h.fake.item(&a[0]).original, Fault::Corrupt);
+    assert_eq!(sync_now(&h).downloads.failed, 1);
+    // A check of the sizes only reads those two in full: neither is put
+    // back.
+    let v = rt.block_on(engine.verify(Some(h.account), true)).unwrap();
+    assert_eq!((v.wrong_hash, v.ok), (2, v.checked - 2), "{v:?}");
+    assert_ne!(check_row(&h, queued).0, "verified");
+    assert_eq!(check_row(&h, queued).2.as_deref(), Some("hash"));
+    assert_eq!(
+        check_row(&h, lost),
+        ("verified".into(), Some(true), Some("hash".into()))
+    );
+    let f = h
+        .catalog()
+        .reader()
+        .unwrap()
+        .account_health(h.account, RECENT)
+        .unwrap()
+        .photos;
+    assert_eq!((f.awaiting, f.unrecoverable), (1, 1));
+    // Nor is its item offered for freeing iCloud space.
+    let item = asset_of(&h, queued);
+    let items = h
+        .catalog()
+        .reader()
+        .unwrap()
+        .free_space_items_by_id(
+            h.account,
+            &[item],
+            FreeSpaceRules {
+                checked_since: RECENT,
+            },
+        )
+        .unwrap();
+    assert_ne!(items[0].readiness, Readiness::Ready);
 }

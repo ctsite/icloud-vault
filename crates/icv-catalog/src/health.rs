@@ -14,7 +14,9 @@
 //! wait to be downloaded again while their item is in iCloud, and can no
 //! longer be retrieved from iCloud otherwise. A file with a problem whose
 //! item is in the vault's trash is left out (it was removed from the
-//! vault), and so is one the account's filters no longer want.
+//! vault), and so is one the account's filters no longer want while its
+//! item is in iCloud (once the item is gone, nothing of it is wanted, and
+//! the file counts as lost).
 
 use std::collections::HashMap;
 
@@ -186,8 +188,7 @@ const ITEM_OF_F: &str = "coalesce(f.asset_id,
 fn unrecoverable_where(group: &str) -> String {
     format!(
         "f.check_problem IS NOT NULL AND f.account_id = ?1 AND {group}
-         AND f.local_path IS NOT NULL AND f.state <> 'skipped' AND NOT {IN_TRASH_OF_F}
-         AND NOT {IN_ICLOUD_OF_F}"
+         AND f.local_path IS NOT NULL AND NOT {IN_TRASH_OF_F} AND NOT {IN_ICLOUD_OF_F}"
     )
 }
 
@@ -227,7 +228,8 @@ fn problems_sql(one: bool) -> String {
         "SELECT f.account_id, f.destination, {IN_ICLOUD_OF_F}, f.check_failed_at
          FROM {PROBLEM_FILES}
          WHERE {filter} f.check_problem IS NOT NULL AND f.destination IN {GROUPS}
-           AND f.local_path IS NOT NULL AND f.state <> 'skipped' AND NOT {IN_TRASH_OF_F}"
+           AND f.local_path IS NOT NULL AND NOT {IN_TRASH_OF_F}
+           AND (f.state <> 'skipped' OR NOT {IN_ICLOUD_OF_F})"
     )
 }
 
@@ -472,10 +474,9 @@ impl Reader<'_> {
                 ))?
                 .query_row(params![account], |r| r.get(0))?;
             let mut stmt = c.prepare_cached(&format!(
-                "SELECT f.id, f.account_id, f.destination, f.local_path, f.local_size, f.sha256,
-                        f.state, f.downloaded_at, f.check_problem
-                 FROM {PROBLEM_FILES} WHERE {cond}
-                 ORDER BY coalesce(f.check_failed_at, 0), f.id LIMIT ?2"
+                "SELECT {} FROM {PROBLEM_FILES} WHERE {cond}
+                 ORDER BY coalesce(f.check_failed_at, 0), f.id LIMIT ?2",
+                crate::files::check_file_columns("f")
             ))?;
             let mut rows = stmt.query(params![account, crate::audit::limit(max_files)])?;
             let mut out = Vec::new();

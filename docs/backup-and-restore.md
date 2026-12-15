@@ -67,7 +67,7 @@ stopped (it needs the data folder to itself):
 
 ```sh
 docker compose stop icloud-vault
-docker compose run --rm icloud-vault verify      # or: verify <account>, verify --quick (sizes only)
+docker compose run --rm icloud-vault verify      # or: verify <account>, verify --quick (sizes only, but files found missing or damaged before are read in full)
 docker compose start icloud-vault
 ```
 
@@ -90,7 +90,8 @@ from your backup at the path the list gives in the account folder
 (`GET /api/v1/accounts/{id}/backup-health/unrecoverable`), and have it
 checked again (`POST /api/v1/accounts/{id}/backup-health/recheck`, the
 account's owner or an administrator): a file that is there and as it was
-written leaves the list.
+written leaves the list, unless iCloud had a newer version of it that the
+vault never got.
 
 ## Moving to another host
 

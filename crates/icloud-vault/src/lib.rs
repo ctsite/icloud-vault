@@ -124,7 +124,8 @@ enum Command {
     /// or missing ones are queued for download again.
     Verify {
         account: Option<String>,
-        /// Only sizes, no hashing.
+        /// Only sizes, no hashing (files a check found missing or damaged
+        /// are still read in full).
         #[arg(long)]
         quick: bool,
     },
@@ -701,6 +702,12 @@ async fn run(cli: Cli) -> Result<u8> {
                     line.push_str(&format!(
                         "; {} changed while being checked (not recorded)",
                         r.changed
+                    ));
+                }
+                if r.outdated > 0 {
+                    line.push_str(&format!(
+                        "; {} older than iCloud's version (not put back)",
+                        r.outdated
                     ));
                 }
                 line

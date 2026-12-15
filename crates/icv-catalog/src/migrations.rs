@@ -135,6 +135,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "backup_health",
         sql: include_str!("../migrations/0021_backup_health.sql"),
     },
+    Migration {
+        version: 22,
+        name: "remote_changed",
+        sql: include_str!("../migrations/0022_remote_changed.sql"),
+    },
 ];
 
 /// The schema version this build writes.
@@ -739,6 +744,47 @@ mod tests {
                 (None, None),
             ]
         );
+    }
+
+    #[test]
+    fn copies_kept_while_not_written_are_taken_as_older_unless_they_matched_icloud() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..21], None).unwrap();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, display_name, apple_id, backup_dir, layout_template,
+                 created_at, updated_at)
+             VALUES (1, 'A', 'a@example.invalid', '/b', '{yyyy}/{filename}', 0, 0);
+             INSERT INTO libraries (id, account_id, ck_database, zone_name, kind, created_at,
+                 updated_at)
+             VALUES (1, 1, 'private', 'PrimarySync', 'primary', 0, 0);
+             INSERT INTO masters (id, library_id, account_id, record_name, first_seen_at,
+                 updated_at)
+             VALUES (1, 1, 1, 'm1', 0, 0), (2, 1, 1, 'm2', 0, 0), (3, 1, 1, 'm3', 0, 0),
+                    (4, 1, 1, 'm4', 0, 0), (5, 1, 1, 'm5', 0, 0);
+             INSERT INTO asset_files (id, account_id, library_id, master_id, kind, destination,
+                 state, local_path, checksum_ok, check_problem, downloaded_at, created_at,
+                 updated_at)
+             VALUES
+                 -- Waiting for a new version, or queued again: not known.
+                 (1, 1, 1, 1, 'original', 'backup', 'pending', 'a', NULL, NULL, 5, 0, 10),
+                 (2, 1, 1, 2, 'original', 'backup', 'removed', 'b', NULL, 'missing', 5, 0, 20),
+                 -- Queued again after a download that matched iCloud's checksum.
+                 (3, 1, 1, 3, 'original', 'backup', 'pending', 'c', 1, 'hash', 5, 0, 30),
+                 -- Written, or never written.
+                 (4, 1, 1, 4, 'original', 'backup', 'verified', 'd', NULL, NULL, 5, 0, 40),
+                 (5, 1, 1, 5, 'original', 'backup', 'pending', NULL, NULL, NULL, NULL, 0, 50);",
+        )
+        .unwrap();
+        migrate(&mut conn, MIGRATIONS, None).unwrap();
+        let got: Vec<Option<i64>> = conn
+            .prepare("SELECT remote_changed_at FROM asset_files ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(got, [Some(10), Some(20), None, None, None]);
     }
 
     #[test]
