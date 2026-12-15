@@ -880,3 +880,18 @@ fn trashed_lost(w: &World) -> i64 {
         )
         .unwrap()
 }
+
+/// Written files none of which was ever confirmed (kept from before
+/// confirmations were recorded): none confirmed recently, none in error.
+#[test]
+fn a_group_never_confirmed_counts_none_as_recent() {
+    let (w, ids) = written(3);
+    for f in &ids {
+        set(&w, "verified_at", *f, None::<i64>);
+    }
+    let h = health(&w);
+    assert_eq!(h.photos.intact, 3);
+    assert_eq!(h.photos.never_confirmed, 3);
+    assert_eq!(h.photos.recently_confirmed, 0);
+    assert_eq!(h.photos.oldest_confirmed, None);
+}

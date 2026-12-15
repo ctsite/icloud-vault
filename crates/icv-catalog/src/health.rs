@@ -255,7 +255,8 @@ fn add_intact(
         };
         g.intact = r.get(2)?;
         g.never_confirmed = r.get(3)?;
-        g.recently_confirmed = r.get(4)?;
+        // NULL when none of them was ever confirmed.
+        g.recently_confirmed = r.get::<_, Option<i64>>(4)?.unwrap_or(0);
         g.oldest_confirmed = r.get(5)?;
         g.size_only = r.get(6)?;
     }
