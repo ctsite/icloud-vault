@@ -192,6 +192,17 @@ fn unknown_checksum_types_are_not_failures() {
     assert_eq!(r.downloads.failed, 0);
     assert_eq!(r.downloads.checksum_unknown, 4, "{:?}", r.downloads);
     assert_eq!(r.downloads.checksum_verified, 0);
+    // The backup health counts the written files compared with the size
+    // only.
+    let f = h
+        .catalog()
+        .reader()
+        .unwrap()
+        .account_health(h.account, 0)
+        .unwrap()
+        .photos;
+    assert!(f.intact > 0);
+    assert_eq!(f.size_only, f.intact);
     h.check_invariants();
 }
 

@@ -626,6 +626,8 @@ fn the_shared_albums_files_are_checked_again_and_kept_apart() {
         (f.shared_albums.intact, f.shared_albums.recently_confirmed),
         (2, 2)
     );
+    // Both downloaded against iCloud's checksums.
+    assert_eq!((f.photos.size_only, f.shared_albums.size_only), (0, 0));
     // No longer shared: a damaged file of the album cannot be retrieved.
     h.fake.collection_listed(&zone, false);
     assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);

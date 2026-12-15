@@ -55,8 +55,10 @@ pub struct BackupHealthView {
     /// Not confirmed within `recheckDays` (or never): the next syncs check
     /// them.
     pub not_recently_confirmed: i64,
-    /// Of the files without a problem, those without a recorded SHA-256: a
-    /// check compares their size only.
+    /// Of the files without a problem, those whose download could not be
+    /// compared with iCloud's checksum (iCloud gave none of a known kind),
+    /// only with its size. Later checks compare them with what was written
+    /// (unchanged since), not with iCloud.
     pub size_only: i64,
     /// Missing or damaged, and iCloud still has them: the next sync
     /// downloads them again.

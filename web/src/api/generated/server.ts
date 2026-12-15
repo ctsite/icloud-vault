@@ -573,8 +573,10 @@ export type BackupHealth = {
   /** Not confirmed within `recheckDays` (or never): the next syncs check
    * them. */
   notRecentlyConfirmed: number
-  /** Of the files without a problem, those without a recorded SHA-256: a
-   * check compares their size only. */
+  /** Of the files without a problem, those whose download could not be
+   * compared with iCloud's checksum (iCloud gave none of a known kind),
+   * only with its size. Later checks compare them with what was written
+   * (unchanged since), not with iCloud. */
   sizeOnly: number
   /** Missing or damaged, and iCloud still has them: the next sync
    * downloads them again. */

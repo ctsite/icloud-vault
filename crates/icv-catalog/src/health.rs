@@ -41,8 +41,11 @@ pub struct HealthFigures {
     /// The oldest last confirmation among the intact files confirmed at
     /// all.
     pub oldest_confirmed: Option<i64>,
-    /// Intact files without a recorded SHA-256: a check compares their size
-    /// only.
+    /// Intact files whose download could not be compared with iCloud's
+    /// checksum (iCloud gave none of a known kind), only with its size.
+    /// Checking them again compares them with the SHA-256 recorded when
+    /// they were written: that shows they are unchanged since, not that
+    /// they matched iCloud, so they stay counted.
     pub size_only: i64,
     /// Files with a problem whose item iCloud still has: they wait to be
     /// downloaded again.
@@ -202,7 +205,7 @@ fn intact_sql(one: bool) -> String {
     };
     format!(
         "SELECT account_id, destination, count(*), sum(verified_at IS NULL),
-                sum(verified_at >= ?1), min(verified_at), sum(sha256 IS NULL)
+                sum(verified_at >= ?1), min(verified_at), sum(checksum_ok IS NULL)
          FROM asset_files
          WHERE {filter} destination IN {GROUPS}
            AND local_path IS NOT NULL AND state IN ('downloaded', 'verified')

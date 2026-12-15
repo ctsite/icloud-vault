@@ -111,14 +111,17 @@ fn health(w: &World) -> AccountHealth {
 #[test]
 fn the_figures_count_written_files_by_what_their_checks_found() {
     let (w, f) = written(9);
-    // Confirmed recently, long ago, never.
-    set(&w, "verified_at", f[0], NOW - DAY);
-    set(&w, "verified_at", f[1], T0);
-    set(&w, "verified_at", f[2], RECENT);
-    set(&w, "sha256", f[2], rusqlite::types::Null);
+    // Confirmed recently, long ago, never. One was downloaded without
+    // iCloud's checksum (of a kind not known): confirming it again later
+    // does not make it compared with iCloud.
+    set(&w, "checksum_ok", f[2], rusqlite::types::Null);
+    assert_eq!(found(&w, f[0], None, NOW - DAY), CheckRecorded::Confirmed);
+    assert_eq!(found(&w, f[2], None, RECENT), CheckRecorded::Confirmed);
     set(&w, "verified_at", f[3], rusqlite::types::Null);
     set(&w, "state", f[3], "downloaded");
-    // Damaged while iCloud has it: queued again.
+    // Without it too, but damaged while iCloud has it: queued again, so not
+    // among those compared with the size only.
+    set(&w, "checksum_ok", f[4], rusqlite::types::Null);
     assert_eq!(
         found(&w, f[4], Some(CheckProblem::Hash), T0 + 2 * DAY),
         CheckRecorded::Queued
@@ -255,9 +258,13 @@ fn a_problem_stays_until_the_file_is_confirmed_or_written_again() {
         CheckRecorded::Confirmed
     );
     assert_eq!(problem(f[0]), (None, None));
-    // Queued again, then downloaded anew.
+    // Downloaded without iCloud's checksum, queued again, then downloaded
+    // anew, matching it this time.
+    set(&w, "checksum_ok", f[1], rusqlite::types::Null);
+    assert_eq!(health(&w).photos.size_only, 1);
     found(&w, f[1], Some(CheckProblem::Size), T0 + DAY);
-    assert_eq!(health(&w).photos.awaiting, 1);
+    let h = health(&w).photos;
+    assert_eq!((h.awaiting, h.size_only), (1, 0));
     let task = w
         .cat
         .writer()
@@ -285,7 +292,10 @@ fn a_problem_stays_until_the_file_is_confirmed_or_written_again() {
         .unwrap();
     assert_eq!(problem(f[1]), (None, None));
     let h = health(&w).photos;
-    assert_eq!((h.intact, h.awaiting, h.unrecoverable), (3, 0, 0));
+    assert_eq!(
+        (h.intact, h.awaiting, h.unrecoverable, h.size_only),
+        (3, 0, 0, 0)
+    );
 }
 
 #[test]
@@ -501,8 +511,9 @@ fn files_to_check_again_are_the_longest_known_within_the_limits() {
 }
 
 /// Adds `n` items of the account of `library` straight to the tables, each
-/// with a written original (confirmed at times spread over 100 days) and
-/// two renditions in the cache.
+/// with a written original (confirmed at times spread over 100 days; one in
+/// 50 downloaded without iCloud's checksum) and two renditions in the
+/// cache.
 fn bulk(w: &World, library: LibraryId, account: AccountId, n: usize) {
     raw(w)
         .execute_batch(&format!(
@@ -517,17 +528,18 @@ fn bulk(w: &World, library: LibraryId, account: AccountId, n: usize) {
                     CASE WHEN id % 12 = 0 THEN 2 ELSE 1 END, 0, 0
              FROM masters WHERE account_id = {account} AND record_name LIKE 'bulk-%';
              INSERT INTO asset_files (account_id, library_id, master_id, kind, destination,
-                 state, local_path, local_size, sha256, downloaded_at, verified_at,
-                 created_at, updated_at)
+                 state, local_path, local_size, sha256, checksum_ok, downloaded_at,
+                 verified_at, created_at, updated_at)
              SELECT account_id, library_id, id, 'original', 'backup', 'verified',
-                    printf('%02d/%07d.HEIC', id % 97, id), 3000000, randomblob(32), 1,
+                    printf('%02d/%07d.HEIC', id % 97, id), 3000000, randomblob(32),
+                    CASE WHEN id % 50 = 0 THEN NULL ELSE 1 END, 1,
                     {T0} - (id * 7919) % 100 * {DAY}, 0, 0
              FROM masters WHERE account_id = {account} AND record_name LIKE 'bulk-%';
              INSERT INTO asset_files (account_id, library_id, master_id, kind, destination,
-                 state, local_path, local_size, sha256, downloaded_at, verified_at,
-                 created_at, updated_at)
+                 state, local_path, local_size, sha256, checksum_ok, downloaded_at,
+                 verified_at, created_at, updated_at)
              SELECT m.account_id, m.library_id, m.id, k.kind, 'cache', 'verified',
-                    printf('c/%07d-%s.jpg', m.id, k.kind), 30000, randomblob(32), 1, 1, 0, 0
+                    printf('c/%07d-%s.jpg', m.id, k.kind), 30000, randomblob(32), 1, 1, 1, 0, 0
              FROM masters m, (SELECT 'thumb' AS kind UNION ALL SELECT 'medium') k
              WHERE m.account_id = {account} AND m.record_name LIKE 'bulk-%';
              COMMIT;
@@ -573,6 +585,7 @@ fn the_figures_of_a_hundred_thousand_files() {
     eprintln!("{h:?}");
     assert_eq!(h.photos.files(), 100_000);
     assert!(h.photos.awaiting > 0 && h.photos.unrecoverable > 0);
+    assert!(h.photos.size_only > 0 && h.photos.size_only < h.photos.intact / 40);
     let (median, max) = time(21, || {
         r.account_health(w.acc_a, T0 - 30 * DAY).unwrap();
     });

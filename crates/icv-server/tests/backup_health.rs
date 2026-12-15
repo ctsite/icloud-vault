@@ -132,13 +132,26 @@ async fn backup_health_follows_what_checks_found_and_who_looks() {
     assert_eq!(h["recheckDays"], 30);
     assert_eq!(h["coversDriveFiles"], false);
     assert!(h["fullyConfirmedAt"].is_string());
+    // Each download matched iCloud's checksum.
+    assert_eq!(h["sizeOnly"], 0);
     let detail = w.ann.get(&path(&w, "")).await.body;
     assert_eq!(detail["sharedAlbums"]["health"]["files"], 0);
     assert_eq!(detail["sharedAlbums"]["health"]["state"], "ok");
 
+    // One file was downloaded without iCloud's checksum (of a kind not
+    // known): compared with its size only.
+    let f = files(&w);
+    rusqlite::Connection::open(w.t.catalog.path().unwrap())
+        .unwrap()
+        .execute(
+            "UPDATE asset_files SET checksum_ok = NULL WHERE id = ?1",
+            [f[2].0],
+        )
+        .unwrap();
+    assert_eq!(health_of(&w.ann, &w).await["sizeOnly"], 1);
+
     // Two files a check found missing after their items left iCloud; one
     // of them is still missing on the disk.
-    let f = files(&w);
     lost(&w, f[0].0);
     lost(&w, f[1].0);
     std::fs::remove_file(&f[1].1).unwrap();
@@ -285,6 +298,9 @@ async fn backup_health_follows_what_checks_found_and_who_looks() {
         (h["unrecoverable"].as_i64(), h["files"].as_i64()),
         (Some(1), Some(4))
     );
+    // Confirmed against what was written, which had matched iCloud's
+    // checksum: not compared with the size only. The other one still is.
+    assert_eq!(h["sizeOnly"], 1);
     // Administrators may check again too, without seeing the names.
     let r = w.ada.post_empty(&path(&w, "backup-health/recheck")).await;
     assert_eq!(r.status, 200, "{}", r.text);

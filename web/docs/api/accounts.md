@@ -371,7 +371,7 @@ BackupHealth = {
   fullyConfirmedAt: string | null, // every file without a problem was confirmed at least once since then
   recentlyConfirmed: number, // confirmed within recheckDays
   notRecentlyConfirmed: number, // not within recheckDays (or never): the next syncs check them
-  sizeOnly: number, // without a recorded SHA-256: a check compares their size only
+  sizeOnly: number, // downloaded without iCloud's checksum: compared with the size only
   awaitingDownload: number, // missing or damaged, still in iCloud: the next sync downloads them again
   unrecoverable: number, // missing or damaged, no longer in iCloud
   lastFoundAt: string | null, // when the newest problem still there was found
@@ -385,6 +385,11 @@ BackupHealth = {
   downloaded anew. A file with a problem whose item is in the vault's trash
   is left out (it was removed from the vault), as is one the account's
   filters no longer want.
+- **`sizeOnly`** counts the files without a problem whose download could
+  not be compared with iCloud's checksum (iCloud gave none of a known
+  kind), only with the size iCloud gave. Checking them again compares them
+  with the SHA-256 recorded when they were written: that shows they did
+  not change since, not that they matched iCloud, so they stay counted.
 - **`fullyConfirmedAt`** is the oldest last confirmation among the files
   without a problem: since then, each was found there and as written at
   least once. It is null while some file was never confirmed (written
