@@ -584,6 +584,18 @@ fn every_exit_code() {
         .output()
         .unwrap();
     assert_eq!(code_of(&out), 2);
+    let out = v
+        .command(&[
+            "restore-check",
+            "--data",
+            data.to_str().unwrap(),
+            "--sample",
+            "120",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(code_of(&out), 2);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not a percent from 0 to 100"));
 }
 
 fn code_of(out: &Output) -> i32 {

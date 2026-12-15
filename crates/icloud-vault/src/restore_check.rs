@@ -59,12 +59,12 @@ pub struct RestoreCheckArgs {
     /// `<path in the catalog>=<path here>`, for example
     /// `--map /icloud=/restore/icloud` (repeatable; the longest match
     /// wins). Paths no map covers are looked for as they are.
-    #[arg(long = "map", value_name = "FROM=TO")]
-    pub maps: Vec<String>,
+    #[arg(long = "map", value_name = "FROM=TO", value_parser = parse_map)]
+    pub maps: Vec<Map>,
     /// Compute the SHA-256 of this share of each account's files, in
     /// percent (default: 1%, at least 50 and at most 2,000 files per
     /// account; 0 checks sizes only).
-    #[arg(long, value_name = "PERCENT", conflicts_with = "full")]
+    #[arg(long, value_name = "PERCENT", conflicts_with = "full", value_parser = parse_percent)]
     pub sample: Option<f64>,
     /// Compute the SHA-256 of every file.
     #[arg(long)]
@@ -80,7 +80,7 @@ pub struct RestoreCheckArgs {
 
 /// A folder of the catalog and where it is here.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Map {
+pub struct Map {
     from: PathBuf,
     to: PathBuf,
 }
@@ -100,12 +100,19 @@ fn clean_absolute(text: &str) -> Option<PathBuf> {
 fn parse_map(text: &str) -> Result<Map, String> {
     let (from, to) = text
         .split_once('=')
-        .ok_or_else(|| format!("--map {text:?} is not <path in the catalog>=<path here>"))?;
-    let bad = |p: &str| format!("--map {text:?}: {p:?} is not an absolute path without . or ..");
+        .ok_or("not <path in the catalog>=<path here>")?;
+    let bad = |p: &str| format!("{p:?} is not an absolute path without . or ..");
     Ok(Map {
         from: clean_absolute(from).ok_or_else(|| bad(from))?,
         to: clean_absolute(to).ok_or_else(|| bad(to))?,
     })
+}
+
+fn parse_percent(text: &str) -> Result<f64, String> {
+    match text.parse::<f64>() {
+        Ok(p) if (0.0..=100.0).contains(&p) => Ok(p),
+        _ => Err("not a percent from 0 to 100".into()),
+    }
 }
 
 /// Where the catalog's `path` is here, and the folder below which it must
@@ -580,15 +587,10 @@ pub fn run(args: &RestoreCheckArgs, json: bool) -> u8 {
 }
 
 fn rehearse(args: &RestoreCheckArgs, report: &mut Report) -> Result<u8, String> {
-    let maps: Vec<Map> = args
-        .maps
-        .iter()
-        .map(|m| parse_map(m))
-        .collect::<Result<_, _>>()?;
+    let maps = &args.maps;
     let sampling = match (args.full, args.sample) {
         (true, _) => Sampling::Full,
-        (false, Some(p)) if (0.0..=100.0).contains(&p) => Sampling::Percent(p),
-        (false, Some(p)) => return Err(format!("--sample {p} is not a percent from 0 to 100")),
+        (false, Some(p)) => Sampling::Percent(p),
         (false, None) => Sampling::Default,
     };
     let data = &args.data;
@@ -650,7 +652,7 @@ fn rehearse(args: &RestoreCheckArgs, report: &mut Report) -> Result<u8, String> 
     let mut usable: HashMap<(i64, WrittenIn), Option<(PathBuf, String)>> = HashMap::new();
     for (a, files) in accounts.iter().zip(&written) {
         for (kind, path) in folders_of(a) {
-            let local_of = |p: &str| locate(&maps, Path::new(p));
+            let local_of = |p: &str| locate(maps, Path::new(p));
             let (local, base) = local_of(&path);
             let state = check_folder(&base, &local);
             let count = files.iter().filter(|f| f.folder == kind).count() as u64;
@@ -1224,7 +1226,9 @@ fn text(r: &Report, args: &RestoreCheckArgs) -> String {
             let _ = writeln!(s, "  {}: {what}{known}", p.path);
         }
     }
-    let _ = writeln!(s);
+    if !s.ends_with("\n\n") {
+        let _ = writeln!(s);
+    }
     match r.result {
         "ok" => {
             let _ = writeln!(s, "Everything passed.");
