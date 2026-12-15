@@ -22,12 +22,13 @@ WHERE local_path IS NOT NULL AND verified_at IS NULL
   AND (last_error LIKE 'verification: missing%' OR last_error LIKE 'verification: size%'
        OR last_error LIKE 'verification: hash%');
 
--- The summary of an account's written files, read from the index alone
--- (the columns of the condition are in it too, for SQLite to see that).
+-- The summary of the written files of the photos and shared albums (not
+-- the cache), read from the index alone (the columns of the condition are
+-- in it too, for SQLite to see that).
 CREATE INDEX asset_files_health ON asset_files(account_id, destination, verified_at,
         sha256 IS NULL, state, check_problem, local_path IS NOT NULL)
-    WHERE local_path IS NOT NULL AND state IN ('downloaded', 'verified')
-      AND check_problem IS NULL;
+    WHERE destination IN ('backup', 'shared_albums') AND local_path IS NOT NULL
+      AND state IN ('downloaded', 'verified') AND check_problem IS NULL;
 -- The files with a problem (few).
 CREATE INDEX asset_files_problems ON asset_files(account_id, destination)
     WHERE check_problem IS NOT NULL;

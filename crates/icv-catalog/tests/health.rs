@@ -587,6 +587,7 @@ fn the_figures_of_a_hundred_thousand_files() {
     });
     eprintln!("the files no longer retrievable by kind: median {list_median:?}");
     assert!(median < Duration::from_millis(100), "{median:?}");
+    assert!(all_median < Duration::from_millis(100), "{all_median:?}");
     // A lost disk checked with `verify`: a tenth, then every file, with a
     // problem, a third of them no longer in iCloud, a few in the trash.
     for every in [10, 1] {
