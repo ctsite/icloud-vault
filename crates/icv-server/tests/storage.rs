@@ -21,6 +21,7 @@ struct World {
     t: TestServer,
     disks: Arc<DiskStandIn>,
     root: Client,
+    root_id: i64,
     ada: Client,
     ann: Client,
     ann_id: i64,
@@ -51,6 +52,11 @@ async fn world() -> World {
     })
     .await;
     let root = t.setup().await;
+    let root_id: i64 = root.get("/api/v1/me").await.body["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     let (ada, _) = t.user(&root, "ada", "admin").await;
     let (ann, ann_id) = t.user(&root, "ann", "user").await;
     let (bob, bob_id) = t.user(&root, "bob", "user").await;
@@ -133,6 +139,7 @@ async fn world() -> World {
         t,
         disks,
         root,
+        root_id,
         ada,
         ann,
         ann_id,
@@ -476,6 +483,49 @@ async fn the_vault_page_shows_only_the_accounts_one_sees_and_no_disk_totals() {
     assert_eq!(r.status, 200, "{}", r.text);
     let r = acting.get("/api/v1/vault/summary").await;
     assert_eq!(r.body["space"], space.clone());
+    // Not to API tokens (only administrators make them, over accounts
+    // they see).
+    let (token, hash, _) = icv_server::auth::new_api_token();
+    let mut writer = w.t.catalog.writer().unwrap();
+    writer
+        .grant_access(
+            &Actor::system(),
+            icv_catalog::AccountId::new(w.alpha),
+            UserId::new(w.root_id),
+            icv_catalog::AccessRole::Viewer,
+            0,
+        )
+        .unwrap();
+    writer
+        .create_api_token(
+            &Actor::user(UserId::new(w.root_id)),
+            &icv_catalog::NewApiToken {
+                name: "reader",
+                token_hash: &hash,
+                hint: None,
+                scopes: &[icv_catalog::TokenScope::CatalogRead],
+                accounts: &[icv_catalog::AccountId::new(w.alpha)],
+                namespace: None,
+                expires_at: None,
+            },
+            0,
+        )
+        .unwrap();
+    drop(writer);
+    let tc = w.t.client();
+    for path in ["/api/v1/vault/summary", "/api/v1/storage"] {
+        let r = tc
+            .raw(
+                tc.request(reqwest::Method::GET, path)
+                    .bearer_auth(token.as_str()),
+            )
+            .await;
+        assert_eq!(
+            (r.status, r.code()),
+            (403, "auth.token_not_accepted"),
+            "{path}"
+        );
+    }
     let _ = (&w.root, &w.disks, w.bravo);
 }
 
@@ -734,8 +784,9 @@ async fn the_figures_are_the_bytes_a_sync_wrote_and_a_purge_removed() {
             d["cacheBytes"].as_i64().unwrap(),
         )
     };
+    // No media tools here: the cache holds Apple's renditions only.
     let (photos, cache) = figures().await;
-    assert!(photos > 0);
+    assert!(photos > 0 && cache > 0, "{photos} {cache}");
     assert_eq!(photos, tree_bytes(&photos_dir));
     assert_eq!(cache, tree_bytes(&cache_dir));
     // The daily figures say the same.
@@ -779,6 +830,55 @@ async fn the_figures_are_the_bytes_a_sync_wrote_and_a_purge_removed() {
     let (after, cache_after) = figures().await;
     assert_eq!(after, tree_bytes(&photos_dir));
     assert_eq!(cache_after, tree_bytes(&cache_dir));
+    assert!(cache_after < cache);
     assert_eq!(photos - after + (cache - cache_after), trash);
     assert_eq!((ledger("originals"), ledger("cache")), (after, cache_after));
+}
+
+#[tokio::test]
+async fn a_disk_mounted_inside_a_root_is_named_by_the_folders_on_it() {
+    let w = world().await;
+    // Bob's Echo is under /icloud, on a disk of its own with 4% free.
+    w.disks
+        .mount("/icloud/bob", 3, 200 * GB as u64, 8 * GB as u64);
+    let echo = "/icloud/bob/echo/photos";
+    let id = account(&w.t, w.bob_id, "Echo", echo);
+    let r = w.root.get("/api/v1/storage").await;
+    let disks = r.body["disks"].as_array().unwrap();
+    assert_eq!(disks.len(), 3, "{}", r.text);
+    let three = disks.iter().find(|d| d["totalBytes"] == gb(200)).unwrap();
+    assert_eq!(
+        three["paths"],
+        json!([{"path": echo, "role": "account_folder"}])
+    );
+    assert_eq!(three["accounts"][0]["id"], id.to_string());
+    assert!(
+        disks
+            .iter()
+            .filter(|d| d["totalBytes"] != gb(200))
+            .all(|d| d["accounts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|a| a["name"] != "Echo"))
+    );
+    // Bob sees it by his folder, not by the root on another disk.
+    let r = w.bob.get("/api/v1/vault/summary").await;
+    let paths: Vec<&Value> = r.body["space"]["disks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["paths"])
+        .collect();
+    assert_eq!(paths, [&json!([echo]), &json!(["/vol2"])]);
+    // Told once, by that folder, however often the disks are looked at.
+    let n = told(&w.bob, 1).await;
+    assert_eq!(
+        (&n[0]["args"]["path"], &n[0]["args"]["percent"]),
+        (&json!(echo), &json!(4))
+    );
+    assert_eq!(told(&w.root, 1).await[0]["args"]["paths"], json!([echo]));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(running_low(&w.bob).await.len(), 1);
+    assert_eq!(running_low(&w.root).await.len(), 1);
 }

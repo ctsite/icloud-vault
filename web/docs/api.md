@@ -476,7 +476,7 @@ Notification = {
   code: string,               // for program logic (the icon): 'account.needs_reauth', 'sync.failed', …
   title: string,              // English message with {placeholders}, translated by the website
   body: string | null,        // the same
-  args: Record<string, string | number>,   // fills the placeholders; includes `account` (its name) when there is one
+  args: Record<string, unknown>,   // fills the placeholders (strings and numbers; some codes add lists, see storage.running_low); includes `account` (its name) when there is one
   severity: 'info' | 'success' | 'warning' | 'error',
   needsAction: boolean, createdAt, readAt: string | null,
   account: { id, name } | null,
@@ -605,7 +605,7 @@ with only those accounts:
 
 ```ts
 VaultDisk = {
-  paths: string[],          // the backup roots holding those folders; an own folder outside the roots as itself
+  paths: string[],          // the backup roots on this disk holding those folders; an own folder elsewhere as itself
   freeBytes: number,
   forecast: StorageForecast,   // as in GET /storage (api/overview.md)
   accounts: {

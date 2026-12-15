@@ -3675,7 +3675,7 @@ export type VaultFiles = {
 /** The disks the accounts the user sees are on. */
 export type VaultSpace = {
   /** The one expected to fill up first comes first; those without an
-   * estimate last. */
+   * estimate last, the fullest first. */
   disks: VaultDisk[]
 }
 

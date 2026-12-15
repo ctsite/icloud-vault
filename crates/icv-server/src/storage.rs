@@ -492,9 +492,12 @@ fn group(opts: &StorageOptions, x: Inputs) -> Disks {
         p.device
     };
     let mut listed: Vec<(u64, PathRole, String)> = Vec::new();
+    let mut root_disks: Vec<(&Path, u64)> = Vec::new();
     for root in &x.roots {
         if let Some(p) = probe_of(root) {
-            listed.push((disk_of(p), PathRole::Root, display(root)));
+            let disk = disk_of(p);
+            listed.push((disk, PathRole::Root, display(root)));
+            root_disks.push((root, disk));
         }
     }
     let cache_disk = probe_of(&x.cache).map(&mut disk_of);
@@ -519,8 +522,9 @@ fn group(opts: &StorageOptions, x: Inputs) -> Disks {
             Some(f) => probe_of(f).map(&mut disk_of),
             None => None,
         };
-        // A folder outside the roots is listed by the account folder (or
-        // itself, with the older layout).
+        // A folder outside the roots (or under one, on a disk of its own)
+        // is listed by the account folder (or itself, with the older
+        // layout).
         for (folder, disk) in [
             (Some(&photos), photos_disk),
             (shared.as_ref(), shared_disk),
@@ -529,7 +533,10 @@ fn group(opts: &StorageOptions, x: Inputs) -> Disks {
             let (Some(folder), Some(disk)) = (folder, disk) else {
                 continue;
             };
-            if x.roots.iter().any(|r| folder.starts_with(r)) {
+            if root_disks
+                .iter()
+                .any(|(r, d)| *d == disk && folder.starts_with(r))
+            {
                 continue;
             }
             let shown = a
@@ -790,6 +797,11 @@ async fn check(state: &AppState) -> ApiResult<()> {
     let mut settle: Vec<String> = Vec::new();
     for d in &now_disks.disks {
         let keys: Vec<String> = d.paths.iter().map(|(p, _)| p.clone()).collect();
+        // Every disk has a path (a folder of its own at least); without
+        // one there would be nothing to remember it by.
+        if keys.is_empty() {
+            continue;
+        }
         let was = keys
             .iter()
             .filter_map(|k| before.paths.get(k))
@@ -955,19 +967,24 @@ fn common_args(n: Notice, d: &Disk, t: Threshold, audience: &str, paths: &[&str]
         .arg("freeBytes", d.free)
 }
 
-/// The paths a person is shown for an account's `folders`: the backup
-/// root each is under or, only to its owner, the folder itself outside
-/// the roots (by the account folder when it is in one). A path is always
-/// one of the disk's.
+/// The paths a person is shown for an account's `folders` on disk `d`:
+/// the backup root on that disk each is under or, only to its owner, the
+/// folder itself (by the account folder when it is in one). A path is
+/// always one of the disk's.
 pub(crate) fn shown_paths(
-    roots: &[PathBuf],
+    d: &Disk,
     account: &Account,
     folders: &[PathBuf],
     owner: bool,
     out: &mut BTreeSet<String>,
 ) {
+    let roots = d
+        .paths
+        .iter()
+        .filter(|(_, role)| *role == PathRole::Root)
+        .map(|(p, _)| Path::new(p));
     for f in folders {
-        match roots.iter().find(|r| f.starts_with(r)) {
+        match roots.clone().find(|r| f.starts_with(r)) {
             Some(r) => {
                 out.insert(r.display().to_string());
             }
@@ -1038,7 +1055,7 @@ async fn send(state: &AppState, all: &Disks, tell: &[(&Disk, Threshold)]) -> Api
             for a in &mine {
                 if let Some(acct) = all.accounts.iter().find(|x| x.id == a.account) {
                     let folders = folders_here(acct, a, [true; 3]);
-                    shown_paths(&all.roots, acct, &folders, true, &mut paths);
+                    shown_paths(d, acct, &folders, true, &mut paths);
                 }
             }
             let paths: Vec<&str> = paths.iter().map(String::as_str).collect();

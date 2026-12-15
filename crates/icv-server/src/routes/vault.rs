@@ -78,7 +78,7 @@ pub struct VaultSummary {
 #[derive(Debug, Default, Serialize, ToSchema)]
 pub struct VaultSpace {
     /// The one expected to fill up first comes first; those without an
-    /// estimate last.
+    /// estimate last, the fullest first.
     pub disks: Vec<VaultDisk>,
 }
 
@@ -139,7 +139,7 @@ async fn vault_space(state: &AppState, me: icv_catalog::UserId) -> ApiResult<Vau
             }
             if let Some(acct) = all.accounts.iter().find(|x| x.id == a.account) {
                 let folders = crate::storage::folders_here(acct, a, [true, true, sees_files]);
-                crate::storage::shown_paths(&all.roots, acct, &folders, owner, &mut paths);
+                crate::storage::shown_paths(d, acct, &folders, owner, &mut paths);
             }
             let photos_bytes = if photos { a.bytes.photos } else { 0 };
             let shared_bytes = if shared { a.bytes.shared_albums } else { 0 };
@@ -157,8 +157,13 @@ async fn vault_space(state: &AppState, me: icv_catalog::UserId) -> ApiResult<Vau
         if accounts.is_empty() {
             continue;
         }
-        disks.push((
+        // By the days left, then (without an estimate) the share free.
+        let order = (
             d.forecast.days().unwrap_or(i64::MAX),
+            (d.free_percent() * 100.0) as i64,
+        );
+        disks.push((
+            order,
             VaultDisk {
                 paths: paths.into_iter().collect(),
                 free_bytes: d.free,
@@ -168,7 +173,7 @@ async fn vault_space(state: &AppState, me: icv_catalog::UserId) -> ApiResult<Vau
         ));
     }
     // The one that fills up first, first.
-    disks.sort_by_key(|(days, _)| *days);
+    disks.sort_by_key(|(order, _)| *order);
     Ok(VaultSpace {
         disks: disks.into_iter().map(|(_, d)| d).collect(),
     })

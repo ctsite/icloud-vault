@@ -89,14 +89,15 @@ the sizes the catalog records for the files it wrote, not a walk of the
 folders; **changed** 2026-12-16 for `cache.usedBytes`, which was the size of
 the cache folder. Face crops and the renditions of iCloud Drive files are
 not recorded, so they count as other data. Hidden photos count like any
-other. A file removed behind the server's back still counts until a check
-finds it missing.
+other. A file removed behind the server's back still counts, also once a
+check finds it missing, until it is written again or removed from the
+vault.
 
 **Disks** (addition 2026-12-16). The backup roots, the accounts' folders
-outside the roots (by the account folder, or the folder itself in the older
-layout), the cache and the data folder are grouped by the disk they are on.
-A folder that does not exist yet counts on the disk of its nearest existing
-parent. Each kind is counted on the disk of its folder: the photos in the
+outside the roots or on a disk of their own below one (by the account
+folder, or the folder itself in the older layout), the cache and the data
+folder are grouped by the disk they are on. A folder that does not exist
+yet counts on the disk of its nearest existing parent. Each kind is counted on the disk of its folder: the photos in the
 photos folder, the shared albums in the shared-albums folder, the files in
 the files folder; an account without a folder of its own for shared albums
 or files (the older layout) has them counted with its photos. Thumbnails and
