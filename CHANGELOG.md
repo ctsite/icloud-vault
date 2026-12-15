@@ -18,8 +18,9 @@ was confirmed, and which ones are missing or damaged. Checking the
 vault's files again at the end of a sync no longer holds up other writes,
 and never undoes a file written meanwhile. Each disk the vault uses has a
 forecast of how long its free space lasts, and people are told before it
-runs out. Signing in as another user takes a confirmation instead of a
-password.
+runs out. A restore from a backup can be rehearsed on a copy, without
+restoring anything. Signing in as another user takes a confirmation
+instead of a password.
 
 ### Added
 
@@ -69,6 +70,21 @@ password.
   share free; the notice within 7 days asks for action), checked
   after every sync and every 15 minutes (`storage.running_low`). Disks
   within 7 days are also listed in `GET /api/v1/attention` (`storage`).
+- `restore-check` rehearses a restore from a copy of the data folder and
+  of the backup folders, and only reads the copy: it checks that this
+  version can use the catalog (one from an earlier version is upgraded on
+  a temporary copy), that the master key opens the saved Apple sign-ins
+  (Apple is not contacted), that each account's folders are there and not
+  behind a symbolic link, and that every file is there with its recorded
+  size, comparing the SHA-256 of a sample of them (1% of each account's
+  files, at least 50 and at most 2,000; `--sample`, `--full`, and
+  `--seed` to draw the same files again). It lists the missing folders and
+  the missing or damaged files, and exits with 0 when everything passed, 1
+  when something is missing or does not match, and 2 when the copy cannot
+  be used. It records nothing, queues nothing, and refuses a data folder a
+  running service uses. To name the version a copy needs, the service now
+  notes its own version in the catalog. See "Rehearsing a restore" in the
+  backup and restore documentation.
 
 ### Fixed
 
