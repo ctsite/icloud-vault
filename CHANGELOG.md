@@ -16,8 +16,10 @@ the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 Each iCloud account has a backup health summary: since when every file
 was confirmed, and which ones are missing or damaged. Checking the
 vault's files again at the end of a sync no longer holds up other writes,
-and never undoes a file written meanwhile. Signing in as another user
-takes a confirmation instead of a password.
+and never undoes a file written meanwhile. Each disk the vault uses has a
+forecast of how long its free space lasts, and people are told before it
+runs out. Signing in as another user takes a confirmation instead of a
+password.
 
 ### Added
 
@@ -44,6 +46,28 @@ takes a confirmation instead of a password.
   see an account's photos get the counts only, and only the owner and
   administrators can check again. The syncs no longer read these files
   again each time; they take them up again if they come back to iCloud.
+- Capacity forecast: Vault for iCloud records each day how many bytes
+  each account's photos, shared albums, files and thumbnails added and
+  removed (the 30 days before the upgrade are filled in from the download
+  times), and keeps 400 days of it. For every disk the backup folders, the
+  cache and the data folder are on, administrators get its size and free
+  space, what each kind and each account takes there, the rest as other
+  data, what emptying the trash would free, and how many days its free
+  space lasts at the average pace of the last 30 days, with each
+  account's growth over those days. The estimate waits for 7 days of
+  records and is not given when the vault did not grow; a large first sync
+  makes it short until it leaves the 30 days, as that is how fast the disk
+  was filling. Everyone sees, for the accounts they see, the disks those
+  are on with their free space and forecast, but not the disks' size,
+  other data or other people's accounts. The figures come from the
+  catalog, so the cache is no longer measured by reading its folder (`GET
+  /api/v1/storage`: `disks`; `GET /api/v1/vault/summary`: `space`).
+- A disk running low: when a disk is expected to be full within 30 days or
+  has less than 5% free, and again within 7 days, the administrators and
+  the owners of the accounts on it are told once each (owners about their
+  own accounts only; the notice within 7 days asks for action), checked
+  after every sync and every 15 minutes (`storage.running_low`). Disks
+  within 7 days are also listed in `GET /api/v1/attention` (`storage`).
 
 ### Fixed
 

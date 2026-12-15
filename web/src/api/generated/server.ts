@@ -471,6 +471,10 @@ export type Attention = {
   /** Accounts the user may act on whose folders did not move (until the
    * notice is put away) or stopped half way. */
   folders: FolderAttention[]
+  /** Administrators: disks that will be full in under 7 days at the
+   * pace of the last 30 days, as of the last look at the disks. Others:
+   * empty. */
+  storage: DiskAttention[]
 }
 
 /** An account that needs attention. */
@@ -973,6 +977,15 @@ export type DiscordSettingsView = {
   /** `discord`. */
   kind: string
   webhookUrlSet: boolean
+}
+
+/** A disk that will be full soon. */
+export type DiskAttention = {
+  /** The disk's first path (as its notice names it). */
+  path: string
+  paths: string[]
+  /** Whole days until it is full. */
+  days: number
 }
 
 /** The bytes of each kind of archive. */
@@ -1993,6 +2006,14 @@ export type NotificationLink =
     }
   | {
       kind: 'about'
+    }
+  | {
+      /** `storage`. */
+      section: string
+      kind: 'overview'
+    }
+  | {
+      kind: 'vault'
     }
 
 /** The notification centre. */
@@ -3076,10 +3097,100 @@ export type StorageAccount = {
   disabled: boolean
 }
 
+/** An account, by name. */
+export type StorageAccountRef = {
+  id: string
+  name: string
+}
+
 /** Thumbnails, previews and Apple's renditions. */
 export type StorageCache = {
   path: string
+  /** What the catalog records there: Apple's renditions and the
+   * derivatives made here. */
   usedBytes: number
+}
+
+/** A disk: how full, what the vault's files take on it, how long it lasts. */
+export type StorageDisk = {
+  /** The roots, the cache, the data folder and the accounts' folders
+   * outside the roots on this disk. */
+  paths: StoragePath[]
+  totalBytes: number
+  freeBytes: number
+  usedBytes: number
+  /** The photos' files (photos folders). */
+  photosBytes: number
+  sharedAlbumsBytes: number
+  /** The files of iCloud Drive (files folders). */
+  filesBytes: number
+  /** Apple's renditions and the derivatives made here (rebuilt when
+   * missing). */
+  cacheBytes: number
+  /** What is used besides those (other programs, the data folder,
+   * what the catalog does not record); never below 0. */
+  otherBytes: number
+  /** What emptying the trash of its accounts would free on this disk
+   * (photos, renditions in the cache and derivatives, files), part of
+   * the figures above. */
+  trashBytes: number
+  forecast: StorageForecast
+  /** `full` (an account's sync stopped because it was), `urgent` (under
+   * 7 days), `low` (under 30 days or 5% free) or `ok`. */
+  state: string
+  /** The accounts whose last sync stopped because a disk was full,
+   * listed on the one of the disks they write to with the least free. */
+  fullAccounts: StorageAccountRef[]
+  /** The accounts with a folder or cached files on it, by name. */
+  accounts: StorageDiskAccount[]
+}
+
+/** An account's share of a disk. */
+export type StorageDiskAccount = {
+  id: string
+  name: string
+  disabled: boolean
+  /** Its photos folder, if on this disk (else 0). */
+  photosBytes: number
+  /** Its shared-albums folder, if on this disk. */
+  sharedAlbumsBytes: number
+  /** Its files folder (iCloud Drive), if on this disk. */
+  filesBytes: number
+  /** Its renditions and derivatives, if the cache is on this disk. */
+  cacheBytes: number
+  /** The four together. */
+  usedBytes: number
+  /** What those grew by over the last 30 days (added less removed). */
+  growthBytes: number
+  /** Their growth up to the end of each of the last 30 days, oldest
+   * first (the last is `growthBytes`), for a sparkline from 0. */
+  growth: number[]
+}
+
+/** How long a disk's free space lasts at the pace of the last 30 days. */
+export type StorageForecast = {
+  /** `estimate`; `insufficient` (fewer than 7 days recorded); or
+   * `no_growth` (the vault's files did not grow on average). */
+  state: string
+  /** With `estimate`: whole days until the disk is full at the average
+   * pace. */
+  days?: number | null
+  /** With `insufficient`: days until there is an estimate. */
+  daysUntilEstimate?: number | null
+  /** The bytes the vault's files grew by a day on average (zero or less
+   * with `no_growth`); null while `insufficient`. */
+  dailyBytes?: number | null
+  /** The days the average covers (1 to 30): fewer while the daily
+   * figures, or the disk's oldest account, are younger. */
+  basisDays: number
+}
+
+/** A folder on a disk. */
+export type StoragePath = {
+  path: string
+  /** `root` (an allowed backup root), `account_folder` (an account's
+   * folder outside the roots), `cache` or `data`. */
+  role: string
 }
 
 /** An allowed backup root and its disk. */
@@ -3095,6 +3206,9 @@ export type StorageSummary = {
   roots: StorageRoot[]
   cache: StorageCache
   totals: StorageTotals
+  /** Every disk the roots, the accounts' folders, the cache and the data
+   * folder are on, with the capacity forecast. */
+  disks: StorageDisk[]
 }
 
 /** Everything in three parts: photos, files, the cache. */
@@ -3517,6 +3631,33 @@ export type UserView = {
   createdAt: string
 }
 
+/** A disk with folders of accounts the user sees. */
+export type VaultDisk = {
+  /** The backup roots on it that hold those folders (a folder of the
+   * user's own account outside the roots is listed as itself). */
+  paths: string[]
+  freeBytes: number
+  forecast: StorageForecast
+  accounts: VaultDiskAccount[]
+}
+
+/** What an account the user sees takes on a disk. */
+export type VaultDiskAccount = {
+  id: string
+  name: string
+  /** `owner` or `viewer`. */
+  access: string
+  /** Its photos folder, if on this disk (else 0). */
+  photosBytes: number
+  /** Its shared-albums folder, if on this disk. */
+  sharedAlbumsBytes: number
+  /** Its files folder, if on this disk; null for someone who does not
+   * see the account's files. */
+  filesBytes?: number | null
+  /** Those together. */
+  usedBytes: number
+}
+
 export type VaultFigures = {
   /** Bytes of the photos kept here that are no longer in iCloud. */
   freedBytes: number
@@ -3529,6 +3670,13 @@ export type VaultFiles = {
   onlyInVaultCount: number
   onlyInVaultBytes: number
   trashCount: number
+}
+
+/** The disks the accounts the user sees are on. */
+export type VaultSpace = {
+  /** The one expected to fill up first comes first; those without an
+   * estimate last. */
+  disks: VaultDisk[]
 }
 
 /** The vault in numbers. */
@@ -3557,6 +3705,10 @@ export type VaultSummary = {
    * and for administrators of every account (`access: none` where they
    * do not see its photos): figures only. */
   backupHealth: AccountBackupHealth[]
+  /** The disks the accounts the user sees are on: their free space and
+   * forecast, and what those accounts take there. Never the disks'
+   * size, what is used on them, or other people's accounts. */
+  space: VaultSpace
 }
 
 /** A version. */

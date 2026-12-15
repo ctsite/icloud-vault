@@ -357,11 +357,11 @@ that is not JSON.
 **Notification choices** (`preferences.notifications`). Who is told what is
 the server's (crates/icv-server `src/notify.rs`); the choices only narrow it:
 
-| Kind              | Default | What                                                                                                                                                                                                    | Who                                                                                                   | Where                                                                      |
-| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `accountProblems` | on      | An iCloud account needs signing in again, is on hold, or stopped after repeated failures; freeing iCloud storage ended early (`free_space.partial`, to the owner)                                       | The account's owner and every administrator                                                           | Always in the notification centre; on: also on the user's outside channels |
-| `syncReports`     | off     | A sync finished (`sync.completed`); the first sync of a newly linked account (`sync.started`); freeing iCloud storage finished (`free_space.finished`, to the owner, always in the notification centre) | Finished syncs: the owner and the administrators; first syncs: the administrators who did not link it | Only when on: in the notification centre and on the outside channels       |
-| `system`          | on      | HTTPS certificates (`tls.*`), network settings (`network.*`) and updates (`update.*`)                                                                                                                   | Administrators only                                                                                   | Always in the notification centre; on: also on the user's outside channels |
+| Kind              | Default | What                                                                                                                                                                                                                                                           | Who                                                                                                   | Where                                                                      |
+| ----------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `accountProblems` | on      | An iCloud account needs signing in again, is on hold, or stopped after repeated failures; freeing iCloud storage ended early (`free_space.partial`, to the owner); a disk with an account's folder is running low (`storage.running_low`, the owner's version) | The account's owner and every administrator                                                           | Always in the notification centre; on: also on the user's outside channels |
+| `syncReports`     | off     | A sync finished (`sync.completed`); the first sync of a newly linked account (`sync.started`); freeing iCloud storage finished (`free_space.finished`, to the owner, always in the notification centre)                                                        | Finished syncs: the owner and the administrators; first syncs: the administrators who did not link it | Only when on: in the notification centre and on the outside channels       |
+| `system`          | on      | HTTPS certificates (`tls.*`), network settings (`network.*`), updates (`update.*`) and disks running low (`storage.running_low`, the administrators' version)                                                                                                  | Administrators only                                                                                   | Always in the notification centre; on: also on the user's outside channels |
 
 The outside channels are the ones an administrator set up (System settings,
 `docs/api/system.md`) and the user receives (`/me/notification-channels`
@@ -480,29 +480,76 @@ Notification = {
   severity: 'info' | 'success' | 'warning' | 'error',
   needsAction: boolean, createdAt, readAt: string | null,
   account: { id, name } | null,
-  link: { kind: 'account', accountId } | { kind: 'system', section: 'network' | 'security' | 'storage' | 'notifications' } | { kind: 'about' } | null
+  link: { kind: 'account', accountId } | { kind: 'system', section: 'network' | 'security' | 'storage' | 'notifications' } | { kind: 'about' }
+      | { kind: 'overview', section: 'storage' } | { kind: 'vault' } | null   // (addition 2026-12-16) the overview's storage; the vault page
 }
 ```
 
 Messages the website translates today (more can come; untranslated ones show
 in English):
 
-| Code                          | Title                                     | Body                                                                                                                                                           | `args`                              |
-| ----------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `account.needs_reauth`        | {account} needs sign-in                   | Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.                                                                  | `account`, `owner`                  |
-| `account.deletions_held`      | {account} is on hold                      | {count} photos were deleted in iCloud at once, so mirror mode paused until you decide.                                                                         | `account`, `count`                  |
-| `files.deletions_held`        | {account} is on hold                      | {count} files were deleted in iCloud at once, so mirror mode paused until you decide.                                                                          | `account`, `count`                  |
-| `shared_album.deletions_held` | {account} is on hold                      | {count} items left a shared album in iCloud at once, so they stay in the vault until you decide. (A whole album: [api/shared-albums.md](api/shared-albums.md)) | `account`, `count`                  |
-| `sync.failed`                 | {account} stopped after repeated failures | Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry.                                                             | `account`, `failures`               |
-| `sync.failed` (disk full)     | {account} stopped after repeated failures | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.                                                                       | `account`, `freeBytes`, `failures`  |
-| `sync.completed`              | {account} finished syncing                | {added} added, {updated} updated.                                                                                                                              | `account`, `added`, `updated`       |
-| `sync.started`                | {account} started its first sync          | {owner} just linked this account. Photos will appear as they arrive.                                                                                           | `account`, `owner`                  |
-| `upgrade.succeeded`           | Upgraded to {version}                     | Syncing has continued. See what's new in About and updates.                                                                                                    | `version`                           |
-| `upgrade.rolled_back`         | The upgrade to {version} didn't finish    | {from} was put back and nothing changed. See why in About and updates.                                                                                         | `version`, `from`                   |
-| `tls.expiring`                | HTTPS certificate expires in {days} days  | The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.                                                               | `days`, `domain`, `expiresAt`       |
-| `update.available`            | Version {version} is available            | See what's new in About and updates.                                                                                                                           | `version`                           |
-| `account.folder_moved`        | The folders of {account} moved            | They are now in {folder}. Update backup jobs or other programs that used the old place.                                                                        | `account`, `folder`                 |
-| `account.folder_move_failed`  | The folders of {account} did not move     | By reason ([api/accounts.md](api/accounts.md), "Messages")                                                                                                     | `account`, `path`, `name`, `reason` |
+| Code                          | Title                                                      | Body                                                                                                                                                           | `args`                              |
+| ----------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `account.needs_reauth`        | {account} needs sign-in                                    | Apple's sign-in expired and syncing is paused. The code will go to {owner}'s trusted devices.                                                                  | `account`, `owner`                  |
+| `account.deletions_held`      | {account} is on hold                                       | {count} photos were deleted in iCloud at once, so mirror mode paused until you decide.                                                                         | `account`, `count`                  |
+| `files.deletions_held`        | {account} is on hold                                       | {count} files were deleted in iCloud at once, so mirror mode paused until you decide.                                                                          | `account`, `count`                  |
+| `shared_album.deletions_held` | {account} is on hold                                       | {count} items left a shared album in iCloud at once, so they stay in the vault until you decide. (A whole album: [api/shared-albums.md](api/shared-albums.md)) | `account`, `count`                  |
+| `sync.failed`                 | {account} stopped after repeated failures                  | Syncing failed {failures} times in a row and is paused. See the reason on the account, then retry.                                                             | `account`, `failures`               |
+| `sync.failed` (disk full)     | {account} stopped after repeated failures                  | Only {freeBytes} is left on the backup folder's disk; {failures} writes in a row failed.                                                                       | `account`, `freeBytes`, `failures`  |
+| `sync.completed`              | {account} finished syncing                                 | {added} added, {updated} updated.                                                                                                                              | `account`, `added`, `updated`       |
+| `sync.started`                | {account} started its first sync                           | {owner} just linked this account. Photos will appear as they arrive.                                                                                           | `account`, `owner`                  |
+| `upgrade.succeeded`           | Upgraded to {version}                                      | Syncing has continued. See what's new in About and updates.                                                                                                    | `version`                           |
+| `upgrade.rolled_back`         | The upgrade to {version} didn't finish                     | {from} was put back and nothing changed. See why in About and updates.                                                                                         | `version`, `from`                   |
+| `tls.expiring`                | HTTPS certificate expires in {days} days                   | The certificate for {domain} expires on {expiresAt}. Replace the files and it reloads by itself.                                                               | `days`, `domain`, `expiresAt`       |
+| `update.available`            | Version {version} is available                             | See what's new in About and updates.                                                                                                                           | `version`                           |
+| `account.folder_moved`        | The folders of {account} moved                             | They are now in {folder}. Update backup jobs or other programs that used the old place.                                                                        | `account`, `folder`                 |
+| `account.folder_move_failed`  | The folders of {account} did not move                      | By reason ([api/accounts.md](api/accounts.md), "Messages")                                                                                                     | `account`, `path`, `name`, `reason` |
+| `storage.running_low`         | {path} is on a disk that will be full in about {days} days | (Below)                                                                                                                                                        | (Below)                             |
+
+**A disk running low** (`storage.running_low`, addition 2026-12-16;
+[api/overview.md](api/overview.md), "Storage"). Severity `warning`, no
+`account`. Sent once per disk when it is expected to be full within 30 days
+or has less than 5 % free (`threshold: 'month'`), and once more within 7
+days (`threshold: 'week'`, which `needsAction`; it is marked read when the
+disk has room again). `audience` says which version it is:
+
+- `administrators`: in `system`, `link: { kind: 'overview', section: 'storage' }`.
+- `owner`: to each owner of an account with a folder on the disk who is not
+  an administrator, only about their accounts, in `accountProblems`,
+  `link: { kind: 'vault' }`.
+
+The title says the days when under 30, else the share free:
+
+| Title                                                      | When                                           |
+| ---------------------------------------------------------- | ---------------------------------------------- |
+| {path} is on a disk that will be full in about {days} days | 2 to 29 days                                   |
+| {path} is on a disk that will be full in about {days} day  | 1 day                                          |
+| {path} is on a disk that may be full within a day          | 0 days                                         |
+| {path} is on a disk with only {percent}% free              | under 5 % free, 30 days or more or no estimate |
+
+| Body (administrators)                                                                                                                                                                                                           | When                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| {freeBytes} free, growing {dailyBytes} a day on average over the last 30 days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.                                                     | days in the title                    |
+| {freeBytes} free, growing {dailyBytes} a day on average over the last 30 days; at this pace the disk is full in about {days} days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk. | share in the title, with an estimate |
+| {freeBytes} free. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.                                                                                                                  | no estimate                          |
+
+The owner's body starts with "Your account "{account}" is on this disk and
+uses {usedBytes}." (one account) or "{count} of your accounts are on this
+disk and use {usedBytes} together." (several), then "The disk has
+{freeBytes} free" followed by the same three cases ("and grows {dailyBytes}
+a day on average over the last 30 days." / "…; at this pace it is full in
+about {days} days." / "."), and ends "Once it is full, new photos cannot be
+backed up. What you can do is empty your own trash. The rest is up to the
+administrators, who were notified too." (each the full message key in
+crates/icv-server `messages.json`).
+
+`args`: `audience`, `threshold`, `path` (the first of `paths`), `paths`
+(administrators: every path on the disk, [api/overview.md](api/overview.md);
+owners: the backup roots and own folders they are shown on the vault page),
+`freeBytes`, `percent` (with the share title), `days` and `dailyBytes`
+(with an estimate); owners also `count`, `usedBytes` (their accounts'
+photos, shared albums and files on the disk), `accounts: { id, name,
+usedBytes }[]` and, with one account, `account`.
 
 `POST /notifications/{id}/read` → `204`. `POST /notifications/read-all` → `204`.
 
@@ -540,7 +587,7 @@ that is `403 auth.forbidden`.
 One account in full, its sync, history, settings and viewers:
 [docs/api/accounts.md](api/accounts.md).
 
-`GET /vault/summary` → `200 { freedBytes, onlyInVaultCount, trashCount, trashDays, files, backupHealth }`
+`GET /vault/summary` → `200 { freedBytes, onlyInVaultCount, trashCount, trashDays, files, backupHealth, space }`
 for the accounts the user owns. `files` (addition) is `{ onlyInVaultCount,
 onlyInVaultBytes, trashCount }` of their files ([api/files.md](api/files.md));
 the vault page shows "Files only in the vault" from it. `backupHealth`
@@ -551,7 +598,29 @@ health: BackupHealth }` ([api/accounts.md](api/accounts.md), "Backup
 health"). `trashDays` (addition) is the instance's
 trash period: how long removed photos wait in the vault's trash before they
 are deleted from the NAS ([api/trash.md](api/trash.md), which also says how
-the figures follow the trash).
+the figures follow the trash). `space` (addition 2026-12-16) is
+`{ disks: VaultDisk[] }`: the disks holding a folder of an account whose
+photos the user sees (the disk expected to fill up first comes first), each
+with only those accounts:
+
+```ts
+VaultDisk = {
+  paths: string[],          // the backup roots holding those folders; an own folder outside the roots as itself
+  freeBytes: number,
+  forecast: StorageForecast,   // as in GET /storage (api/overview.md)
+  accounts: {
+    id, name, access: 'owner' | 'viewer',
+    photosBytes: number, sharedAlbumsBytes: number,   // its folders on this disk (else 0)
+    filesBytes: number | null,   // null for a viewer who does not see its files
+    usedBytes: number
+  }[]
+}
+```
+
+It never carries a disk's size, what is used on it, other data, the cache,
+the trash or other people's accounts; those are in `GET /storage`, for
+administrators. An administrator sees only the accounts shared with them
+here, like anyone else; signed in as someone, it is what that person sees.
 
 `GET /attention` → `200`
 
@@ -561,7 +630,8 @@ the figures follow the trash).
   systemWarnings: number,                // administrators only, else 0
   update: { version } | null,            // administrators only
   held: { id, name }[],                  // mirror mode: deletions waiting for a decision (accounts the user may act on)
-  folders: { id, name, state: 'failed' | 'stuck', reason: string | null }[]   // (addition 2026-12-04) folders that did not move (until put away) or stopped half way (docs/api/accounts.md)
+  folders: { id, name, state: 'failed' | 'stuck', reason: string | null }[],  // (addition 2026-12-04) folders that did not move (until put away) or stopped half way (docs/api/accounts.md)
+  storage: { path, paths: string[], days: number }[]   // (addition 2026-12-16) administrators only: disks expected to be full within 7 days (docs/api/overview.md)
 }
 ```
 

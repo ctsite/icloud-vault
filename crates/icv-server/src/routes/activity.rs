@@ -435,8 +435,9 @@ pub enum NotificationLink {
         section: String,
     },
     About,
-    /// The administrators' overview, at a section (`storage`).
+    /// The administrators' overview, at a section.
     Overview {
+        /// `storage`.
         section: String,
     },
     /// The vault page (Settings and administration › Vault).
