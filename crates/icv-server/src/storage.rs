@@ -1367,6 +1367,13 @@ mod tests {
                     for (k, _) in v["args"].as_object().unwrap() {
                         assert!(allowed.contains(&k.as_str()), "an owner is given {k}");
                     }
+                    // What the owner's own accounts take, not the disk's
+                    // used bytes.
+                    let own = 10 * i64::try_from(mine.len()).unwrap();
+                    assert_eq!(v["args"]["usedBytes"], own);
+                    for a in v["args"]["accounts"].as_array().unwrap() {
+                        assert_eq!(a["usedBytes"], 10);
+                    }
                 }
                 // Administrators keep the share free.
                 let v = for_administrators(d, t).to_value();
