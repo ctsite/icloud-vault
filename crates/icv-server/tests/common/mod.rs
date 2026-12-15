@@ -315,7 +315,10 @@ impl TestServer {
     }
 
     /// Makes an iCloud account owned by `owner` (through the catalog; the
-    /// account routes come later).
+    /// account routes come later). It has no Apple session, and a new
+    /// account's schedule (daily, 02:00-06:00): with an empty one it would
+    /// be due at once, and the scheduler's first try would find no session
+    /// and tell the owner and the administrators it needs signing in.
     pub fn account(&self, owner: i64, name: &str) -> i64 {
         self.catalog
             .writer()
@@ -329,7 +332,10 @@ impl TestServer {
                     realm: icv_catalog::Realm::Global,
                     folder: icv_catalog::AccountFolder::Photos(&format!("/icloud/{name}")),
                     layout_template: "{yyyy}/{mm}/{dd}/{filename}",
-                    schedule: json!({}),
+                    schedule: json!({
+                        "every_minutes": 1440,
+                        "windows": [{"start": "02:00", "end": "06:00"}],
+                    }),
                     filters: json!({}),
                     options: json!({}),
                     save_password: true,

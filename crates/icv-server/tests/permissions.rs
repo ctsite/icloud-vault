@@ -1414,8 +1414,18 @@ async fn principals_see_only_their_own_accounts_and_notifications() {
         json!({"kind": "account", "accountId": a.to_string()})
     );
     let id = n["id"].as_str().unwrap().to_owned();
-    assert_eq!(list(&bob).await["items"].as_array().unwrap().len(), 0);
-    assert_eq!(list(&admin).await["items"].as_array().unwrap().len(), 1);
+    // Counted by account: bob's own account may have notices of its own.
+    let ann_account = a.to_string();
+    let about_ann = |list: Value| {
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["account"]["id"] == ann_account.as_str())
+            .count()
+    };
+    assert_eq!(about_ann(list(&bob).await), 0);
+    assert_eq!(about_ann(list(&admin).await), 1);
     // Bob cannot mark ann's as read.
     let r = bob
         .post_empty(&format!("/api/v1/notifications/{id}/read"))
@@ -1435,12 +1445,14 @@ async fn principals_see_only_their_own_accounts_and_notifications() {
             c.get("/api/v1/attention").await.body["accounts"]
                 .as_array()
                 .unwrap()
-                .len()
+                .iter()
+                .map(|v| v["id"].as_str().unwrap().parse::<i64>().unwrap())
+                .collect::<Vec<_>>()
         }
     };
-    assert_eq!(badge(&ann).await, 1);
-    assert_eq!(badge(&admin).await, 1);
-    assert_eq!(badge(&bob).await, 0);
+    assert_eq!(badge(&ann).await, vec![a]);
+    assert!(badge(&admin).await.contains(&a));
+    assert!(!badge(&bob).await.contains(&a));
     let r = ann.get("/api/v1/attention").await;
     assert_eq!(r.body["accounts"][0]["status"], "needs_reauth");
     assert!(r.body["update"].is_null());
