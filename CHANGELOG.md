@@ -11,6 +11,28 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
+## 0.2.1 - Unreleased
+
+Checking the vault's files again at the end of a sync keeps out of the
+way of everything else, and never undoes a file written meanwhile.
+
+### Fixed
+
+- At the end of each sync, Vault for iCloud checks again a few of the
+  files it has not confirmed for 30 days (up to 500 files or about 8 GB).
+  Choosing them kept everything else that writes to the database waiting
+  (the website, the downloads of other accounts), for tens of
+  milliseconds on a library of 100,000 files; it read the details of all
+  500 even when the first one, a big video, was already as much as one
+  sync checks; and a file downloaded again or moved while it was being
+  checked could be queued once more, or confirmed, by the result about
+  the file that was there before. The files are now chosen with one read
+  that stops where the size allowance does, nothing waits while a file is
+  read, and a result is kept only if the file is still the one that was
+  checked. `verify` on the command line reads the files the same way, and
+  no longer stops with "file not found" at a file whose newer version
+  from iCloud is still to be downloaded.
+
 ## 0.2.0 - 2026-12-05
 
 Each iCloud account keeps what it backs up in one account folder, and
