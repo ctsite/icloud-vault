@@ -132,7 +132,9 @@ once per disk until the disk is clearly back above it (36 days and 6 % free;
 9 days), as the disk's paths are remembered across restarts. Administrators
 receive the full figures; each owner of an account with a folder on the
 disk who is not an administrator receives one notice with only their
-accounts and the paths they are shown on the vault page. The one for 7
+accounts and the paths they are shown on the vault page, and without the
+share free (change 2026-12-16), which with the free bytes would give the
+disk's size and how much is used on it. The one for 7
 days asks for action; it is marked read when the disk has room again.
 
 The website marks a root whose disk has less than 5 % free. A disk the

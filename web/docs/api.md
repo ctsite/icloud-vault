@@ -518,14 +518,19 @@ disk has room again). `audience` says which version it is:
   an administrator, only about their accounts, in `accountProblems`,
   `link: { kind: 'vault' }`.
 
-The title says the days when under 30, else the share free:
+The title says the days when under 30, else the share free to
+administrators, and to owners only that the disk is almost full (with the
+free bytes they get, the share would give the disk's size and how much is
+used on it, which [api/overview.md](api/overview.md) keeps from them;
+change 2026-12-16):
 
-| Title                                                      | When                                           |
-| ---------------------------------------------------------- | ---------------------------------------------- |
-| {path} is on a disk that will be full in about {days} days | 2 to 29 days                                   |
-| {path} is on a disk that will be full in about {days} day  | 1 day                                          |
-| {path} is on a disk that may be full within a day          | 0 days                                         |
-| {path} is on a disk with only {percent}% free              | under 5 % free, 30 days or more or no estimate |
+| Title                                                      | When                                                           |
+| ---------------------------------------------------------- | -------------------------------------------------------------- |
+| {path} is on a disk that will be full in about {days} days | 2 to 29 days                                                   |
+| {path} is on a disk that will be full in about {days} day  | 1 day                                                          |
+| {path} is on a disk that may be full within a day          | 0 days                                                         |
+| {path} is on a disk with only {percent}% free              | administrators: under 5 % free, 30 days or more or no estimate |
+| {path} is on a disk that is almost full                    | owners: under 5 % free, 30 days or more or no estimate         |
 
 | Body (administrators)                                                                                                                                                                                                           | When                                 |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
@@ -546,10 +551,11 @@ crates/icv-server `messages.json`).
 `args`: `audience`, `threshold`, `path` (the first of `paths`), `paths`
 (administrators: every path on the disk, [api/overview.md](api/overview.md);
 owners: the backup roots and own folders they are shown on the vault page),
-`freeBytes`, `percent` (with the share title), `days` and `dailyBytes`
-(with an estimate); owners also `count`, `usedBytes` (their accounts'
-photos, shared albums and files on the disk), `accounts: { id, name,
-usedBytes }[]` and, with one account, `account`.
+`freeBytes`, `percent` (administrators only, with the share title),
+`days` and `dailyBytes` (with an estimate); owners also `count`,
+`usedBytes` (their accounts' photos, shared albums and files on the disk),
+`accounts: { id, name, usedBytes }[]` and, with one account, `account`.
+An owner's notice never has `percent`, nor the disk's size or used bytes.
 
 `POST /notifications/{id}/read` → `204`. `POST /notifications/read-all` → `204`.
 

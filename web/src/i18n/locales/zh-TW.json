@@ -2575,6 +2575,7 @@
   "{path} is a symbolic link. Choose a real folder inside the allowed folders.": "{path}是符號連結，請選擇允許的資料夾之下真正的資料夾。",
   "{path} is a system folder; backups cannot go there.": "{path}是系統資料夾，不能放備份。",
   "{path} is not a file.": "{path}不是檔案。",
+  "{path} is on a disk that is almost full": "{path}所在的磁碟快滿了",
   "{path} is on a disk that may be full within a day": "{path}所在的磁碟一天內就可能會滿",
   "{path} is on a disk that will be full in about {days} day": "{path}所在的磁碟約{days}天後會滿",
   "{path} is on a disk that will be full in about {days} days": "{path}所在的磁碟約{days}天後會滿",

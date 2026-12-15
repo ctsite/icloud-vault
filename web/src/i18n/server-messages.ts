@@ -256,13 +256,13 @@ export const notificationMessages = {
     ),
   },
   'storage.running_low.owner_percent': {
-    title: msg('{path} is on a disk with only {percent}% free'),
+    title: msg('{path} is on a disk that is almost full'),
     body: msg(
       'Your account "{account}" is on this disk and uses {usedBytes}. The disk has {freeBytes} free and grows {dailyBytes} a day on average over the last 30 days; at this pace it is full in about {days} days. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
     ),
   },
   'storage.running_low.owner_still': {
-    title: msg('{path} is on a disk with only {percent}% free'),
+    title: msg('{path} is on a disk that is almost full'),
     body: msg(
       'Your account "{account}" is on this disk and uses {usedBytes}. The disk has {freeBytes} free. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
     ),
@@ -274,13 +274,13 @@ export const notificationMessages = {
     ),
   },
   'storage.running_low.owner_many_percent': {
-    title: msg('{path} is on a disk with only {percent}% free'),
+    title: msg('{path} is on a disk that is almost full'),
     body: msg(
       '{count} of your accounts are on this disk and use {usedBytes} together. The disk has {freeBytes} free and grows {dailyBytes} a day on average over the last 30 days; at this pace it is full in about {days} days. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
     ),
   },
   'storage.running_low.owner_many_still': {
-    title: msg('{path} is on a disk with only {percent}% free'),
+    title: msg('{path} is on a disk that is almost full'),
     body: msg(
       '{count} of your accounts are on this disk and use {usedBytes} together. The disk has {freeBytes} free. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
     ),

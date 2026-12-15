@@ -714,6 +714,10 @@ async fn a_disk_running_low_is_told_once_per_threshold() {
     let b = told(&w.bob, 4).await;
     assert_eq!(b[0]["args"]["account"], "Bravo");
     assert_eq!(b[0]["args"]["paths"], json!(["/vol2"]));
+    // Not the share free: with the free bytes, it would give the disk's
+    // size and what other people's accounts take of it.
+    assert_eq!(b[0]["title"], "{path} is on a disk that is almost full");
+    assert_owner_args(&b[0]);
     assert_eq!(
         b[0]["body"],
         "Your account \"{account}\" is on this disk and uses {usedBytes}. The disk has \
@@ -724,7 +728,41 @@ async fn a_disk_running_low_is_told_once_per_threshold() {
     let a = told(&w.ann, 4).await;
     assert_eq!(a[0]["args"]["path"], "/vol2");
     assert_eq!(a[0]["args"]["usedBytes"], gb(20));
+    assert_eq!(a[0]["title"], "{path} is on a disk that is almost full");
+    for c in [&w.ann, &w.bob] {
+        for n in running_low(c).await {
+            assert_owner_args(&n);
+        }
+    }
     assert!(running_low(&w.cat).await.is_empty());
+}
+
+/// An owner's notice gives the free bytes, the estimate and their own
+/// accounts' usage, but nothing from which the disk's size or what others
+/// use of it follows: no share free, no total or used bytes.
+fn assert_owner_args(n: &Value) {
+    assert_eq!(n["args"]["audience"], "owner");
+    let allowed = [
+        "audience",
+        "threshold",
+        "path",
+        "paths",
+        "freeBytes",
+        "days",
+        "dailyBytes",
+        "account",
+        "count",
+        "usedBytes",
+        "accounts",
+    ];
+    for k in n["args"].as_object().unwrap().keys() {
+        assert!(allowed.contains(&k.as_str()), "an owner is given {k}: {n}");
+    }
+    let title = n["title"].as_str().unwrap();
+    assert!(
+        !title.contains("percent") && !title.contains('%'),
+        "{title}"
+    );
 }
 
 /// Bytes of the regular files under `dir`.
@@ -871,13 +909,21 @@ async fn a_disk_mounted_inside_a_root_is_named_by_the_folders_on_it() {
         .map(|d| &d["paths"])
         .collect();
     assert_eq!(paths, [&json!([echo]), &json!(["/vol2"])]);
-    // Told once, by that folder, however often the disks are looked at.
+    // Told once, by that folder, however often the disks are looked at;
+    // the administrators by the share free, Bob without it.
     let n = told(&w.bob, 1).await;
+    assert_eq!(n[0]["args"]["path"], json!(echo));
+    assert_eq!(n[0]["title"], "{path} is on a disk that is almost full");
+    assert_owner_args(&n[0]);
+    let r = told(&w.root, 1).await;
+    assert_eq!(r[0]["args"]["paths"], json!([echo]));
     assert_eq!(
-        (&n[0]["args"]["path"], &n[0]["args"]["percent"]),
-        (&json!(echo), &json!(4))
+        (&r[0]["title"], &r[0]["args"]["percent"]),
+        (
+            &json!("{path} is on a disk with only {percent}% free"),
+            &json!(4)
+        )
     );
-    assert_eq!(told(&w.root, 1).await[0]["args"]["paths"], json!([echo]));
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(running_low(&w.bob).await.len(), 1);
     assert_eq!(running_low(&w.root).await.len(), 1);

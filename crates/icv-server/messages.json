@@ -2443,6 +2443,12 @@
     "args": [
       "path"
     ],
+    "message": "{path} is on a disk that is almost full"
+  },
+  {
+    "args": [
+      "path"
+    ],
     "message": "{path} is on a disk that may be full within a day"
   },
   {

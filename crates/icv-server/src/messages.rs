@@ -369,6 +369,7 @@ messages! {
     NOTE_STORAGE_ONE_DAY_TITLE = "{path} is on a disk that will be full in about {days} day";
     NOTE_STORAGE_TODAY_TITLE = "{path} is on a disk that may be full within a day";
     NOTE_STORAGE_PERCENT_TITLE = "{path} is on a disk with only {percent}% free";
+    NOTE_STORAGE_ALMOST_FULL_TITLE = "{path} is on a disk that is almost full";
     NOTE_STORAGE_ADMIN_BODY = "{freeBytes} free, growing {dailyBytes} a day on average over the last 30 days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.";
     NOTE_STORAGE_ADMIN_PERCENT_BODY = "{freeBytes} free, growing {dailyBytes} a day on average over the last 30 days; at this pace the disk is full in about {days} days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.";
     NOTE_STORAGE_ADMIN_STILL_BODY = "{freeBytes} free. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.";
@@ -568,6 +569,7 @@ pub const ALL_TITLES: &[Key] = &[
     NOTE_STORAGE_ONE_DAY_TITLE,
     NOTE_STORAGE_TODAY_TITLE,
     NOTE_STORAGE_PERCENT_TITLE,
+    NOTE_STORAGE_ALMOST_FULL_TITLE,
     NOTE_TEST_TITLE,
     NOTE_PASSKEY_ADDED_TITLE,
     NOTE_PASSWORD_CHANGED_TITLE,

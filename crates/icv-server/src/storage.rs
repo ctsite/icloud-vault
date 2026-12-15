@@ -868,8 +868,8 @@ async fn check(state: &AppState) -> ApiResult<()> {
 }
 
 /// How a notice reads: the days left in its title (under
-/// [`MONTH_DAYS`]), or the share free and, when there is one, the estimate
-/// in its body.
+/// [`MONTH_DAYS`]), or the share free (for owners, only that the disk is
+/// almost full) and, when there is one, the estimate in its body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reading {
     /// Days left in the title.
@@ -880,8 +880,12 @@ enum Reading {
     PercentStill,
 }
 
-/// The title of a notice, and how its body reads.
-fn titled(d: &Disk) -> (Notice, Reading) {
+/// The title of a notice, and how its body reads. With `share`, a title
+/// that is not about days gives the share free; without, only that the
+/// disk is almost full. Owners who are not administrators get the free
+/// bytes: with the share free, those would give the disk's size and how
+/// much of it is used, and so what other people's accounts take.
+fn titled(d: &Disk, share: bool) -> (Notice, Reading) {
     let days = d.forecast.days();
     let (mut n, reading) = match days {
         Some(days) if days < MONTH_DAYS => {
@@ -893,8 +897,12 @@ fn titled(d: &Disk) -> (Notice, Reading) {
             (Notice::new(title, None), Reading::Days)
         }
         _ => (
-            Notice::new(m::NOTE_STORAGE_PERCENT_TITLE, None)
-                .arg("percent", d.free_percent().floor() as i64),
+            if share {
+                Notice::new(m::NOTE_STORAGE_PERCENT_TITLE, None)
+                    .arg("percent", d.free_percent().floor() as i64)
+            } else {
+                Notice::new(m::NOTE_STORAGE_ALMOST_FULL_TITLE, None)
+            },
             if days.is_some() {
                 Reading::PercentGrowing
             } else {
@@ -910,7 +918,7 @@ fn titled(d: &Disk) -> (Notice, Reading) {
 
 /// The notice for administrators.
 fn for_administrators(d: &Disk, t: Threshold) -> Notice {
-    let (mut n, reading) = titled(d);
+    let (mut n, reading) = titled(d, true);
     let body = match reading {
         Reading::Days => m::NOTE_STORAGE_ADMIN_BODY,
         Reading::PercentGrowing => m::NOTE_STORAGE_ADMIN_PERCENT_BODY,
@@ -922,10 +930,12 @@ fn for_administrators(d: &Disk, t: Threshold) -> Notice {
 }
 
 /// The notice for an owner whose accounts `mine` have folders on the
-/// disk, named by `paths` (those the owner is shown, see [`shown_paths`]).
+/// disk, named by `paths` (those the owner is shown, see [`shown_paths`]):
+/// the free bytes, the estimate and the owner's own usage, never the
+/// disk's size, what is used on it or the share free.
 fn for_owner(d: &Disk, t: Threshold, mine: &[&DiskAccount], paths: &[&str]) -> Notice {
     let one = mine.len() == 1;
-    let (mut n, reading) = titled(d);
+    let (mut n, reading) = titled(d, false);
     let body = match (one, reading) {
         (true, Reading::Days) => m::NOTE_STORAGE_OWNER_BODY,
         (true, Reading::PercentGrowing) => m::NOTE_STORAGE_OWNER_PERCENT_BODY,
@@ -1262,6 +1272,9 @@ mod tests {
         let (one, two) = (a(1, "Alpha"), a(2, "Gamma"));
         let d = disk(1_000, 41, estimate(41));
         let n = for_owner(&d, Threshold::Month, &[&one], &["/icloud"]);
+        // Not the share free: with the free bytes, it gives the disk's
+        // size and what is used on it.
+        assert_eq!(n.title, m::NOTE_STORAGE_ALMOST_FULL_TITLE.text());
         assert_eq!(
             n.body.as_deref(),
             Some(m::NOTE_STORAGE_OWNER_PERCENT_BODY.text())
@@ -1295,5 +1308,73 @@ mod tests {
             n.body.as_deref(),
             Some(m::NOTE_STORAGE_OWNER_MANY_STILL_BODY.text())
         );
+    }
+
+    #[test]
+    fn an_owner_is_never_told_the_share_free_or_the_disk_s_size() {
+        let estimate = |days| Forecast::Estimate {
+            days,
+            daily_bytes: 7,
+        };
+        let mine = DiskAccount {
+            account: AccountId::new(1),
+            name: "Alpha".into(),
+            owner: None,
+            disabled: false,
+            here: [true, false, false, false],
+            bytes: Kinds {
+                photos: 10,
+                shared_albums: 0,
+                files: 0,
+                cache: 5,
+            },
+            growth: Vec::new(),
+        };
+        let other = DiskAccount {
+            account: AccountId::new(2),
+            name: "Gamma".into(),
+            ..mine.clone()
+        };
+        // Days in the title, the share free with and without an estimate,
+        // under either threshold, for one account and several.
+        let disks = [
+            disk(1_000, 140, estimate(20)),
+            disk(1_000, 41, estimate(41)),
+            disk(1_000, 3, estimate(3)),
+            disk(1_000, 41, Forecast::NoGrowth { daily_bytes: 0 }),
+            disk(1_000, 41, Forecast::NoGrowth { daily_bytes: -3 }),
+        ];
+        let allowed = [
+            "audience",
+            "threshold",
+            "path",
+            "paths",
+            "freeBytes",
+            "days",
+            "dailyBytes",
+            "account",
+            "count",
+            "usedBytes",
+            "accounts",
+        ];
+        for d in &disks {
+            for t in [Threshold::Month, Threshold::Week] {
+                for mine in [vec![&mine], vec![&mine, &other]] {
+                    let v = for_owner(d, t, &mine, &["/icloud"]).to_value();
+                    let title = v["title"].as_str().unwrap();
+                    assert!(!title.contains('%'), "{title}");
+                    assert!(!title.contains("{percent}"), "{title}");
+                    for (k, _) in v["args"].as_object().unwrap() {
+                        assert!(allowed.contains(&k.as_str()), "an owner is given {k}");
+                    }
+                }
+                // Administrators keep the share free.
+                let v = for_administrators(d, t).to_value();
+                if d.forecast.days().is_none_or(|n| n >= MONTH_DAYS) {
+                    assert_eq!(v["title"], m::NOTE_STORAGE_PERCENT_TITLE.text());
+                    assert_eq!(v["args"]["percent"], 4);
+                }
+            }
+        }
     }
 }

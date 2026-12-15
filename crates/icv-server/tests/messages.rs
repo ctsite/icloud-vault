@@ -302,6 +302,7 @@ fn the_servers_translations_are_complete_and_agree_with_the_website() {
         messages::NOTE_STORAGE_ONE_DAY_TITLE,
         messages::NOTE_STORAGE_TODAY_TITLE,
         messages::NOTE_STORAGE_PERCENT_TITLE,
+        messages::NOTE_STORAGE_ALMOST_FULL_TITLE,
         messages::NOTE_STORAGE_ADMIN_BODY,
         messages::NOTE_STORAGE_ADMIN_STILL_BODY,
         messages::NOTE_STORAGE_OWNER_BODY,

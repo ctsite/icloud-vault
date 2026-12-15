@@ -65,7 +65,8 @@ password.
 - A disk running low: when a disk is expected to be full within 30 days or
   has less than 5% free, and again within 7 days, the administrators and
   the owners of the accounts on it are told once each (owners about their
-  own accounts only; the notice within 7 days asks for action), checked
+  own accounts only, and that the disk is almost full rather than its
+  share free; the notice within 7 days asks for action), checked
   after every sync and every 15 minutes (`storage.running_low`). Disks
   within 7 days are also listed in `GET /api/v1/attention` (`storage`).
 
