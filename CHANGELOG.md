@@ -13,8 +13,8 @@ the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
 ## 0.2.1 - Unreleased
 
-Checking the vault's files again at the end of a sync keeps out of the
-way of everything else, and never undoes a file written meanwhile.
+Checking the vault's files again at the end of a sync no longer holds
+up other writes, and never undoes a file written meanwhile.
 
 ### Fixed
 
@@ -27,11 +27,11 @@ way of everything else, and never undoes a file written meanwhile.
   sync checks; and a file downloaded again or moved while it was being
   checked could be queued once more, or confirmed, by the result about
   the file that was there before. The files are now chosen with one read
-  that stops where the size allowance does, nothing waits while a file is
-  read, and a result is kept only if the file is still the one that was
-  checked. `verify` on the command line reads the files the same way, and
-  no longer stops with "file not found" at a file whose newer version
-  from iCloud is still to be downloaded.
+  that stops where the size allowance does and holds up no writes, and a
+  result is kept only if the file is still the one that was checked.
+  `verify` on the command line reads the files the same way, and no
+  longer stops with an error at a file whose newer version from iCloud
+  is still to be downloaded.
 
 ## 0.2.0 - 2026-12-05
 
