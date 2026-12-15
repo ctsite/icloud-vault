@@ -77,7 +77,10 @@ pub use accounts::{
     VisibleAccount, ZoneInput, shared_albums_dir_of, subfolders,
 };
 pub use audit::{Actor, AuditAction, AuditEntry, AuditFilter, AuditRecord};
-pub use db::{Catalog, CatalogOptions, Reader, Writer, latest_schema_version, schema_version_of};
+pub use db::{
+    Catalog, CatalogOptions, Reader, StatementCounts, StatementTally, Writer,
+    latest_schema_version, schema_version_of,
+};
 pub use drive::{
     APP_DOCUMENTS_DOC, CLOUD_DOCS_ZONE, DRIVE_ROOT_DOC, DeletedRecord, DriveApplyStats, DriveBatch,
     DriveChange, DriveDownloadTask, DriveDownloaded, DriveLayout, DriveTreeRow, DriveZone,

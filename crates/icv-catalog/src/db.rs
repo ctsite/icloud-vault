@@ -14,9 +14,11 @@
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
+use rusqlite::trace::{TraceEvent, TraceEventCodes};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::error::{Error, Result};
@@ -36,6 +38,9 @@ pub struct CatalogOptions {
     /// Before migrating an existing database, copy it to
     /// `<file>.v<old version>.bak` (once per version).
     pub backup_before_migrate: bool,
+    /// Counts the statements the connections run, for measuring. `None`
+    /// (the default) counts nothing.
+    pub statements: Option<Arc<StatementCounts>>,
 }
 
 impl Default for CatalogOptions {
@@ -45,8 +50,82 @@ impl Default for CatalogOptions {
             busy_timeout: Duration::from_secs(10),
             cache_size_kib: 16 * 1024,
             backup_before_migrate: true,
+            statements: None,
         }
     }
+}
+
+/// The statements a catalog's connections ran since it was opened (after
+/// migrating), and how long SQLite took for them: the writing connection
+/// and the read connections apart. Each statement counts once per run,
+/// `BEGIN` and `COMMIT` included.
+#[derive(Debug, Default)]
+pub struct StatementCounts {
+    writer: AtomicU64,
+    writer_nanos: AtomicU64,
+    reader: AtomicU64,
+    reader_nanos: AtomicU64,
+}
+
+/// What [`StatementCounts`] counted up to a moment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StatementTally {
+    pub writer: u64,
+    pub writer_time: Duration,
+    pub reader: u64,
+    pub reader_time: Duration,
+}
+
+impl StatementCounts {
+    /// The counts so far.
+    pub fn tally(&self) -> StatementTally {
+        StatementTally {
+            writer: self.writer.load(Ordering::Relaxed),
+            writer_time: Duration::from_nanos(self.writer_nanos.load(Ordering::Relaxed)),
+            reader: self.reader.load(Ordering::Relaxed),
+            reader_time: Duration::from_nanos(self.reader_nanos.load(Ordering::Relaxed)),
+        }
+    }
+
+    fn add(&self, reader: bool, took: Duration) {
+        let (n, nanos) = if reader {
+            (&self.reader, &self.reader_nanos)
+        } else {
+            (&self.writer, &self.writer_nanos)
+        };
+        n.fetch_add(1, Ordering::Relaxed);
+        nanos.fetch_add(
+            u64::try_from(took.as_nanos()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+    }
+}
+
+impl StatementTally {
+    /// What was counted between `earlier` and this.
+    pub fn since(&self, earlier: &Self) -> Self {
+        Self {
+            writer: self.writer - earlier.writer,
+            writer_time: self.writer_time.saturating_sub(earlier.writer_time),
+            reader: self.reader - earlier.reader,
+            reader_time: self.reader_time.saturating_sub(earlier.reader_time),
+        }
+    }
+}
+
+/// Counts the statements `conn` runs, when asked to.
+fn count_statements(conn: &mut Connection, options: &CatalogOptions, reader: bool) -> Result<()> {
+    if let Some(counts) = options.statements.clone() {
+        conn.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_PROFILE,
+            Some(move |e: TraceEvent<'_>| {
+                if let TraceEvent::Profile(_, took) = e {
+                    counts.add(reader, took);
+                }
+            }),
+        )?;
+    }
+    Ok(())
 }
 
 /// The catalog database. Clones share the same connections.
@@ -91,6 +170,7 @@ impl Catalog {
             None
         };
         let migration = migrations::migrate(&mut writer, MIGRATIONS, backup.as_deref())?;
+        count_statements(&mut writer, &options, false)?;
         Ok(Self {
             inner: Arc::new(Inner {
                 writer: Mutex::new(writer),
@@ -306,13 +386,14 @@ impl ReaderPool {
     }
 
     fn open_one(&self) -> Result<Connection> {
-        let conn = Connection::open_with_flags(
+        let mut conn = Connection::open_with_flags(
             &self.path,
             // Read-write at the file level so the WAL index can always be
             // mapped; query_only makes the connection refuse writes.
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         configure(&conn, &self.options, true)?;
+        count_statements(&mut conn, &self.options, true)?;
         Ok(conn)
     }
 
@@ -586,6 +667,47 @@ mod tests {
         assert!(!handle.is_finished());
         drop(first);
         assert_eq!(handle.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn statements_are_counted_per_connection_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let counts = Arc::new(StatementCounts::default());
+        let catalog = Catalog::open_with(
+            dir.path().join("c.db"),
+            CatalogOptions {
+                statements: Some(counts.clone()),
+                ..CatalogOptions::default()
+            },
+        )
+        .unwrap();
+        // Opening and migrating are not counted.
+        assert_eq!(counts.tally(), StatementTally::default());
+        {
+            let mut w = catalog.writer().unwrap();
+            let tx = w.tx().unwrap();
+            tx.execute(
+                "INSERT INTO settings (key, value, updated_at) VALUES ('a', '1', 0)",
+                [],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let after_write = counts.tally();
+        // BEGIN IMMEDIATE, INSERT, COMMIT.
+        assert_eq!((after_write.writer, after_write.reader), (3, 0));
+        let r = catalog.reader().unwrap();
+        r.snapshot(|c| {
+            Ok(c.query_row("SELECT value FROM settings", [], |r| r.get::<_, String>(0))?)
+        })
+        .unwrap();
+        let read = counts.tally().since(&after_write);
+        // BEGIN, SELECT, COMMIT.
+        assert_eq!((read.writer, read.reader), (0, 3));
+        // Not asked: nothing is counted.
+        let other = Catalog::open(dir.path().join("d.db")).unwrap();
+        other.reader().unwrap().storage_stats().unwrap();
+        assert_eq!(counts.tally().since(&after_write).reader, 3);
     }
 
     #[test]
