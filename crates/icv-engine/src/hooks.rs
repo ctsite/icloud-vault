@@ -22,6 +22,9 @@ pub enum HookPoint {
     Placed { file: i64 },
     /// A downloaded file is recorded.
     Recorded { file: i64 },
+    /// A written file was checked again (`verify`, or a sync's recheck)
+    /// but the verdict is not yet recorded.
+    Checked { file: i64 },
     /// A purge removed the files of an item but not yet its rows.
     PurgeFilesRemoved { asset: i64 },
     /// A media job was claimed and is about to run.

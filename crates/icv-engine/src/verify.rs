@@ -1,17 +1,23 @@
 //! Checks written files against what the catalog recorded: present, of
 //! the recorded size and (unless quick) the recorded SHA-256. A file that
 //! fails is queued for download again.
+//!
+//! The files to check are read on a read connection; no transaction is
+//! open while a file is read and hashed. Each verdict is written on its
+//! own, and only if the file's row is still as it was read: a file written
+//! again, moved or removed meanwhile keeps what that recorded.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use icv_catalog::{Account, AccountId, Destination, FileId};
+use icv_catalog::{Account, AccountId, CheckFile, CheckRecorded, Destination, FileId, FileState};
 use serde::Serialize;
 
 use crate::Engine;
 use crate::download::hash_file;
 use crate::error::Result;
 use crate::fsx;
+use crate::hooks::{self, HookPoint};
 
 /// What a check found.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -29,6 +35,9 @@ pub struct VerifyReport {
     /// Damaged or missing files of items no longer in iCloud: they cannot
     /// be downloaded again.
     pub unrecoverable: u64,
+    /// Files that changed while they were checked (written again, moved,
+    /// removed): their verdict was not recorded.
+    pub changed: u64,
 }
 
 impl Engine {
@@ -46,7 +55,7 @@ impl Engine {
         }
         loop {
             let files = inner
-                .db(move |c| c.writer()?.local_files(account, None, after, 500))
+                .db(move |c| c.reader()?.files_to_check(account, after, 500))
                 .await?;
             let Some(last) = files.last() else {
                 break;
@@ -67,9 +76,12 @@ impl Engine {
 
     /// Checks again, in full, the account's backup files last confirmed
     /// before `verified_before`, least recently confirmed first, up to
-    /// `max_files` files and about `max_bytes` bytes. A sync does this, so
+    /// `max_files` files and about `max_bytes` bytes (the first file
+    /// always, unless `max_bytes` is 0; see
+    /// [`icv_catalog::Reader::stale_backup_files`]). A sync does this, so
     /// that what the vault holds is confirmed now and then (freeing iCloud
-    /// space needs a recent confirmation).
+    /// space needs a recent confirmation). Nothing is checked while the
+    /// account's folders are moving.
     pub async fn recheck_stale(
         &self,
         account: AccountId,
@@ -81,20 +93,31 @@ impl Engine {
         if max_files == 0 {
             return Ok(report);
         }
-        let files = self
+        // The account, whether its folders are moving and its files, as of
+        // one moment.
+        let found = self
             .inner
             .db(move |c| {
-                c.writer()?
-                    .stale_backup_files(account, verified_before, max_files)
+                c.reader()?.consistent(|r| {
+                    if r.accounts_moving_folders()?.contains(&account) {
+                        return Ok(None);
+                    }
+                    let acct = r.account(account)?;
+                    let files =
+                        r.stale_backup_files(account, verified_before, max_files, max_bytes)?;
+                    Ok(Some((acct, files)))
+                })
             })
             .await?;
-        let mut roots: HashMap<AccountId, Option<Account>> = HashMap::new();
-        let mut bytes = 0u64;
+        let Some((acct, files)) = found else {
+            tracing::info!(
+                account = account.get(),
+                "not checked again: its folders are moving"
+            );
+            return Ok(report);
+        };
+        let mut roots: HashMap<AccountId, Option<Account>> = HashMap::from([(account, acct)]);
         for f in files {
-            if bytes >= max_bytes {
-                break;
-            }
-            bytes += f.size.and_then(|s| u64::try_from(s).ok()).unwrap_or(0);
             let Some(root) = self.root_of(&f, &mut roots).await? else {
                 continue;
             };
@@ -107,7 +130,7 @@ impl Engine {
     /// (see [`Inner::library_root`]).
     async fn root_of(
         &self,
-        f: &icv_catalog::LocalFile,
+        f: &CheckFile,
         accounts: &mut HashMap<AccountId, Option<Account>>,
     ) -> Result<Option<PathBuf>> {
         if f.destination == Destination::Cache {
@@ -125,10 +148,11 @@ impl Engine {
         Ok(acct.and_then(|a| self.inner.library_root(&a, f.destination)))
     }
 
-    /// Checks one written file and records the verdict.
+    /// Checks one written file and records the verdict, unless the file
+    /// changed meanwhile.
     async fn check_file(
         &self,
-        f: &icv_catalog::LocalFile,
+        f: &CheckFile,
         root: &std::path::Path,
         quick: bool,
         report: &mut VerifyReport,
@@ -172,19 +196,38 @@ impl Engine {
             }
         };
         let file = f.file;
+        if verdict == Err("unreadable") {
+            // No clear answer: nothing is recorded.
+            report.unreadable += 1;
+            tracing::warn!(file = file.get(), "a written file cannot be read");
+            return Ok(());
+        }
+        if verdict.is_ok() && !matches!(f.state, FileState::Downloaded | FileState::Verified) {
+            // A copy kept while the file is downloaded again (iCloud has a
+            // new one): intact, but nothing to confirm.
+            report.ok += 1;
+            return Ok(());
+        }
+        hooks::reach(&inner.config.hooks, HookPoint::Checked { file: file.get() }).await;
         let now = icv_catalog::time::now_ms();
-        match verdict {
-            Ok(()) => {
-                report.ok += 1;
-                inner
-                    .db(move |c| c.writer()?.record_verification(file, true, None, now))
-                    .await?;
+        let msg = verdict.err().map(|why| format!("verification: {why}"));
+        let read = f.clone();
+        let recorded = inner
+            .db(move |c| {
+                c.writer()?
+                    .record_check(&read, msg.is_none(), msg.as_deref(), now)
+            })
+            .await?;
+        match (verdict, recorded) {
+            (_, CheckRecorded::Changed) => {
+                report.changed += 1;
+                tracing::debug!(
+                    file = file.get(),
+                    "a file changed while it was checked; the verdict is dropped"
+                );
             }
-            Err("unreadable") => {
-                report.unreadable += 1;
-                tracing::warn!(file = file.get(), "a written file cannot be read");
-            }
-            Err(why) => {
+            (Ok(()), _) => report.ok += 1,
+            (Err(why), recorded) => {
                 match why {
                     "missing" => report.missing += 1,
                     "size" => report.wrong_size += 1,
@@ -195,14 +238,7 @@ impl Engine {
                     problem = why,
                     "a written file does not match"
                 );
-                let msg = format!("verification: {why}");
-                let queued = inner
-                    .db(move |c| {
-                        c.writer()?
-                            .record_verification(file, false, Some(&msg), now)
-                    })
-                    .await?;
-                if queued {
+                if recorded == CheckRecorded::Queued {
                     report.requeued += 1;
                 } else {
                     report.unrecoverable += 1;

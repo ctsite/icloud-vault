@@ -686,7 +686,7 @@ async fn run(cli: Cli) -> Result<u8> {
             let id = account.map(|a| ctx.account(&a)).transpose()?.map(|a| a.id);
             let r = engine.verify(id, quick).await?;
             output::print(&ctx, &r, || {
-                format!(
+                let mut line = format!(
                     "checked {} files: {} ok, {} missing, {} wrong size, {} wrong hash, {} unreadable; {} queued again, {} no longer in iCloud (cannot be downloaded again)",
                     r.checked,
                     r.ok,
@@ -696,7 +696,14 @@ async fn run(cli: Cli) -> Result<u8> {
                     r.unreadable,
                     r.requeued,
                     r.unrecoverable
-                )
+                );
+                if r.changed > 0 {
+                    line.push_str(&format!(
+                        "; {} changed while being checked (not recorded)",
+                        r.changed
+                    ));
+                }
+                line
             });
             Ok(if r.requeued + r.unrecoverable + r.unreadable > 0 {
                 exit::DAMAGED

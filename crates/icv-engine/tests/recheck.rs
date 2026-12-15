@@ -1,259 +1,229 @@
-//! Checking the vault's files again, as a sync does at its end.
-//!
-//! `recheck_on_a_hundred_thousand_files` (ignored by default) measures it
-//! on a synthetic catalog of 100,000 backup files: the statements each
-//! connection runs, how long another writer waits meanwhile, and the time
-//! of a batch. Run it in release mode:
-//!
-//! ```sh
-//! cargo test --release -p icv-engine --test recheck -- --ignored --nocapture
-//! ```
+//! Checking the vault's files again, as a sync does at its end: what a
+//! verdict changes, the byte budget, accounts whose folders are moving,
+//! files that change while they are checked, and the statements a batch
+//! costs. `recheck_perf.rs` measures it on a large catalog.
 
 mod common;
 
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use common::*;
 use icv_catalog::{
-    AlbumRecord, AssetRecord, Catalog, CatalogOptions, ChangeBatch, CkDatabase, Destination,
-    FileKind, LibraryKind, MasterRecord, MediaKind, MembershipRecord, RecordChange, RemoteFile,
-    StatementCounts, StatementTally, ZoneInput,
+    Actor, AssetId, Catalog, CatalogOptions, Downloaded, FileId, Folders, FreeSpaceRules,
+    MoveCause, NewFolderMove, Readiness, RunStatus, StatementCounts,
 };
-use icv_engine::{Engine, FileSessionStore};
+use icv_engine::hooks::{HookFuture, HookPoint, Hooks};
+use icv_engine::{Engine, FileSessionStore, SyncMode, VerifyReport};
 use sha2::{Digest, Sha256};
 
-const FILES: usize = 100_000;
-const ALBUMS: usize = 200;
-/// The size of each file the measurement writes to disk.
-const FILE_BYTES: usize = 64 << 10;
-/// The big video of the budget case, and the budget it is over.
-const BIG_BYTES: usize = 64 << 20;
-const BIG_BUDGET: u64 = 32 << 20;
-/// Confirmed before this (all of them).
-const BEFORE: i64 = 1_000_000;
+/// Confirmed long ago, and the time the checks below count as recent.
+const LONG_AGO: i64 = 1000;
+const RECENT: i64 = 2000;
 
-fn remote(kind: FileKind, destination: Destination, checksum: String) -> RemoteFile {
-    RemoteFile {
-        kind,
-        destination,
-        wanted: true,
-        uti: Some("public.heic".into()),
-        width: Some(4032),
-        height: Some(3024),
-        size: Some(i64::try_from(FILE_BYTES).unwrap()),
-        fingerprint: Some(format!("fp-{checksum}")),
-        checksum: Some(checksum),
-    }
-}
-
-/// 100,000 items in one library of the harness's account, each with an
-/// original (backup) and a thumbnail (cache); 30% of them in one of 200
-/// albums.
-fn fill(cat: &Catalog, account: icv_catalog::AccountId) {
-    let library = cat
-        .writer()
-        .unwrap()
-        .upsert_library(
-            account,
-            &ZoneInput {
-                database: CkDatabase::Private,
-                zone_name: "PrimarySync",
-                zone_owner: Some("_owner"),
-                zone_type: Some("REGULAR_CUSTOM_ZONE"),
-                kind: LibraryKind::Primary,
-            },
-            0,
-        )
-        .unwrap();
-    let apply = |changes: &[RecordChange]| {
-        cat.writer()
-            .unwrap()
-            .apply_changes(
-                &ChangeBatch {
-                    library,
-                    changes,
-                    sync_token: Some("token"),
-                    run: None,
-                    extract_version: 1,
-                    enumeration: None,
-                },
-                0,
-            )
-            .unwrap();
-    };
-    let mut changes = Vec::with_capacity(1000);
-    for k in 0..ALBUMS {
-        changes.push(RecordChange::Album(AlbumRecord {
-            record_name: format!("album-{k}"),
-            name: Some(format!("Album {k}")),
-            kind: Some(0),
-            position: Some(i64::try_from(k).unwrap()),
-            ..AlbumRecord::default()
-        }));
-    }
-    for i in 0..FILES {
-        let name = format!("a{i:06}");
-        let taken = 1_600_000_000_000 - i64::try_from(i).unwrap() * 9_600_000;
-        changes.push(RecordChange::Asset(Box::new(AssetRecord {
-            record_name: name.clone(),
-            change_tag: Some("t1".into()),
-            master_record: Some(format!("m-{name}")),
-            taken_at: Some(taken),
-            added_at: Some(taken),
-            tz_offset: Some(0),
-            media_kind: if i % 12 == 0 {
-                MediaKind::Video
-            } else {
-                MediaKind::Photo
-            },
-            width: Some(4032),
-            height: Some(3024),
-            ..AssetRecord::default()
-        })));
-        changes.push(RecordChange::Master(Box::new(MasterRecord {
-            record_name: format!("m-{name}"),
-            change_tag: Some("t1".into()),
-            filename: Some(format!("IMG_{i:06}.HEIC")),
-            item_type: Some("public.heic".into()),
-            width: Some(4032),
-            height: Some(3024),
-            files: vec![
-                remote(FileKind::Original, Destination::Backup, format!("o-{name}")),
-                remote(FileKind::Thumb, Destination::Cache, format!("t-{name}")),
-            ],
-            ..MasterRecord::default()
-        })));
-        if i % 10 < 3 {
-            let album = i % ALBUMS;
-            changes.push(RecordChange::Membership(MembershipRecord {
-                record_name: format!("{name}-IN-album-{album}"),
-                album_record: format!("album-{album}"),
-                asset_record: name.clone(),
-                position: Some(i64::try_from(i).unwrap()),
-                ..MembershipRecord::default()
-            }));
-        }
-        if changes.len() >= 1000 {
-            apply(&changes);
-            changes.clear();
-        }
-    }
-    apply(&changes);
-}
-
-/// Puts every backup file back as written and confirmed long ago, in an
-/// order unlike their ids.
-fn reset(conn: &rusqlite::Connection, hash: &[u8]) {
+/// `n` photos synced, their backup files (the originals) last confirmed
+/// long ago: id and path, in id order.
+fn synced(n: u64) -> (Harness, Vec<(FileId, String)>) {
+    let h = Harness::new();
+    h.fake.add_photos(0, n);
+    let r = h.sync(SyncMode::Auto);
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.error);
+    let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
     conn.execute(
-        "UPDATE asset_files SET state = 'verified', local_path = printf('%02d/%07d.HEIC', id % 97, id),
-             local_size = ?1, sha256 = ?2, checksum_ok = 1, downloaded_at = 1,
-             verified_at = 1 + (id * 7919) % 100003, last_error = NULL
-         WHERE destination = 'backup'",
-        rusqlite::params![i64::try_from(FILE_BYTES).unwrap(), hash],
+        "UPDATE asset_files SET verified_at = ?1 WHERE destination = 'backup'",
+        [LONG_AGO],
     )
     .unwrap();
+    let files = conn
+        .prepare("SELECT id, local_path FROM asset_files WHERE destination = 'backup' ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(files.len(), usize::try_from(n).unwrap());
+    (h, files)
 }
 
-/// The backup files a recheck takes first: id and path.
-fn oldest(conn: &rusqlite::Connection, n: usize) -> Vec<(i64, String)> {
-    conn.prepare(
-        "SELECT id, local_path FROM asset_files WHERE destination = 'backup'
-         ORDER BY coalesce(verified_at, 0), id LIMIT ?1",
-    )
-    .unwrap()
-    .query_map([i64::try_from(n).unwrap()], |r| Ok((r.get(0)?, r.get(1)?)))
-    .unwrap()
-    .collect::<rusqlite::Result<_>>()
-    .unwrap()
+/// A file's row, every column; `None` once it is gone.
+fn row_at(catalog: &Path, file: FileId) -> Option<Vec<rusqlite::types::Value>> {
+    let conn = rusqlite::Connection::open(catalog).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT * FROM asset_files WHERE id = ?1")
+        .unwrap();
+    let n = stmt.column_count();
+    stmt.query_row([file], |r| (0..n).map(|i| r.get(i)).collect())
+        .ok()
 }
 
-fn write(root: &Path, path: &str, bytes: &[u8]) {
-    let p = root.join(path);
-    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    std::fs::write(p, bytes).unwrap();
+fn file_state(h: &Harness, file: FileId) -> (String, Option<i64>, Option<String>) {
+    rusqlite::Connection::open(&h.catalog_path)
+        .unwrap()
+        .query_row(
+            "SELECT state, verified_at, last_error FROM asset_files WHERE id = ?1",
+            [file],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
 }
 
-/// Takes the writing connection now and then while it runs, as other
-/// writers do (downloads, the website): how long they wait.
-struct Probe {
-    stop: Arc<AtomicBool>,
-    handle: std::thread::JoinHandle<(u32, Duration, Duration)>,
+fn damage(h: &Harness, path: &str) {
+    let p = h.backup.join(path);
+    let mut bytes = std::fs::read(&p).unwrap();
+    bytes[0] ^= 0xFF;
+    std::fs::write(&p, bytes).unwrap();
 }
 
-impl Probe {
-    fn start(cat: &Catalog) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let (cat, flag) = (cat.clone(), stop.clone());
-        let handle = std::thread::spawn(move || {
-            let (mut n, mut total, mut max) = (0u32, Duration::ZERO, Duration::ZERO);
-            while !flag.load(Ordering::SeqCst) {
-                let t = Instant::now();
-                drop(cat.writer().unwrap());
-                let waited = t.elapsed();
-                n += 1;
-                total += waited;
-                max = max.max(waited);
-                std::thread::sleep(Duration::from_micros(200));
-            }
-            (n, total, max)
-        });
-        Self { stop, handle }
-    }
-
-    fn finish(self) -> (u32, Duration, Duration) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.handle.join().unwrap()
-    }
+fn recheck(h: &Harness, engine: &Engine, files: usize, bytes: u64) -> VerifyReport {
+    runtime()
+        .block_on(engine.recheck_stale(h.account, RECENT, files, bytes))
+        .unwrap()
 }
 
-struct Sample {
-    checked: u64,
-    statements: StatementTally,
-    took: Duration,
-    probes: u32,
-    wait_total: Duration,
-    wait_max: Duration,
-}
-
-fn ms(d: Duration) -> String {
-    format!("{:.2} ms", d.as_secs_f64() * 1000.0)
+/// The item a file is the original of.
+fn asset_of(h: &Harness, file: FileId) -> AssetId {
+    rusqlite::Connection::open(&h.catalog_path)
+        .unwrap()
+        .query_row(
+            "SELECT a.id FROM asset_files f JOIN masters m ON m.id = f.master_id
+             JOIN assets a ON a.library_id = m.library_id AND a.master_record = m.record_name
+             WHERE f.id = ?1",
+            [file],
+            |r| r.get(0),
+        )
+        .unwrap()
 }
 
 #[test]
-#[ignore = "slow: builds a catalog of 100,000 backup files"]
-fn recheck_on_a_hundred_thousand_files() {
+fn damaged_and_missing_files_are_queued_and_those_gone_from_icloud_noted() {
     let h = Harness::new();
-    let t = Instant::now();
-    fill(&h.catalog(), h.account);
-    println!(
-        "catalog of {FILES} items: {:.1} s",
-        t.elapsed().as_secs_f64()
-    );
+    let a = h.fake.add_photos(0, 4);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    h.fake.expunge(&a[0]);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
     let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
-    let small = vec![7u8; FILE_BYTES];
-    let small_hash = Sha256::digest(&small).to_vec();
-    reset(&conn, &small_hash);
-    let n: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM asset_files WHERE destination = 'backup'",
-            [],
-            |r| r.get(0),
-        )
+    conn.execute(
+        "UPDATE asset_files SET verified_at = ?1 WHERE destination = 'backup'",
+        [LONG_AGO],
+    )
+    .unwrap();
+    let files: Vec<(FileId, String)> = conn
+        .prepare("SELECT id, local_path FROM asset_files WHERE destination = 'backup' ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(n, i64::try_from(FILES).unwrap());
-    // On disk: the files the batches take, and a big video further on.
-    let first = oldest(&conn, 1000);
-    for (_, path) in &first[..500] {
-        write(&h.backup, path, &small);
-    }
-    let (big_id, big_path) = first[999].clone();
-    let big = vec![9u8; BIG_BYTES];
-    let big_hash = Sha256::digest(&big).to_vec();
-    write(&h.backup, &big_path, &big);
+    // IMG_0000 is no longer in iCloud.
+    let by_name = |n: &str| files.iter().find(|f| f.1.ends_with(n)).unwrap().clone();
+    let (gone, gone_path) = by_name("IMG_0000.HEIC");
+    let (hurt, hurt_path) = by_name("IMG_0001.HEIC");
+    let (lost, lost_path) = by_name("IMG_0002.HEIC");
+    let (fine, _) = by_name("IMG_0003.HEIC");
+    damage(&h, &gone_path);
+    damage(&h, &hurt_path);
+    std::fs::remove_file(h.backup.join(&lost_path)).unwrap();
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let r = recheck(&h, &engine, 100, u64::MAX);
+    assert_eq!(
+        (r.checked, r.ok, r.wrong_hash, r.missing, r.changed),
+        (4, 1, 2, 1, 0),
+        "{r:?}"
+    );
+    assert_eq!((r.requeued, r.unrecoverable), (2, 1), "{r:?}");
+    let (state, at, error) = file_state(&h, hurt);
+    assert_eq!(
+        (state.as_str(), at, error.as_deref()),
+        ("pending", None, Some("verification: hash"))
+    );
+    let (state, at, error) = file_state(&h, lost);
+    assert_eq!(
+        (state.as_str(), at, error.as_deref()),
+        ("pending", None, Some("verification: missing"))
+    );
+    let (state, at, error) = file_state(&h, gone);
+    assert_eq!(
+        (state.as_str(), at, error.as_deref()),
+        (
+            "verified",
+            None,
+            Some("verification: hash; no longer in iCloud")
+        )
+    );
+    let (state, at, error) = file_state(&h, fine);
+    assert_eq!((state.as_str(), error), ("verified", None));
+    assert!(at.unwrap() > RECENT);
+    // The next sync downloads the two again; the other stays as it is.
+    let s = h.sync(SyncMode::Auto);
+    assert_eq!(s.downloads.files, 2, "{:?}", s.downloads);
+    assert_eq!(file_state(&h, hurt).0, "verified");
+    assert_eq!(file_state(&h, lost).0, "verified");
+}
 
+#[test]
+fn a_recheck_keeps_what_freeing_space_relies_on() {
+    let (h, files) = synced(3);
+    let assets: Vec<AssetId> = files.iter().map(|f| asset_of(&h, f.0)).collect();
+    let readiness = |h: &Harness| -> Vec<Readiness> {
+        let items = h
+            .catalog()
+            .reader()
+            .unwrap()
+            .free_space_items_by_id(
+                h.account,
+                &assets,
+                FreeSpaceRules {
+                    checked_since: RECENT,
+                },
+            )
+            .unwrap();
+        assets
+            .iter()
+            .map(|a| items.iter().find(|i| i.asset == *a).unwrap().readiness)
+            .collect()
+    };
+    assert_eq!(readiness(&h), [Readiness::NotRechecked; 3]);
+    damage(&h, &files[1].1);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let r = recheck(&h, &engine, 100, u64::MAX);
+    assert_eq!((r.ok, r.requeued), (2, 1), "{r:?}");
+    assert_eq!(
+        readiness(&h),
+        [Readiness::Ready, Readiness::VerifyFailed, Readiness::Ready]
+    );
+}
+
+#[test]
+fn a_batch_stops_at_its_byte_budget_but_always_checks_its_first_file() {
+    let (h, files) = synced(4);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let confirmed = |h: &Harness| -> Vec<bool> {
+        files
+            .iter()
+            .map(|f| file_state(h, f.0).1 != Some(LONG_AGO))
+            .collect()
+    };
+    // Smaller than any file: the first one all the same.
+    let r = recheck(&h, &engine, 100, 1);
+    assert_eq!((r.checked, r.ok), (1, 1), "{r:?}");
+    assert_eq!(confirmed(&h), [true, false, false, false]);
+    // Just over the second one: it and the third.
+    let size = std::fs::metadata(h.backup.join(&files[1].1)).unwrap().len();
+    let r = recheck(&h, &engine, 100, size + 1);
+    assert_eq!(r.checked, 2, "{r:?}");
+    assert_eq!(confirmed(&h), [true, true, true, false]);
+    // No budget, nothing.
+    let r = recheck(&h, &engine, 100, 0);
+    assert_eq!(r.checked, 0, "{r:?}");
+    assert_eq!(confirmed(&h), [true, true, true, false]);
+}
+
+#[test]
+fn a_batch_reads_its_files_in_one_go_and_writes_one_verdict_at_a_time() {
+    let (h, _) = synced(6);
     let counts = Arc::new(StatementCounts::default());
     let cat = Catalog::open_with(
         &h.catalog_path,
@@ -263,76 +233,200 @@ fn recheck_on_a_hundred_thousand_files() {
         },
     )
     .unwrap();
-    let rt = runtime();
     let store = FileSessionStore::new(&h.sessions).unwrap();
-    let engine = Engine::new(cat.clone(), h.config(), Arc::new(store), None);
-    let run = |files: usize, bytes: u64| -> Sample {
+    let engine = Engine::new(cat, h.config(), Arc::new(store), None);
+    let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
+    let mut reads = Vec::new();
+    for n in [1, 2, 6] {
+        conn.execute(
+            "UPDATE asset_files SET verified_at = ?1 WHERE destination = 'backup'",
+            [LONG_AGO],
+        )
+        .unwrap();
         let before = counts.tally();
-        let probe = Probe::start(&cat);
-        let t = Instant::now();
-        let r = rt
-            .block_on(engine.recheck_stale(h.account, BEFORE, files, bytes))
-            .unwrap();
-        let took = t.elapsed();
-        let (probes, wait_total, wait_max) = probe.finish();
-        assert_eq!(r.ok, r.checked, "{r:?}");
-        Sample {
-            checked: r.checked,
-            statements: counts.tally().since(&before),
-            took,
-            probes,
-            wait_total,
-            wait_max,
-        }
-    };
-    let scenarios: [(&str, usize, u64, bool); 4] = [
-        ("1 file", 1, 8 << 30, false),
-        ("100 files", 100, 8 << 30, false),
-        ("500 files", 500, 8 << 30, false),
-        (
-            "500 files, the first a video over the budget",
-            500,
-            BIG_BUDGET,
-            true,
-        ),
-    ];
-    println!(
-        "files of {} KiB; the video {} MiB against a budget of {} MiB; median of 5 runs after one",
-        FILE_BYTES >> 10,
-        BIG_BYTES >> 20,
-        BIG_BUDGET >> 20
-    );
-    for (label, files, bytes, big_first) in scenarios {
-        let mut samples = Vec::new();
-        for _ in 0..6 {
-            reset(&conn, &small_hash);
-            if big_first {
-                conn.execute(
-                    "UPDATE asset_files SET verified_at = 0, local_size = ?2, sha256 = ?3
-                     WHERE id = ?1",
-                    rusqlite::params![big_id, i64::try_from(BIG_BYTES).unwrap(), big_hash],
-                )
-                .unwrap();
-            }
-            samples.push(run(files, bytes));
-        }
-        samples.remove(0);
-        samples.sort_by_key(|s| s.took);
-        let s = &samples[samples.len() / 2];
-        let max_wait = samples.iter().map(|s| s.wait_max).max().unwrap();
-        println!(
-            "{label}: checked {}, statements writer {} ({}) reader {} ({}), \
-             total {}, another writer waited {} at most ({} over {} tries; worst run {})",
-            s.checked,
-            s.statements.writer,
-            ms(s.statements.writer_time),
-            s.statements.reader,
-            ms(s.statements.reader_time),
-            ms(s.took),
-            ms(s.wait_max),
-            ms(s.wait_total),
-            s.probes,
-            ms(max_wait),
+        let r = recheck(&h, &engine, n, u64::MAX);
+        let used = counts.tally().since(&before);
+        assert_eq!(r.ok, u64::try_from(n).unwrap(), "{r:?}");
+        // BEGIN IMMEDIATE, the UPDATE, COMMIT for each.
+        assert_eq!(used.writer, 3 * r.ok, "{n} files");
+        reads.push(used.reader);
+    }
+    assert!(reads.iter().all(|r| *r == reads[0]), "{reads:?}");
+}
+
+#[test]
+fn an_account_whose_folders_are_moving_is_not_checked() {
+    let (h, files) = synced(2);
+    damage(&h, &files[0].1);
+    let cat = h.catalog();
+    let to = h.dir.path().join("icloud").join("elsewhere");
+    let m = cat
+        .writer()
+        .unwrap()
+        .request_folder_move(
+            &Actor::system(),
+            &NewFolderMove {
+                account: h.account,
+                cause: MoveCause::Upgrade,
+                to: Folders::of_base(to.to_str().unwrap()),
+                to_custom: false,
+                plan_seq: 0,
+                plan_group: 0,
+                not_before: 0,
+                owner_before: None,
+                owner_after: None,
+            },
+            0,
+        )
+        .unwrap();
+    cat.writer().unwrap().start_folder_move(m, 0).unwrap();
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let r = recheck(&h, &engine, 100, u64::MAX);
+    assert_eq!(r, VerifyReport::default());
+    let v = rt.block_on(engine.verify(Some(h.account), false)).unwrap();
+    assert_eq!(v, VerifyReport::default());
+    for (f, _) in &files {
+        assert_eq!(
+            file_state(&h, *f),
+            ("verified".into(), Some(LONG_AGO), None)
         );
     }
+}
+
+/// Changes a file once it has been checked and before its verdict is
+/// written, and keeps its row as the change left it.
+struct Meddle {
+    file: FileId,
+    catalog: PathBuf,
+    change: Box<dyn Fn() + Send + Sync>,
+    after: Mutex<Option<Option<Vec<rusqlite::types::Value>>>>,
+}
+
+impl Hooks for Meddle {
+    fn at(&self, point: HookPoint) -> Option<HookFuture> {
+        if point
+            == (HookPoint::Checked {
+                file: self.file.get(),
+            })
+        {
+            (self.change)();
+            *self.after.lock().unwrap() = Some(row_at(&self.catalog, self.file));
+        }
+        None
+    }
+}
+
+#[test]
+fn a_file_that_changes_while_it_is_checked_keeps_what_changed_it() {
+    type Change = fn(&Catalog, &Path, FileId, &str, &[u8]);
+    let changes: [(&str, Change); 4] = [
+        ("written again", |cat, root, file, path, good| {
+            std::fs::write(root.join(path), good).unwrap();
+            cat.writer()
+                .unwrap()
+                .complete_download(
+                    file,
+                    &Downloaded {
+                        local_path: path,
+                        size: i64::try_from(good.len()).unwrap(),
+                        sha256: &Sha256::digest(good),
+                        checksum_ok: Some(true),
+                        verified: true,
+                    },
+                    None,
+                    icv_catalog::time::now_ms(),
+                )
+                .unwrap();
+        }),
+        ("moved", |cat, root, file, path, _| {
+            let to = format!("moved/{path}");
+            std::fs::create_dir_all(root.join(&to).parent().unwrap()).unwrap();
+            std::fs::rename(root.join(path), root.join(&to)).unwrap();
+            cat.writer()
+                .unwrap()
+                .move_local_file(file, &to, icv_catalog::time::now_ms())
+                .unwrap();
+        }),
+        ("queued again", |cat, _, file, _, _| {
+            cat.writer()
+                .unwrap()
+                .record_verification(
+                    file,
+                    false,
+                    Some("verification: missing"),
+                    icv_catalog::time::now_ms(),
+                )
+                .unwrap();
+        }),
+        ("removed", |cat, root, file, path, _| {
+            std::fs::remove_file(root.join(path)).unwrap();
+            let p = cat.path().unwrap().to_owned();
+            rusqlite::Connection::open(p)
+                .unwrap()
+                .execute("DELETE FROM asset_files WHERE id = ?1", [file])
+                .unwrap();
+        }),
+    ];
+    for (what, change) in changes {
+        // Damaged (the verdict would queue it again), or intact (the
+        // verdict would confirm it).
+        for damaged in [true, false] {
+            let (h, files) = synced(2);
+            let (file, path) = files[0].clone();
+            let good = std::fs::read(h.backup.join(&path)).unwrap();
+            if damaged {
+                damage(&h, &path);
+            }
+            let cat = h.catalog();
+            let root = h.backup.clone();
+            let meddle = Arc::new(Meddle {
+                file,
+                catalog: h.catalog_path.clone(),
+                change: Box::new(move || change(&cat, &root, file, &path, &good)),
+                after: Mutex::new(None),
+            });
+            let mut config = h.config();
+            config.hooks = Some(meddle.clone());
+            let rt = runtime();
+            let engine = h.engine_with(config, &rt);
+            let r = recheck(&h, &engine, 1, u64::MAX);
+            let label = format!("{what}, damaged: {damaged}");
+            assert_eq!(
+                r,
+                VerifyReport {
+                    checked: 1,
+                    changed: 1,
+                    ..VerifyReport::default()
+                },
+                "{label}"
+            );
+            let after = meddle.after.lock().unwrap().clone();
+            assert!(after.is_some(), "{label}: the change never ran");
+            assert_eq!(Some(row_at(&h.catalog_path, file)), after, "{label}");
+        }
+    }
+}
+
+#[test]
+fn a_full_check_counts_a_kept_copy_of_a_file_coming_again_without_recording_it() {
+    let (h, files) = synced(2);
+    // iCloud has a new version: the file is queued, its copy stays.
+    rusqlite::Connection::open(&h.catalog_path)
+        .unwrap()
+        .execute(
+            "UPDATE asset_files SET state = 'pending' WHERE id = ?1",
+            [files[0].0],
+        )
+        .unwrap();
+    let before = row_at(&h.catalog_path, files[0].0);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let r = rt.block_on(engine.verify(Some(h.account), false)).unwrap();
+    assert_eq!((r.checked, r.ok, r.changed), (4, 4, 0), "{r:?}");
+    assert_eq!(row_at(&h.catalog_path, files[0].0), before);
+    // Damaged, it is queued as before.
+    damage(&h, &files[0].1);
+    let r = rt.block_on(engine.verify(Some(h.account), false)).unwrap();
+    assert_eq!((r.wrong_hash, r.requeued), (1, 1), "{r:?}");
 }

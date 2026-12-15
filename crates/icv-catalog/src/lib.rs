@@ -99,8 +99,8 @@ pub use events::{
     IntegrationChange, NewIntegration, SYNC_COMPLETED, SYNC_FAILED, WEBHOOK_TEST,
 };
 pub use files::{
-    DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif, LocalFile, MediaFile,
-    MediaInputs,
+    CheckFile, CheckRecorded, DerivativeInput, DownloadCounts, DownloadTask, Downloaded, Exif,
+    LocalFile, MediaFile, MediaInputs,
 };
 pub use folders::{
     FolderMove, Folders, MoveCause, MoveState, MoveStep, NewFolderMove, StepOp, StepState,

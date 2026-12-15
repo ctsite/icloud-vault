@@ -440,6 +440,39 @@ pub struct LocalFile {
     pub album: Option<String>,
 }
 
+/// A written file to check again: what checking it needs, and what tells
+/// whether it changed while it was checked (see [`Writer::record_check`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckFile {
+    pub file: FileId,
+    pub account: AccountId,
+    pub destination: Destination,
+    /// Relative to the destination root.
+    pub local_path: String,
+    pub size: Option<i64>,
+    pub sha256: Option<Vec<u8>>,
+    pub state: FileState,
+    /// When it was last written.
+    pub downloaded_at: Option<i64>,
+}
+
+/// What became of the verdict of a check (see [`Writer::record_check`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckRecorded {
+    /// The file matched: it is confirmed now.
+    Confirmed,
+    /// The file did not match: it is queued for download again.
+    Queued,
+    /// The file did not match and its item is no longer in iCloud: it
+    /// cannot be downloaded again, so it keeps its state, with the error
+    /// noted.
+    Unrecoverable,
+    /// Nothing was recorded: the file changed since it was read (written
+    /// again, moved, removed, its state changed), or it matched but is not
+    /// a written file.
+    Changed,
+}
+
 /// A finished download.
 #[derive(Debug, Clone)]
 pub struct Downloaded<'a> {
@@ -693,6 +726,77 @@ fn with_layout_info(conn: &Connection, mut rows: Vec<LocalFile>) -> Result<Vec<L
     }
     Ok(rows)
 }
+
+/// The columns [`check_file_from_row`] reads.
+const CHECK_FILE_COLUMNS: &str =
+    "SELECT id, account_id, destination, local_path, local_size, sha256, state, downloaded_at
+     FROM asset_files";
+
+fn check_file_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CheckFile> {
+    let dest: String = r.get(2)?;
+    let state: String = r.get(6)?;
+    Ok(CheckFile {
+        file: r.get(0)?,
+        account: r.get(1)?,
+        destination: parse_word(&dest, Destination::parse)?,
+        local_path: r.get(3)?,
+        size: r.get(4)?,
+        sha256: r.get(5)?,
+        state: parse_word(&state, FileState::parse)?,
+        downloaded_at: r.get(7)?,
+    })
+}
+
+/// The row of a [`CheckFile`] as it was read: `?1` its id, `?2` to `?6`
+/// what [`same_file_params`] gives.
+const SAME_FILE: &str = "id = ?1 AND local_path IS ?2 AND local_size IS ?3 AND sha256 IS ?4
+     AND state = ?5 AND downloaded_at IS ?6";
+
+fn same_file_params(f: &CheckFile) -> [&dyn rusqlite::ToSql; 6] {
+    [
+        &f.file,
+        &f.local_path,
+        &f.size,
+        &f.sha256,
+        &f.state,
+        &f.downloaded_at,
+    ]
+}
+
+/// Records that a written file no longer matches: queued for download
+/// again when its item is still in iCloud (`in_icloud`), otherwise left in
+/// its state with the error noted. Either way it is no longer confirmed.
+fn record_mismatch(
+    conn: &Connection,
+    file: FileId,
+    in_icloud: bool,
+    error: Option<&str>,
+    now: i64,
+) -> Result<usize> {
+    let error = error.unwrap_or("verification failed");
+    Ok(if in_icloud {
+        conn.prepare_cached(
+            "UPDATE asset_files SET state = 'pending', attempts = 0, next_attempt_at = NULL,
+                 last_error = ?3, verified_at = NULL, updated_at = ?2
+             WHERE id = ?1",
+        )?
+        .execute(params![file, now, error])?
+    } else {
+        conn.prepare_cached(
+            "UPDATE asset_files SET last_error = ?3, verified_at = NULL, updated_at = ?2
+             WHERE id = ?1",
+        )?
+        .execute(params![file, now, format!("{error}; no longer in iCloud")])?
+    })
+}
+
+/// Whether the item of a file is still in iCloud, from a query whose
+/// `FROM asset_files f` names it.
+const IN_ICLOUD: &str = "SELECT f.remote_removed_at IS NULL
+            AND coalesce((SELECT icloud_state FROM assets WHERE id = f.asset_id),
+                         (SELECT icloud_state FROM masters WHERE id = f.master_id),
+                         0) < 2
+     FROM asset_files f";
 
 impl Writer<'_> {
     /// Claims up to `limit` files of an account that are due, for
@@ -1033,45 +1137,8 @@ impl Writer<'_> {
             .is_some())
     }
 
-    /// Written files of an account's backup folder last confirmed before
-    /// `verified_before` (or never), least recently confirmed first: what
-    /// a sync checks again.
-    pub fn stale_backup_files(
-        &mut self,
-        account: AccountId,
-        verified_before: i64,
-        limit: usize,
-    ) -> Result<Vec<LocalFile>> {
-        let conn = self.conn();
-        let ids: Vec<FileId> = conn
-            .prepare_cached(
-                "SELECT id FROM asset_files
-                 WHERE account_id = ?1 AND destination = 'backup' AND local_path IS NOT NULL
-                   AND state IN ('downloaded', 'verified')
-                   AND coalesce(verified_at, 0) < ?2
-                 ORDER BY coalesce(verified_at, 0), id LIMIT ?3",
-            )?
-            .query_map(
-                params![account, verified_before, crate::audit::limit(limit)],
-                |r| r.get(0),
-            )?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut out = Vec::with_capacity(ids.len());
-        for id in ids {
-            let before = FileId::new(id.get() - 1);
-            if let Some(f) = self
-                .local_files(Some(account), Some(Destination::Backup), Some(before), 1)?
-                .into_iter()
-                .find(|f| f.file == id)
-            {
-                out.push(f);
-            }
-        }
-        Ok(out)
-    }
-
     /// Written files of an account (or of all accounts), in id order after
-    /// `after`, for checking them again or moving them.
+    /// `after`, for moving them.
     pub fn local_files(
         &mut self,
         account: Option<AccountId>,
@@ -1558,37 +1625,15 @@ impl Writer<'_> {
             (n, false)
         } else {
             let in_icloud: Option<bool> = tx
-                .query_row(
-                    "SELECT f.remote_removed_at IS NULL
-                            AND coalesce((SELECT icloud_state FROM assets WHERE id = f.asset_id),
-                                         (SELECT icloud_state FROM masters WHERE id = f.master_id),
-                                         0) < 2
-                     FROM asset_files f WHERE f.id = ?1",
-                    [file],
-                    |r| r.get(0),
-                )
+                .prepare_cached(&format!("{IN_ICLOUD} WHERE f.id = ?1"))?
+                .query_row([file], |r| r.get(0))
                 .optional()?;
-            let error = error.unwrap_or("verification failed");
             match in_icloud {
                 None => (0, false),
-                Some(true) => {
-                    let n = tx.execute(
-                        "UPDATE asset_files SET state = 'pending', attempts = 0,
-                             next_attempt_at = NULL, last_error = ?3, verified_at = NULL,
-                             updated_at = ?2
-                         WHERE id = ?1",
-                        params![file, now, error],
-                    )?;
-                    (n, true)
-                }
-                Some(false) => {
-                    let n = tx.execute(
-                        "UPDATE asset_files SET last_error = ?3, verified_at = NULL, updated_at = ?2
-                         WHERE id = ?1",
-                        params![file, now, format!("{error}; no longer in iCloud")],
-                    )?;
-                    (n, false)
-                }
+                Some(in_icloud) => (
+                    record_mismatch(&tx, file, in_icloud, error, now)?,
+                    in_icloud,
+                ),
             }
         };
         if n == 0 {
@@ -1596,6 +1641,60 @@ impl Writer<'_> {
         }
         tx.commit()?;
         Ok(queued)
+    }
+
+    /// Records the verdict of a check of a written file, read as `f`
+    /// before the check, unless the file changed since: written again,
+    /// moved, removed, or in another state. Then the verdict is about a
+    /// file that is no longer there, and nothing is recorded.
+    ///
+    /// Otherwise the rules of [`Writer::record_verification`] apply: a
+    /// match confirms a written file (downloaded or verified) now; a
+    /// mismatch queues the file for download again when its item is still
+    /// in iCloud, or notes the error when it is not.
+    pub fn record_check(
+        &mut self,
+        f: &CheckFile,
+        ok: bool,
+        error: Option<&str>,
+        now: i64,
+    ) -> Result<CheckRecorded> {
+        let tx = self.tx()?;
+        let same = same_file_params(f);
+        let outcome = if ok {
+            let mut args: Vec<&dyn rusqlite::ToSql> = same.to_vec();
+            args.push(&now);
+            let n = tx
+                .prepare_cached(&format!(
+                    "UPDATE asset_files SET state = 'verified', verified_at = ?7,
+                         last_error = NULL, updated_at = ?7
+                     WHERE {SAME_FILE} AND state IN ('downloaded', 'verified')"
+                ))?
+                .execute(args.as_slice())?;
+            if n == 0 {
+                CheckRecorded::Changed
+            } else {
+                CheckRecorded::Confirmed
+            }
+        } else {
+            let in_icloud: Option<bool> = tx
+                .prepare_cached(&format!("{IN_ICLOUD} WHERE {SAME_FILE}"))?
+                .query_row(same.as_slice(), |r| r.get(0))
+                .optional()?;
+            match in_icloud {
+                None => CheckRecorded::Changed,
+                Some(in_icloud) => {
+                    record_mismatch(&tx, f.file, in_icloud, error, now)?;
+                    if in_icloud {
+                        CheckRecorded::Queued
+                    } else {
+                        CheckRecorded::Unrecoverable
+                    }
+                }
+            }
+        };
+        tx.commit()?;
+        Ok(outcome)
     }
 
     /// Plans the media work of items again whose renditions were asked for
@@ -1791,6 +1890,73 @@ impl Writer<'_> {
 }
 
 impl crate::db::Reader<'_> {
+    /// Written files of an account's backup folder last confirmed before
+    /// `verified_before` (or never), least recently confirmed first: what
+    /// a sync checks again. Up to `max_files` files and about `max_bytes`
+    /// bytes: files are taken while the sizes of those before them add up
+    /// to less than `max_bytes`, so the first one always is (unless the
+    /// budget is 0), however big. One query, read only as far as needed.
+    pub fn stale_backup_files(
+        &self,
+        account: AccountId,
+        verified_before: i64,
+        max_files: usize,
+        max_bytes: u64,
+    ) -> Result<Vec<CheckFile>> {
+        self.snapshot(|c| {
+            let mut stmt = c.prepare_cached(&format!(
+                "{CHECK_FILE_COLUMNS}
+                 WHERE account_id = ?1 AND destination = 'backup' AND local_path IS NOT NULL
+                   AND state IN ('downloaded', 'verified')
+                   AND coalesce(verified_at, 0) < ?2
+                 ORDER BY coalesce(verified_at, 0), id LIMIT ?3"
+            ))?;
+            let mut rows = stmt.query(params![
+                account,
+                verified_before,
+                crate::audit::limit(max_files)
+            ])?;
+            let mut out = Vec::new();
+            let mut bytes = 0u64;
+            while bytes < max_bytes {
+                let Some(row) = rows.next()? else {
+                    break;
+                };
+                let f = check_file_from_row(row)?;
+                let size = f.size.and_then(|s| u64::try_from(s).ok()).unwrap_or(0);
+                bytes = bytes.saturating_add(size);
+                out.push(f);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Written files of an account (or of all accounts), in id order after
+    /// `after`, for checking them again.
+    pub fn files_to_check(
+        &self,
+        account: Option<AccountId>,
+        after: Option<FileId>,
+        limit: usize,
+    ) -> Result<Vec<CheckFile>> {
+        self.snapshot(|c| {
+            Ok(c.prepare_cached(&format!(
+                "{CHECK_FILE_COLUMNS}
+                 WHERE local_path IS NOT NULL AND (?1 IS NULL OR account_id = ?1) AND id > ?2
+                 ORDER BY id LIMIT ?3"
+            ))?
+            .query_map(
+                params![
+                    account,
+                    after.map_or(0, FileId::get),
+                    crate::audit::limit(limit)
+                ],
+                check_file_from_row,
+            )?
+            .collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     /// How far an account's downloads are. For the progress display (the
     /// server checks that the caller may see the account's status).
     pub fn download_counts(&self, account: AccountId) -> Result<DownloadCounts> {
