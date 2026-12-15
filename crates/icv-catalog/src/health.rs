@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Reader;
 use crate::error::Result;
-use crate::files::{CheckFile, in_icloud};
+use crate::files::CheckFile;
 use crate::ids::{AccountId, AssetId, FileId};
 use crate::model::{CheckProblem, Destination, MediaKind, parse_word};
 use crate::query::ThumbRef;
@@ -149,41 +149,44 @@ pub struct UnrecoverablePage {
 /// The groups of the figures.
 const GROUPS: &str = "('backup', 'shared_albums')";
 
-/// Whether the file `f` belongs only to items in the vault's trash: its
-/// item is there, or (a master's file) every item of its master is.
+/// The files with a problem, through their index, with the item (`fa`)
+/// or the master (`fm`) each belongs to.
+const PROBLEM_FILES: &str = "asset_files f INDEXED BY asset_files_problems
+         LEFT JOIN assets fa ON fa.id = f.asset_id
+         LEFT JOIN masters fm ON fm.id = f.master_id";
+
+/// Whether the file `f` of [`PROBLEM_FILES`] belongs only to items in the
+/// vault's trash: its item is there, or (a master's file) every item of
+/// its master is.
 const IN_TRASH_OF_F: &str = "(CASE WHEN f.asset_id IS NOT NULL
-        THEN coalesce((SELECT x.area = 2 FROM assets x WHERE x.id = f.asset_id), 0)
-        ELSE EXISTS (SELECT 1 FROM masters m JOIN assets x ON x.library_id = m.library_id
-                                                         AND x.master_record = m.record_name
-                     WHERE m.id = f.master_id)
-             AND NOT EXISTS (SELECT 1 FROM masters m
-                             JOIN assets x ON x.library_id = m.library_id
-                                          AND x.master_record = m.record_name
-                             WHERE m.id = f.master_id AND x.area <> 2)
+        THEN coalesce(fa.area = 2, 0)
+        ELSE coalesce((SELECT min(x.area = 2) FROM assets x
+                       WHERE x.library_id = fm.library_id
+                         AND x.master_record = fm.record_name), 0)
     END)";
 
-/// The item a file belongs to: its asset, or the first item of its master
-/// that is not in the trash (else the first).
-const ITEM_OF_F: &str = "coalesce(f.asset_id,
-        (SELECT x.id FROM masters m JOIN assets x ON x.library_id = m.library_id
-                                                 AND x.master_record = m.record_name
-         WHERE m.id = f.master_id ORDER BY x.area = 2, x.id LIMIT 1))";
+/// Whether the item of the file `f` of [`PROBLEM_FILES`] is still in
+/// iCloud: [`crate::files::in_icloud`], read from the joined rows.
+const IN_ICLOUD_OF_F: &str =
+    "(f.remote_removed_at IS NULL AND coalesce(fa.icloud_state, fm.icloud_state, 0) < 2)";
 
-/// The conditions of a file that has a problem, is not in the trash and
-/// cannot be retrieved from iCloud; `?1` is its account, `group` says which
-/// of its folders.
+/// The item the file `f` of [`PROBLEM_FILES`] belongs to: its asset, or
+/// the first item of its master that is not in the trash (else the first).
+const ITEM_OF_F: &str = "coalesce(f.asset_id,
+        (SELECT x.id FROM assets x
+         WHERE x.library_id = fm.library_id AND x.master_record = fm.record_name
+         ORDER BY x.area = 2, x.id LIMIT 1))";
+
+/// The conditions of a file of [`PROBLEM_FILES`] that is not in the trash
+/// and cannot be retrieved from iCloud; `?1` is its account, `group` says
+/// which of its folders.
 fn unrecoverable_where(group: &str) -> String {
     format!(
         "f.check_problem IS NOT NULL AND f.account_id = ?1 AND {group}
          AND f.local_path IS NOT NULL AND f.state <> 'skipped' AND NOT {IN_TRASH_OF_F}
-         AND NOT {}",
-        in_icloud("f")
+         AND NOT {IN_ICLOUD_OF_F}"
     )
 }
-
-/// The files of [`unrecoverable_where`], through the index of the files
-/// with a problem.
-const PROBLEM_FILES: &str = "asset_files f INDEXED BY asset_files_problems";
 
 /// One group: `?2`.
 const ONE_GROUP: &str = "f.destination = ?2";
@@ -218,11 +221,10 @@ fn problems_sql(one: bool) -> String {
         "?1 IS NULL AND"
     };
     format!(
-        "SELECT f.account_id, f.destination, {}, f.check_failed_at
+        "SELECT f.account_id, f.destination, {IN_ICLOUD_OF_F}, f.check_failed_at
          FROM {PROBLEM_FILES}
          WHERE {filter} f.check_problem IS NOT NULL AND f.destination IN {GROUPS}
-           AND f.local_path IS NOT NULL AND f.state <> 'skipped' AND NOT {IN_TRASH_OF_F}",
-        in_icloud("f")
+           AND f.local_path IS NOT NULL AND f.state <> 'skipped' AND NOT {IN_TRASH_OF_F}"
     )
 }
 
@@ -373,11 +375,10 @@ impl Reader<'_> {
             let mut stmt = c.prepare_cached(&format!(
                 "SELECT f.id, f.check_problem, f.check_failed_at, f.local_size, f.local_path,
                         {ITEM_OF_F},
-                        coalesce((SELECT filename FROM masters WHERE id = f.master_id),
-                                 (SELECT m.filename FROM assets x
-                                  JOIN masters m ON m.library_id = x.library_id
-                                                AND m.record_name = x.master_record
-                                  WHERE x.id = f.asset_id))
+                        coalesce(fm.filename,
+                                 (SELECT m.filename FROM masters m
+                                  WHERE m.library_id = fa.library_id
+                                    AND m.record_name = fa.master_record))
                  FROM {PROBLEM_FILES} WHERE {}
                  ORDER BY f.check_failed_at DESC, f.id DESC LIMIT ?3 OFFSET ?4",
                 unrecoverable_where(ONE_GROUP)
