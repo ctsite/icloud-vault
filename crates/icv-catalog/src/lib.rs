@@ -60,6 +60,7 @@ mod passkeys;
 mod people;
 mod places;
 mod query;
+mod rehearsal;
 mod scope;
 mod server;
 mod settings;
@@ -143,6 +144,10 @@ pub use query::{
     AlbumRef, AlbumSummary, AssetDetail, AssetFilter, AssetSummary, Bucket, BucketKey, Counts,
     Cursor, DerivativeLocation, DerivativeSummary, FileLocation, FileSummary, Granularity,
     MasterInfo, Page, Person, RawAsset, SearchQuery, ThumbRef,
+};
+pub use rehearsal::{
+    CatalogCopy, CopyRefusal, PROGRAM, ProgramNote, SealedOwner, SealedValue, WrittenFile,
+    WrittenIn, open_copy,
 };
 pub use scope::{Narrowing, Principal, Session, Viewer};
 pub use server::{AccountFigures, AppleSignIn, ChannelDelivery, FailureDetail, Subscription};
