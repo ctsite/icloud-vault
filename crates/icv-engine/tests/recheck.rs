@@ -430,3 +430,69 @@ fn a_full_check_counts_a_kept_copy_of_a_file_coming_again_without_recording_it()
     let r = rt.block_on(engine.verify(Some(h.account), false)).unwrap();
     assert_eq!((r.wrong_hash, r.requeued), (1, 1), "{r:?}");
 }
+
+#[test]
+fn a_file_whose_item_goes_to_the_trash_while_it_is_checked_gets_its_verdict() {
+    // Moving an item to the vault's trash leaves its files as they are
+    // (until it is purged, which removes them): a verdict about one is
+    // still true, as for an item already in the trash when the batch was
+    // read.
+    let (h, files) = synced(2);
+    let items: Vec<AssetId> = files.iter().map(|f| asset_of(&h, f.0)).collect();
+    for (_, path) in &files {
+        damage(&h, path);
+    }
+    let trash = |cat: &Catalog, h: &Harness, item: AssetId| {
+        let n = cat
+            .writer()
+            .unwrap()
+            .trash_assets(
+                &Actor::system(),
+                h.account,
+                &[item],
+                icv_catalog::TrashReason::Removed,
+                icv_catalog::time::now_ms(),
+            )
+            .unwrap();
+        assert_eq!(n, 1);
+    };
+    trash(&h.catalog(), &h, items[1]);
+    let cat = h.catalog();
+    let (account, first) = (h.account, items[0]);
+    let meddle = Arc::new(Meddle {
+        file: files[0].0,
+        catalog: h.catalog_path.clone(),
+        change: Box::new(move || {
+            let n = cat
+                .writer()
+                .unwrap()
+                .trash_assets(
+                    &Actor::system(),
+                    account,
+                    &[first],
+                    icv_catalog::TrashReason::Removed,
+                    icv_catalog::time::now_ms(),
+                )
+                .unwrap();
+            assert_eq!(n, 1);
+        }),
+        after: Mutex::new(None),
+    });
+    let mut config = h.config();
+    config.hooks = Some(meddle.clone());
+    let rt = runtime();
+    let engine = h.engine_with(config, &rt);
+    let r = recheck(&h, &engine, 100, u64::MAX);
+    assert!(
+        meddle.after.lock().unwrap().is_some(),
+        "the change never ran"
+    );
+    assert_eq!(
+        (r.checked, r.wrong_hash, r.requeued, r.changed),
+        (2, 2, 2, 0),
+        "{r:?}"
+    );
+    for (f, _) in &files {
+        assert_eq!(file_state(&h, *f).0, "pending");
+    }
+}
