@@ -274,7 +274,7 @@ svg.ni.is-active {
  */
 .mark-dial-spin {
   transform-box: view-box;
-  transform-origin: 48px 48px;
+  transform-origin: 50% 50%;
   animation: icv-dial-spin 2.4s cubic-bezier(0.6, 0.1, 0.3, 0.9) infinite;
 }
 @keyframes icv-dial-spin {

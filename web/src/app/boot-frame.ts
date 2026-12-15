@@ -29,35 +29,12 @@ function node(tag: string, className: string, children?: readonly BootNode[]): B
     : { tag, attrs: { class: className } }
 }
 
-/** The product mark (as ProductMark draws it), coloured by the stylesheet. */
+/** The product mark (as ProductMark draws it). */
 function mark(className: string): BootNode {
   return {
     tag: 'svg',
     attrs: { class: className, viewBox: '0 0 32 32' },
-    children: [
-      { tag: 'rect', attrs: { class: 'boot-mark-bg', width: '32', height: '32', rx: '9' } },
-      {
-        tag: 'circle',
-        attrs: {
-          class: 'boot-mark-line',
-          cx: '16',
-          cy: '16',
-          r: '8.5',
-          fill: 'none',
-          'stroke-width': '2.2',
-        },
-      },
-      {
-        tag: 'path',
-        attrs: {
-          class: 'boot-mark-line',
-          d: 'M16,7.5v4.2',
-          'stroke-width': '2.2',
-          'stroke-linecap': 'round',
-        },
-      },
-      { tag: 'circle', attrs: { class: 'boot-mark-dot', cx: '16', cy: '16', r: '2.6' } },
-    ],
+    children: [{ tag: 'image', attrs: { href: '/favicon.svg', width: '32', height: '32' } }],
   }
 }
 

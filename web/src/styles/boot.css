@@ -232,16 +232,6 @@
   .dark .boot-logo {
     opacity: 0.2;
   }
-  .boot-mark-bg {
-    fill: var(--primary);
-  }
-  .boot-mark-line {
-    stroke: var(--primary-foreground);
-  }
-  .boot-mark-dot {
-    fill: var(--primary-foreground);
-  }
-
   /*
    * The sheet: where the photo grid's first month will be (under the top
    * bar and the row of the grid's controls; beside the date rail).
