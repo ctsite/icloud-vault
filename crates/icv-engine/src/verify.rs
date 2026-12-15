@@ -1,6 +1,8 @@
 //! Checks written files against what the catalog recorded: present, of
 //! the recorded size and (unless quick) the recorded SHA-256. A file that
-//! fails is queued for download again.
+//! fails is queued for download again. Only reading a file in full confirms
+//! it: a quick check that finds a file of the recorded size records
+//! nothing about it.
 //!
 //! The files to check are read on a read connection; no transaction is
 //! open while a file is read and hashed. Each verdict is written on its
@@ -32,6 +34,11 @@ pub struct VerifyReport {
     pub wrong_hash: u64,
     /// Files with no recorded hash (only the size was checked).
     pub unhashed: u64,
+    /// Files a quick check found of the recorded size, without reading
+    /// them: nothing is recorded about them (neither a confirmation nor a
+    /// problem), since their size alone does not show their content is as
+    /// written.
+    pub size_matched: u64,
     /// Files that could not be read (the error was not "not found").
     pub unreadable: u64,
     pub requeued: u64,
@@ -61,7 +68,11 @@ pub struct RecheckReport {
 }
 
 impl Engine {
-    /// Checks the written files of one account, or of all.
+    /// Checks the written files of one account, or of all. With `quick`,
+    /// only their sizes, except those an earlier check found a problem
+    /// with, which are read in full: a size that matches is counted
+    /// ([`VerifyReport::size_matched`]) and not recorded, so it neither
+    /// confirms a file nor makes it recently checked.
     pub async fn verify(&self, account: Option<AccountId>, quick: bool) -> Result<VerifyReport> {
         let inner = &self.inner;
         let mut report = VerifyReport::default();
@@ -256,7 +267,7 @@ impl Engine {
                     // A file a check found a problem with is read in
                     // full, quick or not: its size alone does not show it
                     // is as written again.
-                    Ok(_) if quick && f.problem.is_none() => Verdict::Ok,
+                    Ok(_) if quick && f.problem.is_none() => Verdict::SizeMatched,
                     Ok(_) => match &expected_hash {
                         None => {
                             report.unhashed += 1;
@@ -281,6 +292,13 @@ impl Engine {
         };
         let file = f.file;
         let problem = match verdict {
+            Verdict::SizeMatched => {
+                // Not a confirmation: nothing is recorded, so the time it
+                // was last confirmed (what the backup health and freeing
+                // iCloud space go by) stays as it was.
+                report.size_matched += 1;
+                return Ok(());
+            }
             Verdict::Unreadable => {
                 // No clear answer: nothing is recorded.
                 report.unreadable += 1;
@@ -345,6 +363,8 @@ impl Engine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Ok,
+    /// Of the recorded size, not read (a quick check).
+    SizeMatched,
     Problem(CheckProblem),
     /// No clear answer (a link on the way, an error other than "not
     /// found").

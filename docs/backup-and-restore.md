@@ -67,9 +67,16 @@ stopped (it needs the data folder to itself):
 
 ```sh
 docker compose stop icloud-vault
-docker compose run --rm icloud-vault verify      # or: verify <account>, verify --quick (sizes only, but files found missing or damaged before are read in full)
+docker compose run --rm icloud-vault verify      # or: verify <account>, verify --quick
 docker compose start icloud-vault
 ```
+
+`verify --quick` compares sizes only, which is fast but proves less: it
+records missing files and wrong sizes, but a file of the right size does
+not count as confirmed (only reading it does). So it does not make the
+backup health below say the files were confirmed recently, nor lets their
+photos be freed from iCloud. Files found missing or damaged before are read
+in full even then.
 
 Missing or damaged files are queued to be downloaded again at the next
 sync, as far as they are still in iCloud: photos deleted there exist only

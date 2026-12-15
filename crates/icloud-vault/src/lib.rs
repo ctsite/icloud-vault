@@ -124,8 +124,10 @@ enum Command {
     /// or missing ones are queued for download again.
     Verify {
         account: Option<String>,
-        /// Only sizes, no hashing (files a check found missing or damaged
-        /// are still read in full).
+        /// Only sizes, no hashing: missing files and wrong sizes are
+        /// recorded, but a file of the right size is not counted as
+        /// confirmed (files a check found missing or damaged are still read
+        /// in full).
         #[arg(long)]
         quick: bool,
     },
@@ -687,8 +689,16 @@ async fn run(cli: Cli) -> Result<u8> {
             let id = account.map(|a| ctx.account(&a)).transpose()?.map(|a| a.id);
             let r = engine.verify(id, quick).await?;
             output::print(&ctx, &r, || {
+                let sizes = if quick {
+                    format!(
+                        ", {} of the right size (sizes only: not counted as confirmed)",
+                        r.size_matched
+                    )
+                } else {
+                    String::new()
+                };
                 let mut line = format!(
-                    "checked {} files: {} ok, {} missing, {} wrong size, {} wrong hash, {} unreadable; {} queued again, {} no longer in iCloud (cannot be downloaded again)",
+                    "checked {} files: {} ok{sizes}, {} missing, {} wrong size, {} wrong hash, {} unreadable; {} queued again, {} no longer in iCloud (cannot be downloaded again)",
                     r.checked,
                     r.ok,
                     r.missing,

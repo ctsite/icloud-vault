@@ -85,6 +85,12 @@ password.
   `verify` on the command line reads the files the same way, and no
   longer stops with an error at a file whose newer version from iCloud
   is still to be downloaded.
+- `verify --quick` compares only sizes, yet it counted every file of the
+  right size as confirmed. That moved the date since which every file was
+  confirmed, which means read in full, and could let a photo count as
+  recently checked when freeing up iCloud storage. A file of the right
+  size is now only counted (`size_matched` with `--json`); missing files
+  and wrong sizes are still recorded.
 
 ### Before you upgrade
 

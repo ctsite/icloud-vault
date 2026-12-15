@@ -954,7 +954,11 @@ fn a_quick_check_does_not_put_back_a_file_with_a_problem() {
     // A check of the sizes only reads those two in full: neither is put
     // back.
     let v = rt.block_on(engine.verify(Some(h.account), true)).unwrap();
-    assert_eq!((v.wrong_hash, v.ok), (2, v.checked - 2), "{v:?}");
+    assert_eq!(
+        (v.wrong_hash, v.ok, v.size_matched),
+        (2, 0, v.checked - 2),
+        "{v:?}"
+    );
     assert_ne!(check_row(&h, queued).0, "verified");
     assert_eq!(check_row(&h, queued).2.as_deref(), Some("hash"));
     assert_eq!(
@@ -984,4 +988,91 @@ fn a_quick_check_does_not_put_back_a_file_with_a_problem() {
         )
         .unwrap();
     assert_ne!(items[0].readiness, Readiness::Ready);
+}
+
+#[test]
+fn a_quick_check_confirms_nothing_it_only_measured() {
+    let (h, files) = synced(3);
+    // The second one was written and never confirmed (its download could
+    // not be compared with iCloud's checksum, say).
+    rusqlite::Connection::open(&h.catalog_path)
+        .unwrap()
+        .execute(
+            "UPDATE asset_files SET state = 'downloaded', verified_at = NULL WHERE id = ?1",
+            [files[1].0],
+        )
+        .unwrap();
+    let assets: Vec<AssetId> = files.iter().map(|f| asset_of(&h, f.0)).collect();
+    let readiness = |h: &Harness| -> Vec<Readiness> {
+        let items = h
+            .catalog()
+            .reader()
+            .unwrap()
+            .free_space_items_by_id(
+                h.account,
+                &assets,
+                FreeSpaceRules {
+                    checked_since: RECENT,
+                },
+            )
+            .unwrap();
+        assets
+            .iter()
+            .map(|a| items.iter().find(|i| i.asset == *a).unwrap().readiness)
+            .collect()
+    };
+    let health = |h: &Harness| {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .account_health(h.account, RECENT)
+            .unwrap()
+    };
+    let rows = |h: &Harness| -> Vec<_> {
+        files
+            .iter()
+            .map(|f| row_at(&h.catalog_path, f.0).unwrap())
+            .collect()
+    };
+    let (rows_before, health_before) = (rows(&h), health(&h));
+    assert_eq!(
+        readiness(&h),
+        [
+            Readiness::NotRechecked,
+            Readiness::NotDownloaded,
+            Readiness::NotRechecked
+        ]
+    );
+    assert_eq!(health_before.photos.never_confirmed, 1);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    let v = rt.block_on(engine.verify(Some(h.account), true)).unwrap();
+    assert_eq!((v.ok, v.size_matched), (0, v.checked), "{v:?}");
+    assert!(v.size_matched >= 3, "{v:?}");
+    // Nothing recorded: not the time of the last confirmation, not the
+    // state, so neither the backup health nor freeing iCloud space counts
+    // the files as checked.
+    assert_eq!(rows(&h), rows_before);
+    assert_eq!(health(&h), health_before);
+    assert_eq!(
+        readiness(&h),
+        [
+            Readiness::NotRechecked,
+            Readiness::NotDownloaded,
+            Readiness::NotRechecked
+        ]
+    );
+    // A missing file is still found and recorded.
+    std::fs::remove_file(h.backup.join(&files[2].1)).unwrap();
+    let v = rt.block_on(engine.verify(Some(h.account), true)).unwrap();
+    assert_eq!((v.missing, v.requeued), (1, 1), "{v:?}");
+    assert_eq!(file_state(&h, files[2].0).0, "pending");
+    // Reading them in full is what confirms them.
+    let v = rt.block_on(engine.verify(Some(h.account), false)).unwrap();
+    assert_eq!(v.size_matched, 0, "{v:?}");
+    assert_eq!(
+        readiness(&h)[..2],
+        [Readiness::Ready, Readiness::Ready],
+        "{v:?}"
+    );
 }
