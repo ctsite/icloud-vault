@@ -38,6 +38,9 @@ server is marked **addition**.
     deletions, finished syncs) carry counts only.
   - `GET /accounts/{id}/files` and `…/files/estimate` ([files.md](files.md)):
     the settings, figures and totals, without the top-level folders' names.
+  - `GET /accounts/{id}/backup-health/unrecoverable` (addition 2026-12-15):
+    the counts by kind of problem only (`contentHidden: true`, no items),
+    see "Backup health".
 
   Its photos, albums, files, people, places, search and trash are not theirs
   (`404`, or left out of lists), as for any user it is not shared with.
@@ -50,6 +53,9 @@ auth.forbidden`.
   owner**: administrators only; the owner gets `403 auth.forbidden`. For
   removing and the owner the server checks the role before anything else, so
   a user gets `403` even for an account they cannot see.
+- **Check again the files that can no longer be retrieved from iCloud**
+  (`POST /accounts/{id}/backup-health/recheck`, addition 2026-12-15):
+  administrators and the owner; viewers get `403 auth.forbidden`.
 - **Free iCloud space**: the owner only, and never in mirror mode (see
   `freeSpace` below and [free-space.md](free-space.md)).
 - **Sign in again** (`POST /accounts/{id}/sign-in`, [link.md](link.md); the
@@ -340,6 +346,144 @@ fileViewers: string[],         // the user ids of viewers who see the files too 
 ```
 
 The overview's figure "Files" is `files.fileCount`.
+
+## Backup health
+
+(Addition 2026-12-15.) How much of what the vault holds of an account was
+confirmed recently, and what checks found missing or damaged. The server
+sums up what checking the files recorded: when a file is written, the
+checks at the end of each sync (files confirmed longer ago than the recheck
+period, oldest first, within a budget; not those that can no longer be
+retrieved, which are checked again on request), `icloud-vault verify`, and
+the check below. Nothing is read from the disk to answer.
+
+Each account has two groups, never mixed: its **photos and videos** (the
+photos folder) and its **shared albums** (the `shared-albums/` folder). The
+thumbnails and previews (`/cache`) are in neither. **The backup of iCloud
+Drive is not covered**: its files are verified when they are downloaded
+and not checked again, so `coversDriveFiles` is always false.
+
+```ts
+BackupHealth = {
+  state: 'ok' | 'checking' | 'lost' | 'first_sync' | 'disabled',
+  recheckDays: number, // the recheck period (30)
+  files: number, // = recentlyConfirmed + notRecentlyConfirmed + awaitingDownload + unrecoverable
+  fullyConfirmedAt: string | null, // every file without a problem was confirmed at least once since then
+  recentlyConfirmed: number, // confirmed within recheckDays
+  notRecentlyConfirmed: number, // not within recheckDays (or never): the next syncs check them
+  sizeOnly: number, // without a recorded SHA-256: a check compares their size only
+  awaitingDownload: number, // missing or damaged, still in iCloud: the next sync downloads them again
+  unrecoverable: number, // missing or damaged, no longer in iCloud
+  lastFoundAt: string | null, // when the newest problem still there was found
+  coversDriveFiles: false,
+}
+```
+
+- **The files counted**: every written file of the group (in the vault's
+  trash too, until it is purged), and every file a check found missing,
+  of the wrong size or of other content, until it is confirmed again or
+  downloaded anew. A file with a problem whose item is in the vault's trash
+  is left out (it was removed from the vault), as is one the account's
+  filters no longer want.
+- **`fullyConfirmedAt`** is the oldest last confirmation among the files
+  without a problem: since then, each was found there and as written at
+  least once. It is null while some file was never confirmed (written
+  before checks recorded a time), or the group has no file. The website
+  writes it as "N days ago" from its own clock.
+- **`awaitingDownload` and `unrecoverable`** both count files a check found
+  missing (`missing`), not the size they were written with (`size`) or not
+  the content (`hash`). The first are still in iCloud (also in Recently
+  Deleted) and are queued for download; the second are not (deleted in
+  iCloud, or in a shared album no longer shared with the account): only a
+  backup of the NAS can bring them back.
+- **`state`**, the first that applies: `lost` (`unrecoverable > 0`),
+  `disabled` (the account is turned off: nothing is checked; show
+  `fullyConfirmedAt` as the last full confirmation), `first_sync` (no sync
+  finished yet: what was downloaded was confirmed when written),
+  `checking` (`notRecentlyConfirmed > 0`), `ok`. Files waiting for a
+  download do not change it.
+- No figure names a file, so everyone who may open the account gets them,
+  administrators who do not see its photos included.
+
+Where it is:
+
+- `backupHealth` on the summary (so `GET /accounts`, also with
+  `?scope=manage` for the overview, and the detail): the photos and videos.
+- `sharedAlbums.health` in the detail: the shared albums
+  ([shared-albums.md](shared-albums.md)); their figures appear only there.
+- `backupHealth` in `GET /vault/summary` ([../api.md](../api.md)): one row
+  per account.
+- `health` in `GET /accounts/{id}/free-space/candidates`
+  ([free-space.md](free-space.md)): shown before choosing; it does not
+  replace the checks of each item.
+
+### Files that can no longer be retrieved
+
+`GET /accounts/{id}/backup-health/unrecoverable?group=photos&cursor=&limit=100`
+→ `200 UnrecoverableList`. `group` is `photos` (default) or
+`shared_albums`; `limit` 1–200 (default 100); `cursor` is the `next` of the
+page before. Anyone who may open the account (else `404`); API tokens get
+`403 auth.token_not_accepted`.
+
+```ts
+UnrecoverableList = {
+  group: 'photos' | 'shared_albums',
+  folder: string,                    // the account folder (the photos folder with the older layout)
+  kinds: {                           // always the three, also at 0
+    kind: 'missing' | 'size' | 'hash',
+    count: number,
+    photos: number, videos: number,  // of those, files of photos and of videos
+    lastFoundAt: string | null,
+  }[],
+  contentHidden: boolean,            // true: an administrator who does not see the photos; items is []
+  items: {                           // the most recently found first
+    fileId: string,
+    assetId: string | null,
+    kind: 'missing' | 'size' | 'hash',
+    foundAt: string,                 // when the problem was first found
+    bytes: number | null,            // the size it was written with
+    mediaKind: 'photo' | 'video' | 'unknown',
+    hidden: boolean,                 // in the hidden area, which is closed: the next four are null
+    fileName: string | null,
+    takenAt: string | null,
+    path: string | null,             // relative to folder: 'photos/2023/…' or 'shared-albums/…'
+    thumbnail: string | null,        // /api/v1/assets/{id}/thumb/{v}; null while there is none
+  }[],
+  next: string | null,
+}
+```
+
+The items are read as the user sees the account: a hidden item keeps its
+place and counts, with its name, path, date and thumbnail left out until
+the password is entered again. Signed in as someone, the super administrator
+gets what that person gets.
+
+### Checking them again
+
+`POST /accounts/{id}/backup-health/recheck` → `200`, for administrators and
+the owner (viewers `403`). After the files were put back from a backup of
+the NAS at the paths the list gives, it reads them again now (both groups,
+the longest known first, up to 200 files or about 2 GiB per request): one
+that is there and as it was written is confirmed and leaves the list,
+whatever its state was; one whose item is in iCloud again is queued for
+download.
+
+```ts
+{
+  checked: number,
+  confirmed: number,                 // there and as written: out of the list
+  stillUnrecoverable: number,
+  requeued: number,                  // in iCloud again: the next sync downloads them
+  unreadable: number,                // no clear answer (left as they were)
+  changed: number,                   // changed while being read (left as the change made them)
+  remaining: number,                 // not checked this time: ask again
+}
+```
+
+`409 sync.already_running` while a sync or other work holds the account
+(a sync does not start while it runs either), `409 account.folder_moving`
+while its folders move. It answers when done; the event stream then sends
+`account.updated`.
 
 ## The account folder
 

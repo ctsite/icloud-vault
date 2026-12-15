@@ -173,6 +173,7 @@ CandidatePage = {
   },
   items: FreeSpaceCandidate[],      // oldest first
   next: string | null,              // for ?cursor=; null at the end
+  health: BackupHealth,             // (addition 2026-12-15) the account's backup health (accounts.md, "Backup health")
 }
 
 FreeSpaceCandidate = {

@@ -188,6 +188,10 @@ pub struct AccountSummary {
     /// A move of the account's folders not finished, or finished and not
     /// yet put away (details in the account's `folderMove`).
     pub folder_move: Option<FolderMoveBrief>,
+    /// Its photos and videos in the vault: how recently they were
+    /// confirmed and what checks found missing or damaged (figures only;
+    /// the shared albums are in the account's `sharedAlbums.health`).
+    pub backup_health: crate::routes::backup_health::BackupHealthView,
 }
 
 /// A move of an account's folders, in brief.
@@ -345,6 +349,8 @@ pub struct SharedAlbumsSettingsView {
     /// Albums whose deletions wait for someone to confirm or keep them
     /// (`/shared-albums/{id}/held/confirm`, `…/keep`).
     pub held: Vec<SharedAlbumHeldView>,
+    /// The backup health of their files, apart from the account's photos.
+    pub health: crate::routes::backup_health::BackupHealthView,
 }
 
 /// A shared album whose deletions wait for someone.
@@ -511,6 +517,7 @@ fn summary_of(
     items: i64,
     next: Option<i64>,
     held: Option<i64>,
+    health: &icv_catalog::HealthFigures,
 ) -> AccountSummary {
     let a = &l.account;
     let now = state.now_ms();
@@ -587,6 +594,7 @@ fn summary_of(
                 .clone()
                 .filter(|_| !m.state.is_open() || m.state == icv_catalog::MoveState::Stuck),
         }),
+        backup_health: crate::routes::backup_health::health_view(state, a, health),
     }
 }
 
@@ -765,9 +773,11 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
     let now = state.now_ms();
     let mirror_before = a.policy.mirror_before(now).unwrap_or(now);
     let sees = l.standing.sees_photos();
-    let (figures, only, held, usual, password, shared, shared_names) = state
+    let recent = crate::routes::backup_health::recent_since(state);
+    let (figures, only, held, usual, password, shared, shared_names, health) = state
         .db(move |c| {
             let r = c.reader()?;
+            let health = r.account_health(id, recent)?;
             let shared = r.shared_albums_figures(id)?;
             let mut names = HashMap::new();
             if sees {
@@ -793,7 +803,7 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
             let password = r
                 .account_secret(id, crate::link::PASSWORD_SECRET)?
                 .is_some();
-            Ok((figures, only, held, usual, password, shared, names))
+            Ok((figures, only, held, usual, password, shared, names, health))
         })
         .await?;
     let next = state
@@ -803,7 +813,14 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
         .ok()
         .and_then(|d| d.get(&id).copied());
     let a = &l.account;
-    let summary = summary_of(state, l, figures.items, next, held.as_ref().map(|h| h.due));
+    let summary = summary_of(
+        state,
+        l,
+        figures.items,
+        next,
+        held.as_ref().map(|h| h.due),
+        &health.photos,
+    );
     let options = options_of(&a.options);
     let notified: Vec<UserSummary> = l
         .users
@@ -900,6 +917,7 @@ pub(crate) async fn detail(state: &AppState, l: &Loaded, me: UserId) -> ApiResul
                     whole: h.whole,
                 })
                 .collect(),
+            health: crate::routes::backup_health::health_view(state, a, &health.shared_albums),
         },
         can_manage: l.standing.may_manage(),
         summary,
@@ -938,12 +956,14 @@ pub async fn list_accounts(
     }
     let me = s.user.id;
     let now = state.now_ms();
+    let recent = crate::routes::backup_health::recent_since(&state);
     let rows = state
         .db(move |c| {
             // One snapshot, as for one account (see `load`).
             c.reader()?.consistent(|r| {
                 let users: HashMap<UserId, User> =
                     r.users()?.into_iter().map(|u| (u.id, u)).collect();
+                let mut health = r.accounts_health(recent)?;
                 let mut out = Vec::new();
                 for a in r.accounts()? {
                     let grants = r.account_grants(a.id)?;
@@ -961,7 +981,8 @@ pub async fn list_accounts(
                         None
                     };
                     let moved = crate::routes::folders::shown(r.latest_folder_move(a.id)?);
-                    out.push((a, grants, figures.items, held, files, moved));
+                    let h = health.remove(&a.id).unwrap_or_default();
+                    out.push((a, grants, figures.items, held, files, moved, h));
                 }
                 Ok((out, users))
             })
@@ -974,7 +995,7 @@ pub async fn list_accounts(
         .ok_or_else(ApiError::unauthenticated)?;
     let due = state.scheduler().due().await.unwrap_or_default();
     let mut items = Vec::new();
-    for (account, grants, count, held, files, folder_move) in rows {
+    for (account, grants, count, held, files, folder_move, health) in rows {
         let standing = Standing::of(&me_user, &grants);
         let shown = if manage { true } else { standing.sees_photos() };
         if !shown {
@@ -989,7 +1010,7 @@ pub async fn list_accounts(
             files,
             folder_move,
         };
-        items.push(summary_of(&state, &l, count, next, held));
+        items.push(summary_of(&state, &l, count, next, held, &health.photos));
     }
     Ok(Json(AccountList { items }))
 }

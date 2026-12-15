@@ -64,6 +64,27 @@ pub struct VaultSummary {
     /// The files (the backup of iCloud Drive) of the accounts the user
     /// owns.
     pub files: VaultFiles,
+    /// The backup health of every account whose photos the user sees,
+    /// and for administrators of every account (`access: none` where they
+    /// do not see its photos): figures only.
+    pub backup_health: Vec<AccountBackupHealth>,
+}
+
+/// One account's backup health, for the overview and the vault page.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountBackupHealth {
+    pub id: String,
+    pub name: String,
+    /// `owner`, `viewer` or `none` (an administrator who manages it
+    /// without seeing its photos).
+    pub access: String,
+    /// The account's state, as in its summary (`disabled` when turned
+    /// off).
+    pub status: String,
+    /// Its photos and videos (the shared albums are in the account's
+    /// `sharedAlbums.health`).
+    pub health: crate::routes::backup_health::BackupHealthView,
 }
 
 /// The files of the user's own accounts in the vault.
@@ -85,6 +106,29 @@ pub async fn vault_summary(
 ) -> ApiResult<Json<VaultSummary>> {
     let viewer = s.viewer.clone().ok_or_else(ApiError::unauthenticated)?;
     let me = s.user.id;
+    let admin = s.user.role.is_admin();
+    let recent = crate::routes::backup_health::recent_since(&state);
+    let health = state
+        .db(move |c| {
+            c.reader()?.consistent(|r| {
+                let mut figures = r.accounts_health(recent)?;
+                let mut out = Vec::new();
+                for a in r.accounts()? {
+                    let role = r
+                        .account_grants(a.id)?
+                        .into_iter()
+                        .find(|g| g.user == me)
+                        .map(|g| g.role);
+                    if role.is_none() && !admin {
+                        continue;
+                    }
+                    let f = figures.remove(&a.id).unwrap_or_default();
+                    out.push((a, role, f));
+                }
+                Ok(out)
+            })
+        })
+        .await?;
     let v2 = viewer.clone();
     let files = state
         .db(move |c| {
@@ -143,6 +187,21 @@ pub async fn vault_summary(
             only_in_vault_bytes: files.only_in_vault_bytes,
             trash_count: files.trash,
         },
+        backup_health: health
+            .iter()
+            .map(|(a, role, f)| AccountBackupHealth {
+                id: a.id.to_string(),
+                name: a.display_name.clone(),
+                access: match role {
+                    Some(icv_catalog::AccessRole::Owner) => "owner",
+                    Some(icv_catalog::AccessRole::Viewer) => "viewer",
+                    None => "none",
+                }
+                .into(),
+                status: crate::routes::accounts::status_word(a).into(),
+                health: crate::routes::backup_health::health_view(&state, a, &f.photos),
+            })
+            .collect(),
     };
     let owned_days = rows
         .iter()

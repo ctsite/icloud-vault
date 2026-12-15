@@ -75,6 +75,23 @@ Missing or damaged files are queued to be downloaded again at the next
 sync, as far as they are still in iCloud: photos deleted there exist only
 in your backups.
 
+While the service runs, each sync also checks again some of the account's
+photo and shared-album files that it has not confirmed for 30 days (up to
+500 files or about 8 GB per sync), so every file is read again from time
+to time. The files of iCloud Drive are verified when they are downloaded,
+and not checked again. What these checks found is each account's backup
+health (`backupHealth` in `GET /api/v1/accounts/{id}`): how many files
+were confirmed recently, and which ones are missing or damaged.
+
+A file that is missing or damaged and no longer in iCloud is kept on that
+list until it is back or removed from the vault; the syncs do not check it
+again by themselves. To bring one back, put it
+from your backup at the path the list gives in the account folder
+(`GET /api/v1/accounts/{id}/backup-health/unrecoverable`), and have it
+checked again (`POST /api/v1/accounts/{id}/backup-health/recheck`, the
+account's owner or an administrator): a file that is there and as it was
+written leaves the list.
+
 ## Moving to another host
 
 Stop the old container, copy `data/` and the backup folders to the new host

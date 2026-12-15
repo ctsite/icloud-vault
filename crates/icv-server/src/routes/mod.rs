@@ -4,6 +4,7 @@
 pub mod accounts;
 pub mod activity;
 pub mod albums;
+pub mod backup_health;
 pub mod channels;
 pub mod downloads;
 pub mod files;
@@ -261,6 +262,8 @@ pub fn api() -> OpenApiRouter<AppState> {
         .routes(routes!(folders::dismiss_folder_move))
         .routes(routes!(folders::link_folder))
         .routes(routes!(free_space::free_space_limits))
+        .routes(routes!(backup_health::unrecoverable_files))
+        .routes(routes!(backup_health::recheck_unrecoverable))
         .routes(routes!(free_space::free_space_candidates))
         .routes(routes!(free_space::free_space_dry_run))
         .routes(routes!(free_space::start_free_space_run))

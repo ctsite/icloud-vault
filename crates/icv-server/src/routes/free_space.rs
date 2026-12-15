@@ -167,6 +167,10 @@ pub struct CandidatePage {
     /// Oldest first.
     pub items: Vec<Candidate>,
     pub next: Option<String>,
+    /// The backup health of the account's photos and videos, as its
+    /// summary gives it: shown before choosing; it does not replace the
+    /// checks of each item.
+    pub health: crate::routes::backup_health::BackupHealthView,
 }
 
 fn kind_word(k: icv_catalog::MediaKind) -> &'static str {
@@ -232,6 +236,11 @@ pub async fn free_space_candidates(
         .await?
         .into_iter()
         .collect();
+    let recent = crate::routes::backup_health::recent_since(&state);
+    let id = account.id;
+    let health = state
+        .db(move |c| c.reader()?.account_health(id, recent))
+        .await?;
     let (from, to) = span(&e.items);
     let next = (start + limit < e.items.len()).then(|| (start + limit).to_string());
     Ok(Json(CandidatePage {
@@ -273,6 +282,7 @@ pub async fn free_space_candidates(
             })
             .collect(),
         next,
+        health: crate::routes::backup_health::health_view(&state, &account, &health.photos),
     }))
 }
 

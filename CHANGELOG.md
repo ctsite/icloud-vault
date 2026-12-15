@@ -13,9 +13,35 @@ the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
 ## 0.2.1 - Unreleased
 
-Checking the vault's files again at the end of a sync no longer holds
-up other writes, and never undoes a file written meanwhile. Signing in as
-another user takes a confirmation instead of a password.
+Each iCloud account has a backup health summary: since when every file
+was confirmed, and which ones are missing or damaged. Checking the
+vault's files again at the end of a sync no longer holds up other writes,
+and never undoes a file written meanwhile. Signing in as another user
+takes a confirmation instead of a password.
+
+### Added
+
+- Backup health: for each iCloud account, a summary of what the checks of
+  its files found, without reading the disk again. It says how many files
+  the vault keeps of the account, since when every one of them was found
+  there and as it was written, how many were not confirmed in the last 30
+  days (the next syncs check them), how many could only be compared by
+  their size, and how many a check found missing or damaged: those still
+  in iCloud are downloaded again at the next sync; those no longer there
+  can only come back from a backup of the NAS. The shared albums have a
+  summary of their own, and the syncs now check their files again too,
+  as they do the photos. The files of iCloud Drive are not in it: they are
+  verified when they are downloaded, and not checked again. The API gives
+  the summary with each account, in the vault summary and with the first
+  step of freeing up iCloud storage (`backupHealth`, `health`).
+- The files that can no longer be retrieved from iCloud can be listed,
+  each with its name, date, kind of problem and its path in the account
+  folder, to put it back from a backup of the NAS; then checking them
+  again takes back those that are there and as they were written
+  (`GET /api/v1/accounts/{id}/backup-health/unrecoverable`, `POST
+  /api/v1/accounts/{id}/backup-health/recheck`). Administrators who do not
+  see an account's photos get the counts only, and only the owner and
+  administrators can check again.
 
 ### Fixed
 

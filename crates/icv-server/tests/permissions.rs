@@ -329,6 +329,18 @@ fn table() -> Vec<Route> {
         ),
         route(Method::POST, "/api/v1/accounts/{id}/held/keep", User, None),
         route(Method::GET, "/api/v1/accounts/{id}/held/items", User, None),
+        route(
+            Method::GET,
+            "/api/v1/accounts/{id}/backup-health/unrecoverable",
+            User,
+            None,
+        ),
+        route(
+            Method::POST,
+            "/api/v1/accounts/{id}/backup-health/recheck",
+            User,
+            None,
+        ),
         route(Method::POST, "/api/v1/accounts/{id}/sign-in", User, None),
         route(
             Method::GET,

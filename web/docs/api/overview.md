@@ -5,7 +5,7 @@ it comes from endpoints described elsewhere:
 
 | Part                                  | Source                                                                                                                                                                     |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The summary line and the backup cards | `GET /accounts?scope=manage` ([../api.md](../api.md)), live through `sync.progress`                                                                                        |
+| The summary line and the backup cards | `GET /accounts?scope=manage` ([../api.md](../api.md)), live through `sync.progress`; each account's backup health is its `backupHealth` ([accounts.md](accounts.md))       |
 | Needs attention                       | `GET /notifications?filter=needs_action`: the items that need action, with their title, body and link; and every account `GET /attention` lists that none of them is about |
 | Retry (an account that stopped)       | `POST /accounts/{id}/sync` ([accounts.md](accounts.md))                                                                                                                    |
 | Vault                                 | `GET /vault/summary` (the signed-in user's own accounts)                                                                                                                   |

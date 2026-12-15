@@ -180,8 +180,9 @@ SharedAlbumsSettings = {
   items: number,                 // their items in the vault (not in the trash)
   bytes: number,                 // their files in the account's shared-albums/ folder
   failing: number,               // albums the last sync could not read
-  held: { id: string, name: string | null, since: string, count: number, whole: boolean }[]
+  held: { id: string, name: string | null, since: string, count: number, whole: boolean }[],
   // name: null for those who do not see the account's photos
+  health: BackupHealth,          // (addition 2026-12-15) their files' backup health, apart from the photos (accounts.md, "Backup health")
 }
 ```
 

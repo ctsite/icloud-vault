@@ -532,17 +532,23 @@ that is `403 auth.forbidden`.
   heldCount: number | null,          // mirror mode: deletions waiting for a decision
   files: AccountFiles | null,        // the backup of iCloud Drive; null for those who do not see its files (docs/api/accounts.md)
   fileViewers: string[],             // ids of the viewers who see the files too
-  folderMove: { cause, state, reason: string | null } | null   // (addition 2026-12-04) a move of its folders (docs/api/accounts.md, "The account folder")
+  folderMove: { cause, state, reason: string | null } | null,  // (addition 2026-12-04) a move of its folders (docs/api/accounts.md, "The account folder")
+  backupHealth: BackupHealth         // (addition 2026-12-15) its photos and videos: how recently confirmed, what is missing (docs/api/accounts.md, "Backup health")
 }
 ```
 
 One account in full, its sync, history, settings and viewers:
 [docs/api/accounts.md](api/accounts.md).
 
-`GET /vault/summary` → `200 { freedBytes, onlyInVaultCount, trashCount, trashDays, files }`
+`GET /vault/summary` → `200 { freedBytes, onlyInVaultCount, trashCount, trashDays, files, backupHealth }`
 for the accounts the user owns. `files` (addition) is `{ onlyInVaultCount,
 onlyInVaultBytes, trashCount }` of their files ([api/files.md](api/files.md));
-the vault page shows "Files only in the vault" from it. `trashDays` (addition) is the instance's
+the vault page shows "Files only in the vault" from it. `backupHealth`
+(addition 2026-12-15) is one row per account whose photos the user sees,
+and for administrators per account (`access: 'none'` where they do not see
+its photos): `{ id, name, access: 'owner' | 'viewer' | 'none', status,
+health: BackupHealth }` ([api/accounts.md](api/accounts.md), "Backup
+health"). `trashDays` (addition) is the instance's
 trash period: how long removed photos wait in the vault's trash before they
 are deleted from the NAS ([api/trash.md](api/trash.md), which also says how
 the figures follow the trash).

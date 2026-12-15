@@ -2,6 +2,21 @@
 // (Vault for iCloud 0.2.0). Do not edit; run `npm run api:types`.
 /* eslint-disable */
 
+/** One account's backup health, for the overview and the vault page. */
+export type AccountBackupHealth = {
+  id: string
+  name: string
+  /** `owner`, `viewer` or `none` (an administrator who manages it
+   * without seeing its photos). */
+  access: string
+  /** The account's state, as in its summary (`disabled` when turned
+   * off). */
+  status: string
+  /** Its photos and videos (the shared albums are in the account's
+   * `sharedAlbums.health`). */
+  health: BackupHealth
+}
+
 /** Changes to an account; missing fields stay. */
 export type AccountChange = {
   /** 1 to 100 characters. */
@@ -134,6 +149,10 @@ export type AccountSummary = {
   /** The ids of the viewers who see the files too. */
   fileViewers: string[]
   folderMove?: null | FolderMoveBrief
+  /** Its photos and videos in the vault: how recently they were
+   * confirmed and what checks found missing or damaged (figures only;
+   * the shared albums are in the account's `sharedAlbums.health`). */
+  backupHealth: BackupHealth
 }
 
 /** One account's share of the vault. */
@@ -530,6 +549,47 @@ export type BackupFolderView = {
   template: string
 }
 
+/** One group of an account's written files in figures. */
+export type BackupHealth = {
+  /** The conclusion, the first that applies: `lost` (some files can no
+   * longer be retrieved from iCloud), `disabled` (the account is
+   * turned off: nothing is checked), `first_sync` (no sync finished
+   * yet), `checking` (some files were not confirmed within
+   * `recheckDays`; the next syncs go on), `ok`. Files waiting for a
+   * download do not change it. */
+  state: string
+  /** A file confirmed within this many days counts as recently
+   * confirmed; a sync checks again those confirmed longer ago. */
+  recheckDays: number
+  /** Files in the figures: `recentlyConfirmed + notRecentlyConfirmed +
+   * awaitingDownload + unrecoverable`. */
+  files: number
+  /** Every file without a problem was confirmed at least once since
+   * then (the oldest last confirmation). Null while some file was never
+   * confirmed, or there is none. */
+  fullyConfirmedAt?: string | null
+  /** Confirmed within `recheckDays`. */
+  recentlyConfirmed: number
+  /** Not confirmed within `recheckDays` (or never): the next syncs check
+   * them. */
+  notRecentlyConfirmed: number
+  /** Of the files without a problem, those without a recorded SHA-256: a
+   * check compares their size only. */
+  sizeOnly: number
+  /** Missing or damaged, and iCloud still has them: the next sync
+   * downloads them again. */
+  awaitingDownload: number
+  /** Missing or damaged, and no longer in iCloud (or in a shared album
+   * no longer shared with the account): only a backup of the NAS can
+   * bring them back. */
+  unrecoverable: number
+  /** When the newest of the problems still there was found. */
+  lastFoundAt?: string | null
+  /** Always false: the figures do not cover the backup of iCloud Drive,
+   * whose files are verified when downloaded and not checked again. */
+  coversDriveFiles: boolean
+}
+
 /** An allowed backup root and its disk. */
 export type BackupRoot = {
   path: string
@@ -627,6 +687,10 @@ export type CandidatePage = {
   /** Oldest first. */
   items: Candidate[]
   next?: string | null
+  /** The backup health of the account's photos and videos, as its
+   * summary gives it: shown before choosing; it does not replace the
+   * checks of each item. */
+  health: BackupHealth
 }
 
 /** A certificate and key to check. */
@@ -2390,6 +2454,26 @@ export type PurgeResult = {
   purged: number
 }
 
+/** What checking the files again found. */
+export type RecheckResult = {
+  /** Files read this time. */
+  checked: number
+  /** There and as written: they leave the list. */
+  confirmed: number
+  /** Still missing or damaged. */
+  stillUnrecoverable: number
+  /** Missing or damaged, but iCloud has them again: the next sync
+   * downloads them. */
+  requeued: number
+  /** Could not be read (no clear answer): left as they were. */
+  unreadable: number
+  /** Changed while they were read: left as the change made them. */
+  changed: number
+  /** Files of the list not checked this time (over the limit of one
+   * request): ask again. */
+  remaining: number
+}
+
 /** Recovery codes, shown once. Each signs in once instead of a code. */
 export type RecoveryCodes = {
   recoveryCodes: string[]
@@ -2818,6 +2902,8 @@ export type SharedAlbumsSettingsView = {
   /** Albums whose deletions wait for someone to confirm or keep them
    * (`/shared-albums/{id}/held/confirm`, `…/keep`). */
   held: SharedAlbumHeldView[]
+  /** The backup health of their files, apart from the account's photos. */
+  health: BackupHealth
 }
 
 /** A shared album in the album list. */
@@ -3246,6 +3332,60 @@ export type TrashRowView = FileItemView & {
   bytes: number
 }
 
+/** A file that can no longer be retrieved from iCloud. */
+export type UnrecoverableFile = {
+  fileId: string
+  /** Its item (null when it has none any more). */
+  assetId?: string | null
+  /** `missing`, `size` or `hash`. */
+  kind: string
+  /** When the problem was first found. */
+  foundAt: string
+  /** The size it was written with. */
+  bytes?: number | null
+  /** `photo`, `video` or `unknown`. */
+  mediaKind: string
+  /** In the hidden area, which is closed: the name, path, date and
+   * thumbnail are left out until the password is entered again. */
+  hidden: boolean
+  fileName?: string | null
+  takenAt?: string | null
+  /** Where to put it back: relative to `folder`. */
+  path?: string | null
+  /** Null when there is none (yet), or the item is hidden. */
+  thumbnail?: string | null
+}
+
+/** How many files have one kind of problem. */
+export type UnrecoverableKind = {
+  /** `missing` (not there), `size` (not the size it was written with)
+   * or `hash` (not the content it was written with). */
+  kind: string
+  count: number
+  /** Of those, files of photos and of videos. */
+  photos: number
+  videos: number
+  lastFoundAt?: string | null
+}
+
+/** The files of a group of an account that can no longer be retrieved
+ * from iCloud. */
+export type UnrecoverableList = {
+  /** `photos` or `shared_albums`. */
+  group: string
+  /** The account folder the paths are relative to (the photos folder of
+   * an account with the older layout). */
+  folder: string
+  /** Each kind of problem, also when none. */
+  kinds: UnrecoverableKind[]
+  /** The user manages the account without seeing its photos: only the
+   * kinds, no names, paths or thumbnails (`items` is empty). */
+  contentHidden: boolean
+  /** The most recently found first. */
+  items: UnrecoverableFile[]
+  next?: string | null
+}
+
 /** How the service looks for new versions (the check itself comes later). */
 export type UpdateCheckSettings = {
   /** Look for new versions when administrators open the website. */
@@ -3408,6 +3548,10 @@ export type VaultSummary = {
   /** The files (the backup of iCloud Drive) of the accounts the user
    * owns. */
   files: VaultFiles
+  /** The backup health of every account whose photos the user sees,
+   * and for administrators of every account (`access: none` where they
+   * do not see its photos): figures only. */
+  backupHealth: AccountBackupHealth[]
 }
 
 /** A version. */
@@ -3577,6 +3721,8 @@ export const serverOperations = [
   'GET /api/v1/accounts/{id}',
   'DELETE /api/v1/accounts/{id}',
   'PATCH /api/v1/accounts/{id}',
+  'POST /api/v1/accounts/{id}/backup-health/recheck',
+  'GET /api/v1/accounts/{id}/backup-health/unrecoverable',
   'GET /api/v1/accounts/{id}/failures',
   'POST /api/v1/accounts/{id}/failures/retry',
   'GET /api/v1/accounts/{id}/files',
