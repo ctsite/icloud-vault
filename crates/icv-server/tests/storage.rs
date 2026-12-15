@@ -25,6 +25,7 @@ struct World {
     ann: Client,
     ann_id: i64,
     bob: Client,
+    bob_id: i64,
     cat: Client,
     alpha: i64,
     gamma: i64,
@@ -136,6 +137,7 @@ async fn world() -> World {
         ann,
         ann_id,
         bob,
+        bob_id,
         cat,
         alpha,
         gamma,
@@ -298,6 +300,29 @@ async fn the_overview_groups_the_folders_by_disk_and_forecasts_each() {
         json!([{"id": w.gamma.to_string(), "name": "Gamma"}])
     );
     assert_eq!(r.body["disks"][1]["state"], "ok");
+    // Which disk was full is not recorded: Alpha's is marked on the one of
+    // its disks with the least free.
+    raw(&w.t)
+        .execute(
+            "UPDATE accounts SET status = 'error', status_code = 'sync.disk_full' WHERE id = ?1",
+            [w.alpha],
+        )
+        .unwrap();
+    w.disks.set_free(2, 100 * GB as u64);
+    let r = w.root.get("/api/v1/storage").await;
+    let full: Vec<&Value> = r.body["disks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["fullAccounts"])
+        .collect();
+    assert_eq!(
+        full,
+        [
+            &json!([{"id": w.gamma.to_string(), "name": "Gamma"}]),
+            &json!([{"id": w.alpha.to_string(), "name": "Alpha"}]),
+        ]
+    );
     // Only administrators.
     for c in [&w.ann, &w.cat] {
         assert_eq!(c.get("/api/v1/storage").await.status, 403);
@@ -483,6 +508,14 @@ async fn told(c: &Client, n: usize) -> Vec<Value> {
 #[tokio::test]
 async fn a_disk_running_low_is_told_once_per_threshold() {
     let w = world().await;
+    // Bob's Delta has its folder on disk 1 too, outside the roots.
+    w.disks
+        .mount("/elsewhere", 1, 1_000 * GB as u64, 400 * GB as u64);
+    let delta = "/elsewhere/bob/delta/photos";
+    account(&w.t, w.bob_id, "Delta", delta);
+    let cache = w.t.dir.path().join("cache").display().to_string();
+    let data = w.t.dir.path().display().to_string();
+    let disk_one = json!(["/icloud", delta, cache, data]);
     // Nothing yet: 133 days and 270 days.
     tokio::time::sleep(Duration::from_millis(400)).await;
     for c in [&w.root, &w.ada, &w.ann, &w.bob, &w.cat] {
@@ -511,6 +544,7 @@ async fn a_disk_running_low_is_told_once_per_threshold() {
         ("audience", json!("administrators")),
         ("threshold", json!("month")),
         ("path", json!("/icloud")),
+        ("paths", disk_one.clone()),
         ("days", json!(20)),
         ("freeBytes", gb(60)),
         ("dailyBytes", gb(3)),
@@ -534,6 +568,16 @@ async fn a_disk_running_low_is_told_once_per_threshold() {
     assert_eq!(a["link"], json!({"kind": "vault"}));
     assert_eq!(a["needsAction"], false);
     assert_eq!(a["args"]["audience"], "owner");
+    // Only the folders she is shown: not the cache, the data folder or
+    // Bob's folder on the same disk.
+    assert_eq!(
+        (&a["args"]["path"], &a["args"]["paths"]),
+        (&json!("/icloud"), &json!(["/icloud"]))
+    );
+    assert_eq!(
+        (&a["args"]["days"], &a["args"]["dailyBytes"]),
+        (&json!(20), &gb(3))
+    );
     assert_eq!(a["args"]["count"], 2);
     assert_eq!(a["args"]["usedBytes"], gb(150));
     assert_eq!(
@@ -543,10 +587,18 @@ async fn a_disk_running_low_is_told_once_per_threshold() {
             {"id": w.gamma.to_string(), "name": "Gamma", "usedBytes": 50 * GB},
         ])
     );
-    // Not those with nothing on it, nor viewers.
-    for c in [&w.bob, &w.cat] {
-        assert!(running_low(c).await.is_empty());
-    }
+    // Bob, by his own folder.
+    let b = told(&w.bob, 1).await;
+    assert_eq!(
+        (&b[0]["args"]["path"], &b[0]["args"]["paths"]),
+        (&json!(delta), &json!([delta]))
+    );
+    assert_eq!(
+        (&b[0]["args"]["account"], &b[0]["args"]["usedBytes"]),
+        (&json!("Delta"), &json!(0))
+    );
+    // Not viewers.
+    assert!(running_low(&w.cat).await.is_empty());
     // Once: looking again tells nothing new.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(running_low(&w.root).await.len(), 1);
@@ -564,9 +616,7 @@ async fn a_disk_running_low_is_told_once_per_threshold() {
     let attention = w.root.get("/api/v1/attention").await;
     assert_eq!(
         attention.body["storage"],
-        json!([{"path": "/icloud", "paths": ["/icloud",
-            w.t.dir.path().join("cache").display().to_string(),
-            w.t.dir.path().display().to_string()], "days": 5}])
+        json!([{"path": "/icloud", "paths": disk_one, "days": 5}])
     );
     assert_eq!(
         w.ann.get("/api/v1/attention").await.body["storage"],
@@ -586,10 +636,12 @@ async fn a_disk_running_low_is_told_once_per_threshold() {
     })
     .await;
     assert!(settled);
-    assert_eq!(
-        w.ann.get("/api/v1/notifications").await.body["needsActionCount"],
-        0
-    );
+    for c in [&w.ann, &w.bob] {
+        assert_eq!(
+            c.get("/api/v1/notifications").await.body["needsActionCount"],
+            0
+        );
+    }
     w.disks.set_free(1, 60 * GB as u64);
     let n = told(&w.root, 3).await;
     assert_eq!(n[0]["args"]["threshold"], "month");
@@ -609,8 +661,9 @@ async fn a_disk_running_low_is_told_once_per_threshold() {
         "{freeBytes} free. You can empty the trash, move thumbnails and previews to another \
          disk, or use a larger disk."
     );
-    let b = told(&w.bob, 1).await;
+    let b = told(&w.bob, 4).await;
     assert_eq!(b[0]["args"]["account"], "Bravo");
+    assert_eq!(b[0]["args"]["paths"], json!(["/vol2"]));
     assert_eq!(
         b[0]["body"],
         "Your account \"{account}\" is on this disk and uses {usedBytes}. The disk has \
@@ -622,4 +675,110 @@ async fn a_disk_running_low_is_told_once_per_threshold() {
     assert_eq!(a[0]["args"]["path"], "/vol2");
     assert_eq!(a[0]["args"]["usedBytes"], gb(20));
     assert!(running_low(&w.cat).await.is_empty());
+}
+
+/// Bytes of the regular files under `dir`.
+fn tree_bytes(dir: &std::path::Path) -> i64 {
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let t = e.file_type().unwrap();
+            if t.is_dir() {
+                stack.push(e.path());
+            } else if t.is_file() {
+                total += i64::try_from(e.metadata().unwrap().len()).unwrap();
+            }
+        }
+    }
+    total
+}
+
+#[tokio::test]
+async fn the_figures_are_the_bytes_a_sync_wrote_and_a_purge_removed() {
+    use icv_testkit::{AppleAccount, Fake};
+    let fake = Fake::start();
+    fake.add_photos(0, 6);
+    fake.add_apple_account(AppleAccount::new("ann@example.invalid", "apple password 1"));
+    let t = TestServer::with_fake(&fake, |_| {}).await;
+    let root = t.setup().await;
+    let (ann, _) = t.user(&root, "ann", "user").await;
+    let account = link_account(
+        &t,
+        &fake,
+        &ann,
+        "ann@example.invalid",
+        "apple password 1",
+        json!({}),
+    )
+    .await;
+    settled(&ann, &account, "ok").await;
+    let a = t
+        .catalog
+        .reader()
+        .unwrap()
+        .account(icv_catalog::AccountId::new(account.parse().unwrap()))
+        .unwrap()
+        .unwrap();
+    let photos_dir = std::path::PathBuf::from(&a.backup_dir);
+    let cache_dir = t.dir.path().join("cache");
+    let figures = || async {
+        let r = root.get("/api/v1/storage").await;
+        assert_eq!(r.status, 200, "{}", r.text);
+        let d = &r.body["disks"][0];
+        (
+            d["photosBytes"].as_i64().unwrap(),
+            d["cacheBytes"].as_i64().unwrap(),
+        )
+    };
+    let (photos, cache) = figures().await;
+    assert!(photos > 0);
+    assert_eq!(photos, tree_bytes(&photos_dir));
+    assert_eq!(cache, tree_bytes(&cache_dir));
+    // The daily figures say the same.
+    let ledger = |kind: &str| -> i64 {
+        raw(&t)
+            .query_row(
+                "SELECT coalesce(sum(added - removed), 0) FROM storage_days WHERE kind = ?1",
+                [kind],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!((ledger("originals"), ledger("cache")), (photos, cache));
+
+    // Two items removed from the vault and cleared from the trash.
+    let r = ann.get("/api/v1/library/assets?limit=500").await;
+    let pick: Vec<String> = r.body["items"].as_array().unwrap()[..2]
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_owned())
+        .collect();
+    let r = ann
+        .post("/api/v1/library/remove", json!({"ids": pick}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let r = ann.get("/api/v1/storage").await;
+    assert_eq!(r.status, 403);
+    let trash = root.get("/api/v1/storage").await.body["disks"][0]["trashBytes"]
+        .as_i64()
+        .unwrap();
+    assert!(trash > 0);
+    let r = ann
+        .post("/api/v1/library/purge", json!({"ids": pick}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let gone = eventually(Duration::from_secs(10), || async {
+        let (p, _) = figures().await;
+        p < photos
+    })
+    .await;
+    assert!(gone);
+    let (after, cache_after) = figures().await;
+    assert_eq!(after, tree_bytes(&photos_dir));
+    assert_eq!(cache_after, tree_bytes(&cache_dir));
+    assert_eq!(photos - after + (cache - cache_after), trash);
+    assert_eq!((ledger("originals"), ledger("cache")), (after, cache_after));
 }

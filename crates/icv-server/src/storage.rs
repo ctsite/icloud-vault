@@ -340,8 +340,8 @@ pub struct Disk {
     pub total: u64,
     pub free: u64,
     pub bytes: Kinds,
-    /// What emptying the trash of its accounts would free (photos on the
-    /// disk of their photos folder, files on that of their files folder).
+    /// What emptying the trash of its accounts would free on it (each kind
+    /// of file where that kind is kept); 0 when not asked for.
     pub trash: i64,
     /// Each day's growth of the vault's files on it, oldest first.
     pub growth: Vec<i64>,
@@ -350,9 +350,9 @@ pub struct Disk {
     pub forecast: Forecast,
     /// Accounts with a folder on it or bytes of the cache on it, by name.
     pub accounts: Vec<DiskAccount>,
-    /// Accounts with a folder on it whose last sync stopped because the
-    /// disk was full.
-    pub full: Vec<AccountId>,
+    /// Accounts (and their names) whose last sync stopped because a disk
+    /// was full, this one the fullest of those they write to.
+    pub full: Vec<(AccountId, String)>,
 }
 
 impl Disk {
@@ -422,8 +422,9 @@ struct Inputs {
     since: Option<i64>,
 }
 
-/// The disks now.
-pub(crate) async fn disks(state: &AppState) -> ApiResult<Disks> {
+/// The disks now; with `trash`, what the trash takes on each (which takes
+/// longer to sum up), otherwise 0.
+pub(crate) async fn disks(state: &AppState, trash: bool) -> ApiResult<Disks> {
     let roots = crate::routes::vault::roots(state).await?;
     let today = state.now_ms().div_euclid(DAY_MS);
     let from = today - (WINDOW_DAYS - 1);
@@ -432,7 +433,7 @@ pub(crate) async fn disks(state: &AppState) -> ApiResult<Disks> {
             c.reader()?.consistent(|r| {
                 Ok((
                     r.accounts()?,
-                    r.storage_usage()?,
+                    r.storage_usage(trash)?,
                     r.storage_days(from)?,
                     r.storage_since_day()?,
                 ))
@@ -463,7 +464,7 @@ struct Building {
     accounts: BTreeMap<AccountId, DiskAccount>,
     /// The first day any of its accounts counts from.
     since: Option<i64>,
-    full: Vec<AccountId>,
+    full: Vec<(AccountId, String)>,
 }
 
 /// Groups the folders by disk and adds up what is on each.
@@ -566,6 +567,19 @@ fn group(opts: &StorageOptions, x: Inputs) -> Disks {
         let full = a.enabled
             && a.status == AccountStatus::Error
             && a.status_code.as_deref() == Some("sync.disk_full");
+        // The sync does not say which disk was full: the one of those it
+        // writes to with the least free.
+        if full
+            && let Some(device) = at
+                .iter()
+                .flatten()
+                .filter_map(|d| disks.get(d).map(|b| (b.probe.free, *d)))
+                .min()
+                .map(|(_, d)| d)
+            && let Some(b) = disks.get_mut(&device)
+        {
+            b.full.push((a.id, a.display_name.clone()));
+        }
         for kind in StorageKind::ALL {
             let Some(device) = at[kind_index(*kind)] else {
                 continue;
@@ -579,11 +593,7 @@ fn group(opts: &StorageOptions, x: Inputs) -> Disks {
                 continue;
             }
             *b.bytes.slot(*kind) += bytes;
-            match *kind {
-                StorageKind::Originals => b.trash += usage.trash,
-                StorageKind::Drive => b.trash += usage.drive_trash,
-                _ => {}
-            }
+            b.trash += usage.trash.get(*kind);
             b.since = Some(b.since.map_or(linked, |s| s.min(linked)));
             let entry = b.accounts.entry(a.id).or_insert_with(|| DiskAccount {
                 account: a.id,
@@ -596,9 +606,6 @@ fn group(opts: &StorageOptions, x: Inputs) -> Disks {
             });
             entry.here[kind_index(*kind)] = true;
             *entry.bytes.slot(*kind) += bytes;
-            if full && folder && !b.full.contains(&a.id) {
-                b.full.push(a.id);
-            }
         }
     }
     for d in &x.days {
@@ -773,7 +780,7 @@ impl Level {
 /// Looks at the disks: tells of those that crossed a threshold, and puts
 /// away the notices of those back above it.
 async fn check(state: &AppState) -> ApiResult<()> {
-    let now_disks = disks(state).await?;
+    let now_disks = disks(state, false).await?;
     let before: Alerts = state
         .db(|c| c.reader()?.server_state::<Alerts>(ALERTS))
         .await?
@@ -819,7 +826,7 @@ async fn check(state: &AppState) -> ApiResult<()> {
         }
     }
     if !tell.is_empty() {
-        send(state, &tell).await?;
+        send(state, &now_disks, &tell).await?;
     }
     if !settle.is_empty() {
         let now = state.now_ms();
@@ -848,61 +855,75 @@ async fn check(state: &AppState) -> ApiResult<()> {
     Ok(())
 }
 
-/// The title of a notice: the days left, or the share free.
-fn titled(d: &Disk) -> Notice {
-    match d.forecast.days() {
+/// How a notice reads: the days left in its title (under
+/// [`MONTH_DAYS`]), or the share free and, when there is one, the estimate
+/// in its body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// Days left in the title.
+    Days,
+    /// The share free in the title, the estimate in the body.
+    PercentGrowing,
+    /// The share free in the title, no estimate.
+    PercentStill,
+}
+
+/// The title of a notice, and how its body reads.
+fn titled(d: &Disk) -> (Notice, Reading) {
+    let days = d.forecast.days();
+    let (mut n, reading) = match days {
         Some(days) if days < MONTH_DAYS => {
             let title = match days {
                 0 => m::NOTE_STORAGE_TODAY_TITLE,
                 1 => m::NOTE_STORAGE_ONE_DAY_TITLE,
                 _ => m::NOTE_STORAGE_DAYS_TITLE,
             };
-            Notice::new(title, None).arg("days", days)
+            (Notice::new(title, None), Reading::Days)
         }
-        _ => Notice::new(m::NOTE_STORAGE_PERCENT_TITLE, None)
-            .arg("percent", d.free_percent().floor() as i64),
+        _ => (
+            Notice::new(m::NOTE_STORAGE_PERCENT_TITLE, None)
+                .arg("percent", d.free_percent().floor() as i64),
+            if days.is_some() {
+                Reading::PercentGrowing
+            } else {
+                Reading::PercentStill
+            },
+        ),
+    };
+    if let Forecast::Estimate { days, daily_bytes } = d.forecast {
+        n = n.arg("days", days).arg("dailyBytes", daily_bytes);
     }
+    (n, reading)
 }
 
 /// The notice for administrators.
 fn for_administrators(d: &Disk, t: Threshold) -> Notice {
-    let growing = match d.forecast {
-        Forecast::Estimate { daily_bytes, .. } => Some(daily_bytes),
-        _ => None,
-    };
-    let mut n = titled(d);
-    let body = if growing.is_some() {
-        m::NOTE_STORAGE_ADMIN_BODY
-    } else {
-        m::NOTE_STORAGE_ADMIN_STILL_BODY
+    let (mut n, reading) = titled(d);
+    let body = match reading {
+        Reading::Days => m::NOTE_STORAGE_ADMIN_BODY,
+        Reading::PercentGrowing => m::NOTE_STORAGE_ADMIN_PERCENT_BODY,
+        Reading::PercentStill => m::NOTE_STORAGE_ADMIN_STILL_BODY,
     };
     n.body = Some(body.text().to_owned());
-    let mut n = common_args(n, d, t, "administrators");
-    if let Some(daily) = growing {
-        n = n.arg("dailyBytes", daily);
-    }
-    n
+    let paths: Vec<&str> = d.paths.iter().map(|(p, _)| p.as_str()).collect();
+    common_args(n, d, t, "administrators", &paths)
 }
 
-/// The notice for an owner whose accounts `mine` have folders on the disk.
-fn for_owner(d: &Disk, t: Threshold, mine: &[&DiskAccount]) -> Notice {
-    let growing = match d.forecast {
-        Forecast::Estimate { daily_bytes, .. } => Some(daily_bytes),
-        _ => None,
-    };
+/// The notice for an owner whose accounts `mine` have folders on the
+/// disk, named by `paths` (those the owner is shown, see [`shown_paths`]).
+fn for_owner(d: &Disk, t: Threshold, mine: &[&DiskAccount], paths: &[&str]) -> Notice {
     let one = mine.len() == 1;
-    let mut n = titled(d);
-    let body = match (one, growing.is_some()) {
-        (true, true) => m::NOTE_STORAGE_OWNER_BODY,
-        (true, false) => m::NOTE_STORAGE_OWNER_STILL_BODY,
-        (false, true) => m::NOTE_STORAGE_OWNER_MANY_BODY,
-        (false, false) => m::NOTE_STORAGE_OWNER_MANY_STILL_BODY,
+    let (mut n, reading) = titled(d);
+    let body = match (one, reading) {
+        (true, Reading::Days) => m::NOTE_STORAGE_OWNER_BODY,
+        (true, Reading::PercentGrowing) => m::NOTE_STORAGE_OWNER_PERCENT_BODY,
+        (true, Reading::PercentStill) => m::NOTE_STORAGE_OWNER_STILL_BODY,
+        (false, Reading::Days) => m::NOTE_STORAGE_OWNER_MANY_BODY,
+        (false, Reading::PercentGrowing) => m::NOTE_STORAGE_OWNER_MANY_PERCENT_BODY,
+        (false, Reading::PercentStill) => m::NOTE_STORAGE_OWNER_MANY_STILL_BODY,
     };
     n.body = Some(body.text().to_owned());
-    let mut n = common_args(n, d, t, "owner");
-    if let Some(daily) = growing {
-        n = n.arg("dailyBytes", daily);
-    }
+    let mut n = common_args(n, d, t, "owner", paths);
     let used: i64 = mine.iter().map(|a| a.bytes.backup()).sum();
     if one {
         n = n.arg("account", mine[0].name.as_str());
@@ -923,25 +944,72 @@ fn for_owner(d: &Disk, t: Threshold, mine: &[&DiskAccount]) -> Notice {
     )
 }
 
-fn common_args(n: Notice, d: &Disk, t: Threshold, audience: &str) -> Notice {
+fn common_args(n: Notice, d: &Disk, t: Threshold, audience: &str, paths: &[&str]) -> Notice {
     n.arg("audience", audience)
         .arg("threshold", t.word())
-        .arg("path", d.path())
+        .arg("path", paths.first().copied().unwrap_or(""))
         .arg(
             "paths",
-            Value::Array(
-                d.paths
-                    .iter()
-                    .map(|(p, _)| Value::from(p.as_str()))
-                    .collect(),
-            ),
+            Value::Array(paths.iter().map(|p| Value::from(*p)).collect()),
         )
         .arg("freeBytes", d.free)
 }
 
+/// The paths a person is shown for an account's `folders`: the backup
+/// root each is under or, only to its owner, the folder itself outside
+/// the roots (by the account folder when it is in one). A path is always
+/// one of the disk's.
+pub(crate) fn shown_paths(
+    roots: &[PathBuf],
+    account: &Account,
+    folders: &[PathBuf],
+    owner: bool,
+    out: &mut BTreeSet<String>,
+) {
+    for f in folders {
+        match roots.iter().find(|r| f.starts_with(r)) {
+            Some(r) => {
+                out.insert(r.display().to_string());
+            }
+            None if owner => {
+                let shown = account
+                    .base_dir
+                    .as_deref()
+                    .map(PathBuf::from)
+                    .filter(|b| f.starts_with(b))
+                    .unwrap_or_else(|| f.clone());
+                out.insert(shown.display().to_string());
+            }
+            None => {}
+        }
+    }
+}
+
+/// The folders of `a` on the disk: its photos, shared albums and files,
+/// those of `kinds` (photos, shared albums, files) only.
+pub(crate) fn folders_here(account: &Account, a: &DiskAccount, kinds: [bool; 3]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if kinds[0] && a.photos_here() {
+        out.push(PathBuf::from(&account.backup_dir));
+    }
+    if kinds[1]
+        && a.shared_albums_here()
+        && let Some(dir) = account.shared_albums_dir()
+    {
+        out.push(PathBuf::from(dir));
+    }
+    if kinds[2]
+        && a.files_here()
+        && let Some(dir) = &account.files_dir
+    {
+        out.push(PathBuf::from(dir));
+    }
+    out
+}
+
 /// Tells the administrators (the full figures) and each other owner of an
-/// account with a folder on the disk (their accounts only).
-async fn send(state: &AppState, tell: &[(&Disk, Threshold)]) -> ApiResult<()> {
+/// account with a folder on the disk (their accounts and paths only).
+async fn send(state: &AppState, all: &Disks, tell: &[(&Disk, Threshold)]) -> ApiResult<()> {
     let users = state.db(|c| c.reader()?.users()).await?;
     let admins: Vec<UserId> = users
         .iter()
@@ -963,9 +1031,18 @@ async fn send(state: &AppState, tell: &[(&Disk, Threshold)]) -> ApiResult<()> {
                 .iter()
                 .find(|u| u.id == owner)
                 .is_some_and(|u| !u.disabled && !u.role.is_admin());
-            if told {
-                out.push((owner, for_owner(d, *t, &mine).to_value()));
+            if !told {
+                continue;
             }
+            let mut paths = BTreeSet::new();
+            for a in &mine {
+                if let Some(acct) = all.accounts.iter().find(|x| x.id == a.account) {
+                    let folders = folders_here(acct, a, [true; 3]);
+                    shown_paths(&all.roots, acct, &folders, true, &mut paths);
+                }
+            }
+            let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+            out.push((owner, for_owner(d, *t, &mine, &paths).to_value()));
         }
     }
     let now = state.now_ms();
@@ -1107,5 +1184,99 @@ mod tests {
         // Never below zero (sizes recorded larger than on the disk).
         d.bytes.photos = 900;
         assert_eq!(d.other(), 0);
+    }
+
+    #[test]
+    fn a_notice_says_the_days_or_the_share_free_and_then_the_estimate() {
+        let estimate = |days| Forecast::Estimate {
+            days,
+            daily_bytes: 7,
+        };
+        let args = |n: &Notice| n.to_value()["args"].clone();
+        // Under 30 days: the days in the title.
+        let n = for_administrators(&disk(1_000, 140, estimate(20)), Threshold::Month);
+        assert_eq!(n.title, m::NOTE_STORAGE_DAYS_TITLE.text());
+        assert_eq!(n.body.as_deref(), Some(m::NOTE_STORAGE_ADMIN_BODY.text()));
+        assert_eq!(
+            (&args(&n)["days"], &args(&n)["dailyBytes"]),
+            (&json!(20), &json!(7))
+        );
+        let n = for_administrators(&disk(1_000, 7, estimate(1)), Threshold::Week);
+        assert_eq!(n.title, m::NOTE_STORAGE_ONE_DAY_TITLE.text());
+        let n = for_administrators(&disk(1_000, 3, estimate(0)), Threshold::Week);
+        assert_eq!(n.title, m::NOTE_STORAGE_TODAY_TITLE.text());
+        // Under 5% free with 41 days left: the share in the title, the
+        // estimate in the body.
+        let n = for_administrators(&disk(1_000, 41, estimate(41)), Threshold::Month);
+        assert_eq!(n.title, m::NOTE_STORAGE_PERCENT_TITLE.text());
+        assert_eq!(
+            n.body.as_deref(),
+            Some(m::NOTE_STORAGE_ADMIN_PERCENT_BODY.text())
+        );
+        assert_eq!(
+            (&args(&n)["percent"], &args(&n)["days"]),
+            (&json!(4), &json!(41))
+        );
+        // Without an estimate: neither days nor growth.
+        let n = for_administrators(
+            &disk(1_000, 41, Forecast::NoGrowth { daily_bytes: -3 }),
+            Threshold::Month,
+        );
+        assert_eq!(
+            n.body.as_deref(),
+            Some(m::NOTE_STORAGE_ADMIN_STILL_BODY.text())
+        );
+        assert!(args(&n).get("days").is_none() && args(&n).get("dailyBytes").is_none());
+        // The owner's, for one account or several, named by their paths.
+        let a = |id: i64, name: &str| DiskAccount {
+            account: AccountId::new(id),
+            name: name.into(),
+            owner: None,
+            disabled: false,
+            here: [true, false, false, false],
+            bytes: Kinds {
+                photos: 10,
+                shared_albums: 0,
+                files: 0,
+                cache: 5,
+            },
+            growth: Vec::new(),
+        };
+        let (one, two) = (a(1, "Alpha"), a(2, "Gamma"));
+        let d = disk(1_000, 41, estimate(41));
+        let n = for_owner(&d, Threshold::Month, &[&one], &["/icloud"]);
+        assert_eq!(
+            n.body.as_deref(),
+            Some(m::NOTE_STORAGE_OWNER_PERCENT_BODY.text())
+        );
+        assert_eq!(args(&n)["account"], "Alpha");
+        assert_eq!(args(&n)["usedBytes"], 10);
+        let n = for_owner(&d, Threshold::Month, &[&one, &two], &["/elsewhere"]);
+        assert_eq!(
+            n.body.as_deref(),
+            Some(m::NOTE_STORAGE_OWNER_MANY_PERCENT_BODY.text())
+        );
+        assert_eq!(
+            (&args(&n)["path"], &args(&n)["paths"]),
+            (&json!("/elsewhere"), &json!(["/elsewhere"]))
+        );
+        assert_eq!(args(&n)["usedBytes"], 20);
+        let d = disk(1_000, 140, estimate(20));
+        let n = for_owner(&d, Threshold::Month, &[&one, &two], &["/icloud"]);
+        assert_eq!(
+            n.body.as_deref(),
+            Some(m::NOTE_STORAGE_OWNER_MANY_BODY.text())
+        );
+        let d = disk(1_000, 40, Forecast::NoGrowth { daily_bytes: 0 });
+        let n = for_owner(&d, Threshold::Month, &[&one], &["/icloud"]);
+        assert_eq!(
+            n.body.as_deref(),
+            Some(m::NOTE_STORAGE_OWNER_STILL_BODY.text())
+        );
+        let n = for_owner(&d, Threshold::Month, &[&one, &two], &["/icloud"]);
+        assert_eq!(
+            n.body.as_deref(),
+            Some(m::NOTE_STORAGE_OWNER_MANY_STILL_BODY.text())
+        );
     }
 }

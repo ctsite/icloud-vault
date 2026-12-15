@@ -77,6 +77,8 @@ pub struct VaultSummary {
 /// The disks the accounts the user sees are on.
 #[derive(Debug, Default, Serialize, ToSchema)]
 pub struct VaultSpace {
+    /// The one expected to fill up first comes first; those without an
+    /// estimate last.
     pub disks: Vec<VaultDisk>,
 }
 
@@ -118,7 +120,7 @@ async fn vault_space(state: &AppState, me: icv_catalog::UserId) -> ApiResult<Vau
     if grants.is_empty() {
         return Ok(VaultSpace::default());
     }
-    let all = crate::storage::disks(state).await?;
+    let all = crate::storage::disks(state, false).await?;
     let mut disks = Vec::new();
     for d in &all.disks {
         let mut paths: BTreeSet<String> = BTreeSet::new();
@@ -136,32 +138,8 @@ async fn vault_space(state: &AppState, me: icv_catalog::UserId) -> ApiResult<Vau
                 continue;
             }
             if let Some(acct) = all.accounts.iter().find(|x| x.id == a.account) {
-                let mut folders: Vec<PathBuf> = Vec::new();
-                if photos {
-                    folders.push(PathBuf::from(&acct.backup_dir));
-                }
-                if shared && let Some(dir) = acct.shared_albums_dir() {
-                    folders.push(PathBuf::from(dir));
-                }
-                if files && let Some(dir) = &acct.files_dir {
-                    folders.push(PathBuf::from(dir));
-                }
-                for f in folders {
-                    match all.roots.iter().find(|r| f.starts_with(r)) {
-                        Some(r) => {
-                            paths.insert(r.display().to_string());
-                        }
-                        None if owner => {
-                            let shown = acct
-                                .base_dir
-                                .clone()
-                                .filter(|b| f.starts_with(b))
-                                .unwrap_or_else(|| f.display().to_string());
-                            paths.insert(shown);
-                        }
-                        None => {}
-                    }
-                }
+                let folders = crate::storage::folders_here(acct, a, [true, true, sees_files]);
+                crate::storage::shown_paths(&all.roots, acct, &folders, owner, &mut paths);
             }
             let photos_bytes = if photos { a.bytes.photos } else { 0 };
             let shared_bytes = if shared { a.bytes.shared_albums } else { 0 };
@@ -179,14 +157,21 @@ async fn vault_space(state: &AppState, me: icv_catalog::UserId) -> ApiResult<Vau
         if accounts.is_empty() {
             continue;
         }
-        disks.push(VaultDisk {
-            paths: paths.into_iter().collect(),
-            free_bytes: d.free,
-            forecast: d.into(),
-            accounts,
-        });
+        disks.push((
+            d.forecast.days().unwrap_or(i64::MAX),
+            VaultDisk {
+                paths: paths.into_iter().collect(),
+                free_bytes: d.free,
+                forecast: d.into(),
+                accounts,
+            },
+        ));
     }
-    Ok(VaultSpace { disks })
+    // The one that fills up first, first.
+    disks.sort_by_key(|(days, _)| *days);
+    Ok(VaultSpace {
+        disks: disks.into_iter().map(|(_, d)| d).collect(),
+    })
 }
 
 /// One account's backup health, for the overview and the vault page.
@@ -1020,27 +1005,22 @@ pub struct StorageDisk {
     /// What is used besides those (other programs, the data folder,
     /// what the catalog does not record); never below 0.
     pub other_bytes: u64,
-    /// What emptying the trash of its accounts would free.
+    /// What emptying the trash of its accounts would free on this disk
+    /// (photos, renditions in the cache and derivatives, files), part of
+    /// the figures above.
     pub trash_bytes: i64,
     pub forecast: StorageForecast,
     /// `full` (an account's sync stopped because it was), `urgent` (under
     /// 7 days), `low` (under 30 days or 5% free) or `ok`.
     pub state: String,
-    /// The accounts with a folder on it whose last sync stopped because
-    /// the disk was full.
+    /// The accounts whose last sync stopped because a disk was full,
+    /// listed on the one of the disks they write to with the least free.
     pub full_accounts: Vec<StorageAccountRef>,
     /// The accounts with a folder or cached files on it, by name.
     pub accounts: Vec<StorageDiskAccount>,
 }
 
 fn disk_view(d: &crate::storage::Disk) -> StorageDisk {
-    let name_of = |id: AccountId| {
-        d.accounts
-            .iter()
-            .find(|a| a.account == id)
-            .map(|a| a.name.clone())
-            .unwrap_or_default()
-    };
     StorageDisk {
         paths: d
             .paths
@@ -1064,9 +1044,9 @@ fn disk_view(d: &crate::storage::Disk) -> StorageDisk {
         full_accounts: d
             .full
             .iter()
-            .map(|id| StorageAccountRef {
+            .map(|(id, name)| StorageAccountRef {
                 id: id.to_string(),
-                name: name_of(*id),
+                name: name.clone(),
             })
             .collect(),
         accounts: d
@@ -1108,7 +1088,7 @@ pub async fn storage(
     State(state): State<AppState>,
     Admin(_admin): Admin,
 ) -> ApiResult<Json<StorageSummary>> {
-    let all = crate::storage::disks(&state).await?;
+    let all = crate::storage::disks(&state, true).await?;
     let usage = |a: AccountId| all.usage.get(&a).copied().unwrap_or_default();
     let disk_of_root = |root: &std::path::Path| {
         let p = root.display().to_string();
@@ -1140,8 +1120,8 @@ pub async fn storage(
                             return None;
                         }
                         let u = usage(a.id);
-                        let p = if photos_here { u.originals } else { 0 };
-                        let f = if files_here { u.drive } else { 0 };
+                        let p = if photos_here { u.bytes.originals } else { 0 };
+                        let f = if files_here { u.bytes.drive } else { 0 };
                         Some(StorageAccount {
                             id: a.id.to_string(),
                             name: a.display_name.clone(),
@@ -1155,7 +1135,8 @@ pub async fn storage(
             }
         })
         .collect();
-    let cache_bytes = u64::try_from(all.usage.values().map(|u| u.cache).sum::<i64>()).unwrap_or(0);
+    let cache_bytes =
+        u64::try_from(all.usage.values().map(|u| u.bytes.cache).sum::<i64>()).unwrap_or(0);
     Ok(Json(StorageSummary {
         roots,
         cache: StorageCache {
@@ -1163,8 +1144,8 @@ pub async fn storage(
             used_bytes: cache_bytes,
         },
         totals: StorageTotals {
-            photos_bytes: all.usage.values().map(|u| u.originals).sum(),
-            files_bytes: all.usage.values().map(|u| u.drive).sum(),
+            photos_bytes: all.usage.values().map(|u| u.bytes.originals).sum(),
+            files_bytes: all.usage.values().map(|u| u.bytes.drive).sum(),
             cache_bytes,
         },
         disks: all.disks.iter().map(disk_view).collect(),

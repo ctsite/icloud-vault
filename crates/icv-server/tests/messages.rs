@@ -308,6 +308,9 @@ fn the_servers_translations_are_complete_and_agree_with_the_website() {
         messages::NOTE_STORAGE_OWNER_STILL_BODY,
         messages::NOTE_STORAGE_OWNER_MANY_BODY,
         messages::NOTE_STORAGE_OWNER_MANY_STILL_BODY,
+        messages::NOTE_STORAGE_ADMIN_PERCENT_BODY,
+        messages::NOTE_STORAGE_OWNER_PERCENT_BODY,
+        messages::NOTE_STORAGE_OWNER_MANY_PERCENT_BODY,
     ];
     for k in needed {
         assert_ne!(

@@ -43,7 +43,7 @@ fn usage(w: &World) -> Vec<(AccountId, StorageKind, i64)> {
         .cat
         .reader()
         .unwrap()
-        .storage_usage()
+        .storage_usage(true)
         .unwrap()
         .into_iter()
         .collect();
@@ -167,10 +167,10 @@ fn the_daily_figures_add_up_to_what_the_files_take() {
         .unwrap();
     assert!(gone.is_some());
     assert_eq!(ledger(&w), usage(&w));
-    let a = w.cat.reader().unwrap().storage_usage().unwrap()[&w.acc_a];
-    assert_eq!(a.originals, 4_500_000);
-    assert_eq!(a.cache, 4_000_000 + 250_000 + 70_000);
-    assert_eq!(a.trash, 0);
+    let a = w.cat.reader().unwrap().storage_usage(true).unwrap()[&w.acc_a];
+    assert_eq!(a.bytes.originals, 4_500_000);
+    assert_eq!(a.bytes.cache, 4_000_000 + 250_000 + 70_000);
+    assert_eq!(a.trash.total(), 0);
 
     // In the trash: the item's original, thumbnail and derivative.
     let alice = Actor::user(w.alice);
@@ -185,8 +185,9 @@ fn the_daily_figures_add_up_to_what_the_files_take() {
             T0,
         )
         .unwrap();
-    let a = w.cat.reader().unwrap().storage_usage().unwrap()[&w.acc_a];
-    assert_eq!(a.trash, 2_000_000 + 70_000);
+    let a = w.cat.reader().unwrap().storage_usage(true).unwrap()[&w.acc_a];
+    assert_eq!(a.trash.total(), 2_000_000 + 70_000);
+    assert_eq!((a.trash.originals, a.trash.cache), (1_000_000, 1_070_000));
     assert_eq!(ledger(&w), usage(&w));
     // Purged: its files are no longer counted, removed today.
     w.cat
@@ -194,9 +195,9 @@ fn the_daily_figures_add_up_to_what_the_files_take() {
         .unwrap()
         .purge_assets(&alice, w.acc_a, &[AssetId::new(assets[2])], "manual", T0)
         .unwrap();
-    let a = w.cat.reader().unwrap().storage_usage().unwrap()[&w.acc_a];
-    assert_eq!((a.originals, a.trash), (3_500_000, 0));
-    assert_eq!(a.cache, 3_000_000 + 250_000);
+    let a = w.cat.reader().unwrap().storage_usage(true).unwrap()[&w.acc_a];
+    assert_eq!((a.bytes.originals, a.trash.total()), (3_500_000, 0));
+    assert_eq!(a.bytes.cache, 3_000_000 + 250_000);
     assert_eq!(ledger(&w), usage(&w));
     let removed: i64 = w
         .cat
@@ -261,8 +262,8 @@ fn an_original_shared_with_an_item_outside_the_trash_is_not_counted_in_it() {
             T0,
         )
         .unwrap();
-    let a = w.cat.reader().unwrap().storage_usage().unwrap()[&w.acc_a];
-    assert_eq!(a.trash, 0);
+    let a = w.cat.reader().unwrap().storage_usage(true).unwrap()[&w.acc_a];
+    assert_eq!(a.trash.total(), 0);
     w.cat
         .writer()
         .unwrap()
@@ -274,8 +275,8 @@ fn an_original_shared_with_an_item_outside_the_trash_is_not_counted_in_it() {
             T0,
         )
         .unwrap();
-    let a = w.cat.reader().unwrap().storage_usage().unwrap()[&w.acc_a];
-    assert_eq!(a.trash, 2_000_000);
+    let a = w.cat.reader().unwrap().storage_usage(true).unwrap()[&w.acc_a];
+    assert_eq!(a.trash.total(), 2_000_000);
 }
 
 #[test]

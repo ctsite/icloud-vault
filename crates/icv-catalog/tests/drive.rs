@@ -543,10 +543,10 @@ fn what_leaves_icloud_stays_and_is_listed_once() {
 fn drive_bytes(w: &World) -> (i64, i64) {
     let r = w.cat.reader().unwrap();
     let usage = r
-        .storage_usage()
+        .storage_usage(false)
         .unwrap()
         .get(&w.acc_a)
-        .map_or(0, |u| u.drive);
+        .map_or(0, |u| u.bytes.drive);
     let ledger = r
         .storage_days(0)
         .unwrap()

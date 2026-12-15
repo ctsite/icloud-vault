@@ -49,22 +49,16 @@ word_enum! {
     }
 }
 
-/// What an account's files take now.
+/// Bytes by kind.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StorageUsage {
+pub struct KindBytes {
     pub originals: i64,
     pub shared_albums: i64,
     pub drive: i64,
     pub cache: i64,
-    /// Of those, the files of photos in the vault's trash, their
-    /// derivatives included: what emptying the trash would free. A file an
-    /// item outside the trash shares is not counted.
-    pub trash: i64,
-    /// Of those, the files of iCloud Drive's items in the vault's trash.
-    pub drive_trash: i64,
 }
 
-impl StorageUsage {
+impl KindBytes {
     /// The bytes of one kind.
     pub fn get(&self, kind: StorageKind) -> i64 {
         match kind {
@@ -75,7 +69,7 @@ impl StorageUsage {
         }
     }
 
-    fn add(&mut self, kind: StorageKind, bytes: i64) {
+    pub fn add(&mut self, kind: StorageKind, bytes: i64) {
         let slot = match kind {
             StorageKind::Originals => &mut self.originals,
             StorageKind::SharedAlbums => &mut self.shared_albums,
@@ -85,9 +79,33 @@ impl StorageUsage {
         *slot += bytes;
     }
 
-    /// Every kind together (the trash is part of them).
+    /// Every kind together.
     pub fn total(&self) -> i64 {
         self.originals + self.shared_albums + self.drive + self.cache
+    }
+}
+
+/// What an account's files take now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageUsage {
+    /// Every file, by kind.
+    pub bytes: KindBytes,
+    /// Of those, the files of items in the vault's trash (photos with
+    /// their renditions and derivatives, files of iCloud Drive), by kind:
+    /// what emptying the trash would free. A file an item outside the
+    /// trash shares is not counted. Only when asked for.
+    pub trash: KindBytes,
+}
+
+impl StorageUsage {
+    /// The bytes of one kind.
+    pub fn get(&self, kind: StorageKind) -> i64 {
+        self.bytes.get(kind)
+    }
+
+    /// Every kind together (the trash is part of them).
+    pub fn total(&self) -> i64 {
+        self.bytes.total()
     }
 }
 
@@ -128,16 +146,17 @@ const USAGE_OF_DRIVE: &str = "SELECT account_id, sum(coalesce(local_size, 0)) FR
      WHERE local_path IS NOT NULL GROUP BY account_id";
 
 impl Reader<'_> {
-    /// What each account's files take now, by kind. An account without
-    /// any file is not in it.
-    pub fn storage_usage(&self) -> Result<HashMap<AccountId, StorageUsage>> {
+    /// What each account's files take now, by kind, and with `trash` what
+    /// of it is in the vault's trash (which takes longer to sum up). An
+    /// account without any file is not in it.
+    pub fn storage_usage(&self, trash: bool) -> Result<HashMap<AccountId, StorageUsage>> {
         self.snapshot(|c| {
             let mut out: HashMap<AccountId, StorageUsage> = HashMap::new();
             {
                 let mut stmt = c.prepare_cached(USAGE_OF_FILES)?;
                 let mut rows = stmt.query([])?;
                 while let Some(r) = rows.next()? {
-                    let u = out.entry(r.get(0)?).or_default();
+                    let u = &mut out.entry(r.get(0)?).or_default().bytes;
                     u.add(StorageKind::Originals, r.get(1)?);
                     u.add(StorageKind::SharedAlbums, r.get(2)?);
                     u.add(StorageKind::Cache, r.get(3)?);
@@ -149,6 +168,7 @@ impl Reader<'_> {
                 while let Some(r) = rows.next()? {
                     out.entry(r.get(0)?)
                         .or_default()
+                        .bytes
                         .add(StorageKind::Cache, r.get(1)?);
                 }
             }
@@ -158,57 +178,12 @@ impl Reader<'_> {
                 while let Some(r) = rows.next()? {
                     out.entry(r.get(0)?)
                         .or_default()
+                        .bytes
                         .add(StorageKind::Drive, r.get(1)?);
                 }
             }
-            // The trash: an item's own files, and the files of its
-            // original when no item outside the trash shares it (as
-            // emptying the trash removes them); its derivatives; the files
-            // of iCloud Drive's items in the trash.
-            {
-                let mut stmt = c.prepare_cached(
-                    "SELECT f.account_id, sum(coalesce(f.local_size, 0)) FROM asset_files f
-                     WHERE f.local_path IS NOT NULL AND f.id IN (
-                         SELECT x.id FROM assets a JOIN asset_files x ON x.asset_id = a.id
-                         WHERE a.area = 2
-                         UNION
-                         SELECT x.id FROM assets a
-                         JOIN masters m ON m.library_id = a.library_id
-                                       AND m.record_name = a.master_record
-                         JOIN asset_files x ON x.master_id = m.id
-                         WHERE a.area = 2 AND NOT EXISTS (
-                             SELECT 1 FROM assets o WHERE o.library_id = a.library_id
-                             AND o.master_record = a.master_record AND o.area <> 2))
-                     GROUP BY f.account_id",
-                )?;
-                let mut rows = stmt.query([])?;
-                while let Some(r) = rows.next()? {
-                    out.entry(r.get(0)?).or_default().trash += r.get::<_, i64>(1)?;
-                }
-            }
-            {
-                let mut stmt = c.prepare_cached(
-                    "SELECT d.account_id, sum(coalesce(d.size, 0)) FROM assets a
-                     JOIN derivatives d ON d.asset_id = a.id
-                     WHERE a.area = 2 AND d.source = 'local' AND d.path IS NOT NULL
-                     GROUP BY d.account_id",
-                )?;
-                let mut rows = stmt.query([])?;
-                while let Some(r) = rows.next()? {
-                    out.entry(r.get(0)?).or_default().trash += r.get::<_, i64>(1)?;
-                }
-            }
-            {
-                let mut stmt = c.prepare_cached(
-                    "SELECT i.account_id, sum(coalesce(f.local_size, 0)) FROM drive_items i
-                     JOIN drive_files f ON f.item_id = i.id
-                     WHERE i.area = 2 AND f.local_path IS NOT NULL
-                     GROUP BY i.account_id",
-                )?;
-                let mut rows = stmt.query([])?;
-                while let Some(r) = rows.next()? {
-                    out.entry(r.get(0)?).or_default().drive_trash += r.get::<_, i64>(1)?;
-                }
+            if trash {
+                add_trash(c, &mut out)?;
             }
             Ok(out)
         })
@@ -240,6 +215,71 @@ impl Reader<'_> {
         self.server_state(STORAGE_SINCE_DAY)
     }
 }
+
+/// Adds the files of items in the vault's trash to `out`: an item's own
+/// files, and those of its original when no item outside the trash shares
+/// it (as emptying the trash removes them); its derivatives; the files of
+/// iCloud Drive's items in the trash.
+fn add_trash(c: &rusqlite::Connection, out: &mut HashMap<AccountId, StorageUsage>) -> Result<()> {
+    {
+        let mut stmt = c.prepare_cached(&format!(
+            "SELECT f.account_id, {KIND_OF_FILE}, sum(coalesce(f.local_size, 0))
+             FROM asset_files f
+             WHERE f.local_path IS NOT NULL AND f.id IN (
+                 SELECT x.id FROM assets a JOIN asset_files x ON x.asset_id = a.id
+                 WHERE a.area = 2
+                 UNION
+                 SELECT x.id FROM assets a
+                 JOIN masters m ON m.library_id = a.library_id
+                               AND m.record_name = a.master_record
+                 JOIN asset_files x ON x.master_id = m.id
+                 WHERE a.area = 2 AND NOT EXISTS (
+                     SELECT 1 FROM assets o WHERE o.library_id = a.library_id
+                     AND o.master_record = a.master_record AND o.area <> 2))
+             GROUP BY f.account_id, f.destination"
+        ))?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let kind: StorageKind = r.get(1)?;
+            out.entry(r.get(0)?).or_default().trash.add(kind, r.get(2)?);
+        }
+    }
+    {
+        let mut stmt = c.prepare_cached(
+            "SELECT d.account_id, sum(coalesce(d.size, 0)) FROM assets a
+             JOIN derivatives d ON d.asset_id = a.id
+             WHERE a.area = 2 AND d.source = 'local' AND d.path IS NOT NULL
+             GROUP BY d.account_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            out.entry(r.get(0)?)
+                .or_default()
+                .trash
+                .add(StorageKind::Cache, r.get(1)?);
+        }
+    }
+    {
+        let mut stmt = c.prepare_cached(
+            "SELECT i.account_id, sum(coalesce(f.local_size, 0)) FROM drive_items i
+             JOIN drive_files f ON f.item_id = i.id
+             WHERE i.area = 2 AND f.local_path IS NOT NULL
+             GROUP BY i.account_id",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            out.entry(r.get(0)?)
+                .or_default()
+                .trash
+                .add(StorageKind::Drive, r.get(1)?);
+        }
+    }
+    Ok(())
+}
+
+/// The kind of a photo's file `f`.
+const KIND_OF_FILE: &str = "CASE f.destination WHEN 'backup' THEN 'originals'
+     WHEN 'shared_albums' THEN 'shared_albums' ELSE 'cache' END";
 
 impl Writer<'_> {
     /// Removes the daily figures of days before `before_day`; returns how
