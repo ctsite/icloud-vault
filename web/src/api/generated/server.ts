@@ -3335,7 +3335,7 @@ export type TrashRowView = FileItemView & {
 /** A file that can no longer be retrieved from iCloud. */
 export type UnrecoverableFile = {
   fileId: string
-  /** Its item (null when it has none any more). */
+  /** Its item (null when it has none any more, or it is hidden). */
   assetId?: string | null
   /** `missing`, `size` or `hash`. */
   kind: string
@@ -3345,8 +3345,9 @@ export type UnrecoverableFile = {
   bytes?: number | null
   /** `photo`, `video` or `unknown`. */
   mediaKind: string
-  /** In the hidden area, which is closed: the name, path, date and
-   * thumbnail are left out until the password is entered again. */
+  /** In the hidden area, which is closed: the item's id, name, path,
+   * date and thumbnail are left out until the password is entered
+   * again. */
   hidden: boolean
   fileName?: string | null
   takenAt?: string | null

@@ -804,18 +804,26 @@ fn record_mismatch(
     })
 }
 
-/// Whether the item of the file `f` can still be downloaded from iCloud:
+/// Whether the item of a file can still be downloaded from iCloud:
 /// the file and its item are still in iCloud (Recently Deleted counts). A
 /// shared album no longer shared with the account has its items marked
 /// gone, so they are not.
-pub(crate) const IN_ICLOUD_OF_F: &str = "(f.remote_removed_at IS NULL
-            AND coalesce((SELECT icloud_state FROM assets WHERE id = f.asset_id),
-                         (SELECT icloud_state FROM masters WHERE id = f.master_id),
-                         0) < 2)";
+/// `t` names the file's row (`asset_files` or its alias).
+pub(crate) fn in_icloud(t: &str) -> String {
+    format!(
+        "({t}.remote_removed_at IS NULL
+            AND coalesce((SELECT icloud_state FROM assets WHERE id = {t}.asset_id),
+                         (SELECT icloud_state FROM masters WHERE id = {t}.master_id),
+                         0) < 2)"
+    )
+}
 
-/// [`IN_ICLOUD_OF_F`], from a query whose `FROM asset_files f` names it.
+/// [`in_icloud`] of the file that `condition` (on `asset_files`) picks.
 fn in_icloud_query(condition: &str) -> String {
-    format!("SELECT {IN_ICLOUD_OF_F} FROM asset_files f WHERE {condition}")
+    format!(
+        "SELECT {} FROM asset_files WHERE {condition}",
+        in_icloud("asset_files")
+    )
 }
 
 impl Writer<'_> {
@@ -1648,7 +1656,7 @@ impl Writer<'_> {
             }
             Some(problem) => {
                 let in_icloud: Option<bool> = tx
-                    .prepare_cached(&in_icloud_query("f.id = ?1"))?
+                    .prepare_cached(&in_icloud_query("id = ?1"))?
                     .query_row([file], |r| r.get(0))
                     .optional()?;
                 match in_icloud {
@@ -1943,7 +1951,9 @@ impl crate::db::Reader<'_> {
     /// missing or damaged that is no longer in iCloud is left out: it is
     /// checked again on request (see
     /// [`crate::db::Reader::unrecoverable_to_check`]), so that it does not
-    /// take up every sync's checks. Up to `max_files` files and about `max_bytes`
+    /// take up every sync's checks; once its item is back in iCloud, it is
+    /// taken again (and queued, if still missing or damaged). Up to
+    /// `max_files` files and about `max_bytes`
     /// bytes: files are taken while the sizes of those before them add up
     /// to less than `max_bytes`, so the first one always is (unless the
     /// budget is 0), however big. One query, read only as far as needed.
@@ -1959,8 +1969,10 @@ impl crate::db::Reader<'_> {
                 "{CHECK_FILE_COLUMNS}
                  WHERE account_id = ?1 AND destination IN ('backup', 'shared_albums')
                    AND local_path IS NOT NULL AND state IN ('downloaded', 'verified')
-                   AND check_problem IS NULL AND coalesce(verified_at, 0) < ?2
-                 ORDER BY coalesce(verified_at, 0), id LIMIT ?3"
+                   AND (check_problem IS NULL OR {})
+                   AND coalesce(verified_at, 0) < ?2
+                 ORDER BY coalesce(verified_at, 0), id LIMIT ?3",
+                in_icloud("asset_files")
             ))?;
             let mut rows = stmt.query(params![
                 account,

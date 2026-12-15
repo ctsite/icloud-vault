@@ -443,7 +443,7 @@ UnrecoverableList = {
     foundAt: string,                 // when the problem was first found
     bytes: number | null,            // the size it was written with
     mediaKind: 'photo' | 'video' | 'unknown',
-    hidden: boolean,                 // in the hidden area, which is closed: the next four are null
+    hidden: boolean,                 // in the hidden area, which is closed: assetId and the next four are null
     fileName: string | null,
     takenAt: string | null,
     path: string | null,             // relative to folder: 'photos/2023/…' or 'shared-albums/…'
@@ -454,8 +454,8 @@ UnrecoverableList = {
 ```
 
 The items are read as the user sees the account: a hidden item keeps its
-place and counts, with its name, path, date and thumbnail left out until
-the password is entered again. Signed in as someone, the super administrator
+place and counts, with its id, name, path, date and thumbnail left out
+until the password is entered again. Signed in as someone, the super administrator
 gets what that person gets.
 
 ### Checking them again

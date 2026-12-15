@@ -138,7 +138,7 @@ pub struct UnrecoverableKind {
 #[serde(rename_all = "camelCase")]
 pub struct UnrecoverableFile {
     pub file_id: String,
-    /// Its item (null when it has none any more).
+    /// Its item (null when it has none any more, or it is hidden).
     pub asset_id: Option<String>,
     /// `missing`, `size` or `hash`.
     pub kind: String,
@@ -148,8 +148,9 @@ pub struct UnrecoverableFile {
     pub bytes: Option<i64>,
     /// `photo`, `video` or `unknown`.
     pub media_kind: String,
-    /// In the hidden area, which is closed: the name, path, date and
-    /// thumbnail are left out until the password is entered again.
+    /// In the hidden area, which is closed: the item's id, name, path,
+    /// date and thumbnail are left out until the password is entered
+    /// again.
     pub hidden: bool,
     pub file_name: Option<String>,
     pub taken_at: Option<String>,

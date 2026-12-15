@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use icv_catalog::{
-    Actor, AssetId, Catalog, CatalogOptions, Downloaded, FileId, Folders, FreeSpaceRules,
-    MoveCause, NewFolderMove, Readiness, RunStatus, StatementCounts,
+    Actor, AssetId, Catalog, CatalogOptions, Destination, Downloaded, FileId, Folders,
+    FreeSpaceRules, MoveCause, NewFolderMove, Readiness, RunStatus, StatementCounts,
 };
 use icv_engine::hooks::{HookFuture, HookPoint, Hooks};
 use icv_engine::{Engine, EngineError, FileSessionStore, SyncMode, VerifyReport};
+use icv_testkit::collections::other_user;
 use sha2::{Digest, Sha256};
 
 /// Confirmed long ago, and the time the checks below count as recent.
@@ -575,6 +576,73 @@ fn files_no_longer_in_icloud_are_checked_again_on_request() {
     );
     let f = health(&h);
     assert_eq!((f.unrecoverable, f.intact), (1, 2));
+    // Its item is back in iCloud (a sync saw it): the next sync's checks
+    // take it again and queue it.
+    conn.execute_batch(&format!(
+        "UPDATE asset_files SET remote_removed_at = NULL WHERE id = {id};
+         UPDATE masters SET icloud_state = 0
+         WHERE id = (SELECT master_id FROM asset_files WHERE id = {id});",
+        id = lost.get()
+    ))
+    .unwrap();
+    let r = recheck(&h, &engine, 100, u64::MAX);
+    assert_eq!((r.checked, r.missing, r.requeued), (1, 1, 1), "{r:?}");
+    assert_eq!(file_state(&h, lost).0, "pending");
+}
+
+#[test]
+fn the_shared_albums_files_are_checked_again_and_kept_apart() {
+    let h = Harness::with_account_folder(Fake::start());
+    h.fake.add_photos(0, 1);
+    let zone = h.fake.shared_collection("Lisbon", false);
+    h.fake.collection_photo(&zone, 1, &other_user(1), 1);
+    h.fake.collection_photo(&zone, 2, &other_user(1), 1);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    let conn = rusqlite::Connection::open(&h.catalog_path).unwrap();
+    let age = || {
+        conn.execute(
+            "UPDATE asset_files SET verified_at = ?1
+             WHERE destination IN ('backup', 'shared_albums')",
+            [LONG_AGO],
+        )
+        .unwrap()
+    };
+    assert_eq!(age(), 3);
+    let rt = runtime();
+    let engine = h.engine_with(h.config(), &rt);
+    // Found where they were written, all of them.
+    let r = recheck(&h, &engine, 100, u64::MAX);
+    assert_eq!((r.checked, r.ok, r.missing), (3, 3, 0), "{r:?}");
+    let health = || {
+        h.catalog()
+            .reader()
+            .unwrap()
+            .account_health(h.account, RECENT)
+            .unwrap()
+    };
+    let f = health();
+    assert_eq!((f.photos.intact, f.photos.recently_confirmed), (1, 1));
+    assert_eq!(
+        (f.shared_albums.intact, f.shared_albums.recently_confirmed),
+        (2, 2)
+    );
+    // No longer shared: a damaged file of the album cannot be retrieved.
+    h.fake.collection_listed(&zone, false);
+    assert_eq!(h.sync(SyncMode::Auto).status, RunStatus::Succeeded);
+    let dir = h.root(Destination::SharedAlbums).join("Lisbon");
+    let path = dir.join("IMG_0001.HEIC");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[0] ^= 0xFF;
+    std::fs::write(&path, bytes).unwrap();
+    age();
+    let r = recheck(&h, &engine, 100, u64::MAX);
+    assert_eq!((r.wrong_hash, r.unrecoverable), (1, 1), "{r:?}");
+    let f = health();
+    assert_eq!(
+        (f.shared_albums.unrecoverable, f.shared_albums.intact),
+        (1, 1)
+    );
+    assert_eq!((f.photos.unrecoverable, f.photos.awaiting), (0, 0));
 }
 
 #[test]

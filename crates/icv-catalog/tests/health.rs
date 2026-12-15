@@ -385,6 +385,7 @@ fn the_list_of_files_no_longer_retrievable_follows_the_viewer() {
     // The hidden one keeps its place but shows nothing of itself.
     let hidden = &page.items[2];
     assert!(hidden.hidden);
+    assert_eq!(hidden.asset, None);
     assert_eq!(
         (
             &hidden.filename,
@@ -439,6 +440,33 @@ fn the_list_of_files_no_longer_retrievable_follows_the_viewer() {
 }
 
 #[test]
+fn a_lost_file_whose_item_comes_back_is_checked_by_the_syncs_again() {
+    let (w, f) = written(2);
+    set(&w, "verified_at", f[1], 1);
+    leaves_icloud(&w, f[0]);
+    found(&w, f[0], Some(CheckProblem::Hash), T0 + DAY);
+    let r = w.cat.reader().unwrap();
+    let stale = || -> Vec<FileId> {
+        r.stale_backup_files(w.acc_a, RECENT, 10, u64::MAX)
+            .unwrap()
+            .iter()
+            .map(|c| c.file)
+            .collect()
+    };
+    // No longer retrievable: checked again on request only.
+    assert_eq!(stale(), [f[1]]);
+    // Its item is in iCloud again (a sync saw it): it waits for a
+    // download, and the next sync's checks take it, first.
+    set(&w, "remote_removed_at", f[0], rusqlite::types::Null);
+    assert_eq!(health(&w).photos.awaiting, 1);
+    assert_eq!(stale(), [f[0], f[1]]);
+    assert_eq!(
+        found(&w, f[0], Some(CheckProblem::Hash), T0 + 2 * DAY),
+        CheckRecorded::Queued
+    );
+}
+
+#[test]
 fn files_to_check_again_are_the_longest_known_within_the_limits() {
     let (w, f) = written(4);
     for (i, file) in f.iter().enumerate() {
@@ -483,6 +511,11 @@ fn bulk(w: &World, library: LibraryId, account: AccountId, n: usize) {
              INSERT INTO masters (library_id, account_id, record_name, first_seen_at,
                  updated_at)
              SELECT {library}, {account}, 'bulk-' || i, 0, 0 FROM k;
+             INSERT INTO assets (library_id, account_id, record_name, master_record, sort_key,
+                 area, media_kind, first_seen_at, updated_at)
+             SELECT library_id, account_id, 'item-' || id, record_name, id, 0,
+                    CASE WHEN id % 12 = 0 THEN 2 ELSE 1 END, 0, 0
+             FROM masters WHERE account_id = {account} AND record_name LIKE 'bulk-%';
              INSERT INTO asset_files (account_id, library_id, master_id, kind, destination,
                  state, local_path, local_size, sha256, downloaded_at, verified_at,
                  created_at, updated_at)
@@ -554,4 +587,49 @@ fn the_figures_of_a_hundred_thousand_files() {
     });
     eprintln!("the files no longer retrievable by kind: median {list_median:?}");
     assert!(median < Duration::from_millis(100), "{median:?}");
+    // A lost disk checked with `verify`: a tenth, then every file, with a
+    // problem, a third of them no longer in iCloud, a few in the trash.
+    for every in [10, 1] {
+        raw(&w)
+            .execute_batch(&format!(
+                "UPDATE asset_files SET check_problem = 'missing', check_failed_at = {T0},
+                     verified_at = NULL,
+                     remote_removed_at = CASE WHEN id % 3 = 1 THEN {T0} END
+                 WHERE destination = 'backup' AND account_id = {a} AND id % {every} = 0;
+                 UPDATE assets SET area = 2 WHERE account_id = {a} AND id % 97 = 0;",
+                a = w.acc_a.get()
+            ))
+            .unwrap();
+        let h = r.account_health(w.acc_a, T0 - 30 * DAY).unwrap();
+        assert_eq!(h.photos.files(), 100_000 - trashed_lost(&w));
+        let (median, max) = time(11, || {
+            r.account_health(w.acc_a, T0 - 30 * DAY).unwrap();
+        });
+        let (all, _) = time(11, || {
+            r.accounts_health(T0 - 30 * DAY).unwrap();
+        });
+        let (counts, _) = time(11, || {
+            r.unrecoverable_counts(w.acc_a, Destination::Backup)
+                .unwrap();
+        });
+        eprintln!(
+            "with a problem in 1 of every {every} files ({} waiting, {} lost): one account \
+             median {median:?}, slowest {max:?}; every account {all:?}; by kind {counts:?}",
+            h.photos.awaiting, h.photos.unrecoverable
+        );
+    }
+}
+
+/// Files with a problem whose item is in the trash: out of the figures.
+fn trashed_lost(w: &World) -> i64 {
+    raw(w)
+        .query_row(
+            "SELECT count(*) FROM asset_files f JOIN masters m ON m.id = f.master_id
+             JOIN assets a ON a.library_id = m.library_id AND a.master_record = m.record_name
+             WHERE f.account_id = ?1 AND f.destination = 'backup'
+               AND f.check_problem IS NOT NULL AND a.area = 2",
+            [w.acc_a],
+            |r| r.get(0),
+        )
+        .unwrap()
 }

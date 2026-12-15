@@ -23,9 +23,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Reader;
 use crate::error::Result;
-use crate::files::{CheckFile, IN_ICLOUD_OF_F};
+use crate::files::{CheckFile, in_icloud};
 use crate::ids::{AccountId, AssetId, FileId};
-use crate::model::{Area, CheckProblem, Destination, MediaKind, parse_word};
+use crate::model::{CheckProblem, Destination, MediaKind, parse_word};
 use crate::query::ThumbRef;
 use crate::scope::Viewer;
 
@@ -126,8 +126,9 @@ pub struct UnrecoverableFile {
     /// in the trash, the first).
     pub asset: Option<AssetId>,
     pub media_kind: MediaKind,
-    /// The item is in the hidden area and the viewer has not opened it:
-    /// its name, path, date and thumbnail are left out.
+    /// The item is in the hidden area and the viewer has not opened it
+    /// (or is otherwise not shown to them): its id, name, path, date and
+    /// thumbnail are left out.
     pub hidden: bool,
     /// Relative to the group's folder.
     pub local_path: Option<String>,
@@ -175,9 +176,14 @@ fn unrecoverable_where(group: &str) -> String {
     format!(
         "f.check_problem IS NOT NULL AND f.account_id = ?1 AND {group}
          AND f.local_path IS NOT NULL AND f.state <> 'skipped' AND NOT {IN_TRASH_OF_F}
-         AND NOT {IN_ICLOUD_OF_F}"
+         AND NOT {}",
+        in_icloud("f")
     )
 }
+
+/// The files of [`unrecoverable_where`], through the index of the files
+/// with a problem.
+const PROBLEM_FILES: &str = "asset_files f INDEXED BY asset_files_problems";
 
 /// One group: `?2`.
 const ONE_GROUP: &str = "f.destination = ?2";
@@ -212,10 +218,11 @@ fn problems_sql(one: bool) -> String {
         "?1 IS NULL AND"
     };
     format!(
-        "SELECT f.account_id, f.destination, {IN_ICLOUD_OF_F}, f.check_failed_at
-         FROM asset_files f INDEXED BY asset_files_problems
+        "SELECT f.account_id, f.destination, {}, f.check_failed_at
+         FROM {PROBLEM_FILES}
          WHERE {filter} f.check_problem IS NOT NULL AND f.destination IN {GROUPS}
-           AND f.local_path IS NOT NULL AND f.state <> 'skipped' AND NOT {IN_TRASH_OF_F}"
+           AND f.local_path IS NOT NULL AND f.state <> 'skipped' AND NOT {IN_TRASH_OF_F}",
+        in_icloud("f")
     )
 }
 
@@ -323,7 +330,7 @@ impl Reader<'_> {
             let mut stmt = c.prepare_cached(&format!(
                 "SELECT f.check_problem, f.check_failed_at,
                         (SELECT media_kind FROM assets WHERE id = {ITEM_OF_F})
-                 FROM asset_files f WHERE {}",
+                 FROM {PROBLEM_FILES} WHERE {}",
                 unrecoverable_where(ONE_GROUP)
             ))?;
             let mut rows = stmt.query(params![account, group])?;
@@ -371,7 +378,7 @@ impl Reader<'_> {
                                   JOIN masters m ON m.library_id = x.library_id
                                                 AND m.record_name = x.master_record
                                   WHERE x.id = f.asset_id))
-                 FROM asset_files f WHERE {}
+                 FROM {PROBLEM_FILES} WHERE {}
                  ORDER BY f.check_failed_at DESC, f.id DESC LIMIT ?3 OFFSET ?4",
                 unrecoverable_where(ONE_GROUP)
             ))?;
@@ -412,13 +419,17 @@ impl Reader<'_> {
                 .into_iter()
                 .map(|(file, problem, found, size, path, asset, filename)| {
                     let s = asset.and_then(|a| summaries.get(&a));
-                    let hidden = s.is_some_and(|s| s.area == Area::Hidden) && !scope.hidden;
+                    // As an item is shown anywhere else: in a library the
+                    // viewer sees, and hidden only once the area is open.
+                    let hidden = s.is_some_and(|s| {
+                        !scope.has_library(s.library) || (s.hidden && !scope.hidden)
+                    });
                     UnrecoverableFile {
                         file,
                         problem,
                         found_at: found.unwrap_or(0),
                         size,
-                        asset,
+                        asset: asset.filter(|_| !hidden),
                         media_kind: s.map_or(MediaKind::Unknown, |s| s.media_kind),
                         hidden,
                         local_path: (!hidden).then_some(path),
@@ -452,12 +463,14 @@ impl Reader<'_> {
         );
         self.snapshot(|c| {
             let total: i64 = c
-                .prepare_cached(&format!("SELECT count(*) FROM asset_files f WHERE {cond}"))?
+                .prepare_cached(&format!(
+                    "SELECT count(*) FROM {PROBLEM_FILES} WHERE {cond}"
+                ))?
                 .query_row(params![account], |r| r.get(0))?;
             let mut stmt = c.prepare_cached(&format!(
                 "SELECT f.id, f.account_id, f.destination, f.local_path, f.local_size, f.sha256,
                         f.state, f.downloaded_at, f.check_problem
-                 FROM asset_files f WHERE {cond}
+                 FROM {PROBLEM_FILES} WHERE {cond}
                  ORDER BY coalesce(f.check_failed_at, 0), f.id LIMIT ?2"
             ))?;
             let mut rows = stmt.query(params![account, crate::audit::limit(max_files)])?;

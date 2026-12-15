@@ -41,7 +41,8 @@ takes a confirmation instead of a password.
   (`GET /api/v1/accounts/{id}/backup-health/unrecoverable`, `POST
   /api/v1/accounts/{id}/backup-health/recheck`). Administrators who do not
   see an account's photos get the counts only, and only the owner and
-  administrators can check again.
+  administrators can check again. The syncs no longer read these files
+  again each time; they take them up again if they come back to iCloud.
 
 ### Fixed
 
