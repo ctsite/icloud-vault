@@ -539,7 +539,8 @@ fn what_leaves_icloud_stays_and_is_listed_once() {
 }
 
 /// The bytes of account A's files of iCloud Drive: what the catalog
-/// records, and the sum of the daily figures.
+/// keeps (checked against the files it records), and the sum of the daily
+/// figures.
 fn drive_bytes(w: &World) -> (i64, i64) {
     let r = w.cat.reader().unwrap();
     let usage = r
@@ -547,6 +548,16 @@ fn drive_bytes(w: &World) -> (i64, i64) {
         .unwrap()
         .get(&w.acc_a)
         .map_or(0, |u| u.bytes.drive);
+    let counted: i64 = rusqlite::Connection::open(w.cat.path().unwrap())
+        .unwrap()
+        .query_row(
+            "SELECT coalesce(sum(local_size), 0) FROM drive_files
+             WHERE account_id = ?1 AND local_path IS NOT NULL",
+            [w.acc_a],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(usage, counted);
     let ledger = r
         .storage_days(0)
         .unwrap()

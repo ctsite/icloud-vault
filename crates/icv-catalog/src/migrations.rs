@@ -886,6 +886,25 @@ mod tests {
             )
             .unwrap();
         assert_eq!(since.parse::<i64>().unwrap(), today - 29);
+        // What every kept file takes, whenever it was written.
+        let totals = |conn: &Connection| -> Vec<(i64, String, i64)> {
+            conn.prepare("SELECT account_id, kind, bytes FROM storage_totals ORDER BY 1, 2")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let total = |account: i64, kind: &str, bytes: i64| (account, kind.to_owned(), bytes);
+        assert_eq!(
+            totals(&conn),
+            vec![
+                total(1, "cache", 3 + 9 + 80),
+                total(1, "originals", 100 + 20 + 1000),
+                total(1, "shared_albums", 7),
+                total(2, "drive", 16),
+            ]
+        );
         // From now on the triggers count; a file that only moves does not.
         conn.execute_batch(
             "UPDATE asset_files SET local_path = 'moved' WHERE id = 1;
@@ -903,6 +922,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!((added, removed), (160, 20));
+        assert_eq!(
+            totals(&conn),
+            vec![
+                total(1, "cache", 92),
+                total(1, "originals", 1120 + 40 - 20),
+                total(1, "shared_albums", 7),
+                total(2, "drive", 16),
+            ]
+        );
     }
 
     #[test]
@@ -954,6 +982,7 @@ mod tests {
             "notification_deliveries",
             "server_state",
             "storage_days",
+            "storage_totals",
             "schema_migrations",
         ] {
             assert!(names.contains(&t.to_string()), "missing table {t}");

@@ -60,6 +60,40 @@ fn usage(w: &World) -> Vec<(AccountId, StorageKind, i64)> {
     out
 }
 
+/// What the files the catalog records take, added up from them, in the
+/// shape of [`ledger`]: what [`usage`] keeps must stay the same.
+fn counted(w: &World) -> Vec<(AccountId, StorageKind, i64)> {
+    let db = raw(w);
+    let mut stmt = db
+        .prepare(
+            "SELECT account_id, kind, sum(bytes) FROM (
+                 SELECT account_id,
+                        CASE destination WHEN 'backup' THEN 'originals'
+                             WHEN 'shared_albums' THEN 'shared_albums' ELSE 'cache' END AS kind,
+                        coalesce(local_size, 0) AS bytes
+                 FROM asset_files WHERE local_path IS NOT NULL
+                 UNION ALL
+                 SELECT account_id, 'cache', coalesce(size, 0) FROM derivatives
+                 WHERE source = 'local' AND path IS NOT NULL
+                 UNION ALL
+                 SELECT account_id, 'drive', coalesce(local_size, 0) FROM drive_files
+                 WHERE local_path IS NOT NULL)
+             GROUP BY account_id, kind HAVING sum(bytes) <> 0
+             ORDER BY account_id, kind",
+        )
+        .unwrap();
+    stmt.query_map([], |r| {
+        Ok((
+            AccountId::new(r.get(0)?),
+            StorageKind::parse(&r.get::<_, String>(1)?).unwrap(),
+            r.get(2)?,
+        ))
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
 fn derivative(w: &World, asset: i64, purpose: Purpose, hash: &str, size: i64) {
     w.cat
         .writer()
@@ -108,6 +142,7 @@ fn the_daily_figures_add_up_to_what_the_files_take() {
         ]
     );
     assert_eq!(ledger(&w), usage(&w));
+    assert_eq!(usage(&w), counted(&w));
     let today = now_ms() / DAY_MS;
     let days = w.cat.reader().unwrap().storage_days(today - 1).unwrap();
     assert!(
@@ -167,6 +202,7 @@ fn the_daily_figures_add_up_to_what_the_files_take() {
         .unwrap();
     assert!(gone.is_some());
     assert_eq!(ledger(&w), usage(&w));
+    assert_eq!(usage(&w), counted(&w));
     let a = w.cat.reader().unwrap().storage_usage(true).unwrap()[&w.acc_a];
     assert_eq!(a.bytes.originals, 4_500_000);
     assert_eq!(a.bytes.cache, 4_000_000 + 250_000 + 70_000);
@@ -189,6 +225,7 @@ fn the_daily_figures_add_up_to_what_the_files_take() {
     assert_eq!(a.trash.total(), 2_000_000 + 70_000);
     assert_eq!((a.trash.originals, a.trash.cache), (1_000_000, 1_070_000));
     assert_eq!(ledger(&w), usage(&w));
+    assert_eq!(usage(&w), counted(&w));
     // Purged: its files are no longer counted, removed today.
     w.cat
         .writer()
@@ -199,6 +236,7 @@ fn the_daily_figures_add_up_to_what_the_files_take() {
     assert_eq!((a.bytes.originals, a.trash.total()), (3_500_000, 0));
     assert_eq!(a.bytes.cache, 3_000_000 + 250_000);
     assert_eq!(ledger(&w), usage(&w));
+    assert_eq!(usage(&w), counted(&w));
     let removed: i64 = w
         .cat
         .reader()
@@ -220,6 +258,7 @@ fn the_daily_figures_add_up_to_what_the_files_take() {
         .unwrap();
     assert!(ledger(&w).iter().all(|(a, _, _)| *a == w.acc_a));
     assert_eq!(ledger(&w), usage(&w));
+    assert_eq!(usage(&w), counted(&w));
 
     // Pruning drops the days before the one given.
     let n = w.cat.writer().unwrap().prune_storage_days(today).unwrap();
@@ -232,6 +271,9 @@ fn the_daily_figures_add_up_to_what_the_files_take() {
         .unwrap();
     assert!(n > 0);
     assert!(ledger(&w).is_empty());
+    // What the files take is not a sum of the days: it stays.
+    assert!(!usage(&w).is_empty());
+    assert_eq!(usage(&w), counted(&w));
 }
 
 #[test]

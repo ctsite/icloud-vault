@@ -5,14 +5,14 @@
 -- made here, in the cache). The capacity forecast reads the last 30 days;
 -- rows older than 400 days are pruned.
 --
--- The triggers below keep it: a file counts while the catalog records it
--- with a path, so a file written, replaced by a new download or removed
--- (a purged item, a cleared shared album, an earlier version of a file of
--- iCloud Drive, a derivative made again) adds or removes its recorded size
--- on the day the catalog records it, by the system clock. A file that only
--- moves (another path, the same download) changes nothing. Rows of an
--- account go with it; while an account is deleted its files are not
--- counted as removed.
+-- The triggers below keep it, and storage_totals with it: a file counts
+-- while the catalog records it with a path, so a file written, replaced by
+-- a new download or removed (a purged item, a cleared shared album, an
+-- earlier version of a file of iCloud Drive, a derivative made again) adds
+-- or removes its recorded size on the day the catalog records it, by the
+-- system clock. A file that only moves (another path, the same download)
+-- changes nothing. Rows of an account go with it; while an account is
+-- deleted its files are not counted as removed.
 CREATE TABLE storage_days (
     day        INTEGER NOT NULL,
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -23,17 +23,34 @@ CREATE TABLE storage_days (
 ) WITHOUT ROWID;
 CREATE INDEX storage_days_account ON storage_days(account_id);
 
--- What each account's files take now, by kind, from the indexes alone
--- (the columns of the condition are in them too, for SQLite to see that;
--- the destination after the size, so that the backup health's index
--- stays the better one for its figures).
-CREATE INDEX asset_files_usage ON asset_files(account_id, local_size, destination,
-        local_path IS NOT NULL)
-    WHERE local_path IS NOT NULL;
-CREATE INDEX derivatives_usage ON derivatives(account_id, size, source, path IS NOT NULL)
-    WHERE source = 'local' AND path IS NOT NULL;
-CREATE INDEX drive_files_usage ON drive_files(account_id, local_size, local_path IS NOT NULL)
-    WHERE local_path IS NOT NULL;
+-- What each account's files take now, by kind: the sum of the sizes of the
+-- files counted above, kept by the same triggers (so the figures need not
+-- add up every file each time).
+CREATE TABLE storage_totals (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    bytes      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_id, kind)
+) WITHOUT ROWID;
+
+INSERT INTO storage_totals (account_id, kind, bytes)
+SELECT account_id,
+       CASE destination WHEN 'backup' THEN 'originals'
+                        WHEN 'shared_albums' THEN 'shared_albums' ELSE 'cache' END,
+       sum(coalesce(local_size, 0))
+FROM asset_files WHERE local_path IS NOT NULL
+GROUP BY 1, 2;
+
+INSERT INTO storage_totals (account_id, kind, bytes)
+SELECT account_id, 'cache', sum(coalesce(size, 0))
+FROM derivatives WHERE source = 'local' AND path IS NOT NULL
+GROUP BY 1
+ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
+
+INSERT INTO storage_totals (account_id, kind, bytes)
+SELECT account_id, 'drive', sum(coalesce(local_size, 0))
+FROM drive_files WHERE local_path IS NOT NULL
+GROUP BY 1;
 
 -- The files of photos and shared albums, and Apple's renditions in the
 -- cache.
@@ -47,6 +64,13 @@ BEGIN
            coalesce(NEW.local_size, 0), 0
     WHERE EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET added = added + excluded.added;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT NEW.account_id,
+           CASE NEW.destination WHEN 'backup' THEN 'originals'
+                                WHEN 'shared_albums' THEN 'shared_albums' ELSE 'cache' END,
+           coalesce(NEW.local_size, 0)
+    WHERE EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;
 
 CREATE TRIGGER asset_files_bytes_update
@@ -63,6 +87,13 @@ BEGIN
            0, coalesce(OLD.local_size, 0)
     WHERE OLD.local_path IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET removed = removed + excluded.removed;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT OLD.account_id,
+           CASE OLD.destination WHEN 'backup' THEN 'originals'
+                                WHEN 'shared_albums' THEN 'shared_albums' ELSE 'cache' END,
+           -coalesce(OLD.local_size, 0)
+    WHERE OLD.local_path IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
     INSERT INTO storage_days (day, account_id, kind, added, removed)
     SELECT CAST(strftime('%s', 'now') AS INTEGER) / 86400, NEW.account_id,
            CASE NEW.destination WHEN 'backup' THEN 'originals'
@@ -70,6 +101,13 @@ BEGIN
            coalesce(NEW.local_size, 0), 0
     WHERE NEW.local_path IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET added = added + excluded.added;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT NEW.account_id,
+           CASE NEW.destination WHEN 'backup' THEN 'originals'
+                                WHEN 'shared_albums' THEN 'shared_albums' ELSE 'cache' END,
+           coalesce(NEW.local_size, 0)
+    WHERE NEW.local_path IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;
 
 CREATE TRIGGER asset_files_bytes_delete AFTER DELETE ON asset_files
@@ -82,6 +120,13 @@ BEGIN
            0, coalesce(OLD.local_size, 0)
     WHERE EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET removed = removed + excluded.removed;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT OLD.account_id,
+           CASE OLD.destination WHEN 'backup' THEN 'originals'
+                                WHEN 'shared_albums' THEN 'shared_albums' ELSE 'cache' END,
+           -coalesce(OLD.local_size, 0)
+    WHERE EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;
 
 -- Derivatives made here (those of Apple's point at a file above).
@@ -93,6 +138,11 @@ BEGIN
            coalesce(NEW.size, 0), 0
     WHERE EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET added = added + excluded.added;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT NEW.account_id, 'cache',
+           coalesce(NEW.size, 0)
+    WHERE EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;
 
 CREATE TRIGGER derivatives_bytes_update
@@ -108,12 +158,24 @@ BEGIN
     WHERE OLD.source = 'local' AND OLD.path IS NOT NULL
       AND EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET removed = removed + excluded.removed;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT OLD.account_id, 'cache',
+           -coalesce(OLD.size, 0)
+    WHERE OLD.source = 'local' AND OLD.path IS NOT NULL
+      AND EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
     INSERT INTO storage_days (day, account_id, kind, added, removed)
     SELECT CAST(strftime('%s', 'now') AS INTEGER) / 86400, NEW.account_id, 'cache',
            coalesce(NEW.size, 0), 0
     WHERE NEW.source = 'local' AND NEW.path IS NOT NULL
       AND EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET added = added + excluded.added;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT NEW.account_id, 'cache',
+           coalesce(NEW.size, 0)
+    WHERE NEW.source = 'local' AND NEW.path IS NOT NULL
+      AND EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;
 
 CREATE TRIGGER derivatives_bytes_delete AFTER DELETE ON derivatives
@@ -124,6 +186,11 @@ BEGIN
            0, coalesce(OLD.size, 0)
     WHERE EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET removed = removed + excluded.removed;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT OLD.account_id, 'cache',
+           -coalesce(OLD.size, 0)
+    WHERE EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;
 
 -- The files of iCloud Drive, earlier versions kept included.
@@ -135,6 +202,11 @@ BEGIN
            coalesce(NEW.local_size, 0), 0
     WHERE EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET added = added + excluded.added;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT NEW.account_id, 'drive',
+           coalesce(NEW.local_size, 0)
+    WHERE EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;
 
 CREATE TRIGGER drive_files_bytes_update
@@ -149,11 +221,21 @@ BEGIN
            0, coalesce(OLD.local_size, 0)
     WHERE OLD.local_path IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET removed = removed + excluded.removed;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT OLD.account_id, 'drive',
+           -coalesce(OLD.local_size, 0)
+    WHERE OLD.local_path IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
     INSERT INTO storage_days (day, account_id, kind, added, removed)
     SELECT CAST(strftime('%s', 'now') AS INTEGER) / 86400, NEW.account_id, 'drive',
            coalesce(NEW.local_size, 0), 0
     WHERE NEW.local_path IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET added = added + excluded.added;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT NEW.account_id, 'drive',
+           coalesce(NEW.local_size, 0)
+    WHERE NEW.local_path IS NOT NULL AND EXISTS (SELECT 1 FROM accounts WHERE id = NEW.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;
 
 CREATE TRIGGER drive_files_bytes_delete AFTER DELETE ON drive_files
@@ -164,6 +246,11 @@ BEGIN
            0, coalesce(OLD.local_size, 0)
     WHERE EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
     ON CONFLICT (day, account_id, kind) DO UPDATE SET removed = removed + excluded.removed;
+    INSERT INTO storage_totals (account_id, kind, bytes)
+    SELECT OLD.account_id, 'drive',
+           -coalesce(OLD.local_size, 0)
+    WHERE EXISTS (SELECT 1 FROM accounts WHERE id = OLD.account_id)
+    ON CONFLICT (account_id, kind) DO UPDATE SET bytes = bytes + excluded.bytes;
 END;
 
 -- What the catalog already knows: the files it holds that were written in

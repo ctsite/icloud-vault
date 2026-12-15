@@ -8,13 +8,14 @@
 //! the renditions of files of iCloud Drive are not recorded, so they are
 //! not in its figure.
 //!
-//! The daily figures (`storage_days`) are kept by triggers on the tables
-//! of files (see the migration that adds them): every file written adds
-//! its size on the day it is recorded, every file the catalog stops
-//! recording (removed, replaced by a new download, made again) removes
-//! it. Since they started, the sum of a kind's daily figures equals its
-//! figure here. A file that only moves changes nothing; the files of a
-//! deleted account go with its daily figures.
+//! The daily figures (`storage_days`) and what each account's files take
+//! now (`storage_totals`) are kept by triggers on the tables of files (see
+//! the migration that adds them), in the same transaction as the change:
+//! every file written adds its size on the day it is recorded, every file
+//! the catalog stops recording (removed, replaced by a new download, made
+//! again) removes it. Since they started, the sum of a kind's daily figures
+//! equals its figure here. A file that only moves changes nothing; the
+//! files of a deleted account go with its figures.
 
 use std::collections::HashMap;
 
@@ -127,59 +128,22 @@ impl StorageDay {
     }
 }
 
-/// What the photos' files take, by account and kind (from the index
-/// `asset_files_usage` alone).
-const USAGE_OF_FILES: &str = "SELECT account_id,
-         coalesce(sum(CASE destination WHEN 'backup' THEN local_size END), 0),
-         coalesce(sum(CASE destination WHEN 'shared_albums' THEN local_size END), 0),
-         coalesce(sum(CASE WHEN destination NOT IN ('backup', 'shared_albums')
-                           THEN local_size END), 0)
-     FROM asset_files WHERE local_path IS NOT NULL
-     GROUP BY account_id";
-
-/// What the derivatives made here take, by account (`derivatives_usage`).
-const USAGE_OF_DERIVATIVES: &str = "SELECT account_id, sum(coalesce(size, 0)) FROM derivatives
-     WHERE source = 'local' AND path IS NOT NULL GROUP BY account_id";
-
-/// What the files of iCloud Drive take, by account (`drive_files_usage`).
-const USAGE_OF_DRIVE: &str = "SELECT account_id, sum(coalesce(local_size, 0)) FROM drive_files
-     WHERE local_path IS NOT NULL GROUP BY account_id";
-
 impl Reader<'_> {
-    /// What each account's files take now, by kind, and with `trash` what
-    /// of it is in the vault's trash (which takes longer to sum up). An
-    /// account without any file is not in it.
+    /// What each account's files take now, by kind (kept as they change),
+    /// and with `trash` what of it is in the vault's trash (which takes
+    /// longer: it adds up those files). An account without any file is not
+    /// in it.
     pub fn storage_usage(&self, trash: bool) -> Result<HashMap<AccountId, StorageUsage>> {
         self.snapshot(|c| {
             let mut out: HashMap<AccountId, StorageUsage> = HashMap::new();
             {
-                let mut stmt = c.prepare_cached(USAGE_OF_FILES)?;
+                let mut stmt = c.prepare_cached(
+                    "SELECT account_id, kind, bytes FROM storage_totals WHERE bytes <> 0",
+                )?;
                 let mut rows = stmt.query([])?;
                 while let Some(r) = rows.next()? {
-                    let u = &mut out.entry(r.get(0)?).or_default().bytes;
-                    u.add(StorageKind::Originals, r.get(1)?);
-                    u.add(StorageKind::SharedAlbums, r.get(2)?);
-                    u.add(StorageKind::Cache, r.get(3)?);
-                }
-            }
-            {
-                let mut stmt = c.prepare_cached(USAGE_OF_DERIVATIVES)?;
-                let mut rows = stmt.query([])?;
-                while let Some(r) = rows.next()? {
-                    out.entry(r.get(0)?)
-                        .or_default()
-                        .bytes
-                        .add(StorageKind::Cache, r.get(1)?);
-                }
-            }
-            {
-                let mut stmt = c.prepare_cached(USAGE_OF_DRIVE)?;
-                let mut rows = stmt.query([])?;
-                while let Some(r) = rows.next()? {
-                    out.entry(r.get(0)?)
-                        .or_default()
-                        .bytes
-                        .add(StorageKind::Drive, r.get(1)?);
+                    let kind: StorageKind = r.get(1)?;
+                    out.entry(r.get(0)?).or_default().bytes.add(kind, r.get(2)?);
                 }
             }
             if trash {
@@ -289,36 +253,5 @@ impl Writer<'_> {
             .conn()
             .prepare_cached("DELETE FROM storage_days WHERE day < ?1")?
             .execute(params![before_day])?)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::Catalog;
-
-    #[test]
-    fn the_figures_are_read_from_the_indexes_alone() {
-        let cat = Catalog::open_in_memory().unwrap();
-        let r = cat.reader().unwrap();
-        for (sql, index) in [
-            (USAGE_OF_FILES, "asset_files_usage"),
-            (USAGE_OF_DERIVATIVES, "derivatives_usage"),
-            (USAGE_OF_DRIVE, "drive_files_usage"),
-        ] {
-            let plan: Vec<String> = r
-                .conn()
-                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-                .unwrap()
-                .query_map([], |row| row.get(3))
-                .unwrap()
-                .collect::<rusqlite::Result<_>>()
-                .unwrap();
-            let plan = plan.join("; ");
-            assert!(
-                plan.contains(&format!("USING COVERING INDEX {index}")),
-                "{sql}: {plan}"
-            );
-        }
     }
 }
