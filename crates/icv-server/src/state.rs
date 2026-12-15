@@ -246,6 +246,8 @@ pub struct ServerOptions {
     pub media_idle_interval: Duration,
     /// Freeing iCloud space: its limits, countdown and waits.
     pub free_space: crate::free_space::FreeSpaceOptions,
+    /// The disks: how often they are looked at.
+    pub storage: crate::storage::StorageOptions,
 }
 
 impl ServerOptions {
@@ -298,6 +300,7 @@ impl ServerOptions {
             media_event_interval: Duration::from_secs(10),
             media_idle_interval: Duration::from_secs(60),
             free_space: crate::free_space::FreeSpaceOptions::default(),
+            storage: crate::storage::StorageOptions::default(),
         }
     }
 
@@ -446,6 +449,8 @@ pub(crate) struct Shared {
     pub media_changed: Mutex<HashSet<icv_catalog::AccountId>>,
     /// Wakes the webhook worker (a test or a resend was queued).
     pub webhook_wake: tokio::sync::Notify,
+    /// Wakes the look at the disks (a sync ended).
+    pub storage_wake: tokio::sync::Notify,
     /// Moving accounts' folders.
     pub folders: crate::folders::Mover,
 }

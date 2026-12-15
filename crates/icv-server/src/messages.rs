@@ -365,6 +365,16 @@ messages! {
     NOTE_SYNC_DONE_BODY = "{added} added, {updated} updated.";
     NOTE_SYNC_STARTED_TITLE = "{account} started its first sync";
     NOTE_SYNC_STARTED_BODY = "{owner} just linked this account. Photos will appear as they arrive.";
+    NOTE_STORAGE_DAYS_TITLE = "{path} is on a disk that will be full in about {days} days";
+    NOTE_STORAGE_ONE_DAY_TITLE = "{path} is on a disk that will be full in about {days} day";
+    NOTE_STORAGE_TODAY_TITLE = "{path} is on a disk that may be full within a day";
+    NOTE_STORAGE_PERCENT_TITLE = "{path} is on a disk with only {percent}% free";
+    NOTE_STORAGE_ADMIN_BODY = "{freeBytes} free, growing {dailyBytes} a day on average over the last 30 days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.";
+    NOTE_STORAGE_ADMIN_STILL_BODY = "{freeBytes} free. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.";
+    NOTE_STORAGE_OWNER_BODY = "Your account \"{account}\" is on this disk and uses {usedBytes}. The disk has {freeBytes} free and grows {dailyBytes} a day on average over the last 30 days. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.";
+    NOTE_STORAGE_OWNER_STILL_BODY = "Your account \"{account}\" is on this disk and uses {usedBytes}. The disk has {freeBytes} free. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.";
+    NOTE_STORAGE_OWNER_MANY_BODY = "{count} of your accounts are on this disk and use {usedBytes} together. The disk has {freeBytes} free and grows {dailyBytes} a day on average over the last 30 days. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.";
+    NOTE_STORAGE_OWNER_MANY_STILL_BODY = "{count} of your accounts are on this disk and use {usedBytes} together. The disk has {freeBytes} free. Once it is full, new photos cannot be backed up. What you can do is empty your own trash. The rest is up to the administrators, who were notified too.";
     USER_OWNS_ACCOUNTS = "This user owns {count} iCloud accounts. Give them another owner or remove them first, or disable the user instead.";
     USER_OWNS_ACCOUNT = "This user owns {count} iCloud account. Give it another owner or remove it first, or disable the user instead.";
     // The overview's recent activity (lines, without a full stop).
@@ -551,6 +561,10 @@ pub const ALL_TITLES: &[Key] = &[
     NOTE_SYNC_STOPPED_TITLE,
     NOTE_SYNC_DONE_TITLE,
     NOTE_SYNC_STARTED_TITLE,
+    NOTE_STORAGE_DAYS_TITLE,
+    NOTE_STORAGE_ONE_DAY_TITLE,
+    NOTE_STORAGE_TODAY_TITLE,
+    NOTE_STORAGE_PERCENT_TITLE,
     NOTE_TEST_TITLE,
     NOTE_PASSKEY_ADDED_TITLE,
     NOTE_PASSWORD_CHANGED_TITLE,

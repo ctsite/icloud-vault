@@ -57,6 +57,7 @@ pub mod secrets;
 pub mod setup;
 pub mod smtp;
 pub mod state;
+pub mod storage;
 pub mod sync;
 pub mod totp;
 pub mod updates;
@@ -331,6 +332,7 @@ pub async fn start(
             media_wake: tokio::sync::Notify::new(),
             media_changed: Mutex::new(Default::default()),
             webhook_wake: tokio::sync::Notify::new(),
+            storage_wake: tokio::sync::Notify::new(),
             folders: folders::Mover::new(options.clock.now_ms()),
             options,
         }),
@@ -367,6 +369,8 @@ pub async fn start(
     let places = tokio::spawn(places::run(state.clone()));
     // Who is in each photo, from the kept records (after an upgrade).
     let reread = tokio::spawn(reread::run(state.clone()));
+    // The disks: the capacity forecast and its notices.
+    let storage = tokio::spawn(storage::run(state.clone()));
     let sched = {
         let (s, stop) = (scheduler, state.inner.stop.clone());
         tokio::spawn(async move {
@@ -390,6 +394,7 @@ pub async fn start(
             places,
             reread,
             folder_moves,
+            storage,
         ],
         scheduler: Some(sched),
     })

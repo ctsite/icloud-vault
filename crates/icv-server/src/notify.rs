@@ -108,12 +108,23 @@ pub fn category(kind: &str) -> Category {
         k if k.starts_with("tls.")
             || k.starts_with("network.")
             || k.starts_with("update.")
-            || k.starts_with("upgrade.") =>
+            || k.starts_with("upgrade.")
+            || k.starts_with("storage.") =>
         {
             Category::System
         }
         _ => Category::AccountProblems,
     }
+}
+
+/// What a notification is about, from its code and arguments: a disk
+/// running low is a system notice for administrators and an account
+/// problem for the owners told of it.
+pub fn category_of(code: &str, args: &serde_json::Map<String, Value>) -> Category {
+    if code == crate::storage::RUNNING_LOW && crate::storage::audience_of(args).0 == "owner" {
+        return Category::AccountProblems;
+    }
+    category(code)
 }
 
 fn wants(p: &NotificationPreferences, c: Category) -> bool {
@@ -319,7 +330,7 @@ async fn deliver(
     let Ok((Some(u), channels, subs)) = found else {
         return;
     };
-    if u.disabled || !wants(&prefs_of(&u), category(&view.code)) {
+    if u.disabled || !wants(&prefs_of(&u), category_of(&view.code, &view.args)) {
         return;
     }
     let lang = language_of(state, &u).await;
@@ -339,7 +350,7 @@ async fn deliver(
     let cx = send_context(state).await;
     let message_id = format!("ntf_{}", view.id);
     // Notices about the person's own sign-in go only where only they read.
-    let personal = category(&view.code) == Category::Security;
+    let personal = category_of(&view.code, &view.args) == Category::Security;
     for ch in channels.into_iter().filter(|c| c.enabled) {
         let Ok(cfg) = channels::open(state.keys(), &ch) else {
             continue;
@@ -492,6 +503,8 @@ fn alerting(code: &str) -> bool {
 /// After a run: tells those who want it that it finished, and the owner
 /// and the administrators when it stopped on a problem they must solve.
 pub(crate) async fn after_run(state: &AppState, account: AccountId, run: SyncRunId, ok: bool) {
+    // What the sync wrote or removed counts for the disks' forecast.
+    crate::storage::nudge(state);
     let found = state
         .db(move |c| {
             let r = c.reader()?;
@@ -593,5 +606,19 @@ mod tests {
         assert_eq!(category("tls.expiring"), Category::System);
         assert_eq!(category("free_space.finished"), Category::SyncReports);
         assert_eq!(category("free_space.partial"), Category::AccountProblems);
+        let args = |audience: &str| {
+            serde_json::json!({ "audience": audience, "threshold": "month" })
+                .as_object()
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(
+            category_of("storage.running_low", &args("administrators")),
+            Category::System
+        );
+        assert_eq!(
+            category_of("storage.running_low", &args("owner")),
+            Category::AccountProblems
+        );
     }
 }

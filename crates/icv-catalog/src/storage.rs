@@ -56,11 +56,12 @@ pub struct StorageUsage {
     pub shared_albums: i64,
     pub drive: i64,
     pub cache: i64,
-    /// Of those, the files of items in the vault's trash (photos with
-    /// their derivatives, and files of iCloud Drive): what emptying the
-    /// trash would free. A file another item outside the trash shares is
-    /// not counted.
+    /// Of those, the files of photos in the vault's trash, their
+    /// derivatives included: what emptying the trash would free. A file an
+    /// item outside the trash shares is not counted.
     pub trash: i64,
+    /// Of those, the files of iCloud Drive's items in the vault's trash.
+    pub drive_trash: i64,
 }
 
 impl StorageUsage {
@@ -206,7 +207,7 @@ impl Reader<'_> {
                 )?;
                 let mut rows = stmt.query([])?;
                 while let Some(r) = rows.next()? {
-                    out.entry(r.get(0)?).or_default().trash += r.get::<_, i64>(1)?;
+                    out.entry(r.get(0)?).or_default().drive_trash += r.get::<_, i64>(1)?;
                 }
             }
             Ok(out)

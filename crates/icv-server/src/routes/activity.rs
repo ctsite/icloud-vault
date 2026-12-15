@@ -435,6 +435,12 @@ pub enum NotificationLink {
         section: String,
     },
     About,
+    /// The administrators' overview, at a section (`storage`).
+    Overview {
+        section: String,
+    },
+    /// The vault page (Settings and administration › Vault).
+    Vault,
 }
 
 /// A notification. `title` and `body` are English message keys whose
@@ -472,7 +478,11 @@ pub struct NotificationList {
     pub needs_action_count: u64,
 }
 
-fn needs_action(code: &str) -> bool {
+fn needs_action(code: &str, args: &serde_json::Map<String, Value>) -> bool {
+    // A disk running low: only under 7 days.
+    if code == crate::storage::RUNNING_LOW {
+        return crate::storage::audience_of(args).1 == "week";
+    }
     matches!(
         code,
         "account.needs_reauth"
@@ -487,7 +497,19 @@ fn needs_action(code: &str) -> bool {
     )
 }
 
-fn link(code: &str, account: Option<AccountId>) -> Option<NotificationLink> {
+fn link(
+    code: &str,
+    account: Option<AccountId>,
+    args: &serde_json::Map<String, Value>,
+) -> Option<NotificationLink> {
+    if code == crate::storage::RUNNING_LOW {
+        return Some(match crate::storage::audience_of(args).0 {
+            "owner" => NotificationLink::Vault,
+            _ => NotificationLink::Overview {
+                section: "storage".into(),
+            },
+        });
+    }
     if code.starts_with("tls.") || code.starts_with("network.") {
         return Some(NotificationLink::System {
             section: "network".into(),
@@ -543,7 +565,7 @@ pub(crate) fn view_of(
     let text = notice(&n.kind, &n.payload, named);
     NotificationView {
         id: n.id.to_string(),
-        needs_action: needs_action(&n.kind),
+        needs_action: needs_action(&n.kind, &text.args),
         severity: n.severity,
         created_at: rfc3339(n.created_at),
         read_at: rfc3339_opt(n.read_at),
@@ -551,7 +573,7 @@ pub(crate) fn view_of(
             id: a.to_string(),
             name: named.map(|x| x.name.clone()).unwrap_or_default(),
         }),
-        link: link(&n.kind, n.account),
+        link: link(&n.kind, n.account, &text.args),
         code: n.kind,
         title: text.title,
         body: text.body,
@@ -785,6 +807,20 @@ pub struct Attention {
     /// Accounts the user may act on whose folders did not move (until the
     /// notice is put away) or stopped half way.
     pub folders: Vec<FolderAttention>,
+    /// Administrators: disks that will be full in under 7 days at the
+    /// pace of the last 30 days, as of the last look at the disks. Others:
+    /// empty.
+    pub storage: Vec<DiskAttention>,
+}
+
+/// A disk that will be full soon.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DiskAttention {
+    /// The disk's first path (as its notice names it).
+    pub path: String,
+    pub paths: Vec<String>,
+    /// Whole days until it is full.
+    pub days: i64,
 }
 
 /// What needs attention, for the navigation's badges.
@@ -852,6 +888,19 @@ pub async fn get_attention(
     } else {
         None
     };
+    let storage = if admin {
+        crate::storage::urgent(&state)
+            .await
+            .into_iter()
+            .map(|d| DiskAttention {
+                path: d.paths.first().cloned().unwrap_or_default(),
+                paths: d.paths,
+                days: d.days,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let held = accounts
         .iter()
         .filter(|a| a.deletions_held_at.is_some() || files_held.contains(&a.id))
@@ -876,6 +925,7 @@ pub async fn get_attention(
         update,
         held,
         folders,
+        storage,
     }))
 }
 

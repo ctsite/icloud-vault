@@ -263,6 +263,38 @@ impl Writer<'_> {
         Ok(n)
     }
 
+    /// Marks read everyone's unread notifications of `kind` whose stored
+    /// arguments include each of `args` (an object) with the same value:
+    /// what they asked for is no longer needed. Returns them (user, id).
+    pub fn settle_notifications(
+        &mut self,
+        kind: &str,
+        args: &Value,
+        now: i64,
+    ) -> Result<Vec<(UserId, NotificationId)>> {
+        let tx = self.tx()?;
+        let mut settled = Vec::new();
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE notifications SET read_at = ?3
+                 WHERE kind = ?1 AND read_at IS NULL AND json_valid(payload)
+                   AND NOT EXISTS (
+                       SELECT 1 FROM json_each(?2) e
+                       WHERE json_extract(notifications.payload, '$.args.\"' || e.key || '\"')
+                             IS NOT e.value)
+                 RETURNING user_id, id",
+            )?;
+            let rows = stmt.query_map(params![kind, args.to_string(), now], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+            for row in rows {
+                settled.push(row?);
+            }
+        }
+        tx.commit()?;
+        Ok(settled)
+    }
+
     /// Deletes notifications older than `before`.
     pub fn prune_notifications(&mut self, before: i64) -> Result<usize> {
         let tx = self.tx()?;

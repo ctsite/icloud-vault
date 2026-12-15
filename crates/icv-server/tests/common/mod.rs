@@ -55,6 +55,14 @@ pub fn options(dir: &std::path::Path) -> ServerOptions {
     // Accounts made through the catalog keep the older layout; their
     // folders move only in the tests that ask for it.
     o.folder_moves.after_start = Duration::from_secs(400 * 86_400);
+    // Every folder on one roomy disk, whatever the machine's: no disk runs
+    // low unless a test sets one up.
+    o.storage
+        .use_disk_stand_in(Arc::new(icv_server::storage::DiskStandIn::one(
+            4_000_000_000_000,
+            3_000_000_000_000,
+        )))
+        .unwrap();
     o
 }
 
