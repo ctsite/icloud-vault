@@ -130,6 +130,14 @@
         </div>
         <div class="feature">
           <div class="copy">
+            <h3>Know your backup is sound</h3>
+            <p>Each sync reads again some of the photos and videos it has not confirmed for 30 days, and each account's backup health says since when every one was verified. Files found missing or damaged are downloaded again while iCloud still has them; those it no longer has are listed with their paths in the account folder, to put back from the NAS's own backup.</p>
+            <p>A backup counts once a restore from it has worked. <code>restore-check</code> tries one on a copy of your backups without restoring anything, and says whether the service could start from it and find every file. It only reads the copy, so the service keeps running.</p>
+          </div>
+          <figure class="frame"><img src="assets/img/backup-health.png" width="1440" height="930" loading="lazy" alt="An account's backup health: everything verified, the last full verification 6 days ago, no files waiting to download again or no longer retrievable from iCloud, and every file verified in the last 30 days"></figure>
+        </div>
+        <div class="feature">
+          <div class="copy">
             <h3>Free up iCloud storage, safely</h3>
             <p>When iCloud is full, pick photos by age and type, see what will happen, then type the number of photos and your password. Only photos that are downloaded and verified can be chosen. They go to Recently Deleted in iCloud, where iCloud clears them after 30 days, and stay in the vault. A dry run lists them without moving anything.</p>
           </div>
@@ -181,7 +189,8 @@
       </div>
       <div class="facts">
         <div class="fact"><h3>Users and access</h3><p>Everyone sees their own iCloud accounts and those shared with them, administrators included. The super administrator can sign in as another user, which the audit log records. Sign in with a password and an authenticator app, or a passkey.</p></div>
-        <div class="fact"><h3>Notifications</h3><p>On the website and through ntfy, email, Telegram, Discord or a webhook, when an Apple ID needs signing in again or a sync has something to report.</p></div>
+        <div class="fact"><h3>Disk space</h3><p>Each disk the vault uses has a forecast of how long its free space lasts at the recent pace. Administrators and the owners of the accounts on it are told when it is expected to be full within 30 days, and again within 7.</p></div>
+        <div class="fact"><h3>Notifications</h3><p>On the website and through ntfy, email, Telegram, Discord or a webhook, when an Apple ID needs signing in again, a disk is running low or a sync has something to report.</p></div>
         <div class="fact"><h3>Integrations</h3><p>Tells other services when new photos arrive, and lets them add their own information, such as labels, descriptions and faces, back to the catalog.</p></div>
         <div class="fact"><h3>Upgrades</h3><p>Announced on the website, which installs them itself on QNAP or with the Docker socket mounted, and otherwise shows the two commands to run.</p></div>
         <div class="fact"><h3>English and Traditional Chinese</h3><p>The website, and the place names it gives your photos: country, region, city or district.</p></div>
@@ -237,7 +246,7 @@
       <div class="faq">
         <div><h3>Is this a backup or a sync?</h3><p>A backup with a web album on top. By default, deletions in iCloud are not followed, which is what makes it safe to free up iCloud storage. Mirror mode, which does follow them, can be turned on per account.</p></div>
         <div><h3>What happens to my photos if the project disappears?</h3><p>Nothing. Photos and files are stored as plain files in folders by date on your own disk. The catalog adds search and albums, but the files themselves do not depend on the program.</p></div>
-        <div><h3>How finished is it?</h3><p>It is not yet at version 1.0: working, in daily use by its author, and changing. Read the installation and troubleshooting guides before trusting it with the only copy of anything, which, like any backup, it should never be.</p></div>
+        <div><h3>How finished is it?</h3><p>It is not yet at version 1.0: working, in daily use by its author, and changing. Read the installation and troubleshooting guides before trusting it with the only copy of anything, which, like any backup, it should never be. Back up its folders as well, and <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/backup-and-restore.md#rehearsing-a-restore">rehearse a restore</a> from that backup now and then.</p></div>
         <div><h3>Is it made by Apple?</h3><p>No. Vault for iCloud is an independent project. It is not affiliated with, endorsed by or sponsored by Apple Inc.</p></div>
       </div>
     </div>

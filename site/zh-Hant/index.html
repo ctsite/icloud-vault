@@ -130,6 +130,14 @@
         </div>
         <div class="feature">
           <div class="copy">
+            <h3>確定備份完好</h3>
+            <p>每次同步都會重新讀取一些超過 30 天沒確認的照片與影片，每個帳號的備份健康會告訴你，從哪一天起每個檔案都確認過。不見或損毀的檔案，iCloud 上還有的會重新下載；iCloud 上已經沒有的，會列出它在帳號資料夾裡的路徑，讓你從 NAS 自己的備份放回來。</p>
+            <p>還原成功過，備份才算數。<code>restore-check</code> 在備份的副本上試一次，什麼都不還原，告訴你服務能不能從它啟動、找得到每個檔案。它只讀取副本，服務照常執行。</p>
+          </div>
+          <figure class="frame"><img src="../assets/img/backup-health.png" width="1440" height="930" loading="lazy" alt="一個帳號的備份健康：全部確認過，最近一次完整確認是 6 天前，沒有等待重新下載或無法再從 iCloud 取回的檔案，最近 30 天內確認過的檔案是 100%"></figure>
+        </div>
+        <div class="feature">
+          <div class="copy">
             <h3>安全地釋出 iCloud 空間</h3>
             <p>iCloud 滿了的時候，依時間與類型挑選照片，先看清楚會發生什麼，再輸入照片張數與你的密碼。只有已經下載並驗證過的照片能選。它們會移到 iCloud 的「最近刪除」，iCloud 30 天後才清除，而保管庫裡一直都在。也可以先試跑，只列出照片、不搬動任何東西。</p>
           </div>
@@ -181,7 +189,8 @@
       </div>
       <div class="facts">
         <div class="fact"><h3>使用者與權限</h3><p>每個人只看得到自己的 iCloud 帳號與分享給他的帳號，管理者也一樣。最高管理者可以登入為其他使用者，並記在稽核紀錄裡。登入用密碼加驗證器 App，或用 Passkey。</p></div>
-        <div class="fact"><h3>通知</h3><p>Apple ID 需要重新登入，或同步有事要回報時，會在網站上通知，也能經 ntfy、email、Telegram、Discord 或 webhook 送出。</p></div>
+        <div class="fact"><h3>磁碟空間</h3><p>保管庫用到的每個磁碟，都會照最近的速度估計還能用多久。預計 30 天內會滿時，管理者與磁碟上各帳號的擁有者會收到通知，7 天內會滿時再通知一次。</p></div>
+        <div class="fact"><h3>通知</h3><p>Apple ID 需要重新登入、磁碟快滿了，或同步有事要回報時，會在網站上通知，也能經 ntfy、email、Telegram、Discord 或 webhook 送出。</p></div>
         <div class="fact"><h3>整合</h3><p>有新照片時通知其他服務，也讓它們把自己的資訊（標籤、描述、臉孔）寫回目錄。</p></div>
         <div class="fact"><h3>升級</h3><p>新版本會在網站上提示；在 QNAP 上或掛載了 Docker socket 時由網站自己安裝，其他情況則列出要執行的兩道指令。</p></div>
         <div class="fact"><h3>英文與繁體中文</h3><p>網站本身，以及替照片標上的地名：國家、地區、城市或區。</p></div>
@@ -236,8 +245,8 @@
       </div>
       <div class="faq">
         <div><h3>這是備份還是同步？</h3><p>是備份，上面再加一個相簿網站。預設不跟著 iCloud 刪除，所以可以放心釋出 iCloud 空間。想跟著刪除的話，可以為個別帳號打開鏡像模式。</p></div>
-        <div><h3>如果這個專案不再維護，我的照片會怎樣？</h3><p>不會怎樣。照片與檔案都是一般的檔案，依日期放在你自己磁碟上的資料夾裡。目錄提供搜尋與相簿，但檔案本身不依賴這個程式。</p></div>
-        <div><h3>它完成到什麼程度？</h3><p>還沒到 1.0 版：可以用、作者每天在用，也還在改。把唯一的一份資料交給它之前，先讀安裝與疑難排解的說明；而且和任何備份一樣，它本來就不該是唯一的一份。</p></div>
+        <div><h3><span class="phrase">如果這個專案不再維護，</span><span class="phrase">我的照片會怎樣？</span></h3><p>不會怎樣。照片與檔案都是一般的檔案，依日期放在你自己磁碟上的資料夾裡。目錄提供搜尋與相簿，但檔案本身不依賴這個程式。</p></div>
+        <div><h3>它完成到什麼程度？</h3><p>還沒到 1.0 版：可以用、作者每天在用，也還在改。把唯一的一份資料交給它之前，先讀安裝與疑難排解的說明；而且和任何備份一樣，它本來就不該是唯一的一份。它的資料夾也要另外備份，並不時從那份備份預演一次還原，做法見 <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/backup-and-restore.md#rehearsing-a-restore" hreflang="en">Rehearsing a restore</a>（英文）。</p></div>
         <div><h3>這是 Apple 做的嗎？</h3><p>不是。Vault for iCloud 是獨立的專案，和 Apple Inc. 沒有關係，也沒有得到 Apple 的認可或贊助。</p></div>
       </div>
     </div>
