@@ -24,6 +24,11 @@ export function publish(event: string, data: unknown, audience: Audience = 'ever
   for (const listener of listeners) listener(item)
 }
 
+/** The newest event's id (0: none yet), which a stream's `ready` carries. */
+export function latestId(): number {
+  return lastId
+}
+
 export function subscribe(listener: Listener): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)

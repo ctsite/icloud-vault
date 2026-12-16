@@ -20,7 +20,7 @@ test.describe('the event stream', () => {
           }, 2500)
         }),
     )
-    expect(events[0]).toBe('ready:{}')
+    expect(events[0]).toBe('ready:{"userId":"u_meiling"}')
     expect(events.some((event) => event.startsWith('sync.progress:{"accountId":"a_hua"'))).toBe(
       true,
     )

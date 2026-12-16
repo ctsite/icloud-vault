@@ -20,7 +20,8 @@ and never undoes a file written meanwhile. Each disk the vault uses has a
 forecast of how long its free space lasts, and people are told before it
 runs out. A restore from a backup can be rehearsed on a copy, without
 restoring anything. Signing in as another user takes a confirmation
-instead of a password.
+instead of a password. The website reloads what it shows once when its
+connection to the server comes back.
 
 ### Added
 
@@ -118,6 +119,15 @@ instead of a password.
   removed notification from marking the new one with its id as read, and
   a webhook channel's receiver that drops repeats by `webhook-id` from
   dropping it.
+- When the website's connection to the server came back (after a short
+  drop, the server restarting, or more events than it could send), it
+  reloaded everything it showed two or three times, each time cancelling
+  the requests of the reload before: once on reconnecting, once more when
+  the server said events were lost, and once more when a request got
+  through again. It now reloads once, a moment after reconnecting, so
+  that what the server sends first goes into the same reload. A reload is
+  never cancelled midway: what changes while it runs is reloaded once,
+  right after it.
 
 ### Before you upgrade
 

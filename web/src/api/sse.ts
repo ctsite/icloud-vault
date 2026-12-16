@@ -20,6 +20,13 @@ export interface SseSubscription {
   close: () => void
   /** Adds a handler for another event name, now and after reconnecting. */
   on: (name: string, handler: (data: unknown, event: MessageEvent<string>) => void) => void
+  /** Whether the stream is open now. */
+  isOpen: () => boolean
+  /**
+   * Reconnects at once when it is waiting to (the server answers again); an
+   * attempt under way, the browser's own included, is left to finish.
+   */
+  reconnect: () => void
 }
 
 function parse(data: string): unknown {
@@ -38,7 +45,8 @@ function parse(data: string): unknown {
  * `Last-Event-ID`. When the server answers with an error instead, the browser
  * gives up (readyState CLOSED); this helper then reconnects with exponential
  * backoff and jitter, passing the last seen id as `?lastEventId=` because an
- * EventSource cannot set headers. Coming back online reconnects at once.
+ * EventSource cannot set headers. Coming back online reconnects at once;
+ * `reconnect()` (the server answers again) ends the wait before the next try.
  */
 export function subscribe(path: string, options: SseOptions): SseSubscription {
   const Source = options.eventSource ?? EventSource
@@ -116,7 +124,7 @@ export function subscribe(path: string, options: SseOptions): SseSubscription {
     }, wait)
   }
 
-  function handleOnline() {
+  function reconnectNow() {
     if (closed || state === 'open') return
     if (timer !== null) {
       clearTimer(timer)
@@ -127,7 +135,7 @@ export function subscribe(path: string, options: SseOptions): SseSubscription {
     connect()
   }
 
-  if (typeof window !== 'undefined') window.addEventListener('online', handleOnline)
+  if (typeof window !== 'undefined') window.addEventListener('online', reconnectNow)
   connect()
 
   return {
@@ -136,13 +144,17 @@ export function subscribe(path: string, options: SseOptions): SseSubscription {
       handlers.set(name, handler)
       if (source) attach(source, name, handler)
     },
+    isOpen: () => state === 'open',
+    reconnect() {
+      if (timer !== null) reconnectNow()
+    },
     close() {
       closed = true
       if (timer !== null) clearTimer(timer)
       timer = null
       source?.close()
       source = null
-      if (typeof window !== 'undefined') window.removeEventListener('online', handleOnline)
+      if (typeof window !== 'undefined') window.removeEventListener('online', reconnectNow)
       setState('closed')
     },
   }

@@ -10,6 +10,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api, isReachable, onReachability } from '@/api/client'
+import { refreshAfterAway } from '@/api/refresh'
 import { AlertCircleIcon } from '@/components/icons/icons'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -39,13 +40,13 @@ export function ConnectionBanner() {
     return () => window.clearInterval(timer)
   }, [online, reachable])
 
-  // Back: reload what is shown.
+  // Back: reload what is shown (with the event stream's reload when it reconnects too).
   const wasAway = useRef(false)
   useEffect(() => {
     if (away) wasAway.current = true
     else if (wasAway.current) {
       wasAway.current = false
-      void client.invalidateQueries()
+      refreshAfterAway(client)
     }
   }, [away, client])
 

@@ -17,6 +17,7 @@ import {
 import { useServerEvent } from '@/api/events'
 import { errorMessage, isApiError, serverText } from '@/api/errors'
 import { queryKeys } from '@/api/queries'
+import { refresh } from '@/api/refresh'
 import { systemKeys } from '@/api/system'
 import { updateKeys, useUpdateStatus, useUpgrade, useUpgradeLog } from '@/api/updates'
 import type { Upgrade } from '@/api/types'
@@ -443,7 +444,7 @@ export function Component() {
 
   useServerEvent(
     'updates.changed',
-    useCallback(() => void client.invalidateQueries({ queryKey: updateKeys.upgrade }), [client]),
+    useCallback(() => refresh(client, updateKeys.upgrade), [client]),
   )
 
   if (query.isPending) {

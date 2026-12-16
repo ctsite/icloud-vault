@@ -23,7 +23,7 @@ import {
   type MockDb,
   type MockUser,
 } from './db'
-import { publish, subscribe } from './events'
+import { latestId, publish, subscribe } from './events'
 import { actingAs, actingIdleMs, beginActing, endActing, unavailableWhileActing } from './acting'
 import { moveBrief, tickFolders } from './folders'
 import { progressBody, tick } from './sync-sim'
@@ -399,7 +399,8 @@ export function createHandlers(store: MockStore) {
           stop()
         }
       }
-      send('ready', {})
+      // As the server: whose stream it is, with the newest id.
+      send('ready', { userId: user.id }, String(latestId()))
       live.unsubscribe = subscribe((item) => {
         const audience = item.audience
         const mine =

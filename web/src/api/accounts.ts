@@ -9,6 +9,7 @@ import {
   useQuery,
   useQueryClient,
   type QueryClient,
+  type QueryKey,
 } from '@tanstack/react-query'
 
 import { apiRequest, type RequestOptions } from './client'
@@ -156,12 +157,19 @@ export function useViewerCandidates(id: string, enabled: boolean) {
   })
 }
 
+/** What shows accounts: the lists and pages, the attention dot, the vault's figures. */
+export function accountViews(id?: string): QueryKey[] {
+  return [
+    accountKeys.all,
+    queryKeys.attention,
+    queryKeys.vault,
+    ...(id ? [accountKeys.detail(id)] : []),
+  ]
+}
+
 /** After a change to an account: everything that shows accounts reloads. */
 export function invalidateAccounts(client: QueryClient, id?: string) {
-  void client.invalidateQueries({ queryKey: accountKeys.all })
-  void client.invalidateQueries({ queryKey: queryKeys.attention })
-  void client.invalidateQueries({ queryKey: queryKeys.vault })
-  if (id) void client.invalidateQueries({ queryKey: accountKeys.detail(id) })
+  for (const queryKey of accountViews(id)) void client.invalidateQueries({ queryKey })
 }
 
 /** Puts live progress from the event stream into every cached view of the account. */

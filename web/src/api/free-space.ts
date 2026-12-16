@@ -8,13 +8,14 @@ import {
   useQuery,
   useQueryClient,
   type QueryClient,
+  type QueryKey,
 } from '@tanstack/react-query'
 import { useCallback } from 'react'
 
-import { invalidateAccounts } from './accounts'
+import { accountViews } from './accounts'
 import { apiRequest, type RequestOptions } from './client'
 import { useServerEvent } from './events'
-import { queryKeys } from './queries'
+import { refresh } from './refresh'
 import type {
   CandidatePage,
   FreeSpaceCriteria,
@@ -147,11 +148,14 @@ export function applyRun(client: QueryClient, value: FreeSpaceRun) {
   )
 }
 
-/** After a run ended: the run, the candidates, the accounts and the vault figures reload. */
+/** What a run's end changes: the runs, the candidates, the accounts and the vault figures. */
+function afterRunViews(accountId: string | undefined): QueryKey[] {
+  return [freeSpaceKeys.all, ...accountViews(accountId)]
+}
+
+/** After a run ended: everything it changed reloads. */
 export function invalidateAfterRun(client: QueryClient, accountId: string | undefined) {
-  void client.invalidateQueries({ queryKey: freeSpaceKeys.all })
-  void client.invalidateQueries({ queryKey: queryKeys.vault })
-  invalidateAccounts(client, accountId)
+  for (const queryKey of afterRunViews(accountId)) void client.invalidateQueries({ queryKey })
 }
 
 /** Follows runs on the event stream while mounted. */
@@ -167,7 +171,7 @@ export function useFreeSpaceEvents() {
   const onFinished = useCallback(
     (data: unknown) => {
       const accountId = (data as { accountId?: string }).accountId
-      invalidateAfterRun(client, accountId)
+      refresh(client, ...afterRunViews(accountId))
     },
     [client],
   )

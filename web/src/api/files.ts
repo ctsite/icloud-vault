@@ -11,6 +11,7 @@ import {
   useQuery,
   useQueryClient,
   type QueryClient,
+  type QueryKey,
 } from '@tanstack/react-query'
 
 import { accountKeys } from './accounts'
@@ -158,11 +159,12 @@ export function fileContentUrl(id: string): string {
   return `/api/v1${item(id, '/content')}`
 }
 
-/** Everything about files shown anywhere reloads: the pages, the vault figures and the accounts. */
+/** What shows files: the pages, the vault figures and the accounts. */
+export const filesViews: QueryKey[] = [filesKeys.all, queryKeys.vault, accountKeys.all]
+
+/** Everything about files shown anywhere reloads. */
 export function invalidateFiles(client: QueryClient) {
-  void client.invalidateQueries({ queryKey: filesKeys.all })
-  void client.invalidateQueries({ queryKey: queryKeys.vault })
-  void client.invalidateQueries({ queryKey: accountKeys.all })
+  for (const queryKey of filesViews) void client.invalidateQueries({ queryKey })
 }
 
 /**

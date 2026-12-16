@@ -115,6 +115,26 @@ describe('subscribe', () => {
     expect(FakeSource.created.length).toBe(before)
   })
 
+  it('ends the wait before the next try when asked, and leaves an attempt under way alone', () => {
+    const { sub, current, timers } = setup()
+    current()?.open()
+    expect(sub.isOpen()).toBe(true)
+    sub.reconnect()
+    // The browser reconnecting by itself.
+    current()?.fail(false)
+    expect(sub.isOpen()).toBe(false)
+    sub.reconnect()
+    expect(FakeSource.created).toHaveLength(1)
+    // Refused: waiting to try again.
+    current()?.fail(true)
+    expect(timers).toHaveLength(1)
+    sub.reconnect()
+    expect(FakeSource.created).toHaveLength(2)
+    expect(current()?.url).toBe('/api/v1/events')
+    sub.reconnect()
+    expect(FakeSource.created).toHaveLength(2)
+  })
+
   it('reconnects at once when the device comes back online', () => {
     const { current, timers } = setup()
     current()?.fail(true)

@@ -7,6 +7,7 @@ import { useCallback } from 'react'
 
 import { apiRequest, type RequestOptions } from './client'
 import { useServerEvent } from './events'
+import { refresh } from './refresh'
 import type { AssetPage, BucketList, Granularity } from './types'
 
 import { sourceKey, type ListSource } from '@/features/library/list-source'
@@ -68,8 +69,6 @@ export function useBuckets(source: ListSource, granularity: Granularity = 'month
 /** Reloads every list when the library changes (a removal, a restore, a sync). */
 export function useLibraryEvents(): void {
   const client = useQueryClient()
-  const refresh = useCallback(() => {
-    void client.invalidateQueries({ queryKey: libraryKeys.all })
-  }, [client])
-  useServerEvent('library.changed', refresh)
+  const onChanged = useCallback(() => refresh(client, libraryKeys.all), [client])
+  useServerEvent('library.changed', onChanged)
 }

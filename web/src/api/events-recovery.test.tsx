@@ -13,6 +13,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from './client'
+import { catchUpMs } from './events'
 import { createQueryClient } from './queries'
 
 import { App } from '@/app/app'
@@ -144,6 +145,21 @@ function record(name: string) {
   return { requests, cancelled }
 }
 
+/** How many times `GET <path>` was asked for since the counter's reset. */
+function fetched(path: string): number {
+  return counter.requests.filter((r) => r.method === 'GET' && r.path === path).length
+}
+
+/** The most any one path was asked for. */
+function mostFetched(except: string[] = []): number {
+  const counts = new Map<string, number>()
+  for (const r of counter.requests) {
+    if (except.includes(r.path)) continue
+    counts.set(r.path, (counts.get(r.path) ?? 0) + 1)
+  }
+  return Math.max(0, ...counts.values())
+}
+
 /** A notification that needs action: the navigation's count goes up. */
 function addNotification(db: MockDb, userId: string): string {
   db.nextId += 1
@@ -166,7 +182,7 @@ function addNotification(db: MockDb, userId: string): string {
 const overview = '/settings/overview'
 
 describe('the event stream recovering', () => {
-  it('a short disconnect with replay', async () => {
+  it('reloads once after a short disconnect, with the missed event replayed', async () => {
     mock.reset('super-admin')
     const client = createQueryClient()
     const source = await renderPage(client, overview, 'u_ming')
@@ -184,13 +200,15 @@ describe('the event stream recovering', () => {
       () => source.emit('notification', { id }, replayed),
     )
     await settle(client)
-    record('short disconnect with replay')
+    const { cancelled } = record('short disconnect with replay')
+    expect(cancelled).toBe(0)
+    expect(mostFetched()).toBe(1)
     const shown = screenText()
     expect(shown).not.toBe(before)
     expect(await freshLoad('u_ming')).toBe(shown)
   })
 
-  it('a reconnect answered with lagged', async () => {
+  it('reloads once after a reconnect answered with lagged', async () => {
     mock.reset('super-admin')
     const client = createQueryClient()
     const source = await renderPage(client, overview, 'u_ming')
@@ -205,13 +223,15 @@ describe('the event stream recovering', () => {
       () => source.emit('lagged', '12'),
     )
     await settle(client)
-    record('reconnect answered with lagged')
+    const { cancelled } = record('reconnect answered with lagged')
+    expect(cancelled).toBe(0)
+    expect(mostFetched()).toBe(1)
     const shown = screenText()
     expect(shown).not.toBe(before)
     expect(await freshLoad('u_ming')).toBe(shown)
   })
 
-  it('a server restart', async () => {
+  it('reloads once after a server restart, though a request got through first', async () => {
     mock.reset('super-admin')
     const client = createQueryClient()
     const first = await renderPage(client, overview, 'u_ming')
@@ -235,13 +255,17 @@ describe('the event stream recovering', () => {
       () => second.emit('lagged', '7'),
     )
     await settle(client)
-    record('server restart')
+    const { cancelled } = record('server restart')
+    expect(cancelled).toBe(0)
+    // The two asked above, and the reload's.
+    expect(fetched('/session')).toBe(3)
+    expect(mostFetched(['/session'])).toBe(1)
     const shown = screenText()
     expect(shown).not.toBe(before)
     expect(await freshLoad('u_ming')).toBe(shown)
   })
 
-  it('an event overflow', async () => {
+  it('reloads once after an event overflow, after what the events before it asked for', async () => {
     mock.reset('super-admin')
     const client = createQueryClient()
     const source = await renderPage(client, overview, 'u_ming')
@@ -256,13 +280,42 @@ describe('the event stream recovering', () => {
       () => source.emit('lagged', '40'),
     )
     await settle(client)
-    record('event overflow')
+    const { cancelled } = record('event overflow')
+    expect(cancelled).toBe(0)
+    // The notification's reload, then one reload of everything.
+    expect(fetched('/updates')).toBe(1)
+    expect(mostFetched()).toBeLessThanOrEqual(2)
     const shown = screenText()
     expect(shown).not.toBe(before)
     expect(await freshLoad('u_ming')).toBe(shown)
   })
 
-  it('a reconnect on the timeline, with the library changing during the reload', async () => {
+  it('takes an event that comes with the first ones after a reconnect into its reload', async () => {
+    mock.reset('super-admin')
+    const client = createQueryClient()
+    const source = await renderPage(client, '/', 'u_ming')
+    const before = screenText()
+    counter.reset()
+    addNotification(mock.db, 'u_ming')
+    act(() => source.drop())
+    await act(() => sleep(5))
+    await deliver(
+      () => source.open(),
+      () => source.emit('ready', { userId: 'u_ming' }, eventId()),
+      () => source.emit('lagged', '3'),
+      // A sync adds photos.
+      () => source.emit('library.changed', {}, eventId()),
+    )
+    await settle(client)
+    const { cancelled } = record('reconnect on the timeline, library changing at once')
+    expect(cancelled).toBe(0)
+    expect(mostFetched()).toBe(1)
+    const shown = screenText()
+    expect(shown).not.toBe(before)
+    expect(await freshLoad('u_ming')).toBe(shown)
+  })
+
+  it('reloads once more, after it, for an event that comes during the reload', async () => {
     mock.reset('super-admin')
     const client = createQueryClient()
     const source = await renderPage(client, '/', 'u_ming')
@@ -276,11 +329,16 @@ describe('the event stream recovering', () => {
       () => source.emit('ready', { userId: 'u_ming' }, eventId()),
       () => source.emit('lagged', '3'),
     )
-    // While the page reloads, a sync adds photos.
-    await act(() => sleep(10))
+    // The reload has started and waits for its answers when a sync adds photos.
+    await act(() => sleep(catchUpMs + 5))
+    const waiting = counter.pending()
     await deliver(() => source.emit('library.changed', {}, eventId()))
     await settle(client)
-    record('reconnect on the timeline, library changing meanwhile')
+    const { cancelled } = record('reconnect on the timeline, library changing during the reload')
+    expect(waiting).toBeGreaterThan(0)
+    expect(cancelled).toBe(0)
+    expect(fetched('/library/buckets?granularity=day')).toBe(2)
+    expect(mostFetched(['/library/buckets?granularity=day'])).toBe(1)
     const shown = screenText()
     expect(shown).not.toBe(before)
     expect(await freshLoad('u_ming')).toBe(shown)

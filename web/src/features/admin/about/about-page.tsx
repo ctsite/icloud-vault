@@ -9,6 +9,7 @@ import { UpgradeConfirm } from './upgrade-confirm'
 import { useServerEvent } from '@/api/events'
 import { errorMessage, serverText } from '@/api/errors'
 import { queryKeys } from '@/api/queries'
+import { refresh } from '@/api/refresh'
 import { useInstanceSettings, useUpdateSettings } from '@/api/system'
 import {
   updateKeys,
@@ -764,10 +765,7 @@ export function Component() {
   const client = useQueryClient()
   useServerEvent(
     'updates.changed',
-    useCallback(() => {
-      void client.invalidateQueries({ queryKey: updateKeys.status })
-      void client.invalidateQueries({ queryKey: queryKeys.attention })
-    }, [client]),
+    useCallback(() => refresh(client, updateKeys.status, queryKeys.attention), [client]),
   )
   const title = navLabel(t, 'about')
   return (

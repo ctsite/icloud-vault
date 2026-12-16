@@ -2,14 +2,18 @@
  * The event stream (`GET /api/v1/events`, server-sent events) that keeps the
  * website current: notifications, sync progress, and whatever an area adds.
  * `useServerEvents` (in the app shell) holds one connection while signed in;
- * `useServerEvent` lets a page listen to an event by name.
+ * `useServerEvent` lets a page listen to an event by name. What the events
+ * reload goes through the refresher (refresh.ts): one reload at a time.
  */
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
-import { applyProgress, invalidateAccounts } from './accounts'
-import { filesKeys, invalidateFiles } from './files'
+import { accountViews, applyProgress } from './accounts'
+import { api } from './client'
+import { isApiError } from './errors'
+import { filesKeys, filesViews } from './files'
 import { queryKeys, useSession } from './queries'
+import { holdStream, refresh, refreshAll, takeOwedRefresh } from './refresh'
 import { subscribe, type SseSubscription } from './sse'
 import { updateKeys } from './updates'
 import type { SyncProgress } from './types'
@@ -48,17 +52,17 @@ function accountId(data: unknown): string | undefined {
     : undefined
 }
 
+/**
+ * How long a reconnected stream's first events (`ready`, then the missed
+ * events again or `lagged`) are given to arrive before everything shown
+ * reloads, so that one reload covers them all.
+ */
+export const catchUpMs = 100
+
 /** What the website does with the core events. */
 function coreHandlers(client: QueryClient): [string, Handler][] {
   return [
-    ['ready', () => undefined],
-    [
-      'notification',
-      () => {
-        void client.invalidateQueries({ queryKey: queryKeys.notificationsAll })
-        void client.invalidateQueries({ queryKey: queryKeys.attention })
-      },
-    ],
+    ['notification', () => refresh(client, queryKeys.notificationsAll, queryKeys.attention)],
     [
       'sync.progress',
       (data) => {
@@ -68,30 +72,42 @@ function coreHandlers(client: QueryClient): [string, Handler][] {
         applyProgress(client, id, progress)
       },
     ],
-    [
-      'sync.finished',
-      (data) => {
-        invalidateAccounts(client, accountId(data))
-        // A first sync of files ends with the run.
-        void client.invalidateQueries({ queryKey: filesKeys.all })
-      },
-    ],
+    // A first sync of files ends with the run.
+    ['sync.finished', (data) => refresh(client, ...accountViews(accountId(data)), filesKeys.all)],
     // Someone removed, restored or cleared files, or a sync changed a drive: the files pages reload.
-    ['files.changed', () => invalidateFiles(client)],
-    ['account.updated', (data) => invalidateAccounts(client, accountId(data))],
+    ['files.changed', () => refresh(client, ...filesViews)],
+    ['account.updated', (data) => refresh(client, ...accountViews(accountId(data)))],
     // Administrators: a check, a skip, "remind me later", an upgrade starting or ending.
     // The update status, the upgrade and the navigation's dot reload wherever they show.
     [
       'updates.changed',
-      () => {
-        void client.invalidateQueries({ queryKey: updateKeys.status })
-        void client.invalidateQueries({ queryKey: updateKeys.upgrade })
-        void client.invalidateQueries({ queryKey: queryKeys.attention })
-      },
+      () => refresh(client, updateKeys.status, updateKeys.upgrade, queryKeys.attention),
     ],
-    // The server dropped events it can no longer replay: reload everything shown.
-    ['lagged', () => void client.invalidateQueries()],
+    // The server dropped events it can no longer replay (more came than the stream could
+    // send, or a reconnect came too late for them): reload everything shown. Right after
+    // a reconnect this joins the reload the reconnect asked for.
+    ['lagged', () => refreshAll(client)],
   ]
+}
+
+/** Whose stream it is (`ready`'s data). */
+function streamUser(data: unknown): string | null {
+  return typeof data === 'object' && data !== null && 'userId' in data ? String(data.userId) : null
+}
+
+/**
+ * The stream became someone else's (signing in as someone began or ended
+ * in another tab, or by itself): one request as the page's user learns who
+ * it is now and why (`409 auth.user_changed`, which UserChanges handles),
+ * instead of reloading the previous user's pages.
+ */
+function learnUserChange(client: QueryClient) {
+  api.attention.get().then(
+    () => refreshAll(client),
+    (error: unknown) => {
+      if (!isApiError(error) || error.code !== 'auth.user_changed') refreshAll(client)
+    },
+  )
 }
 
 /** Keeps the event stream open while mounted (the signed-in shell). */
@@ -103,20 +119,38 @@ export function useServerEvents() {
   useEffect(() => {
     // Unit tests run without EventSource; the website always has it.
     if (typeof EventSource === 'undefined') return undefined
-    const removers = coreHandlers(client).map(([name, handler]) => onServerEvent(name, handler))
-    let openedBefore = false
+    let opened = false
+    let reopened = false
+    // `ready` comes first on every connection, then (after a reconnect) the events missed
+    // meanwhile again, or `lagged` when the server no longer has them (it restarted, or
+    // too much happened). Back from a drop, everything shown reloads once, a moment after
+    // `ready`: what those first events ask for goes into that reload. It also covers
+    // what no event tells (a request that failed meanwhile).
+    const onReady: Handler = (data) => {
+      const back = reopened
+      reopened = false
+      // The service answered again while the stream was down: the reload is this one's.
+      const owed = takeOwedRefresh(client)
+      const user = streamUser(data)
+      if (user !== null && user !== userId) learnUserChange(client)
+      else if (back || owed) refreshAll(client, catchUpMs)
+    }
+    const removers = [
+      onServerEvent('ready', onReady),
+      ...coreHandlers(client).map(([name, handler]) => onServerEvent(name, handler)),
+    ]
     const subscription = subscribe('/events', {
       handlers: Object.fromEntries([...handlers.keys()].map((name) => [name, dispatch(name)])),
       onStateChange: (state) => {
         if (state !== 'open') return
-        // The server replays what was missed while away, or sends `lagged` when it
-        // cannot; reloading what is shown on reconnecting also covers a restarted server.
-        if (openedBefore) void client.invalidateQueries()
-        openedBefore = true
+        if (opened) reopened = true
+        opened = true
       },
     })
     current = subscription
+    const release = holdStream(client, subscription)
     return () => {
+      release()
       subscription.close()
       if (current === subscription) current = null
       for (const remove of removers) remove()
