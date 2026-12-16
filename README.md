@@ -84,8 +84,11 @@ Pick photos by age and type, see what will happen, then type the number of photo
 
 ### And also
 
+- **Backup health.** Each sync reads again some of the photos and videos it has not confirmed for 30 days, and each account says since when every one was verified. Files found missing or damaged are downloaded again while iCloud still has them; those it no longer has are listed with their paths, to put back from the NAS's own backup and verify again.
+- **Rehearsing a restore.** `restore-check` takes a copy of the data folder and the backup folders, restored from your backups or a snapshot, and says whether the service could start from it and find every file. It only reads the copy, so it runs next to the service.
+- **Disk space.** Each disk the vault uses has a forecast of how long its free space lasts at the recent pace. Administrators and the owners of the accounts on a disk are told when it is expected to be full within 30 days or has less than 5% free, and again within 7 days.
 - **Users and access.** Everyone sees their own iCloud accounts and those shared with them, administrators included; the super administrator can sign in as another user, which the audit log records. Sign in with a password and an authenticator app, or a passkey.
-- **Notifications** on the website and through ntfy, email, Telegram, Discord or a webhook, when an Apple ID needs signing in again or a sync has something to report.
+- **Notifications** on the website and through ntfy, email, Telegram, Discord or a webhook, when an Apple ID needs signing in again, a disk is running low or a sync has something to report.
 - **Upgrades** announced on the website, which installs them itself on QNAP or with the Docker socket mounted, and otherwise shows the two commands to run.
 - **English and Traditional Chinese.**
 
@@ -133,9 +136,9 @@ Open `http://<host>:8484`, enter the setup code and create the first administrat
 | --- | --- |
 | [Installation](docs/installation.md) | Docker Compose and `docker run`, folders, ports, `PUID`/`PGID`, the first-run setup |
 | [Configuration](docs/configuration.md) | Network and HTTPS, reverse proxies, passkeys, backup folders, notifications, getting back in |
-| [iCloud accounts](docs/accounts.md) | Linking an Apple ID, codes from trusted devices, what is not supported, signing in again, an account's page, vault and mirror mode |
+| [iCloud accounts](docs/accounts.md) | Linking an Apple ID, codes from trusted devices, what is not supported, signing in again, an account's page and its backup health, vault and mirror mode |
 | [iCloud Drive files](docs/files.md) | Turning on the backup of files, who sees them, browsing, what happens when files change or are deleted in iCloud |
-| [Backup and restore](docs/backup-and-restore.md) | What to back up, how to restore it, moving to another host |
+| [Backup and restore](docs/backup-and-restore.md) | What to back up, how to restore it, rehearsing a restore, moving to another host |
 | [Upgrades](docs/upgrades.md) | Update checks, upgrading from the website or by hand, going back to an earlier version |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and where to look |
 | [Privacy and security](docs/security.md) | What is stored where, who sees what, exposing the site, reporting a vulnerability |
