@@ -11,7 +11,7 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
-## 0.2.1 - Unreleased
+## 0.2.1 - 2026-12-16
 
 Each iCloud account has a backup health summary: since when every file
 was confirmed, and which ones are missing or damaged. Checking the
@@ -166,8 +166,9 @@ person as soon as the session is someone else's.
   page left open could go on showing the person's photos and accounts in
   the super administrator's own account, without saying why. The website
   now drops what it showed of the previous person as soon as it takes in
-  the new session, before it draws anything for it. A page learns from its event stream that the session is someone
-  else's with one request, which also brings the dialog that says why.
+  the new session, before it draws anything for it. A page learns from
+  its event stream that the session is someone else's with one request,
+  which also brings the dialog that says why.
 
 ### Before you upgrade
 
@@ -183,6 +184,8 @@ person as soon as the session is someone else's.
 - API: `POST /api/v1/users/{id}/impersonate` takes no body and no longer
   answers `403 auth.reauth_required`; the session no longer has
   `confirmedAt` and `confirmedWith`.
+
+Requires package: 0.1.2
 
 ## 0.2.0 - 2026-12-05
 
