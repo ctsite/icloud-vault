@@ -84,11 +84,37 @@ the top, then the tabs:
 
 | Tab | What is there |
 | --- | --- |
-| **Overview** | Its state, the current sync and the recent ones, with their errors |
+| **Overview** | Its state, the current sync, its backup health ([below](#backup-health)) and the recent syncs, with their errors |
 | **Photos** | The name, **Sync mode** (vault or mirror, [below](#when-photos-are-deleted-in-icloud)), the versions to download, filters, the backup folder and iCloud space |
 | **Files** | The backup of its iCloud Drive files ([files.md](files.md)) |
 | **Who can see it** | The owner and the viewers, and for each viewer whether they see the photos only or the photos and files |
 | **Sign-in and schedule** | The Apple sign-in (and whether the password is kept), the schedule, turning syncing off and removing the account |
+
+### Backup health
+
+Each sync checks again some of the files it has not confirmed for 30 days
+([backup-and-restore.md](backup-and-restore.md)). The **Backup health**
+card on the overview says what those checks found, for the account's
+photos and videos:
+
+- Since when every file was verified, and how many files are older than
+  30 days (the next syncs go on with them).
+- **Size checked only**: files for which iCloud gave no checksum, so only
+  their size was compared.
+- **Waiting to download again**: missing or damaged files that iCloud
+  still has; the next sync downloads them again.
+- **No longer retrievable from iCloud**: missing or damaged files that
+  iCloud no longer has. **View these files** lists them with their paths
+  in the account folder; put them back there from the NAS's own backup,
+  then press **Verify again** (the owner or an administrator). An
+  administrator who does not see the account's photos gets only how many
+  there are of each kind.
+
+While Apple needs signing in again, or the syncs keep failing, nothing is
+verified and the card says so. The shared albums have a line of their own
+on the **Photos** tab, and iCloud Drive's files are not checked again. The
+vault page (**Settings › Vault**) sums up every account you see, and the
+first step of freeing up iCloud storage shows the chosen account's health.
 
 ## Who sees an account
 

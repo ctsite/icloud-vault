@@ -49,6 +49,19 @@ person as soon as the session is someone else's.
   see an account's photos get the counts only, and only the owner and
   administrators can check again. The syncs no longer read these files
   again each time; they take them up again if they come back to iCloud.
+- The website shows backup health. An account's overview has a card with
+  the conclusion, since when every file was verified, the files only
+  compared by size, those waiting to download again and those no longer
+  in iCloud, and the share verified in the last 30 days; it says when
+  verifying is paused because Apple needs signing in again or the syncs
+  keep failing. The files no longer in iCloud open in a list with their
+  paths in the account folder, a way to copy them, the steps to put them
+  back and a button to check them again, which goes on with the rest when
+  there are more than one check takes. The vault page sums up every
+  account the reader sees, the administration overview has a column for
+  it, the first step of freeing up iCloud storage shows the account's
+  health without holding the next step back, and the shared albums on an
+  account's Photos tab have a line of their own.
 - Capacity forecast: Vault for iCloud records each day how many bytes
   each account's photos, shared albums, files and thumbnails added and
   removed (the 30 days before the upgrade are filled in from the download
@@ -120,6 +133,10 @@ person as soon as the session is someone else's.
   removed notification from marking the new one with its id as read, and
   a webhook channel's receiver that drops repeats by `webhook-id` from
   dropping it.
+- In the timeline, Tab could stay on a day's "Select all" instead of
+  moving on: each time the page drew itself again, which happens often
+  while it loads more days, the photo last focused took the focus back.
+  It now does so only when the focus was lost.
 - When the website's connection to the server came back (after a short
   drop, the server restarting, or more events than it could send), it
   reloaded everything it showed two or three times, each time cancelling
