@@ -99,9 +99,9 @@ function Idle({ account }: { account: AccountDetail }) {
     : move?.state === 'stuck'
       ? t("Syncing waits until the account's folders are put right.")
       : account.status === 'disabled'
-        ? t('Nothing syncs while the account is turned off.')
+        ? t('This account is turned off: not scheduled, and can’t be synced by hand.')
         : account.status === 'needs_reauth'
-          ? t("Syncing waits until Apple's sign-in is renewed.")
+          ? t('Apple’s sign-in expired. Syncing goes on by itself after signing in again.')
           : account.status === 'error'
             ? t('Syncing stopped after repeated failures.')
             : account.schedule.enabled && account.nextRunAt
@@ -230,9 +230,17 @@ function Running({ account, sync }: { account: AccountDetail; sync: SyncProgress
   )
 }
 
-export function CurrentSyncCard({ account }: { account: AccountDetail }) {
+export function CurrentSyncCard({
+  account,
+  headingId,
+}: {
+  account: AccountDetail
+  /** Its heading's id, for links to it (backup health's "See the current sync"). */
+  headingId?: string
+}) {
   const { t } = useTranslation()
-  const id = useId()
+  const ownId = useId()
+  const id = headingId ?? ownId
   const sync = account.sync
   return (
     <CardSection

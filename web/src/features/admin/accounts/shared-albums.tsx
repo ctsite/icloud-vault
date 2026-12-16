@@ -33,6 +33,7 @@ import { toast } from '@/components/ui/toast'
 import { sharedAlbumHref } from '@/features/photos/shared-text'
 import { formatBytes, formatDateTime, formatNumber, formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { SharedHealthLine } from '@/features/backup-health/shared-health'
 
 /** A figure: the number large, what it is under it. */
 function Figure({ value, label }: { value: string; label: string }) {
@@ -177,6 +178,7 @@ export function SharedAlbumsCard({ account }: { account: AccountDetail }) {
             </Button>
           ) : null}
         </div>
+        <SharedHealthLine account={account} />
         {shared.notShared > 0 || shared.failing > 0 ? (
           <ul className={cn('flex flex-col gap-1', hintClass)}>
             {shared.notShared > 0 ? (

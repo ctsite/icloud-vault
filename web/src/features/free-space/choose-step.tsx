@@ -45,6 +45,7 @@ import {
   type Excluded,
 } from './flow'
 import { FlowFrame } from './layout'
+import { FreeSpaceHealth } from '@/features/backup-health/free-space-health'
 import { paths } from '@/app/paths'
 
 /** What the later steps confirm: the selection and its totals. */
@@ -86,6 +87,17 @@ export function ChooseStep(props: ChooseStepProps) {
   const nothing = totals !== null && totals.count === 0
   const selection: FreeSpaceSelection = { criteria, exclude: Object.keys(excluded) }
   const rangeError = fieldMessage(t, candidates.error, 'to')
+  const account = props.accounts.find((a) => a.id === accountId)
+  const health = first?.health ?? account?.backupHealth
+  const healthRow = (phone: boolean) =>
+    health && account ? (
+      <FreeSpaceHealth
+        health={health}
+        accountId={account.id}
+        accountName={account.name}
+        phone={phone}
+      />
+    ) : null
 
   const next = () => {
     if (!first || !totals || nothing || tooMany) return
@@ -161,6 +173,7 @@ export function ChooseStep(props: ChooseStepProps) {
         onNextStep={next}
         onDryRun={runDry}
         dialog={dialog}
+        health={healthRow(true)}
       />
     )
   }
@@ -174,6 +187,7 @@ export function ChooseStep(props: ChooseStepProps) {
         </div>
         <Totals totals={totals} />
       </div>
+      {healthRow(false)}
       <div className="flex flex-wrap items-start gap-6">
         <Card className="flex min-w-0 flex-[1_1_300px] flex-col gap-5 p-5">
           <AccountSelect
@@ -608,6 +622,7 @@ function PhoneChoose({
   onDryRun,
   dialog,
   limits,
+  health,
 }: ChooseStepProps & {
   title: string
   first: CandidatePage | undefined
@@ -624,6 +639,8 @@ function PhoneChoose({
   onNextStep: () => void
   onDryRun: () => void
   dialog: ReactNode
+  /** The account's backup health, right under its menu. */
+  health: ReactNode
 }) {
   const { t } = useTranslation()
   const [sheet, setSheet] = useState<'conditions' | 'all' | null>(null)
@@ -658,13 +675,16 @@ function PhoneChoose({
       }
     >
       <h1 className="sr-only">{title}</h1>
-      <AccountSelect
-        accounts={accounts}
-        value={accountId}
-        onChange={onAccountChange}
-        hint={false}
-        hideLabel
-      />
+      <div className="flex flex-col gap-2">
+        <AccountSelect
+          accounts={accounts}
+          value={accountId}
+          onChange={onAccountChange}
+          hint={false}
+          hideLabel
+        />
+        {health}
+      </div>
       {failed ?? (
         <>
           <div className="flex flex-col gap-0.5 px-1">

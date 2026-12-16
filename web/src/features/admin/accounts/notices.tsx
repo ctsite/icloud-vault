@@ -206,15 +206,14 @@ export function StatusNotice({ account }: { account: AccountDetail }) {
           <p className="font-semibold">{t('This account is turned off')}</p>
           <p>
             {t(
-              'Nothing syncs until an administrator turns it on. The {items} items backed up stay in the vault.',
-              { items: formatNumber(account.itemCount) },
+              'Nothing syncs until it is turned on again, and files are no longer verified. The photos and files already backed up stay visible as usual.',
             )}
           </p>
           {error}
         </div>
         {admin ? (
           <Button
-            variant="primary"
+            variant="secondary"
             disabled={update.isPending}
             onClick={() =>
               update.mutate(

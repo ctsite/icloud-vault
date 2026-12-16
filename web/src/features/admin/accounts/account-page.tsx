@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router'
 
@@ -19,6 +19,7 @@ import { RemoveAccountDialog, TurnOffDialog } from './shared'
 import { CurrentSyncCard } from './sync-card'
 import { FiltersCard, NameCard, TurnOffAndRemove, VersionsCard, ViewersTab } from './tabs'
 
+import { HealthCard } from '@/features/backup-health/health-card'
 import { FilesTab } from '@/features/files/account-tab'
 
 import { useAccountDetail, useSyncControl, useUpdateAccount } from '@/api/accounts'
@@ -341,6 +342,7 @@ function Overview({
   onShowHistory: () => void
 }) {
   const desktop = useIsDesktop()
+  const syncId = useId()
   return (
     <div className="flex flex-col gap-6">
       {account.access === 'none' ? <ManagedNotice account={account} /> : null}
@@ -351,9 +353,10 @@ function Overview({
       ))}
       <StatusNotice account={account} />
       <div className="grid gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,0.72fr)]">
-        <CurrentSyncCard account={account} />
+        <CurrentSyncCard account={account} headingId={syncId} />
         <Figures account={account} />
       </div>
+      <HealthCard account={account} syncHeadingId={syncId} />
       <SyncHistory
         account={account}
         limit={showAll ? undefined : desktop ? 5 : 3}

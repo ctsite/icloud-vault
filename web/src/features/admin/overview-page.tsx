@@ -36,6 +36,7 @@ import { Progress } from '@/components/ui/progress'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
 import { Dot } from '@/components/ui/status'
 import { AccountPill } from '@/features/admin/accounts/account-pill'
+import { HealthState } from '@/features/backup-health/parts'
 import { toast } from '@/components/ui/toast'
 import { adminDescription } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
@@ -349,9 +350,9 @@ function BackupRow({ account }: { account: AccountSummary }) {
     <Link
       to={paths.account(account.id)}
       className={cn(
-        'grid min-h-[60px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-muted md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(110px,auto)_minmax(0,0.8fr)]',
+        'grid min-h-[60px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3 hover:bg-muted md:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)_minmax(110px,auto)_minmax(0,1.5fr)_minmax(0,0.75fr)]',
         files !== null &&
-          'md:grid-cols-[minmax(0,1.5fr)_minmax(0,0.7fr)_minmax(0,0.6fr)_minmax(110px,auto)_minmax(0,0.8fr)]',
+          'md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.6fr)_minmax(0,0.5fr)_minmax(110px,auto)_minmax(0,1.5fr)_minmax(0,0.7fr)]',
       )}
     >
       <span className="flex min-w-0 items-center gap-3">
@@ -378,6 +379,10 @@ function BackupRow({ account }: { account: AccountSummary }) {
       ) : null}
       <span className="flex justify-end md:justify-start">
         <AccountPill account={account} />
+      </span>
+      <span className="flex min-w-0 flex-col max-md:hidden">
+        <span className={label}>{t('Backup health')}</span>
+        <HealthState health={account.backupHealth} short className="text-sm text-balance" />
       </span>
       <span className="flex min-w-0 flex-col max-md:hidden">
         <span className={label}>{t('Last success', { context: 'card' })}</span>
@@ -433,6 +438,9 @@ function VaultCard() {
             <FreeSpaceIcon size={16} />
             {t('Free up iCloud storage')}
           </Link>
+        </Button>
+        <Button asChild size="sm" variant="ghost">
+          <Link to={paths.vault}>{t('Backup health and space')}</Link>
         </Button>
         <Button asChild size="sm" variant="ghost">
           <Link to="/left-icloud">{t('Recently deleted in iCloud')}</Link>
