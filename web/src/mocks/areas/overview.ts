@@ -6,6 +6,7 @@ import type { MockKit } from '../kit'
 
 import { auditEntries } from './audit'
 import { filesBytes, filesFolderOf } from './files'
+import { sendRunningLow, setFree, startRecordsAnew, storageDisks, storageState } from './storage'
 
 import { activityMessages } from '@/api/model/overview'
 import type { ActivityItem, StorageSummary } from '@/api/types'
@@ -37,6 +38,7 @@ function storage(db: MockDb): StorageSummary {
   }))
   const sum = (key: 'photosBytes' | 'filesBytes') =>
     roots.reduce((s, r) => s + r.accounts.reduce((t, a) => t + a[key], 0), 0)
+  const disks = storageDisks(db)
   return {
     roots,
     cache: db.cache,
@@ -45,6 +47,7 @@ function storage(db: MockDb): StorageSummary {
       filesBytes: sum('filesBytes'),
       cacheBytes: db.cache.usedBytes,
     },
+    ...(disks ? { disks } : {}),
   }
 }
 
@@ -168,5 +171,80 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     db.notifications = db.notifications.filter(
       (n) => !(n.accountId === 'a_meiling' && n.kind === 'account.needs_reauth'),
     )
+  },
+  // The capacity forecast of `/icloud` (with the cache and the data folder) in each state.
+  // `/icloud-2` is full throughout: Dad's last sync stopped because of it.
+  /** Fewer than 7 days recorded (just upgraded): no forecast for 4 more days. */
+  'storage-recording': (db) => {
+    startRecordsAnew(db, '/icloud', 3)
+  },
+  /** Over the last 30 days more was cleared than added. */
+  'storage-no-growth': (db) => {
+    const growth = storageState(db).growth
+    // Ming emptied his trash a week ago; nothing else grew.
+    growth.a_hua = growth.a_hua?.map(() => 0) ?? []
+    growth.a_meiling = growth.a_meiling?.map(() => 0) ?? []
+    growth.a_ming = (growth.a_ming ?? []).map((v, i) => (i < 23 ? v : v - 12_000_000_000))
+  },
+  /** About 25 days left: told once, to the administrators and Hua (an owner there). */
+  'storage-low': (db) => {
+    setFree(db, '/icloud', 45_000_000_000)
+    sendRunningLow(db, '/icloud', 'month')
+  },
+  /** 4% free with about 41 days left: told by the share free. */
+  'storage-low-percent': (db) => {
+    setFree(db, '/icloud', 73_000_000_000)
+    sendRunningLow(db, '/icloud', 'month')
+  },
+  /** 4% free and no forecast yet. */
+  'storage-low-percent-recording': (db) => {
+    setFree(db, '/icloud', 73_000_000_000)
+    startRecordsAnew(db, '/icloud', 3)
+    sendRunningLow(db, '/icloud', 'month')
+  },
+  /** About 5 days left: the notice within 30 days came a while ago, the one within 7 asks for action. */
+  'storage-urgent': (db) => {
+    setFree(db, '/icloud', 45_000_000_000)
+    sendRunningLow(db, '/icloud', 'month', { read: true, minutesAgo: 20 * 24 * 60 })
+    setFree(db, '/icloud', 9_000_000_000)
+    sendRunningLow(db, '/icloud', 'week')
+  },
+  /** As `storage-urgent`, with the notice within 7 days read: the overview still lists the disk. */
+  'storage-urgent-read': (db) => {
+    tweaks['storage-urgent']?.(db)
+    for (const n of db.notifications) {
+      if (n.kind === 'storage.running_low') n.readAt ??= n.createdAt + 60_000
+    }
+  },
+  /** Meiling's account folder on a third disk, another allowed root. */
+  'storage-two-disks': (db) => {
+    db.roots.push({
+      path: '/icloud-3',
+      totalBytes: 2_000_000_000_000,
+      freeBytes: 1_210_000_000_000,
+    })
+    const meiling = db.accounts.find((a) => a.id === 'a_meiling')
+    if (meiling) {
+      meiling.detail.accountFolder = '/icloud-3/meiling'
+      meiling.detail.backupPath = '/icloud-3/meiling/photos'
+    }
+  },
+  /**
+   * Meiling's account folder on a disk of its own mounted below `/icloud`:
+   * those she shares it with see the disk without a path.
+   */
+  'storage-own-disk': (db) => {
+    const meiling = db.accounts.find((a) => a.id === 'a_meiling')
+    const folder = meiling?.detail.accountFolder
+    if (!folder) return
+    storageState(db).mounts.push({
+      path: folder,
+      totalBytes: 2_000_000_000_000,
+      freeBytes: 1_210_000_000_000,
+    })
+  },
+  /** A server before the capacity forecast: no disks, no space on the vault page. */
+  'storage-older-server': (db) => {
+    storageState(db).older = true
   },
 }

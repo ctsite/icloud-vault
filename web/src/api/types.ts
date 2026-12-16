@@ -10,6 +10,7 @@
 import type { Message, SyncMode, SyncProgress, SyncWait } from './model/accounts'
 import type { AccountBackupHealth, BackupHealth } from './model/backup-health'
 import type { AccountFiles, VaultFiles } from './model/files'
+import type { DiskAttention, VaultSpace } from './model/overview'
 
 export * from './model/accounts'
 export * from './model/link'
@@ -215,6 +216,10 @@ export type NotificationLink =
   | { kind: 'account'; accountId: string }
   | { kind: 'system'; section: 'network' | 'security' | 'storage' | 'notifications' }
   | { kind: 'about' }
+  /** The administration overview's storage (administrators' disk notices). */
+  | { kind: 'overview'; section: 'storage' }
+  /** The vault page (owners' disk notices). */
+  | { kind: 'vault' }
 
 /** Values for a message's {placeholders}. */
 export type MessageArgs = Record<string, unknown>
@@ -348,6 +353,12 @@ export interface VaultSummary {
    * its photos): figures only.
    */
   backupHealth: AccountBackupHealth[]
+  /**
+   * The disks the accounts the user sees are on: their free space and
+   * forecast, and what those accounts take there (docs/api.md, the vault
+   * summary). Absent from servers before 0.2.1.
+   */
+  space?: VaultSpace
 }
 
 /** What needs the signed-in user's attention, for badges in the navigation. */
@@ -367,6 +378,11 @@ export interface Attention {
     state: 'failed' | 'stuck'
     reason: FolderMoveReasonCode | null
   }[]
+  /**
+   * Administrators: disks expected to be full within 7 days, also once their
+   * notice was read (docs/api/overview.md). Absent from servers before 0.2.1.
+   */
+  storage?: DiskAttention[]
 }
 
 /** A message about one field of a request. */

@@ -100,7 +100,8 @@ export interface MockNotification {
   createdAt: number
   readAt: number | null
   accountId: string | null
-  params: Record<string, string | number>
+  /** The message's arguments (`reason` picks its variant); some codes add lists. */
+  params: Record<string, unknown>
   link: NotificationLink | null
 }
 
@@ -431,7 +432,7 @@ export function createDb(scenario: Scenario, now = new Date()): MockDb {
     scenario === 'first-run'
       ? [{ path: '/icloud', totalBytes: 3_600_000_000_000, freeBytes: 3_600_000_000_000 }]
       : [
-          { path: '/icloud', totalBytes: 3_600_000_000_000, freeBytes: 2_540_000_000_000 },
+          { path: '/icloud', totalBytes: 1_820_000_000_000, freeBytes: 384_000_000_000 },
           { path: '/icloud-2', totalBytes: 122_100_000_000, freeBytes: 2_100_000_000 },
         ]
   const userId = signedInAs[scenario] ?? null

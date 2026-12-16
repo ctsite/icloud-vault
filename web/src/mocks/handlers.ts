@@ -11,6 +11,7 @@ import { preferencesRefusal } from './areas/personal'
 import { validChat, validEmail } from './areas/system'
 import { healthOf } from './areas/backup-health'
 import { accountFiles, filesProgress } from './areas/files'
+import { diskAttention } from './areas/storage'
 import { expireTrash, vaultSummary } from './areas/trash'
 
 import {
@@ -1107,6 +1108,7 @@ export function createHandlers(store: MockStore) {
         if (!user) return problem(401, 'auth.unauthenticated')
         const admin = user.role === 'admin' || user.role === 'super_admin'
         const mine = db.accounts.filter((a) => (admin ? true : a.ownerId === user.id))
+        const storage = diskAttention(db, user)
         const accounts = mine
           .filter(
             (a): a is MockAccount & { status: 'needs_reauth' | 'error' } =>
@@ -1125,6 +1127,7 @@ export function createHandlers(store: MockStore) {
               { id: a.id, name: a.name, state: move.state, reason: move.reason?.code ?? null },
             ]
           }),
+          ...(storage ? { storage } : {}),
         })
       }),
     ),

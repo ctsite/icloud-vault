@@ -20,6 +20,7 @@ import { accountOfId, parseSharedId } from '../library/shared-albums'
 
 import { vaultHealth } from './backup-health'
 import { vaultFiles } from './files'
+import { vaultSpace } from './storage'
 
 import {
   cachedDay,
@@ -95,11 +96,13 @@ function trashCounts(db: MockDb, state: LibraryState): Map<string, number> {
  * `GET /vault/summary`: of the accounts the user owns, the space freed in
  * iCloud (kept by the free-space area), the photos kept only in the vault
  * (the accounts' own figures) and the items in the trash (counted from the
- * library), with the instance's trash period.
+ * library), with the instance's trash period; the backup health and the
+ * disks of the accounts the user sees.
  */
 export function vaultSummary(db: MockDb, user: MockUser): VaultSummary {
   const owned = db.accounts.filter((a) => a.ownerId === user.id)
   const trash = owned.length ? trashCounts(db, libraryState(db)) : new Map<string, number>()
+  const space = vaultSpace(db, user)
   return {
     freedBytes: db.vault[user.id]?.freedBytes ?? 0,
     onlyInVaultCount: owned.reduce((sum, a) => sum + a.detail.onlyInVaultCount, 0),
@@ -107,6 +110,7 @@ export function vaultSummary(db: MockDb, user: MockUser): VaultSummary {
     trashDays: instanceTrashDays,
     files: vaultFiles(db, user),
     backupHealth: vaultHealth(db, user),
+    ...(space ? { space } : {}),
   }
 }
 
