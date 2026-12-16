@@ -524,6 +524,20 @@ fn lock(settings: &Settings) -> Result<DataLock> {
     }
 }
 
+/// Says when upgrading the catalog met rows that refer to rows that are not
+/// there: the upgrade keeps them as they were (and adds none).
+fn note_migration(catalog: &Catalog) {
+    let m = catalog.migration();
+    if m.broken_references > 0 {
+        tracing::warn!(
+            from = m.from,
+            to = m.to,
+            rows = m.broken_references,
+            "the catalog has rows that refer to rows that are not there; the upgrade kept them as they were"
+        );
+    }
+}
+
 /// Notes this program's version in the catalog it works on, so that a
 /// restore rehearsal with an older version can say which one a copy needs.
 fn note_program(catalog: &Catalog) {
@@ -705,6 +719,7 @@ async fn run(cli: Cli) -> Result<u8> {
     }
     let catalog = Catalog::open(settings.catalog_path())
         .with_context(|| format!("cannot open {}", settings.catalog_path().display()))?;
+    note_migration(&catalog);
     if held.is_some() {
         note_program(&catalog);
     }

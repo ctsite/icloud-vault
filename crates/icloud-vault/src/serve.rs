@@ -75,8 +75,10 @@ pub enum NetworkCommand {
 fn open_catalog(settings: &Settings) -> Result<Catalog> {
     std::fs::create_dir_all(&settings.data_dir)
         .with_context(|| format!("cannot create {}", settings.data_dir.display()))?;
-    Catalog::open(settings.catalog_path())
-        .with_context(|| format!("cannot open {}", settings.catalog_path().display()))
+    let catalog = Catalog::open(settings.catalog_path())
+        .with_context(|| format!("cannot open {}", settings.catalog_path().display()))?;
+    crate::note_migration(&catalog);
+    Ok(catalog)
 }
 
 /// Runs the server, the engine and the scheduler until SIGTERM or Ctrl-C.

@@ -9,9 +9,10 @@
 -- The table is built again with AUTOINCREMENT, with every row and its
 -- index. The runner turns foreign keys off for this step (dropping the old
 -- table would otherwise delete the channel deliveries that refer to it),
--- and checks the references of notifications and notification_deliveries
--- before it commits. Nothing else refers to the table: no trigger, no
--- view.
+-- and refuses it if it leaves a row of notifications or
+-- notification_deliveries referring to a row that is not there, other
+-- than those that already did. Nothing else refers to the table: no
+-- trigger, no view.
 CREATE TABLE notifications_new (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -34,10 +35,13 @@ CREATE INDEX notifications_user ON notifications(user_id, id);
 
 -- The next id comes after the newest kept and after the server's position
 -- (stored as JSON, a number), which may be above the newest when those
--- after it are gone already.
+-- after it are gone already; and after any a channel delivery still names
+-- (one that refers to a notification that is not there would otherwise
+-- come to name a new one).
 DELETE FROM sqlite_sequence WHERE name IN ('notifications', 'notifications_new');
 INSERT INTO sqlite_sequence (name, seq)
 SELECT 'notifications',
        max((SELECT coalesce(max(id), 0) FROM notifications),
            coalesce((SELECT CAST(value AS INTEGER) FROM server_state
-                     WHERE key = 'notify.cursor'), 0));
+                     WHERE key = 'notify.cursor'), 0),
+           (SELECT coalesce(max(notification_id), 0) FROM notification_deliveries));
