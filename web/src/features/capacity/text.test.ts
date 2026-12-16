@@ -67,7 +67,7 @@ function disk(more: Partial<StorageDisk> = {}): StorageDisk {
 
 describe('how long a disk lasts', () => {
   it('says days under 60, whole months up to a year, then more than a year', () => {
-    expect(lastsFor(en, 0)).toBe('About 0 days')
+    expect(lastsFor(en, 0)).toBe('Within a day')
     expect(lastsFor(en, 1)).toBe('About 1 day')
     expect(lastsFor(en, 59)).toBe('About 59 days')
     expect(lastsFor(en, 60)).toBe('About 2 months')

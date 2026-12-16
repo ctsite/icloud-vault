@@ -31,8 +31,10 @@ export function shortOfShare(disk: Pick<StorageDisk, 'totalBytes' | 'freeBytes'>
   return disk.totalBytes > 0 && disk.freeBytes * 100 < disk.totalBytes * lowPercent
 }
 
-/** "About 25 days", "About 7 months", "More than a year". */
+/** "Within a day", "About 25 days", "About 7 months", "More than a year". */
 export function lastsFor(t: TFunction, days: number): string {
+  // The server rounds down: 0 is less than a day, as its notice says.
+  if (days < 1) return t('Within a day')
   if (days < 60) {
     return t('About {n} days', {
       count: days,

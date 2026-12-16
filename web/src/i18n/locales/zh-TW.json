@@ -3109,6 +3109,7 @@
   "About {n} days": "約{n}天",
   "About {n} months": "約{n}個月",
   "More than a year": "一年以上",
+  "Within a day": "一天內",
   "Based on the last {n} days: {size} more a day on average": "依最近{n}天，平均每天多{size}",
   "An estimate will be ready in {n} days": "再過{n}天就能估計還能用多久",
   "No growth in the last 30 days": "最近 30 天沒有增加",
