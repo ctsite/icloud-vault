@@ -88,10 +88,11 @@ person as soon as the session is someone else's.
   records and is not given when the vault did not grow; a large first sync
   makes it short until it leaves the 30 days, as that is how fast the disk
   was filling. Everyone sees, for the accounts they see, the disks those
-  are on with their free space and forecast, but not the disks' size,
-  other data or other people's accounts. The figures come from the
-  catalog, so the cache is no longer measured by reading its folder (`GET
-  /api/v1/storage`: `disks`; `GET /api/v1/vault/summary`: `space`).
+  are on with their free space, forecast and whether they are almost full
+  or full, but not the disks' size, other data or other people's
+  accounts. The figures come from the catalog, so the cache is no longer
+  measured by reading its folder (`GET /api/v1/storage`: `disks`; `GET
+  /api/v1/vault/summary`: `space`).
 - A disk running low: when a disk is expected to be full within 30 days or
   has less than 5% free, and again within 7 days, the administrators and
   the owners of the accounts on it are told once each (owners about their

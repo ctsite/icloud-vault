@@ -68,9 +68,9 @@ pub struct VaultSummary {
     /// and for administrators of every account (`access: none` where they
     /// do not see its photos): figures only.
     pub backup_health: Vec<AccountBackupHealth>,
-    /// The disks the accounts the user sees are on: their free space and
-    /// forecast, and what those accounts take there. Never the disks'
-    /// size, what is used on them, or other people's accounts.
+    /// The disks the accounts the user sees are on: their free space,
+    /// forecast and state, and what those accounts take there. Never the
+    /// disks' size, what is used on them, or other people's accounts.
     pub space: VaultSpace,
 }
 
@@ -91,6 +91,11 @@ pub struct VaultDisk {
     pub paths: Vec<String>,
     pub free_bytes: u64,
     pub forecast: StorageForecast,
+    /// As the overview's (`GET /storage`): `full` (an account's sync
+    /// stopped because it was), `urgent` (under 7 days), `low` (under 30
+    /// days or 5% free) or `ok`. It says no more than the owners' notice of
+    /// a disk running low: that the disk is almost full, not its share free.
+    pub state: String,
     pub accounts: Vec<VaultDiskAccount>,
 }
 
@@ -168,6 +173,7 @@ async fn vault_space(state: &AppState, me: icv_catalog::UserId) -> ApiResult<Vau
                 paths: paths.into_iter().collect(),
                 free_bytes: d.free,
                 forecast: d.into(),
+                state: d.state().into(),
                 accounts,
             },
         ));

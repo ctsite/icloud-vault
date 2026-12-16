@@ -614,6 +614,7 @@ VaultDisk = {
   paths: string[],          // the backup roots on this disk holding those folders; an own folder elsewhere as itself
   freeBytes: number,
   forecast: StorageForecast,   // as in GET /storage (api/overview.md)
+  state: 'full' | 'urgent' | 'low' | 'ok',   // as in GET /storage
   accounts: {
     id, name, access: 'owner' | 'viewer',
     photosBytes: number, sharedAlbumsBytes: number,   // its folders on this disk (else 0)
@@ -623,10 +624,14 @@ VaultDisk = {
 }
 ```
 
-It never carries a disk's size, what is used on it, other data, the cache,
-the trash or other people's accounts; those are in `GET /storage`, for
-administrators. An administrator sees only the accounts shared with them
-here, like anyone else; signed in as someone, it is what that person sees.
+`state` is the disk's as administrators see it, so the vault page can say
+that a disk is almost full (`low`, `urgent`) or full; as in the owners'
+notice of a disk running low, the share free that `low` may come from is
+not given. It never carries a disk's size, what is used on it, its share
+free, other data, the cache, the trash, whose sync a full disk stopped or
+other people's accounts; those are in `GET /storage`, for administrators.
+An administrator sees only the accounts shared with them here, like anyone
+else; signed in as someone, it is what that person sees.
 
 `GET /attention` → `200`
 

@@ -402,6 +402,160 @@ fn keys(v: &Value) -> Vec<&str> {
     k
 }
 
+/// The vault page's `space` gives each disk's paths, free bytes, forecast
+/// and state, and the use of the accounts one sees: never the disk's size,
+/// what is used on it or its share free, the cache, the other data, the
+/// trash, the accounts a full disk stopped, or the accounts named in
+/// `others`.
+fn assert_space_private(space: &Value, others: &[&str]) {
+    for d in space["disks"].as_array().unwrap() {
+        assert_eq!(
+            keys(d),
+            ["accounts", "forecast", "freeBytes", "paths", "state"],
+            "{d}"
+        );
+        assert_eq!(
+            keys(&d["forecast"]),
+            [
+                "basisDays",
+                "dailyBytes",
+                "days",
+                "daysUntilEstimate",
+                "state"
+            ]
+        );
+        for a in d["accounts"].as_array().unwrap() {
+            assert_eq!(
+                keys(a),
+                [
+                    "access",
+                    "filesBytes",
+                    "id",
+                    "name",
+                    "photosBytes",
+                    "sharedAlbumsBytes",
+                    "usedBytes",
+                ]
+            );
+        }
+    }
+    let text = space.to_string();
+    for word in [
+        "totalBytes",
+        "otherBytes",
+        "cacheBytes",
+        "trashBytes",
+        "fullAccounts",
+        "ercent",
+        "%",
+    ]
+    .iter()
+    .chain(others)
+    {
+        assert!(!text.contains(word), "{word}: {text}");
+    }
+}
+
+/// Each disk on a client's vault page: its paths and its state, as
+/// `/icloud low`.
+async fn vault_states(c: &Client) -> Vec<String> {
+    let r = c.get("/api/v1/vault/summary").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    r.body["space"]["disks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            let paths: Vec<&str> = d["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_str().unwrap())
+                .collect();
+            format!("{} {}", paths.join(","), d["state"].as_str().unwrap())
+        })
+        .collect()
+}
+
+/// The state of the overview's disk holding `path`.
+async fn overview_state(c: &Client, path: &str) -> String {
+    let r = c.get("/api/v1/storage").await;
+    assert_eq!(r.status, 200, "{}", r.text);
+    let disk = r.body["disks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["paths"][0]["path"] == path)
+        .cloned()
+        .unwrap();
+    disk["state"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn the_vault_page_says_a_disk_is_almost_full_as_its_notice_does() {
+    let w = world().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(vault_states(&w.ann).await, ["/icloud ok", "/vol2 ok"]);
+    assert!(running_low(&w.ann).await.is_empty());
+
+    // Disk 2 does not grow and has 4% free: Bob and Ann are told that it is
+    // almost full, and their vault page says so; neither gets the share.
+    w.disks.set_free(2, 20 * GB as u64);
+    for c in [&w.bob, &w.ann] {
+        let n = told(c, 1).await;
+        assert_eq!(n[0]["title"], "{path} is on a disk that is almost full");
+        assert_eq!(n[0]["args"]["path"], "/vol2");
+    }
+    assert_eq!(vault_states(&w.bob).await, ["/vol2 low"]);
+    // Without an estimate the disk comes after the one with one.
+    assert_eq!(vault_states(&w.ann).await, ["/icloud ok", "/vol2 low"]);
+    assert_eq!(overview_state(&w.root, "/vol2").await, "low");
+
+    // Disk 1 lasts 20 days (6% free): Ann is told the days.
+    w.disks.set_free(1, 60 * GB as u64);
+    let n = told(&w.ann, 2).await;
+    assert_eq!(
+        (&n[0]["title"], &n[0]["args"]["threshold"]),
+        (
+            &json!("{path} is on a disk that will be full in about {days} days"),
+            &json!("month")
+        )
+    );
+    assert_eq!(vault_states(&w.ann).await, ["/icloud low", "/vol2 low"]);
+
+    // 5 days: the notice that asks for action, and `urgent`.
+    w.disks.set_free(1, 15 * GB as u64);
+    let n = told(&w.ann, 3).await;
+    assert_eq!(n[0]["args"]["threshold"], "week");
+    assert_eq!(vault_states(&w.ann).await, ["/icloud urgent", "/vol2 low"]);
+    assert_eq!(overview_state(&w.root, "/icloud").await, "urgent");
+    // A viewer sees the same disk the same way (viewers are not told).
+    assert_eq!(vault_states(&w.cat).await, ["/icloud urgent"]);
+
+    // Bob's sync stopped because a disk was full; the server takes it to be
+    // the one of his with the least free (disk 2 rather than the cache's).
+    // Everyone who sees the disk reads `full`, not whose sync it was.
+    w.disks.set_free(2, 10 * GB as u64);
+    raw(&w.t)
+        .execute(
+            "UPDATE accounts SET status = 'error', status_code = 'sync.disk_full' WHERE id = ?1",
+            [w.bravo],
+        )
+        .unwrap();
+    assert_eq!(vault_states(&w.bob).await, ["/vol2 full"]);
+    assert_eq!(vault_states(&w.ann).await, ["/icloud urgent", "/vol2 full"]);
+    assert_eq!(overview_state(&w.root, "/vol2").await, "full");
+    for (c, others) in [(&w.ann, &["Bravo"][..]), (&w.bob, &["Alpha", "Gamma"][..])] {
+        let r = c.get("/api/v1/vault/summary").await;
+        assert_space_private(&r.body["space"], others);
+    }
+    for c in [&w.ann, &w.bob] {
+        for n in running_low(c).await {
+            assert_owner_args(&n);
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_vault_page_shows_only_the_accounts_one_sees_and_no_disk_totals() {
     let w = world().await;
@@ -414,6 +568,7 @@ async fn the_vault_page_shows_only_the_accounts_one_sees_and_no_disk_totals() {
             {"paths": ["/icloud"], "freeBytes": 400 * GB,
              "forecast": {"state": "estimate", "days": 133, "daysUntilEstimate": null,
                           "dailyBytes": 3 * GB, "basisDays": 30},
+             "state": "ok",
              "accounts": [
                  {"id": w.alpha.to_string(), "name": "Alpha", "access": "owner",
                   "photosBytes": 100 * GB, "sharedAlbumsBytes": 0, "filesBytes": 0,
@@ -425,6 +580,7 @@ async fn the_vault_page_shows_only_the_accounts_one_sees_and_no_disk_totals() {
             {"paths": ["/vol2"], "freeBytes": 450 * GB,
              "forecast": {"state": "no_growth", "days": null, "daysUntilEstimate": null,
                           "dailyBytes": 0, "basisDays": 30},
+             "state": "ok",
              "accounts": [
                  {"id": w.alpha.to_string(), "name": "Alpha", "access": "owner",
                   "photosBytes": 0, "sharedAlbumsBytes": 0, "filesBytes": 20 * GB,
@@ -434,20 +590,7 @@ async fn the_vault_page_shows_only_the_accounts_one_sees_and_no_disk_totals() {
     );
     // Never the disks' size, what is used on them, the cache, the other
     // data or the trash; never other people's accounts.
-    for d in space["disks"].as_array().unwrap() {
-        assert_eq!(keys(d), ["accounts", "forecast", "freeBytes", "paths"]);
-    }
-    let text = space.to_string();
-    for word in [
-        "totalBytes",
-        "otherBytes",
-        "cacheBytes",
-        "trashBytes",
-        "Bravo",
-        "state\":\"ok",
-    ] {
-        assert!(!text.contains(word), "{word}: {text}");
-    }
+    assert_space_private(space, &["Bravo"]);
     // A viewer without the files: Alpha's photos only; the disk with only
     // its files is not there.
     let r = w.cat.get("/api/v1/vault/summary").await;
@@ -457,6 +600,7 @@ async fn the_vault_page_shows_only_the_accounts_one_sees_and_no_disk_totals() {
             {"paths": ["/icloud"], "freeBytes": 400 * GB,
              "forecast": {"state": "estimate", "days": 133, "daysUntilEstimate": null,
                           "dailyBytes": 3 * GB, "basisDays": 30},
+             "state": "ok",
              "accounts": [
                  {"id": w.alpha.to_string(), "name": "Alpha", "access": "viewer",
                   "photosBytes": 100 * GB, "sharedAlbumsBytes": 0, "filesBytes": null,

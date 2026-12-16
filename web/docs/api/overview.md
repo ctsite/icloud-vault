@@ -106,8 +106,11 @@ by kind; it is part of the four kinds, not added to them. `state` is `full`
 while an account's last sync stopped because a disk was full (the server
 does not know which, so it is the disk with the least free of those the
 account writes to), `urgent` under 7 days, `low` under 30 days or 5 % free,
-else `ok`. The disks come in the order of their first path: roots, account
-folders, the cache, the data folder.
+else `ok`. The vault summary's disks (`GET /vault/summary` → `space`,
+[../api.md](../api.md)) carry the same `state` for everyone who sees an
+account on the disk, without the share free, as the owners' notice of a
+disk running low. The disks come in the order of their first path: roots,
+account folders, the cache, the data folder.
 
 **Forecast.** Every day the server records, per account and kind, the bytes
 its files added and removed (files written, written again, removed from the
