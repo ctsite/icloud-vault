@@ -145,6 +145,8 @@ test.describe('the overview’s disks', () => {
     await open(page, overview, 'super-admin', 'storage-urgent')
     const row = attention(page).getByRole('listitem').filter({ hasText: '/icloud' })
     await expect(attention(page).getByRole('listitem')).toHaveCount(4)
+    // The disk first, before the accounts and the certificate.
+    await expect(attention(page).getByRole('listitem').first()).toContainText('/icloud')
     await expect(row).toContainText(
       zhT('{path} is on a disk that will be full in about {days} days', {
         path: '/icloud',
@@ -169,6 +171,7 @@ test.describe('the overview’s disks', () => {
     await open(page, overview, 'super-admin', 'storage-urgent-read')
     const rows = attention(page).getByRole('listitem').filter({ hasText: '/icloud' })
     await expect(rows).toHaveCount(1)
+    await expect(attention(page).getByRole('listitem').first()).toContainText('/icloud')
     await expect(rows).toContainText(
       zhT(
         '{freeBytes} free, growing {dailyBytes} a day on average over the last 30 days. You can empty the trash, move thumbnails and previews to another disk, or use a larger disk.',

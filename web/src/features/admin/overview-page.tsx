@@ -205,7 +205,8 @@ function diskNotice(
 
 /**
  * What needs someone: the notifications that ask for action, and every
- * account and disk `GET /attention` lists that none of them is about.
+ * account and disk `GET /attention` lists that none of them is about; the
+ * disks about to be full first, as they hold up every account on them.
  */
 function AttentionSection() {
   const { t } = useTranslation()
@@ -219,11 +220,13 @@ function AttentionSection() {
   const coveredDisks = new Set(noted.flatMap((item) => noticePath(item) ?? []))
   const figuresOf = (path: string) =>
     storage.data?.disks?.find((disk) => disk.paths.some((p) => p.path === path))
+  const isDisk = (item: Notification) => item.code === 'storage.running_low'
   const items = [
-    ...noted,
+    ...noted.filter(isDisk),
     ...(attention.data?.storage ?? [])
       .filter((disk) => !coveredDisks.has(disk.path))
       .map((disk) => diskNotice(disk, figuresOf(disk.path))),
+    ...noted.filter((item) => !isDisk(item)),
     ...(attention.data?.accounts ?? [])
       .filter((account) => !covered.has(account.id))
       .map(attentionNotice),
