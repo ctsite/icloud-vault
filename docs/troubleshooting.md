@@ -54,7 +54,12 @@ backup folders, but keep `/data` local.
 
 **The disk is full.** Syncing pauses after writes fail and the account
 shows how much space is left. Free up space, or leave out large files of
-iCloud Drive (the account's **Files** tab), then retry.
+iCloud Drive (the account's **Files** tab), then retry. To see it coming,
+**Storage** on the administration overview gives each disk's free space,
+what takes it and how long it lasts at the recent pace; administrators
+and the owners of the accounts on a disk are told when it is expected to
+be full within 30 days or has less than 5% free, and again within 7 days. Everyone sees the disks
+of their own accounts under **Space** on the vault page.
 
 ## iCloud accounts
 

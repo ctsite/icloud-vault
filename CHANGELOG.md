@@ -62,6 +62,20 @@ person as soon as the session is someone else's.
   it, the first step of freeing up iCloud storage shows the account's
   health without holding the next step back, and the shared albums on an
   account's Photos tab have a line of their own.
+- The website shows the capacity forecast. The administration overview's
+  storage has a card per disk with the folders on it, its size, how long
+  it lasts at the recent pace (in days under two months, in months up to
+  a year), a bar of what each kind and other data take with a legend, and
+  what can be done when it runs low, with the way to the trash; it says
+  when there are not yet 7 days of records or the vault did not grow, and
+  which accounts a full disk stopped. Each disk opens to every account's
+  use there with a line of its last 30 days. A disk within 7 days of full
+  is under Needs attention and leads to it. The vault page has a Space
+  card with the accounts the reader sees on each disk, the one that fills
+  up first first, without the disk's size. The notices of a disk running
+  low have a disk icon and lead administrators to the overview's storage
+  and owners to the vault page; only the one within 7 days counts as
+  needing action. With an earlier server the storage is shown as before.
 - Capacity forecast: Vault for iCloud records each day how many bytes
   each account's photos, shared albums, files and thumbnails added and
   removed (the 30 days before the upgrade are filled in from the download
