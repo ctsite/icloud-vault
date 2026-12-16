@@ -113,6 +113,14 @@ test.describe('backup health on an account', () => {
     await expect(
       result.getByText(zhT('{n} are in iCloud again; the next sync downloads them.', { n: 1 })),
     ).toBeVisible()
+    // Nothing is left to list or check again.
+    await expect(
+      dialog.getByText(
+        zhT('{account}: no files are left on this list.', { account: "Ming's iCloud" }),
+      ),
+    ).toBeVisible()
+    await expect(dialog.getByRole('button', { name: zhT('Verify again') })).toHaveCount(0)
+    await expect(dialog.getByRole('heading', { name: zhT('How to restore them') })).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(card(page).getByText(zhT('Everything verified'), { exact: true })).toBeVisible()
   })
@@ -132,7 +140,15 @@ test.describe('backup health on an account', () => {
     await expect(dialog.getByRole('status')).toContainText(
       zhT('Verified {n} files again.', { n: 60 }),
     )
-    await expect(dialog.getByRole('button', { name: zhT('Verify again') })).toBeVisible()
+    // All were put back: nothing is left to check again.
+    await expect(
+      dialog.getByText(
+        zhT('{account}: no files are left on this list.', { account: "Ming's iCloud" }),
+      ),
+    ).toBeVisible()
+    for (const name of [zhT('Verify again'), zhT('Verify the rest')]) {
+      await expect(dialog.getByRole('button', { name })).toHaveCount(0)
+    }
   })
 
   test('a running sync: checking again waits for it', async ({ page }) => {

@@ -339,6 +339,8 @@ export function UnrecoverableDialog({
     : null
   const total = first ? first.kinds.reduce((sum, kind) => sum + kind.count, 0) : 0
   const hiddenContent = list?.contentHidden === true
+  // Checking again took back every file: only the result is left to say.
+  const cleared = list !== null && total === 0 && list.items.length === 0
   const copyPaths = useCopyPaths(list)
   const copyable = list?.items.some((file) => !file.hidden && file.path) === true
 
@@ -354,23 +356,25 @@ export function UnrecoverableDialog({
     recheck.mutate(undefined, { onSuccess: (answer) => setResult(answer) })
   }
 
-  const sub = desktop
-    ? t(
-        '{account}, {n} files. They are missing or damaged in the vault and iCloud no longer has them, so they cannot be downloaded again.',
-        {
+  const sub = cleared
+    ? t('{account}: no files are left on this list.', { account: target.name })
+    : desktop
+      ? t(
+          '{account}, {n} files. They are missing or damaged in the vault and iCloud no longer has them, so they cannot be downloaded again.',
+          {
+            account: target.name,
+            count: total,
+            n: formatNumber(total),
+            defaultValue_one:
+              '{account}, {n} file. It is missing or damaged in the vault and iCloud no longer has it, so it cannot be downloaded again.',
+          },
+        )
+      : t('{account}, {n} files', {
           account: target.name,
           count: total,
           n: formatNumber(total),
-          defaultValue_one:
-            '{account}, {n} file. It is missing or damaged in the vault and iCloud no longer has it, so it cannot be downloaded again.',
-        },
-      )
-    : t('{account}, {n} files', {
-        account: target.name,
-        count: total,
-        n: formatNumber(total),
-        defaultValue_one: '{account}, {n} file',
-      })
+          defaultValue_one: '{account}, {n} file',
+        })
 
   const header = (
     <div className={cn('flex items-start gap-3.5', desktop ? 'pr-10' : 'items-center gap-3')}>
@@ -390,27 +394,28 @@ export function UnrecoverableDialog({
   )
 
   const busy = recheck.isPending
-  const verifyButton = target.canRecheck ? (
-    <Button
-      variant="primary"
-      size={desktop ? 'default' : 'lg'}
-      disabled={busy || !first}
-      aria-busy={busy}
-      onClick={runRecheck}
-      className={desktop ? undefined : 'w-full'}
-    >
-      {busy ? (
-        <SyncIcon size={18} className="animate-spin motion-reduce:animate-none" />
-      ) : (
-        <RetryIcon size={18} />
-      )}
-      {busy
-        ? t('Verifying…')
-        : result && result.remaining > 0
-          ? t('Verify the rest')
-          : t('Verify again')}
-    </Button>
-  ) : null
+  const verifyButton =
+    target.canRecheck && !cleared ? (
+      <Button
+        variant="primary"
+        size={desktop ? 'default' : 'lg'}
+        disabled={busy || !first}
+        aria-busy={busy}
+        onClick={runRecheck}
+        className={desktop ? undefined : 'w-full'}
+      >
+        {busy ? (
+          <SyncIcon size={18} className="animate-spin motion-reduce:animate-none" />
+        ) : (
+          <RetryIcon size={18} />
+        )}
+        {busy
+          ? t('Verifying…')
+          : result && result.remaining > 0
+            ? t('Verify the rest')
+            : t('Verify again')}
+      </Button>
+    ) : null
   const closeButton = (
     <DialogPrimitive.Close asChild>
       <Button variant="ghost" size={desktop ? 'default' : 'lg'} className={desktop ? '' : 'flex-1'}>
@@ -443,7 +448,7 @@ export function UnrecoverableDialog({
           {t('Loading…')}
         </p>
       ) : null}
-      {list && hiddenContent ? (
+      {list && hiddenContent && !cleared ? (
         <>
           <Alert tone="neutral" icon={<EyeOffIcon size={20} />}>
             <span>
@@ -465,7 +470,7 @@ export function UnrecoverableDialog({
           </p>
         </>
       ) : null}
-      {list && !hiddenContent ? (
+      {list && !hiddenContent && !cleared ? (
         <>
           <ul
             aria-label={t('Files that can no longer be retrieved from iCloud')}

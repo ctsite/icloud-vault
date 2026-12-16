@@ -2378,6 +2378,7 @@
   "{account}, {n} files. They are missing or damaged in the vault and iCloud no longer has them, so they cannot be downloaded again.": "{account}，{n}個。它們在保管庫裡不見了或已經損毀，而 iCloud 上已經沒有，所以沒辦法重新下載。",
   "{account}, {size}": "{account}，{size}",
   "{account}, {size} in all": "{account}，共{size}",
+  "{account}: no files are left on this list.": "{account}：這份清單已經沒有檔案。",
   "{actor} added a passkey.": "{actor}新增了一把 Passkey。",
   "{actor} added a webhook.": "{actor}新增了一個 webhook。",
   "{actor} added an iCloud account.": "{actor}新增了一個 iCloud 帳號。",
