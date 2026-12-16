@@ -370,7 +370,7 @@ test.describe('an iCloud account', () => {
     )
     await expect(
       region(page, zhT('Current sync')).getByText(
-        zhT("Syncing waits until Apple's sign-in is renewed."),
+        zhT('Apple’s sign-in expired. Syncing goes on by itself after signing in again.'),
       ),
     ).toBeVisible()
     await scan(page)
@@ -405,7 +405,7 @@ test.describe('an iCloud account', () => {
       .getByRole('alertdialog')
       .getByRole('button', { name: zhT('Turn off') })
       .click()
-    await expect(page.getByText(zhT('This account is turned off'))).toBeVisible()
+    await expect(page.getByText(zhT('This account is turned off'), { exact: true })).toBeVisible()
     await page
       .getByRole('main')
       .getByRole('button', { name: zhT('Turn on') })

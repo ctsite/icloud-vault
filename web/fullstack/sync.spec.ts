@@ -56,7 +56,7 @@ test.describe('an account never signed in to Apple, not on a schedule', () => {
     expect((await started).status()).toBe(202)
     // The run stops at once without a session; the page follows by itself.
     await expect(currentSync(page)).toContainText(
-      zhT("Syncing waits until Apple's sign-in is renewed."),
+      zhT('Apple’s sign-in expired. Syncing goes on by itself after signing in again.'),
     )
     await expect(
       page.getByRole('link', { name: zhT('Sign in again'), exact: true }).first(),
@@ -104,7 +104,7 @@ test.describe('an account that needs signing in', () => {
     const id = await accountId(page, hua.name)
     await page.goto(`/settings/accounts/${id}`)
     await expect(currentSync(page)).toContainText(
-      zhT("Syncing waits until Apple's sign-in is renewed."),
+      zhT('Apple’s sign-in expired. Syncing goes on by itself after signing in again.'),
     )
     await expect(currentSync(page).getByRole('button', { name: zhT('Sync now') })).toHaveCount(0)
     const refused = await callApi<{ code: string }>(page, 'POST', `/accounts/${id}/sync`)
@@ -120,7 +120,7 @@ test.describe('an account that needs signing in', () => {
       .click()
     await expect(page.getByText(zhT('This account is turned off'), { exact: true })).toBeVisible()
     await expect(currentSync(page)).toContainText(
-      zhT('Nothing syncs while the account is turned off.'),
+      zhT('This account is turned off: not scheduled, and can’t be synced by hand.'),
     )
     const off = await callApi<{ code: string }>(page, 'POST', `/accounts/${id}/sync`)
     expect([off.status, off.body.code]).toEqual([409, 'account.disabled'])
@@ -134,7 +134,7 @@ test.describe('an account that needs signing in', () => {
       page.getByText(zhT('{name} is turned on.', { name: hua.name }), { exact: true }),
     ).toBeVisible()
     await expect(currentSync(page)).toContainText(
-      zhT("Syncing waits until Apple's sign-in is renewed."),
+      zhT('Apple’s sign-in expired. Syncing goes on by itself after signing in again.'),
     )
   })
 
