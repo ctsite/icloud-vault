@@ -12,6 +12,7 @@ import { accountViews, applyProgress } from './accounts'
 import { api } from './client'
 import { isApiError } from './errors'
 import { filesKeys, filesViews } from './files'
+import { overviewKeys } from './overview'
 import { queryKeys, useSession } from './queries'
 import { holdStream, refresh, refreshAll, takeOwedRefresh } from './refresh'
 import { subscribe, type SseSubscription } from './sse'
@@ -62,7 +63,11 @@ export const catchUpMs = 100
 /** What the website does with the core events. */
 function coreHandlers(client: QueryClient): [string, Handler][] {
   return [
-    ['notification', () => refresh(client, queryKeys.notificationsAll, queryKeys.attention)],
+    // A disk running low is told by a notification: the overview's disks reload with it.
+    [
+      'notification',
+      () => refresh(client, queryKeys.notificationsAll, queryKeys.attention, overviewKeys.storage),
+    ],
     [
       'sync.progress',
       (data) => {
@@ -72,10 +77,15 @@ function coreHandlers(client: QueryClient): [string, Handler][] {
         applyProgress(client, id, progress)
       },
     ],
-    // A first sync of files ends with the run.
-    ['sync.finished', (data) => refresh(client, ...accountViews(accountId(data)), filesKeys.all)],
-    // Someone removed, restored or cleared files, or a sync changed a drive: the files pages reload.
-    ['files.changed', () => refresh(client, ...filesViews)],
+    // A first sync of files ends with the run; what it wrote changes the disks' use and forecast.
+    [
+      'sync.finished',
+      (data) =>
+        refresh(client, ...accountViews(accountId(data)), filesKeys.all, overviewKeys.storage),
+    ],
+    // Someone removed, restored or cleared files, or a sync changed a drive: the files pages
+    // reload, and the disks with them.
+    ['files.changed', () => refresh(client, ...filesViews, overviewKeys.storage)],
     ['account.updated', (data) => refresh(client, ...accountViews(accountId(data)))],
     // Administrators: a check, a skip, "remind me later", an upgrade starting or ending.
     // The update status, the upgrade and the navigation's dot reload wherever they show.

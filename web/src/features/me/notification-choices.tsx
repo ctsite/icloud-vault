@@ -33,7 +33,7 @@ function kindDescription(t: TFunction, kind: NotificationKind, role: Role): stri
             'An iCloud account needs signing in again or keeps failing to sync, or freeing iCloud storage ended early. The notification centre always shows these; when on, they also go to your channels.',
           )
         : t(
-            'One of your iCloud accounts needs signing in again or keeps failing to sync, or freeing iCloud storage ended early. The notification centre always shows these; when on, they also go to your channels.',
+            "One of your iCloud accounts needs signing in again or keeps failing to sync, freeing iCloud storage ended early, or the disk with an account's folder is almost full. The notification centre always shows these; when on, they also go to your channels.",
           )
     case 'syncReports':
       return administrator
@@ -45,7 +45,7 @@ function kindDescription(t: TFunction, kind: NotificationKind, role: Role): stri
           )
     case 'system':
       return t(
-        'HTTPS certificates, network settings and updates. The notification centre always shows these; when on, they also go to your channels.',
+        'HTTPS certificates, network settings, updates and disks that are almost full. The notification centre always shows these; when on, they also go to your channels.',
       )
   }
 }

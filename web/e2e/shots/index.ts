@@ -3,6 +3,7 @@ import { actingShots } from './acting'
 import { albumsShots } from './albums'
 import { auditShots } from './audit'
 import { backupHealthShots } from './backup-health'
+import { capacityShots } from './capacity'
 import { filesShots } from './files'
 import { foundationShots } from './foundation'
 import { freeSpaceShots } from './free-space'
@@ -74,4 +75,5 @@ export const shotLists: ShotList[] = [
   syncShots,
   sharedAlbumsShots,
   backupHealthShots,
+  capacityShots,
 ]

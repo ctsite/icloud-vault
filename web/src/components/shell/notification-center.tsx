@@ -18,6 +18,7 @@ import {
   AlertCircleIcon,
   BellIcon,
   CheckIcon,
+  DiskIcon,
   GearIcon,
   InfoCircleIcon,
   KeyIcon,
@@ -62,6 +63,7 @@ const iconByCode: Record<string, ReactNode> = {
   'security.password_reset': <ShieldIcon size={18} />,
   'free_space.finished': <FreeSpaceIcon size={18} />,
   'free_space.partial': <FreeSpaceIcon size={18} />,
+  'storage.running_low': <DiskIcon size={18} />,
 }
 
 const iconBySeverity: Record<Notification['severity'], ReactNode> = {
@@ -91,12 +93,53 @@ export function notificationText(
   }
 }
 
+/**
+ * A body in paragraphs: an owner's notice of a disk running low ends with
+ * what they can do, which stands apart (the rest is about the disk).
+ */
+export function bodyParagraphs(t: TFunction, item: Notification, body: string): string[] {
+  if (item.code !== 'storage.running_low') return [body]
+  const tail = t(
+    'What you can do is empty your own trash. The rest is up to the administrators, who were notified too.',
+  )
+  const at = body.lastIndexOf(tail)
+  if (at <= 0 || at + tail.length !== body.length) return [body]
+  return [body.slice(0, at).trimEnd(), tail]
+}
+
+/** A title with the path it names in monospace (a disk's path), as everywhere paths are shown. */
+export function TitleWithPath({ title, path }: { title: string; path: string | null }) {
+  const at = path ? title.indexOf(path) : -1
+  if (!path || at < 0) return <>{title}</>
+  return (
+    <>
+      {title.slice(0, at)}
+      <span className="font-mono text-[0.92em]">{path}</span>
+      {title.slice(at + path.length)}
+    </>
+  )
+}
+
+/** The path a notice names in its title, when it is about a disk (its first path). */
+export function noticePath(item: Notification): string | null {
+  return item.code === 'storage.running_low' && typeof item.args.path === 'string'
+    ? item.args.path
+    : null
+}
+
 function isAdmin(role: Role): boolean {
   return role === 'admin' || role === 'super_admin'
 }
 
 export type NotificationActionKind =
-  'account' | 'network' | 'security' | 'storage' | 'notifications' | 'about'
+  | 'account'
+  | 'network'
+  | 'security'
+  | 'storage'
+  | 'notifications'
+  | 'about'
+  | 'overviewStorage'
+  | 'vault'
 
 /** Where a notification's action goes; null when there is none for this role. */
 export function notificationAction(
@@ -113,6 +156,10 @@ export function notificationAction(
       return isAdmin(role) ? { to: paths.system(link.section), kind: link.section } : null
     case 'about':
       return isAdmin(role) ? { to: paths.about, kind: 'about' } : null
+    case 'overview':
+      return isAdmin(role) ? { to: paths.overviewStorage, kind: 'overviewStorage' } : null
+    case 'vault':
+      return { to: paths.vault, kind: 'vault' }
   }
 }
 
@@ -131,6 +178,10 @@ export function actionLabel(t: TFunction, kind: NotificationActionKind): string 
       return t('Channels')
     case 'about':
       return t('About and updates')
+    case 'overviewStorage':
+      return t('View storage')
+    case 'vault':
+      return t('Open Vault')
   }
 }
 
@@ -158,7 +209,9 @@ function NotificationItem({ item, onNavigate }: { item: Notification; onNavigate
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex items-baseline gap-2">
-          <p className="flex-1 text-sm font-semibold">{title}</p>
+          <p className="flex-1 text-sm font-semibold">
+            <TitleWithPath title={title} path={noticePath(item)} />
+          </p>
           {unread ? (
             <>
               <Dot className="self-center bg-primary" aria-hidden="true" />
@@ -166,7 +219,16 @@ function NotificationItem({ item, onNavigate }: { item: Notification; onNavigate
             </>
           ) : null}
         </div>
-        {body ? <p className="text-cap text-muted-foreground">{body}</p> : null}
+        {body
+          ? bodyParagraphs(t, item, body).map((paragraph, index) => (
+              <p
+                key={index}
+                className={cn('text-cap text-muted-foreground', index > 0 && 'mt-1.5')}
+              >
+                {paragraph}
+              </p>
+            ))
+          : null}
         <div className="mt-1.5 flex items-center gap-2.5">
           <span className="flex-1 text-cap text-faint-foreground tabular-nums">
             {formatWhen(item.createdAt)}

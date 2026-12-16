@@ -12,10 +12,12 @@ import type {
   ActivityTone,
   Attention,
   Notification,
+  StorageDisk,
   StorageRoot,
 } from '@/api/types'
 import {
   AlertCircleIcon,
+  DiskIcon,
   FolderIcon,
   FreeSpaceIcon,
   IdCardIcon,
@@ -25,8 +27,11 @@ import {
 } from '@/components/icons/icons'
 import {
   actionLabel,
+  bodyParagraphs,
+  noticePath,
   notificationAction,
   notificationText,
+  TitleWithPath,
 } from '@/components/shell/notification-center'
 import { PageBody, PageHeader } from '@/components/shell/page'
 import { PersonAvatar } from '@/components/ui/avatar'
@@ -37,6 +42,8 @@ import { EmptyState, ErrorState, Skeleton } from '@/components/ui/states'
 import { Dot } from '@/components/ui/status'
 import { AccountPill } from '@/features/admin/accounts/account-pill'
 import { HealthState } from '@/features/backup-health/parts'
+import { storageAnchor, useScrollToAnchor } from '@/features/capacity/anchor'
+import { DiskList } from '@/features/capacity/storage-section'
 import { toast } from '@/components/ui/toast'
 import { adminDescription } from '@/i18n/labels'
 import { formatBytes, formatDay, formatNumber, formatWhen } from '@/lib/format'
@@ -73,11 +80,9 @@ export function Component() {
       <div className="flex min-w-0 flex-col gap-8">
         <AttentionSection />
         <BackupSection accounts={accounts} />
-        <div className="grid grid-cols-1 items-start gap-8 min-[1100px]:grid-cols-2 min-[1100px]:gap-6">
-          {/* Before any account there is nothing in the vault to show. */}
-          {items.length > 0 ? <VaultCard /> : null}
-          <StorageCard accounts={items} />
-        </div>
+        <StorageSection accounts={items} />
+        {/* Before any account there is nothing in the vault to show. */}
+        {items.length > 0 ? <VaultSection /> : null}
         <UpdateCard />
         <ActivitySection />
       </div>
@@ -88,17 +93,25 @@ export function Component() {
 function SectionTitle({
   id,
   children,
+  sub,
   more,
 }: {
   id: string
   children: ReactNode
+  /** A short line beside the heading (desktops) or under it (phones). */
+  sub?: ReactNode
   more?: ReactNode
 }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <h2 id={id} className="text-lg font-semibold">
-        {children}
-      </h2>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 px-1">
+        <h2 id={id} className="text-lg font-semibold">
+          {children}
+        </h2>
+        {sub ? (
+          <span className="text-sm text-muted-foreground max-md:basis-full">{sub}</span>
+        ) : null}
+      </div>
       {more}
     </div>
   )
@@ -106,6 +119,7 @@ function SectionTitle({
 
 function attentionLook(code: string): { icon: ReactNode; tone: 'warn' | 'err' } {
   if (code === 'account.needs_reauth') return { icon: <KeyIcon size={18} />, tone: 'warn' }
+  if (code === 'storage.running_low') return { icon: <DiskIcon size={18} />, tone: 'warn' }
   if (code.startsWith('sync.')) return { icon: <AlertCircleIcon size={18} />, tone: 'err' }
   if (code.startsWith('tls.')) return { icon: <ShieldIcon size={18} />, tone: 'warn' }
   if (code === 'account.folder_move_failed') return { icon: <FolderIcon size={18} />, tone: 'warn' }
@@ -154,19 +168,62 @@ function folderNotice(account: Attention['folders'][number]): Notification {
 }
 
 /**
+ * A disk `GET /attention` lists as full within 7 days without an unread
+ * notice about it (the notice was read), worded as that notice would be,
+ * with the figures of `GET /storage` when they are there.
+ */
+function diskNotice(
+  disk: NonNullable<Attention['storage']>[number],
+  figures: StorageDisk | undefined,
+): Notification {
+  const variant =
+    disk.days === 0
+      ? notificationMessages['storage.running_low.today']
+      : disk.days === 1
+        ? notificationMessages['storage.running_low.one_day']
+        : notificationMessages['storage.running_low']
+  const daily = figures?.forecast.dailyBytes
+  return {
+    id: `attention-disk-${disk.path}`,
+    code: 'storage.running_low',
+    title: variant.title,
+    body: figures && daily ? variant.body : null,
+    args: {
+      path: disk.path,
+      paths: disk.paths,
+      days: disk.days,
+      ...(figures && daily ? { freeBytes: figures.freeBytes, dailyBytes: daily } : {}),
+    },
+    severity: 'warning',
+    needsAction: true,
+    createdAt: '',
+    readAt: null,
+    account: null,
+    link: { kind: 'overview', section: 'storage' },
+  }
+}
+
+/**
  * What needs someone: the notifications that ask for action, and every
- * account `GET /attention` lists that none of them is about.
+ * account and disk `GET /attention` lists that none of them is about.
  */
 function AttentionSection() {
   const { t } = useTranslation()
   const notes = useNotifications('needs_action')
   const attention = useAttention()
+  const storage = useStorage()
   const noted = (notes.data?.items ?? []).filter((item) => item.needsAction)
   const covered = new Set(
     noted.flatMap((item) => (item.link?.kind === 'account' ? [item.link.accountId] : [])),
   )
+  const coveredDisks = new Set(noted.flatMap((item) => noticePath(item) ?? []))
+  const figuresOf = (path: string) =>
+    storage.data?.disks?.find((disk) => disk.paths.some((p) => p.path === path))
   const items = [
     ...noted,
+    ...(attention.data?.storage ?? [])
+      .filter((disk) => !coveredDisks.has(disk.path))
+      .map((disk) => diskNotice(disk, figuresOf(disk.path))),
     ...(attention.data?.accounts ?? [])
       .filter((account) => !covered.has(account.id))
       .map(attentionNotice),
@@ -228,8 +285,16 @@ function AttentionItem({ item, first }: { item: Notification; first: boolean }) 
         {look.icon}
       </span>
       <div className="flex min-w-[12rem] flex-1 flex-col gap-0.5">
-        <p className="font-semibold">{text.title}</p>
-        {text.body ? <p className="text-sm text-muted-foreground">{text.body}</p> : null}
+        <p className="font-semibold">
+          <TitleWithPath title={text.title} path={noticePath(item)} />
+        </p>
+        {text.body
+          ? bodyParagraphs(t, item, text.body).map((paragraph, index) => (
+              <p key={index} className="text-sm text-muted-foreground">
+                {paragraph}
+              </p>
+            ))
+          : null}
       </div>
       <div className="flex flex-none items-center gap-2">
         {item.code.startsWith('sync.failed') && accountId ? (
@@ -400,53 +465,58 @@ function BackupRow({ account }: { account: AccountSummary }) {
   )
 }
 
-/** What the vault keeps that iCloud no longer has. */
-function VaultCard() {
+/** What the vault keeps that iCloud no longer has, and the ways to the vault's pages. */
+function VaultSection() {
   const { t } = useTranslation()
   const vault = useVaultSummary().data
   return (
-    <Card className="flex flex-col gap-4 p-5">
-      <h2 className="text-lg font-semibold">{t('Vault')}</h2>
-      <div className="grid grid-cols-2 gap-4">
-        <div className="flex flex-col">
-          <span className="text-xl font-semibold text-primary tabular-nums">
-            {vault ? formatBytes(vault.freedBytes) : '—'}
-          </span>
-          <span className="text-cap text-muted-foreground">{t('Freed in iCloud')}</span>
+    <section aria-labelledby="ov-vault" className="flex flex-col gap-3.5">
+      <SectionTitle id="ov-vault">{t('Vault')}</SectionTitle>
+      <Card className="flex flex-wrap items-center gap-x-10 gap-y-4 p-5 max-md:p-4">
+        <div className="flex flex-wrap gap-x-10 gap-y-3">
+          <div className="flex flex-col">
+            <span className="text-figure text-primary tabular-nums">
+              {vault ? formatBytes(vault.freedBytes) : '—'}
+            </span>
+            <span className="text-cap text-muted-foreground">{t('Freed in iCloud')}</span>
+          </div>
+          <div className="flex flex-col">
+            <span className="text-figure tabular-nums">
+              {vault
+                ? t('{n} photos', {
+                    count: vault.onlyInVaultCount,
+                    n: formatNumber(vault.onlyInVaultCount),
+                    defaultValue_one: '{n} photo',
+                  })
+                : '—'}
+            </span>
+            <span className="text-cap text-muted-foreground">{t('Kept only here')}</span>
+          </div>
         </div>
-        <div className="flex flex-col">
-          <span className="text-xl font-semibold tabular-nums">
-            {vault
-              ? t('{n} photos', {
-                  count: vault.onlyInVaultCount,
-                  n: formatNumber(vault.onlyInVaultCount),
-                  defaultValue_one: '{n} photo',
-                })
-              : '—'}
-          </span>
-          <span className="text-cap text-muted-foreground">{t('Kept only here')}</span>
+        <p className="flex-[1_1_320px] text-sm text-muted-foreground">
+          {t(
+            'These photos are no longer in iCloud and the vault keeps them as always; in the timeline and albums they look like any other photo.',
+          )}
+        </p>
+        <div className="flex flex-[1_0_100%] flex-wrap items-center gap-2">
+          <Button asChild size="sm" variant="secondary">
+            <Link to="/free-space">
+              <FreeSpaceIcon size={16} />
+              {t('Free up iCloud storage')}
+            </Link>
+          </Button>
+          <Button asChild size="sm" variant="ghost">
+            <Link to={paths.vault}>{t('Backup health and space')}</Link>
+          </Button>
+          <Button asChild size="sm" variant="ghost">
+            <Link to="/left-icloud">{t('Recently deleted in iCloud')}</Link>
+          </Button>
+          <Button asChild size="sm" variant="ghost">
+            <Link to="/trash">{t('Trash')}</Link>
+          </Button>
         </div>
-      </div>
-      <p className="text-sm text-muted-foreground">
-        {t(
-          'These photos are no longer in iCloud and the vault keeps them as always; in the timeline and albums they look like any other photo.',
-        )}
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button asChild size="sm">
-          <Link to="/free-space">
-            <FreeSpaceIcon size={16} />
-            {t('Free up iCloud storage')}
-          </Link>
-        </Button>
-        <Button asChild size="sm" variant="ghost">
-          <Link to={paths.vault}>{t('Backup health and space')}</Link>
-        </Button>
-        <Button asChild size="sm" variant="ghost">
-          <Link to="/left-icloud">{t('Recently deleted in iCloud')}</Link>
-        </Button>
-      </div>
-    </Card>
+      </Card>
+    </section>
   )
 }
 
@@ -498,7 +568,49 @@ function UpdateCard() {
 
 const avatarBar = ['bg-avatar-1', 'bg-avatar-2', 'bg-avatar-3', 'bg-avatar-4'] as const
 
-/** Where the backups are and how much room is left. */
+/**
+ * Where the backups are, how much room is left and how long it lasts: a card
+ * per disk; a server from before the capacity forecast sends no disks, and
+ * the older card shows its roots.
+ */
+function StorageSection({ accounts }: { accounts: AccountSummary[] }) {
+  const { t } = useTranslation()
+  const storage = useStorage()
+  const disks = storage.data?.disks
+  const wanted = useScrollToAnchor(storageAnchor, !storage.isPending)
+  if (storage.data && !disks) return <StorageCard accounts={accounts} />
+  return (
+    <section
+      id={storageAnchor}
+      aria-labelledby="ov-storage"
+      // The page puts the section in view itself when the address asks for it.
+      data-keep-scroll={wanted ? '' : undefined}
+      className="flex scroll-mt-24 flex-col gap-3.5"
+    >
+      <SectionTitle
+        id="ov-storage"
+        sub={t('How full each disk is, and how long it lasts at the recent pace')}
+      >
+        {t('Storage')}
+      </SectionTitle>
+      {storage.isPending ? (
+        <Skeleton className="h-48 rounded-2xl" />
+      ) : storage.isError ? (
+        <ErrorState
+          as="h3"
+          title={t("Couldn't load this")}
+          details={errorMessage(t, storage.error)}
+        >
+          {t('Try again in a moment.')}
+        </ErrorState>
+      ) : disks ? (
+        <DiskList summary={{ ...storage.data, disks }} accounts={accounts} />
+      ) : null}
+    </section>
+  )
+}
+
+/** Where the backups are and how much room is left (a server from before the capacity forecast). */
 function StorageCard({ accounts }: { accounts: AccountSummary[] }) {
   const { t } = useTranslation()
   const storage = useStorage()

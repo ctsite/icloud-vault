@@ -369,3 +369,8 @@ export const GlobeIcon = createIcon(
 )
 /** Smaller (zoom out). */
 export const MinusIcon = createIcon('Minus', 'M5,12h14')
+/** A disk (storage). */
+export const DiskIcon = createIcon(
+  'Disk',
+  'M4.5 13.5h15l-2.4-7.6A1.5 1.5 0 0 0 15.7 5H8.3a1.5 1.5 0 0 0-1.4.9zM4.5 13.5v4A1.5 1.5 0 0 0 6 19h12a1.5 1.5 0 0 0 1.5-1.5v-4M8 16.3h.2',
+)

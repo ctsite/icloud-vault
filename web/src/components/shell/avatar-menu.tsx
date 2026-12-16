@@ -88,7 +88,9 @@ function useMenuFacts() {
   const needing =
     new Set(
       [...(attention?.accounts ?? []), ...(attention?.folders ?? [])].map((account) => account.id),
-    ).size + (attention?.systemWarnings ?? 0)
+    ).size +
+    (attention?.systemWarnings ?? 0) +
+    (attention?.storage?.length ?? 0)
   const settingsLine =
     needing > 0
       ? t('{count} need attention', { count: needing, defaultValue_one: '{count} needs attention' })

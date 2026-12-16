@@ -43,9 +43,11 @@ function useMarks(): Partial<Record<NavEntry['key'], { node: ReactNode; sr: stri
     [...(attention?.accounts ?? []), ...(attention?.folders ?? [])].map((account) => account.id),
   ).size
   const warnings = attention?.systemWarnings ?? 0
+  // Disks expected to be full within 7 days (administrators).
+  const disks = attention?.storage?.length ?? 0
   const update = attention?.update?.version
   const marks: Partial<Record<NavEntry['key'], { node: ReactNode; sr: string }>> = {}
-  const needing = accounts + warnings
+  const needing = accounts + warnings + disks
   const attentionText = (count: number) =>
     t('{count} need attention', { defaultValue_one: '{count} needs attention', count })
   if (needing > 0) {

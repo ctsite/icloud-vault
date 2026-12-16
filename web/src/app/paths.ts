@@ -25,6 +25,8 @@ export const paths = {
   notifications: '/notifications',
   settings: '/settings',
   overview: '/settings/overview',
+  /** The overview's storage: every disk, its forecast and each account's use of it. */
+  overviewStorage: '/settings/overview#storage',
   accounts: '/settings/accounts',
   account: (id: string, tab: AccountTab = 'overview') =>
     `/settings/accounts/${encodeURIComponent(id)}${tab === 'overview' ? '' : `/${tab}`}`,
