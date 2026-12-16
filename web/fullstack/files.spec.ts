@@ -241,27 +241,27 @@ test('the overview, the vault and the account count the files apart', async ({
   await expect(page.getByRole('link', { name: new RegExp("Ming's iCloud") }).first()).toContainText(
     zhT('Files'),
   )
-  // The storage card shows photos and files apart, unless the disk the test runs on is short
-  // of space (under 5% free): then it shows that disk's warning instead.
-  const storage = await callApi<{ roots: { totalBytes: number; freeBytes: number }[] }>(
-    page,
-    'GET',
-    '/storage',
-  )
-  const short = storage.body.roots.some(
-    (root) => root.totalBytes > 0 && root.freeBytes < root.totalBytes * 0.05,
-  )
-  const backupHere = zhT("{account}'s backup folder is here, using {size}", {
-    account: "Ming's iCloud",
-    size: 'SIZE',
-  })
-    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    .replace('SIZE', '.+')
+  // The disk of the backup root counts the photos and the files apart, and each account's.
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const disk = page.getByRole('group', { name: new RegExp(escaped(server.backups)) })
   await expect(
-    short ? page.getByText(new RegExp(backupHere)) : page.getByText(zhT('Files (iCloud Drive)')),
+    disk.getByRole('listitem').filter({ hasText: zhT('Files (iCloud Drive)') }),
   ).toBeVisible()
+  await disk.getByRole('button', { name: new RegExp(zhT('Usage by account')) }).click()
+  const filesPart = new RegExp(
+    escaped(zhT('Files {size}', { size: 'SIZE' }))
+      .replace('SIZE', '.+')
+      .replace(/ /g, '[\\s\u00a0]'),
+  )
+  await expect(disk.getByRole('link', { name: "Ming's iCloud", exact: true })).toBeVisible()
+  await expect(disk.getByText(filesPart)).toBeVisible()
   await page.goto('/settings/vault')
   await expect(page.getByText(zhT('Files only in the vault'))).toBeVisible()
+  // The space of the account's disk, without the disk's size.
+  const space = page.getByRole('region', { name: zhT('Space'), exact: true })
+  await expect(space).toContainText("Ming's iCloud")
+  await expect(space.getByText(filesPart)).toBeVisible()
+  await expect(space).not.toContainText(zhT('Other data'))
   await page.goto(`/settings/accounts/${account.id}`)
   const figures = page.getByRole('region', {
     name: zhT('{account} in figures', { account: "Ming's iCloud" }),

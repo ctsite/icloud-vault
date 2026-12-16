@@ -34,7 +34,7 @@ test.describe('administration overview', () => {
     await expect(page.getByText(zhT('Freed in iCloud'))).toBeVisible()
     await expect(page.getByRole('heading', { name: zhT('Storage') })).toBeVisible()
     await expect(
-      page.getByText(zhT('{size} left', { size: '2.1 GB' }), { exact: true }),
+      page.getByText(zhT('Only {size} left', { size: '2.1 GB' }), { exact: true }),
     ).toBeVisible()
     const activity = page.getByRole('region', { name: zhT('Recent activity') })
     await expect(activity.getByRole('listitem')).toHaveCount(4)
