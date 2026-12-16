@@ -133,6 +133,37 @@ export async function keyboardOnly(page: Page, tr: Translate) {
   )
 }
 
+/**
+ * Tab moves on from the grid's tile to the days' "Select all", however
+ * slowly it is pressed: a button Tab reached keeps the focus while the grid
+ * draws again (it scrolls the button into view), instead of the focus going
+ * back to the tile, which kept Tab from ever getting past the grid.
+ */
+export async function tabsPastTheGrid(page: Page, tr: Translate) {
+  await open(page, '/', 'user')
+  await settled(page, tr)
+  const first = tile(page, tr, 0)
+  await first.focus()
+  const seen = [(await first.getAttribute('aria-label')) ?? '']
+  for (let i = 0; i < 12; i += 1) {
+    await page.keyboard.press('Tab')
+    // Time for the grid to draw what the focus scrolled into view.
+    await frames(page)
+    await page.waitForTimeout(120)
+    await frames(page)
+    const name = await page.evaluate(() => {
+      const focused = document.activeElement
+      return focused?.closest('[data-index]')
+        ? 'a tile'
+        : (focused?.getAttribute('aria-label') ?? '')
+    })
+    // Never back to the tile or another stop already passed: no loop.
+    expect(name).not.toBe('a tile')
+    expect(seen).not.toContain(name)
+    seen.push(name)
+  }
+}
+
 export async function scrubberJumpKeepsTilesInPlace(page: Page, tr: Translate) {
   await open(page, '/', 'super-admin')
   await settled(page, tr)

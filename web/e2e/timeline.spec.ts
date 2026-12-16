@@ -11,6 +11,7 @@ import {
   scrollComesBack,
   scrubberJumpKeepsTilesInPlace,
   selectingWithThePointer,
+  tabsPastTheGrid,
   timelineShows,
   viewerReturnShowsLastViewed,
 } from './timeline-flows'
@@ -18,6 +19,8 @@ import {
 function flows(tr: Translate) {
   test('shows the photos by day, light enough at any size', ({ page }) => timelineShows(page, tr))
   test('works from the keyboard alone', ({ page }) => keyboardOnly(page, tr))
+  test('lets Tab move on through the days, however slowly it is pressed', ({ page }) =>
+    tabsPastTheGrid(page, tr))
   test('jumps with the scrubber and keeps tiles in place as days above load', ({ page }) =>
     scrubberJumpKeepsTilesInPlace(page, tr))
   test('comes back to the same place on back and forward', ({ page }) => scrollComesBack(page, tr))

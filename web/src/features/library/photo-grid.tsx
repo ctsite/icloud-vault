@@ -954,17 +954,25 @@ function GridView({
     return () => document.removeEventListener('keydown', onKey)
   }, [selecting])
 
-  // Focus follows the keyboard to tiles rendered after a move, and stays on its tile when the mode changes.
+  // Focus follows the keyboard to tiles rendered after a move, and stays on its tile when the
+  // mode changes (the tile is drawn anew and the focus fell to the page). Whatever else has the
+  // focus keeps it: a day's "Select all" that Tab reached, sent back to the tile on the next
+  // render (the grid scrolling it into view), kept Tab from ever getting past the grid.
   const hadFocus = useRef(false)
   useLayoutEffect(() => {
     const element = container.current
     if (!element) return
-    const target = pendingFocus.current ?? (hadFocus.current ? active : null)
+    const pending = pendingFocus.current
+    const target = pending ?? (hadFocus.current ? active : null)
     if (target === null) return
     const tile = element.querySelector<HTMLElement>(`[data-index="${target}"]`)
     if (!tile) return
     pendingFocus.current = null
-    if (document.activeElement !== tile) tile.focus({ preventScroll: true })
+    const focused = document.activeElement
+    if (focused === tile) return
+    const lost = !focused || focused === document.body || !focused.isConnected
+    if (pending === null && !lost) return
+    tile.focus({ preventScroll: true })
   })
   useEffect(() => {
     const element = container.current
