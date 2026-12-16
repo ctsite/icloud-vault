@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -18,7 +19,6 @@ import { SkipLink } from '@/components/shell/skip-link'
 
 import { BootHoldContext } from './boot-hold'
 import { applyBootVariant, rememberSignedIn } from './boot-variant'
-import { useForgetPreviousUser } from './forget-previous-user'
 import { safeNext } from './next'
 import { usePreferenceSync } from './preferences'
 
@@ -55,7 +55,6 @@ export function SessionGate() {
   const session = useSession()
   const client = useQueryClient()
   usePreferenceSync()
-  useForgetPreviousUser(session.data?.user?.id ?? null)
   // For the next first paint (theme-init.js): whether this browser is signed in.
   const state = session.data?.state
   useEffect(() => {
@@ -167,7 +166,9 @@ export function RequireAuth() {
       />
     )
   }
-  return <AppShell />
+  // Drawn anew for another user (signing in as someone, going back): nothing drawn for
+  // the previous one stays, not a list it loaded nor a page's own copy of it.
+  return <AppShell key={data.user?.id} />
 }
 
 /**
@@ -188,10 +189,11 @@ export function RequireAuthFullPage() {
     return <Redirect to={`/required?next=${encodeURIComponent(path)}`} signedIn />
   }
   return (
-    <>
+    // Drawn anew for another user, as the shell (RequireAuth).
+    <Fragment key={data.user?.id}>
       <SkipLink />
       <Outlet />
-    </>
+    </Fragment>
   )
 }
 

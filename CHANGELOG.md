@@ -21,7 +21,8 @@ forecast of how long its free space lasts, and people are told before it
 runs out. A restore from a backup can be rehearsed on a copy, without
 restoring anything. Signing in as another user takes a confirmation
 instead of a password. The website reloads what it shows once when its
-connection to the server comes back.
+connection to the server comes back, and drops what it showed of one
+person as soon as the session is someone else's.
 
 ### Added
 
@@ -128,6 +129,12 @@ connection to the server comes back.
   that what the server sends first goes into the same reload. A reload is
   never cancelled midway: what changes while it runs is reloaded once,
   right after it.
+- When signing in as another user ended in another tab or by itself, a
+  page left open could go on showing the person's photos and accounts in
+  the super administrator's own account, without saying why. The website
+  now drops what it showed of the previous person as soon as it takes in
+  the new session, before it draws anything for it. A page learns from its event stream that the session is someone
+  else's with one request, which also brings the dialog that says why.
 
 ### Before you upgrade
 

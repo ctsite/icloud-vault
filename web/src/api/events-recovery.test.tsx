@@ -160,6 +160,41 @@ function mostFetched(except: string[] = []): number {
   return Math.max(0, ...counts.values())
 }
 
+/** The timeline's totals as each person sees them. */
+const totals = {
+  ming: '4 iCloud accounts, 50,392 items',
+  hua: '1 iCloud account, 3,190 items',
+}
+
+/**
+ * Watches every change of the page (as a browser commits it) for the
+ * previous person's `text` shown while the page is the new person's.
+ */
+function watchScreen(text: string, isNew: () => boolean) {
+  const seen: string[] = []
+  const check = () => {
+    if (isNew() && document.body.textContent.includes(text)) seen.push(text)
+  }
+  const observer = new MutationObserver(check)
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+  })
+  return {
+    seen,
+    stop: () => {
+      check()
+      observer.disconnect()
+    },
+  }
+}
+
+function actingBar(): HTMLElement | null {
+  return document.querySelector('aside[aria-label="Signed in as someone else"]')
+}
+
 /** A notification that needs action: the navigation's count goes up. */
 function addNotification(db: MockDb, userId: string): string {
   db.nextId += 1
@@ -346,11 +381,12 @@ describe('the event stream recovering', () => {
 })
 
 describe('signing in as someone', () => {
-  it('begins', async () => {
+  it('begins: the person’s pages, never the super administrator’s data', async () => {
     mock.reset('super-admin')
     const client = createQueryClient()
     await renderPage(client, '/settings/users/u_hua', 'u_ming')
     counter.reset()
+    const screen_ = watchScreen(totals.ming, () => actingBar() !== null)
     const user = userEvent.setup()
     await user.click(
       await screen.findByRole('button', { name: 'Sign in as Hua Wang' }, { timeout: 10_000 }),
@@ -360,38 +396,70 @@ describe('signing in as someone', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/'))
     await openAs(await nextSource(1), 'u_hua')
     await settle(client)
+    screen_.stop()
     record('signing in as someone begins')
+    expect(screen_.seen).toEqual([])
+    // Nothing is asked as the previous user.
+    expect(counter.requests.filter((r) => r.status === 409)).toEqual([])
+    expect(mostFetched()).toBeLessThanOrEqual(2)
     const shown = screenText()
+    expect(shown).toContain(totals.hua)
     expect(await freshLoad('u_hua')).toBe(shown)
   })
 
-  it('ends', async () => {
+  it('ends: the super administrator’s pages, never the person’s data', async () => {
     mock.reset('super-admin', 'acting-hua')
     const client = createQueryClient()
     await renderPage(client, '/', 'u_hua')
+    expect(screenText()).toContain(totals.hua)
     counter.reset()
+    const screen_ = watchScreen(totals.hua, () => actingBar() === null)
     const user = userEvent.setup()
     const bar = await screen.findByRole('complementary', { name: 'Signed in as someone else' })
     await user.click(within(bar).getByRole('button', { name: 'Return to your account' }))
     await waitFor(() => expect(window.location.pathname).toBe('/settings/users/u_hua'))
     await openAs(await nextSource(1), 'u_ming')
     await settle(client)
+    screen_.stop()
     record('signing in as someone ends')
+    expect(screen_.seen).toEqual([])
+    expect(counter.requests.filter((r) => r.status === 409)).toEqual([])
+    expect(mostFetched()).toBeLessThanOrEqual(2)
     const shown = screenText()
     expect(await freshLoad('u_ming')).toBe(shown)
   })
 
-  it('ends in another tab, and the stream says so first', async () => {
+  it('ends in another tab: the stream says so, one request learns why', async () => {
     mock.reset('super-admin', 'acting-hua')
     const client = createQueryClient()
     const source = await renderPage(client, '/', 'u_hua')
+    expect(screenText()).toContain(totals.hua)
     counter.reset()
+    const screen_ = watchScreen(totals.hua, () => actingBar() === null)
     mock.tweak('acting-ends-stopped')
     // The server ends the stream of the session's previous user; the browser reconnects.
     act(() => source.drop())
     await act(() => sleep(5))
     await openAs(source, 'u_ming')
     await settle(client)
+    screen_.stop()
     record('signing in as someone ends elsewhere')
+    expect(screen_.seen).toEqual([])
+    // The one request that learnt of it; nothing else was asked as Hua.
+    expect(counter.requests.filter((r) => r.status === 409).map((r) => r.path)).toEqual([
+      '/attention',
+    ])
+    expect(mostFetched()).toBeLessThanOrEqual(2)
+    const ended = await screen.findByRole('alertdialog')
+    expect(ended).toHaveTextContent('Signing in as Hua Wang has ended')
+    // The page was drawn anew for Ming, with a stream of his own.
+    await openAs(await nextSource(1), 'u_ming')
+    await settle(client)
+    const user = userEvent.setup()
+    await user.click(within(ended).getByRole('button', { name: 'Got it' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    const shown = screenText()
+    expect(shown).toContain(totals.ming)
+    expect(await freshLoad('u_ming')).toBe(shown)
   })
 })

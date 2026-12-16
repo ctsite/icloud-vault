@@ -22,6 +22,7 @@ import type {
 } from './types'
 
 import { rememberSignedIn } from '@/app/boot-variant'
+import { forgetPreviousUser } from '@/app/forget-previous-user'
 
 export const queryKeys = {
   session: ['session'] as const,
@@ -35,7 +36,7 @@ export const queryKeys = {
 }
 
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 30_000,
@@ -47,6 +48,9 @@ export function createQueryClient(): QueryClient {
       mutations: { retry: false },
     },
   })
+  // For the client's life: it lives as long as the page.
+  forgetPreviousUser(client)
+  return client
 }
 
 /** The session's query, also started before React renders (main.tsx). */

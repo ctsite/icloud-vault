@@ -54,12 +54,14 @@ export const actingApi = {
   stop: () => apiRequest<Session>('DELETE', '/session/impersonation'),
 }
 
-/** Takes in a session that is someone else now: nothing the page knew stays. */
+/**
+ * Takes in a session that is someone else now: nothing the page knew stays
+ * (the query client forgets it as the session is set, forget-previous-user.ts).
+ */
 export function useTakeSession() {
   const client = useQueryClient()
   return (session: Session) => {
     applySession(session)
-    client.removeQueries({ predicate: (query) => query.queryKey[0] !== 'session' })
     client.setQueryData(queryKeys.session, session)
   }
 }

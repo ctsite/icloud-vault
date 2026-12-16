@@ -264,6 +264,67 @@ test.describe('signing in as someone', () => {
   }
 })
 
+test.describe('signing in as someone, ending elsewhere', () => {
+  /** The timeline's summary up to its number of items, for `n` iCloud accounts. */
+  function summary(n: number): string {
+    return zhT('{n} iCloud accounts, {items} items', { n, items: 987_654 }).replace(
+      /\s*987,?654.*$/,
+      '',
+    )
+  }
+
+  test("the page that learns it from its event stream never shows the person's photos after", async ({
+    page,
+  }) => {
+    await open(page, '/', 'super-admin', 'acting-hua')
+    await expect(banner(page, zhT)).toContainText('Hua Wang')
+    await expect(page.getByText(summary(1))).toBeAttached()
+    // Every change the page commits, as it commits it: Hua's summary on a page that is
+    // Ming's (the bar gone) counts, even for one frame.
+    await page.evaluate(
+      ({ text, bar }) => {
+        const seen: string[] = []
+        ;(window as unknown as { seen: string[] }).seen = seen
+        new MutationObserver(() => {
+          if (!document.querySelector(`aside[aria-label="${bar}"]`)) {
+            if (document.body.textContent.includes(text)) seen.push(text)
+          }
+        }).observe(document.body, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          attributes: true,
+        })
+      },
+      { text: summary(1), bar: zhT('Signed in as someone else') },
+    )
+    // What it looks for is there now, as it finds it.
+    expect(
+      await page.evaluate(
+        ({ text, bar }) => [
+          document.body.textContent.includes(text),
+          document.querySelector(`aside[aria-label="${bar}"]`) !== null,
+        ],
+        { text: summary(1), bar: zhT('Signed in as someone else') },
+      ),
+    ).toEqual([true, true])
+    // Ming goes back in another tab: nothing is clicked here. The server ends this page's
+    // stream, the browser reconnects it as Ming's, and the page learns why.
+    await tweak(page, 'acting-ends-stopped')
+    const ended = page.getByRole('alertdialog')
+    await expect(ended).toContainText(zhT('Signing in as {name} has ended', { name: 'Hua Wang' }), {
+      timeout: 15_000,
+    })
+    await expect(ended).toContainText(
+      zhT('You went back to your own account in another tab or window.'),
+    )
+    await expect(banner(page, zhT)).toHaveCount(0)
+    await ended.getByRole('button', { name: zhT('Got it') }).click()
+    await expect(page.getByText(summary(4))).toBeAttached()
+    expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([])
+  })
+})
+
 test.describe('signing in as someone, in English', () => {
   test.use({ locale: 'en-US' })
 

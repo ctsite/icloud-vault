@@ -7,7 +7,7 @@
  * them) and, on the timeline, its buckets, whether or not the page's code
  * has arrived. Nothing is kept in the browser's storage: everything lives
  * in the query cache, which forgets it when the user changes
- * (useForgetPreviousUser).
+ * (forgetPreviousUser).
  */
 import type { QueryClient } from '@tanstack/react-query'
 
