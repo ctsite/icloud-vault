@@ -187,12 +187,20 @@ pub async fn start(
 ) -> Result<RunningServer, StartError> {
     let catalog = catalog.with_clock(options.clock.clone());
     let cat = catalog.clone();
-    let (needs_setup, stored) = tokio::task::spawn_blocking(move || {
-        let r = cat.reader()?;
-        Ok::<_, icv_catalog::Error>((
-            r.super_admin()?.is_none(),
-            r.setting::<NetworkSettings>(net::SETTING)?,
-        ))
+    let now = options.clock.now_ms();
+    let (needs_setup, stored, notices_after) = tokio::task::spawn_blocking(move || {
+        let (needs_setup, stored) = {
+            let r = cat.reader()?;
+            (
+                r.super_admin()?.is_none(),
+                r.setting::<NetworkSettings>(net::SETTING)?,
+            )
+        };
+        // Where notifications start going out, before anything here can
+        // write one: a dispatcher that looked later would skip those
+        // written in between on a first start.
+        let notices_after = notify::starting_point(&cat, now)?;
+        Ok::<_, icv_catalog::Error>((needs_setup, stored, notices_after))
     })
     .await
     .map_err(|e| StartError::Task(e.to_string()))??;
@@ -352,7 +360,7 @@ pub async fn start(
     }
     let watcher = tokio::spawn(watch_loop(state.clone(), shutdown_tx.subscribe()));
     let forwarder = tokio::spawn(sync::forward_engine_events(state.clone()));
-    let dispatcher = tokio::spawn(notify::dispatch_loop(state.clone()));
+    let dispatcher = tokio::spawn(notify::dispatch_loop(state.clone(), notices_after));
     let sweeper = tokio::spawn(link::sweep_loop(state.clone()));
     // Update checks, and finishing an upgrade that the restart interrupted.
     let upgrades = tokio::spawn(updates::background_loop(state.clone()));

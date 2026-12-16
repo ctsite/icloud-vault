@@ -142,24 +142,27 @@ fn prefs_of(u: &icv_catalog::User) -> NotificationPreferences {
         .notifications
 }
 
-/// Sends what arrives in the notification table on, until shutdown.
-pub(crate) async fn dispatch_loop(state: AppState) {
+/// Where the dispatcher starts: where it stopped, or on the first start
+/// the newest notification already there (which is not sent), kept at
+/// once. The server settles it before it can be reached and before
+/// anything in it can write a notification, so whatever is written once
+/// it runs goes out, even before the dispatcher's first round.
+pub(crate) fn starting_point(
+    c: &icv_catalog::Catalog,
+    now: i64,
+) -> icv_catalog::Result<NotificationId> {
+    if let Some(at) = c.reader()?.server_state::<i64>(CURSOR)? {
+        return Ok(NotificationId::new(at));
+    }
+    let latest = c.reader()?.latest_notification_id()?;
+    c.writer()?.set_server_state(CURSOR, &latest.get(), now)?;
+    Ok(latest)
+}
+
+/// Sends what arrives in the notification table after `cursor` (see
+/// [`starting_point`]) on, until shutdown.
+pub(crate) async fn dispatch_loop(state: AppState, mut cursor: NotificationId) {
     let stop = state.inner.stop.clone();
-    let mut cursor = match state.db(|c| c.reader()?.server_state::<i64>(CURSOR)).await {
-        Ok(Some(c)) => NotificationId::new(c),
-        // The first start: what is already there is not sent again.
-        _ => {
-            let latest = state
-                .db(|c| c.reader()?.latest_notification_id())
-                .await
-                .unwrap_or(NotificationId::new(0));
-            let now = state.now_ms();
-            let _ = state
-                .db(move |c| c.writer()?.set_server_state(CURSOR, &latest.get(), now))
-                .await;
-            latest
-        }
-    };
     let mut tick = tokio::time::interval(state.options().notify_interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {

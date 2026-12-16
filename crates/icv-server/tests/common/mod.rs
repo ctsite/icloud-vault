@@ -72,6 +72,16 @@ impl TestServer {
     }
 
     pub async fn start_with(f: impl FnOnce(&mut ServerOptions)) -> Self {
+        Self::start_prepared(|_, _| (), f).await.0
+    }
+
+    /// A server on a catalog `prepare` wrote to before its first start
+    /// (no first-run setup, nothing sent yet); with what `prepare`
+    /// returned.
+    pub async fn start_prepared<T>(
+        prepare: impl FnOnce(&Catalog, &KeyRing) -> T,
+        f: impl FnOnce(&mut ServerOptions),
+    ) -> (Self, T) {
         let dir = tempfile::tempdir().unwrap();
         let catalog = Catalog::open(dir.path().join("icloud-vault.db")).unwrap();
         // Any free port, unless the test sets one.
@@ -90,9 +100,10 @@ impl TestServer {
             )
             .unwrap();
         let keys = Arc::new(KeyRing::generate());
+        let prepared = prepare(&catalog, &keys);
         let mut o = options(dir.path());
         f(&mut o);
-        Self::run(dir, catalog, keys, o).await
+        (Self::run(dir, catalog, keys, o).await, prepared)
     }
 
     /// A server whose Apple is the stand-in `fake`, with `<dir>/icloud`

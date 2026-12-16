@@ -449,3 +449,106 @@ async fn shared_topics_reach_only_those_who_turned_them_on() {
         assert_eq!(mine.body["items"][0]["enabled"], on, "{}", mine.text);
     }
 }
+
+/// On a first start (nothing sent before), what is already there is not
+/// sent, and what is written as soon as the server runs is, even before
+/// the dispatcher's first round: where it starts is settled before the
+/// server is up.
+#[tokio::test]
+async fn a_first_start_sends_what_comes_after_it_and_not_what_was_there() {
+    use icv_catalog::{Actor, NewUser, Role};
+    use icv_server::channels::{self, Config, NtfyConfig};
+    let ntfy = Capture::start();
+    let note = |who: &str| {
+        icv_server::messages::Notice::new(
+            icv_server::messages::NOTE_TEST_TITLE,
+            Some(icv_server::messages::NOTE_TEST_BODY),
+        )
+        .arg("instance", who)
+        .to_value()
+    };
+    // Ann gets an ntfy channel at a topic of her own, and has a notice from
+    // before the server ever ran.
+    let (t, ann) = TestServer::start_prepared(
+        |catalog, keys| {
+            let mut w = catalog.writer().unwrap();
+            let ann = w
+                .create_user(
+                    &Actor::system(),
+                    &NewUser {
+                        username: "ann",
+                        display_name: "Ann",
+                        password_hash: None,
+                        role: Role::User,
+                        locale: None,
+                        must_change_password: false,
+                    },
+                    0,
+                )
+                .unwrap();
+            let cfg = Config::Ntfy(NtfyConfig {
+                server: ntfy.base(),
+                topic: None,
+                token: None,
+            });
+            let placeholder = channels::seal(keys, "channel/new", &cfg);
+            let id = w
+                .create_channel(
+                    &Actor::system(),
+                    "ntfy",
+                    "Phones",
+                    &placeholder.0,
+                    &placeholder.1,
+                    &[],
+                    0,
+                )
+                .unwrap();
+            let sealed = channels::seal(keys, &channels::context(id), &cfg);
+            w.update_channel(
+                &Actor::system(),
+                id,
+                None,
+                Some((&sealed.0, &sealed.1)),
+                None,
+                Some(true),
+                0,
+            )
+            .unwrap();
+            w.set_channel_subscription(id, ann, true, Some("ann-phone"), 0)
+                .unwrap();
+            w.notify_user(ann, "sync.failed", "warning", &note("before"), 0)
+                .unwrap();
+            ann
+        },
+        |_| {},
+    )
+    .await;
+    // Nothing in between: on this test's one thread the server's tasks
+    // have not run yet.
+    let after = t
+        .catalog
+        .writer()
+        .unwrap()
+        .notify_user(ann, "sync.failed", "warning", &note("after"), 0)
+        .unwrap();
+    let got = wait_for(&ntfy, 1).await;
+    assert!(
+        eventually(PATIENCE, || async {
+            t.catalog
+                .reader()
+                .unwrap()
+                .server_state::<i64>("notify.cursor")
+                .unwrap()
+                .is_some_and(|c| c >= after.get())
+        })
+        .await
+    );
+    let got = if ntfy.requests().len() > got.len() {
+        ntfy.requests()
+    } else {
+        got
+    };
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].path, "/ann-phone");
+    assert_eq!(got[0].header("title"), Some("Test message from after"));
+}
