@@ -1,5 +1,6 @@
 //! A synthetic library of 100,000 assets in two accounts, to measure the
-//! catalog. Slow, so ignored by default; run it in release mode:
+//! catalog, and 100,000 notifications, to measure the upgrade that builds
+//! their table again. Slow, so ignored by default; run it in release mode:
 //!
 //! ```sh
 //! cargo test --release -p icv-catalog --test perf -- --ignored --nocapture
@@ -685,4 +686,72 @@ fn hundred_thousand_assets() {
     }
     drop(r);
     trash_and_review(&w, &both, runs);
+}
+
+#[test]
+#[ignore = "slow: upgrades a catalog of 100,000 notifications"]
+fn hundred_thousand_notifications_upgraded() {
+    use icv_catalog::migrations::{MIGRATIONS, migrate};
+    const N: i64 = 100_000;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("icloud-vault.db");
+    let mut conn = rusqlite::Connection::open(&path).unwrap();
+    conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+    conn.pragma_update(None, "foreign_keys", true).unwrap();
+    let rebuild = MIGRATIONS
+        .iter()
+        .position(|m| m.name == "notification_ids")
+        .unwrap();
+    migrate(&mut conn, &MIGRATIONS[..rebuild], None).unwrap();
+    // Two people told of an account's problems, each notice sent through a
+    // channel; a third of them read.
+    conn.execute_batch(&format!(
+        "BEGIN;
+         INSERT INTO users (id, username, display_name, role, created_at, updated_at)
+         VALUES (1, 'root', 'Root', 'super_admin', 0, 0), (2, 'ann', 'Ann', 'user', 0, 0);
+         INSERT INTO accounts (id, display_name, apple_id, backup_dir, layout_template,
+             created_at, updated_at)
+         VALUES (1, 'A', 'a@example.invalid', '/a', '{{yyyy}}/{{filename}}', 0, 0);
+         INSERT INTO notification_channels (id, kind, name, config, key_id, created_at,
+             updated_at)
+         VALUES (1, 'ntfy', 'Phones', zeroblob(200), 'k1', 0, 0);
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {N})
+         INSERT INTO notifications (id, user_id, kind, severity, account_id, payload,
+             created_at, read_at)
+         SELECT i, 1 + i % 2, 'account.needs_reauth', 'error', 1,
+                json_object('title', '{{account}} needs sign-in',
+                            'body', 'Apple''s sign-in expired and syncing is paused. '
+                                    || 'The code will go to {{owner}}''s trusted devices.',
+                            'args', json_object('account', 'A', 'owner', 'ann', 'run', i)),
+                {T0} + i * 60000, CASE WHEN i % 3 = 0 THEN {T0} + i * 60000 + 1000 END
+         FROM n;
+         INSERT INTO notification_deliveries (notification_id, channel_id, user_id, status,
+             created_at)
+         SELECT id, 1, user_id, 'sent', created_at FROM notifications;
+         INSERT INTO server_state (key, value, updated_at)
+         VALUES ('notify.cursor', '{N}', 0);
+         COMMIT;"
+    ))
+    .unwrap();
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    let size = std::fs::metadata(&path).unwrap().len();
+    let start = Instant::now();
+    migrate(&mut conn, MIGRATIONS, None).unwrap();
+    let took = start.elapsed();
+    println!(
+        "upgrade: {N} notifications built again and their {N} deliveries checked \
+         ({:.1} MB) in {}",
+        f64::from(u32::try_from(size).unwrap()) / 1e6,
+        ms(took)
+    );
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(count("SELECT count(*) FROM notifications"), N);
+    assert_eq!(count("SELECT count(*) FROM notification_deliveries"), N);
+    conn.execute(
+        "INSERT INTO notifications (user_id, kind, created_at) VALUES (1, 'x', 0)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(conn.last_insert_rowid(), N + 1);
 }

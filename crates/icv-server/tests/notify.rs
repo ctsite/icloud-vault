@@ -552,3 +552,223 @@ async fn a_first_start_sends_what_comes_after_it_and_not_what_was_there() {
     assert_eq!(got[0].path, "/ann-phone");
     assert_eq!(got[0].header("title"), Some("Test message from after"));
 }
+
+/// A test message's notice, from `who`.
+fn test_note(who: &str) -> Value {
+    icv_server::messages::Notice::new(
+        icv_server::messages::NOTE_TEST_TITLE,
+        Some(icv_server::messages::NOTE_TEST_BODY),
+    )
+    .arg("instance", who)
+    .to_value()
+}
+
+/// Root, and Bob, who gets an ntfy channel at a topic of his own and was
+/// told something through it before.
+struct Bob {
+    t: TestServer,
+    root: Client,
+    ntfy: Capture,
+    bob: Client,
+    bob_id: icv_catalog::UserId,
+}
+
+impl Bob {
+    async fn start() -> Self {
+        let ntfy = Capture::start();
+        let t = TestServer::start().await;
+        let root = t.setup().await;
+        let (bob, bob_id) = t.user(&root, "bob", "user").await;
+        let r = root
+            .post(
+                "/api/v1/settings/notification-channels",
+                json!({"name": "Phones", "enabled": true,
+                       "settings": {"kind": "ntfy", "serverUrl": ntfy.base(), "topic": "family"}}),
+            )
+            .await;
+        assert_eq!(r.status, 201, "{}", r.text);
+        let channel = r.body["id"].as_str().unwrap().to_owned();
+        let r = bob
+            .patch(
+                &format!("/api/v1/me/notification-channels/{channel}"),
+                json!({"enabled": true, "address": "bob-phone"}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text);
+        let w = Self {
+            t,
+            root,
+            ntfy,
+            bob,
+            bob_id: icv_catalog::UserId::new(bob_id),
+        };
+        w.tell_bob("before").await;
+        w
+    }
+
+    /// Where the dispatcher is.
+    fn cursor(&self) -> i64 {
+        self.t
+            .catalog
+            .reader()
+            .unwrap()
+            .server_state::<i64>("notify.cursor")
+            .unwrap()
+            .unwrap_or(0)
+    }
+
+    /// Waits until the dispatcher has passed every notification there is.
+    async fn all_passed(&self) {
+        let last = self
+            .t
+            .catalog
+            .reader()
+            .unwrap()
+            .latest_notification_id()
+            .unwrap();
+        assert!(
+            eventually(PATIENCE, || async { self.cursor() >= last.get() }).await,
+            "the dispatcher never passed {last}"
+        );
+    }
+
+    /// Writes a notice for Bob from `who` and checks that it reaches his
+    /// event stream and his topic.
+    async fn tell_bob(&self, who: &str) -> icv_catalog::NotificationId {
+        let mut events = Events::open(&self.bob, None).await;
+        let id = self
+            .t
+            .catalog
+            .writer()
+            .unwrap()
+            .notify_user(
+                self.bob_id,
+                "sync.failed",
+                "warning",
+                &test_note(who),
+                self.t.clock().now_ms(),
+            )
+            .unwrap();
+        let title = format!("Test message from {who}");
+        let arg = format!("\"instance\":\"{who}\"");
+        let (streamed, sent) = tokio::join!(
+            events.until(&arg, PATIENCE),
+            eventually(PATIENCE, || async {
+                self.ntfy
+                    .requests()
+                    .iter()
+                    .any(|c| c.path == "/bob-phone" && c.header("title") == Some(title.as_str()))
+            }),
+        );
+        assert!(
+            streamed && sent,
+            "notification {id} on the stream: {streamed}, sent: {sent} (the dispatcher is at {})",
+            self.cursor()
+        );
+        id
+    }
+}
+
+/// An account whose problem was the newest notification is removed: what
+/// comes after still goes out, and the ids of the removed notifications
+/// are not given to new ones (a page still showing one would mark another
+/// read).
+#[tokio::test]
+async fn notifications_after_an_account_is_removed_still_go_out() {
+    use icv_catalog::{AccountId, AccountStatus, UserId};
+    let w = Bob::start().await;
+    let (_, ann_id) = w.t.user(&w.root, "ann", "user").await;
+    let root_id = UserId::new(my_id(&w.root).await.parse().unwrap());
+    // Ann's account needs signing in again: Ann and Root are told.
+    let account = w.t.account(ann_id, "ann");
+    w.t.catalog
+        .writer()
+        .unwrap()
+        .set_account_status(
+            AccountId::new(account),
+            AccountStatus::NeedsReauth,
+            None,
+            w.t.clock().now_ms(),
+        )
+        .unwrap();
+    let to_root =
+        w.t.catalog
+            .reader()
+            .unwrap()
+            .notifications(root_id, false, None, 10)
+            .unwrap()
+            .into_iter()
+            .find(|n| n.kind == "account.needs_reauth")
+            .unwrap()
+            .id;
+    w.all_passed().await;
+    // An administrator removes the account, and its notifications with it.
+    let r = w.root.delete(&format!("/api/v1/accounts/{account}")).await;
+    assert_eq!(r.status, 204, "{}", r.text);
+    let reader = w.t.catalog.reader().unwrap();
+    assert!(reader.notification(root_id, to_root).unwrap().is_none());
+    assert!(reader.latest_notification_id().unwrap().get() < w.cursor());
+    drop(reader);
+    // Root is told something new, and so is Bob.
+    let new_to_root =
+        w.t.catalog
+            .writer()
+            .unwrap()
+            .notify_user(
+                root_id,
+                "sync.failed",
+                "warning",
+                &test_note("root"),
+                w.t.clock().now_ms(),
+            )
+            .unwrap();
+    w.tell_bob("after the account").await;
+    // Root's page still shows the removed notification and marks it read:
+    // there is no such notification any more, and the new one stays unread.
+    assert_ne!(new_to_root, to_root);
+    let r = w
+        .root
+        .post_empty(&format!("/api/v1/notifications/{to_root}/read"))
+        .await;
+    assert_eq!(r.status, 404, "{}", r.text);
+    let list = w.root.get("/api/v1/notifications").await;
+    let item = list.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == new_to_root.to_string())
+        .unwrap_or_else(|| panic!("{}", list.text));
+    assert!(item["readAt"].is_null(), "{}", list.text);
+}
+
+/// A user whose notification was the newest is deleted: what comes after
+/// still goes out.
+#[tokio::test]
+async fn notifications_after_a_user_is_deleted_still_go_out() {
+    let w = Bob::start().await;
+    let (_, cat_id) = w.t.user(&w.root, "cat", "user").await;
+    w.t.catalog
+        .writer()
+        .unwrap()
+        .notify_user(
+            icv_catalog::UserId::new(cat_id),
+            "sync.failed",
+            "warning",
+            &test_note("cat"),
+            w.t.clock().now_ms(),
+        )
+        .unwrap();
+    w.all_passed().await;
+    let r = w.root.delete(&format!("/api/v1/users/{cat_id}")).await;
+    assert_eq!(r.status, 204, "{}", r.text);
+    assert!(
+        w.t.catalog
+            .reader()
+            .unwrap()
+            .latest_notification_id()
+            .unwrap()
+            .get()
+            < w.cursor()
+    );
+    w.tell_bob("after the user").await;
+}

@@ -10,12 +10,17 @@
 //! * Never edit a released migration; add the next one.
 //! * Foreign keys are enforced on every connection and `PRAGMA
 //!   foreign_keys` cannot change inside a transaction. A migration that has
-//!   to rebuild a table follows SQLite's twelve-step procedure, which the
-//!   runner would have to support by turning foreign keys off around it.
+//!   to rebuild a table follows SQLite's twelve-step procedure (create the
+//!   new table, copy the rows, drop the old one, rename the new one, make
+//!   its indexes and triggers again) and names the table in
+//!   [`Migration::rebuilds`]: the runner turns foreign keys off around it,
+//!   so dropping the old table does not delete through the `ON DELETE
+//!   CASCADE` of the tables that refer to it, and checks the references
+//!   before it commits.
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::error::{Error, Result};
 use crate::time::now_ms;
@@ -26,6 +31,10 @@ pub struct Migration {
     pub version: i64,
     pub name: &'static str,
     pub sql: &'static str,
+    /// The tables the step builds again. It then runs with foreign keys
+    /// off, and the references of these tables and of those that refer to
+    /// them are checked before it commits.
+    pub rebuilds: &'static [&'static str],
 }
 
 /// The migrations of this build, in order.
@@ -34,116 +43,145 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 1,
         name: "initial",
         sql: include_str!("../migrations/0001_initial.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 2,
         name: "engine",
         sql: include_str!("../migrations/0002_engine.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 3,
         name: "server",
         sql: include_str!("../migrations/0003_server.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 4,
         name: "album_site",
         sql: include_str!("../migrations/0004_album_site.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 5,
         name: "passkeys",
         sql: include_str!("../migrations/0005_passkeys.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 6,
         name: "account_verified",
         sql: include_str!("../migrations/0006_account_verified.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 7,
         name: "free_space",
         sql: include_str!("../migrations/0007_free_space.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 8,
         name: "drive",
         sql: include_str!("../migrations/0008_drive.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 9,
         name: "drive_round2",
         sql: include_str!("../migrations/0009_drive_round2.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 10,
         name: "video_durations",
         sql: include_str!("../migrations/0010_video_durations.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 11,
         name: "media_replan",
         sql: include_str!("../migrations/0011_media_replan.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 12,
         name: "places",
         sql: include_str!("../migrations/0012_places.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 13,
         name: "people",
         sql: include_str!("../migrations/0013_people.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 14,
         name: "impersonation",
         sql: include_str!("../migrations/0014_impersonation.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 15,
         name: "last_active",
         sql: include_str!("../migrations/0015_last_active.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 16,
         name: "no_self_grants",
         sql: include_str!("../migrations/0016_no_self_grants.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 17,
         name: "acting_end",
         sql: include_str!("../migrations/0017_acting_end.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 18,
         name: "session_confirmed",
         sql: include_str!("../migrations/0018_session_confirmed.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 19,
         name: "account_folders",
         sql: include_str!("../migrations/0019_account_folders.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 20,
         name: "shared_albums",
         sql: include_str!("../migrations/0020_shared_albums.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 21,
         name: "backup_health",
         sql: include_str!("../migrations/0021_backup_health.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 22,
         name: "remote_changed",
         sql: include_str!("../migrations/0022_remote_changed.sql"),
+        rebuilds: &[],
     },
     Migration {
         version: 23,
         name: "storage_days",
         sql: include_str!("../migrations/0023_storage_days.sql"),
+        rebuilds: &[],
+    },
+    Migration {
+        version: 24,
+        name: "notification_ids",
+        sql: include_str!("../migrations/0024_notification_ids.sql"),
+        rebuilds: &["notifications"],
     },
 ];
 
@@ -215,26 +253,11 @@ pub fn migrate(
     )?;
 
     for m in pending {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let step = || -> rusqlite::Result<()> {
-            tx.execute_batch(m.sql)?;
-            tx.execute(
-                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
-                rusqlite::params![m.version, m.name, now_ms()],
-            )?;
-            tx.pragma_update(None, "user_version", m.version)?;
-            Ok(())
-        };
-        step().map_err(|source| Error::Migration {
-            version: m.version,
-            name: m.name,
-            source,
-        })?;
-        tx.commit().map_err(|source| Error::Migration {
-            version: m.version,
-            name: m.name,
-            source,
-        })?;
+        if m.rebuilds.is_empty() {
+            apply(conn, m)?;
+        } else {
+            without_foreign_keys(conn, m)?;
+        }
     }
 
     Ok(MigrationReport {
@@ -242,6 +265,100 @@ pub fn migrate(
         to: latest,
         backup,
     })
+}
+
+/// Runs one step and the version bump in one transaction.
+fn apply(conn: &mut Connection, m: &Migration) -> Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let step = || -> rusqlite::Result<()> {
+        tx.execute_batch(m.sql)?;
+        if !m.rebuilds.is_empty() {
+            check_references(&tx, m.rebuilds)?;
+        }
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            rusqlite::params![m.version, m.name, now_ms()],
+        )?;
+        tx.pragma_update(None, "user_version", m.version)?;
+        Ok(())
+    };
+    step().map_err(|source| Error::Migration {
+        version: m.version,
+        name: m.name,
+        source,
+    })?;
+    tx.commit().map_err(|source| Error::Migration {
+        version: m.version,
+        name: m.name,
+        source,
+    })
+}
+
+/// Runs a step that builds tables again with foreign keys off (outside its
+/// transaction, where they can change), then sets them back as they were,
+/// whether the step worked or not.
+fn without_foreign_keys(conn: &mut Connection, m: &Migration) -> Result<()> {
+    let failed = |source| Error::Migration {
+        version: m.version,
+        name: m.name,
+        source,
+    };
+    let on = |c: &Connection| c.pragma_query_value(None, "foreign_keys", |r| r.get::<_, bool>(0));
+    let was = on(conn).map_err(failed)?;
+    conn.pragma_update(None, "foreign_keys", false)
+        .map_err(failed)?;
+    let result = match on(conn) {
+        // Still on: a transaction is open.
+        Ok(true) => Err(failed(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISUSE),
+            Some("foreign keys could not be turned off".into()),
+        ))),
+        Ok(false) => apply(conn, m),
+        Err(e) => Err(failed(e)),
+    };
+    let restored = conn
+        .pragma_update(None, "foreign_keys", was)
+        .map_err(failed);
+    result.and(restored)
+}
+
+/// Fails when a row of the rebuilt `tables`, or of a table that refers to
+/// one of them, refers to a row that is not there.
+fn check_references(conn: &Connection, tables: &[&str]) -> rusqlite::Result<()> {
+    let mut checked: Vec<String> = tables.iter().map(|t| (*t).to_owned()).collect();
+    {
+        let mut referring = conn.prepare(
+            "SELECT DISTINCT m.name FROM sqlite_schema m, pragma_foreign_key_list(m.name) f
+             WHERE m.type = 'table' AND f.\"table\" = ?1 COLLATE NOCASE ORDER BY m.name",
+        )?;
+        for t in tables {
+            for name in referring.query_map([t], |r| r.get::<_, String>(0))? {
+                let name = name?;
+                if !checked.contains(&name) {
+                    checked.push(name);
+                }
+            }
+        }
+    }
+    for t in &checked {
+        let broken: Option<(String, Option<i64>, String)> = conn
+            .query_row(
+                "SELECT * FROM pragma_foreign_key_check(?1) LIMIT 1",
+                [t],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        if let Some((table, row, parent)) = broken {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+                Some(format!(
+                    "row {} of {table} refers to a row of {parent} that is not there",
+                    row.map_or_else(|| "?".to_owned(), |r| r.to_string())
+                )),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `path`, or `path.1`, `path.2`, ... when it exists (a backup left by an
@@ -286,16 +403,19 @@ mod tests {
         version: 1,
         name: "one",
         sql: "CREATE TABLE a (x INTEGER);",
+        rebuilds: &[],
     };
     const STEP_2: Migration = Migration {
         version: 2,
         name: "two",
         sql: "ALTER TABLE a ADD COLUMN y TEXT; INSERT INTO a (x, y) VALUES (1, 'kept');",
+        rebuilds: &[],
     };
     const BROKEN_3: Migration = Migration {
         version: 3,
         name: "broken",
         sql: "CREATE TABLE b (z INTEGER); INSERT INTO no_such_table VALUES (1);",
+        rebuilds: &[],
     };
 
     fn tables(conn: &Connection) -> Vec<String> {
@@ -995,5 +1115,318 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert!(fk.is_empty());
+    }
+
+    const PARENT: Migration = Migration {
+        version: 1,
+        name: "parent",
+        sql: "CREATE TABLE p (id INTEGER PRIMARY KEY, x TEXT);
+              CREATE TABLE c (id INTEGER PRIMARY KEY,
+                              p INTEGER REFERENCES p(id) ON DELETE CASCADE);
+              INSERT INTO p (id, x) VALUES (1, 'one'), (2, 'two');
+              INSERT INTO c (id, p) VALUES (10, 1), (20, 2);",
+        rebuilds: &[],
+    };
+    /// Builds `p` again, with AUTOINCREMENT.
+    const REBUILD_P: Migration = Migration {
+        version: 2,
+        name: "rebuild_p",
+        sql: "CREATE TABLE p_new (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT);
+              INSERT INTO p_new (id, x) SELECT id, x FROM p;
+              DROP TABLE p;
+              ALTER TABLE p_new RENAME TO p;",
+        rebuilds: &["p"],
+    };
+    /// Builds `p` again without a row `c` refers to.
+    const LOSE_P: Migration = Migration {
+        version: 2,
+        name: "lose_p",
+        sql: "CREATE TABLE p_new (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT);
+              INSERT INTO p_new (id, x) SELECT id, x FROM p WHERE id = 1;
+              DROP TABLE p;
+              ALTER TABLE p_new RENAME TO p;",
+        rebuilds: &["p"],
+    };
+    const BROKEN_REBUILD: Migration = Migration {
+        version: 2,
+        name: "broken_rebuild",
+        sql: "CREATE TABLE p_new (id INTEGER PRIMARY KEY AUTOINCREMENT, x TEXT);
+              DROP TABLE p;
+              INSERT INTO no_such_table VALUES (1);",
+        rebuilds: &["p"],
+    };
+
+    fn foreign_keys_on(conn: &Connection) -> bool {
+        conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))
+            .unwrap()
+    }
+
+    fn ids(conn: &Connection, table: &str) -> Vec<i64> {
+        conn.prepare(&format!("SELECT id FROM {table} ORDER BY id"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_rebuilt_table_keeps_the_rows_that_refer_to_it() {
+        // Done with foreign keys on, dropping the old table deletes through
+        // the references to it.
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let as_usual = Migration {
+            rebuilds: &[],
+            ..REBUILD_P
+        };
+        migrate(&mut conn, &[PARENT, as_usual], None).unwrap();
+        assert!(ids(&conn, "c").is_empty());
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &[PARENT, REBUILD_P], None).unwrap();
+        assert_eq!(ids(&conn, "c"), [10, 20]);
+        assert_eq!(ids(&conn, "p"), [1, 2]);
+        // Foreign keys are on again, and the references hold.
+        assert!(foreign_keys_on(&conn));
+        conn.execute("DELETE FROM p WHERE id = 1", []).unwrap();
+        assert_eq!(ids(&conn, "c"), [20]);
+        assert!(
+            conn.execute("INSERT INTO c (id, p) VALUES (30, 9)", [])
+                .is_err()
+        );
+        // A connection without them keeps them off.
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        migrate(&mut conn, &[PARENT, REBUILD_P], None).unwrap();
+        assert!(!foreign_keys_on(&conn));
+        assert_eq!(ids(&conn, "c"), [10, 20]);
+    }
+
+    #[test]
+    fn a_rebuild_that_loses_rows_others_refer_to_is_refused() {
+        for (broken, why) in [
+            (LOSE_P, "row 20 of c refers to a row of p that is not there"),
+            (BROKEN_REBUILD, "no such table"),
+        ] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            let err = migrate(&mut conn, &[PARENT, broken], None).unwrap_err();
+            assert!(matches!(err, Error::Migration { version: 2, .. }), "{err}");
+            assert!(format!("{err:?}").contains(why), "{err:?}");
+            assert_eq!(current_version(&conn).unwrap(), 1);
+            assert_eq!(ids(&conn, "p"), [1, 2]);
+            assert_eq!(ids(&conn, "c"), [10, 20]);
+            assert!(foreign_keys_on(&conn), "{}", broken.name);
+        }
+    }
+
+    /// Every row of `table`, with its columns' names, as text.
+    fn dump(conn: &Connection, table: &str) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(&format!("SELECT * FROM {table} ORDER BY id"))
+            .unwrap();
+        let mut rows = vec![stmt.column_names().collect::<Vec<_>>().join("|")];
+        let n = stmt.column_count();
+        rows.extend(
+            stmt.query_map([], |r| {
+                (0..n)
+                    .map(|i| Ok(format!("{:?}", r.get::<_, rusqlite::types::Value>(i)?)))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map(|v| v.join("|"))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap(),
+        );
+        rows
+    }
+
+    /// What the schema says of `table`: its columns, its references and
+    /// its indexes.
+    fn shape(conn: &Connection, table: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for sql in [
+            "SELECT name || ' ' || type || ' ' || \"notnull\" || ' ' || coalesce(dflt_value, '-')
+                    || ' ' || pk
+             FROM pragma_table_info(?1) ORDER BY cid",
+            "SELECT \"from\" || ' ' || \"table\" || '(' || \"to\" || ') ' || on_update || ' '
+                    || on_delete
+             FROM pragma_foreign_key_list(?1) ORDER BY \"from\"",
+            "SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = ?1 ORDER BY name",
+        ] {
+            let mut stmt = conn.prepare(sql).unwrap();
+            out.extend(
+                stmt.query_map([table], |r| r.get::<_, String>(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap(),
+            );
+        }
+        out
+    }
+
+    fn notify(conn: &Connection, user: i64) -> i64 {
+        conn.execute(
+            "INSERT INTO notifications (user_id, kind, created_at) VALUES (?1, 'x', 0)",
+            [user],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    #[test]
+    fn notification_ids_are_never_given_out_again() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..23], None).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, display_name, role, created_at, updated_at)
+             VALUES (1, 'root', 'Root', 'super_admin', 0, 0), (2, 'ann', 'Ann', 'user', 0, 0);
+             INSERT INTO accounts (id, display_name, apple_id, backup_dir, layout_template,
+                 created_at, updated_at)
+             VALUES (1, 'A', 'a@example.invalid', '/a', '{yyyy}/{filename}', 0, 0);
+             INSERT INTO notifications (id, user_id, kind, severity, account_id, payload,
+                 created_at, read_at)
+             VALUES (1, 1, 'tls.expiring', 'warning', NULL, '{\"days\":7}', 10, 20),
+                    (2, 2, 'sync.completed', 'success', 1, '{}', 11, NULL),
+                    (4, 1, 'account.needs_reauth', 'error', 1, '{\"args\":{\"a\":1}}', 12, NULL),
+                    (5, 2, 'account.needs_reauth', 'error', 1, '{}', 12, 30);
+             INSERT INTO notification_channels (id, kind, name, config, key_id, created_at,
+                 updated_at)
+             VALUES (1, 'ntfy', 'Phones', x'00ff', 'k1', 0, 0);
+             INSERT INTO notification_deliveries (id, notification_id, channel_id, user_id, test,
+                 status, attempts, error, created_at)
+             VALUES (1, 4, 1, 1, 0, 'sent', 1, NULL, 13),
+                    (2, 5, 1, 2, 0, 'failed', 1, 'HTTP 503', 13),
+                    (3, NULL, 1, 1, 1, 'sent', 1, NULL, 14),
+                    (7, 2, 1, 2, 0, 'sent', 1, NULL, 15);
+             -- The server sent up to 9; 6 to 9 went with what they were about.
+             INSERT INTO server_state (key, value, updated_at) VALUES ('notify.cursor', '9', 16);",
+        )
+        .unwrap();
+        let rebuilt = ["notifications", "notification_deliveries"];
+        let before: Vec<_> = rebuilt
+            .iter()
+            .map(|t| (dump(&conn, t), shape(&conn, t)))
+            .collect();
+        let r = migrate(&mut conn, MIGRATIONS, None).unwrap();
+        assert_eq!((r.from, r.to), (23, latest_version()));
+        let after: Vec<_> = rebuilt
+            .iter()
+            .map(|t| (dump(&conn, t), shape(&conn, t)))
+            .collect();
+        assert_eq!(after, before);
+        assert!(foreign_keys_on(&conn));
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'notifications'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains("AUTOINCREMENT"), "{sql}");
+        assert!(!tables(&conn).contains(&"notifications_new".to_owned()));
+
+        // After the server's position, and never an id given out before.
+        assert_eq!(notify(&conn, 1), 10);
+        conn.execute("DELETE FROM notifications WHERE id = 10", [])
+            .unwrap();
+        assert_eq!(notify(&conn, 2), 11);
+        // What goes with an account or a user still goes, deliveries too.
+        conn.execute("DELETE FROM accounts WHERE id = 1", [])
+            .unwrap();
+        assert_eq!(ids(&conn, "notifications"), [1, 11]);
+        assert_eq!(ids(&conn, "notification_deliveries"), [3]);
+        conn.execute("DELETE FROM users WHERE id = 2", []).unwrap();
+        assert_eq!(ids(&conn, "notifications"), [1]);
+        assert_eq!(notify(&conn, 1), 12);
+        assert!(
+            conn.execute(
+                "INSERT INTO notification_deliveries (notification_id, channel_id, status,
+                     created_at)
+                 VALUES (99, 1, 'sent', 0)",
+                [],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_next_notification_comes_after_the_newest_and_the_server_position() {
+        // (ids there, the server's position, the next id)
+        let cases: [(&[i64], Option<&str>, i64); 5] = [
+            (&[], None, 1),
+            (&[], Some("7"), 8),
+            (&[1, 3], None, 4),
+            (&[1, 6], Some("2"), 7),
+            (&[2], Some("not a number"), 3),
+        ];
+        for (there, position, next) in cases {
+            let mut conn = Connection::open_in_memory().unwrap();
+            conn.pragma_update(None, "foreign_keys", true).unwrap();
+            migrate(&mut conn, &MIGRATIONS[..23], None).unwrap();
+            conn.execute(
+                "INSERT INTO users (id, username, display_name, role, created_at, updated_at)
+                 VALUES (1, 'root', 'Root', 'super_admin', 0, 0)",
+                [],
+            )
+            .unwrap();
+            for id in there {
+                conn.execute(
+                    "INSERT INTO notifications (id, user_id, kind, created_at) VALUES (?1, 1, 'x', 0)",
+                    [id],
+                )
+                .unwrap();
+            }
+            if let Some(p) = position {
+                conn.execute(
+                    "INSERT INTO server_state (key, value, updated_at)
+                     VALUES ('notify.cursor', ?1, 0)",
+                    [p],
+                )
+                .unwrap();
+            }
+            migrate(&mut conn, MIGRATIONS, None).unwrap();
+            assert_eq!(notify(&conn, 1), next, "{there:?} {position:?}");
+        }
+    }
+
+    #[test]
+    fn a_catalog_with_notifications_opens_at_the_new_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        let mut conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..23], None).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, username, display_name, role, created_at, updated_at)
+             VALUES (1, 'root', 'Root', 'super_admin', 0, 0);
+             INSERT INTO notifications (id, user_id, kind, created_at) VALUES (3, 1, 'x', 0);
+             INSERT INTO server_state (key, value, updated_at) VALUES ('notify.cursor', '5', 0);",
+        )
+        .unwrap();
+        drop(conn);
+        let catalog = crate::Catalog::open(&path).unwrap();
+        let next = catalog
+            .writer()
+            .unwrap()
+            .notify_user(
+                crate::UserId::new(1),
+                "x",
+                "info",
+                &serde_json::json!({}),
+                1,
+            )
+            .unwrap();
+        assert_eq!(next.get(), 6);
+        let kept = catalog
+            .reader()
+            .unwrap()
+            .notifications(crate::UserId::new(1), false, None, 10)
+            .unwrap();
+        assert_eq!(kept.iter().map(|n| n.id.get()).collect::<Vec<_>>(), [6, 3]);
     }
 }

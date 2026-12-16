@@ -5,7 +5,10 @@
 //!
 //! The dispatcher reads the table from a position it keeps in the
 //! catalog, so a restart neither repeats nor loses messages; one that
-//! fails to go out is recorded with the reason and not retried.
+//! fails to go out is recorded with the reason and not retried. The
+//! catalog never gives a notification's id out again, also once the
+//! notification is gone with its user or account, so whatever is written
+//! comes after the position.
 //!
 //! Who is told what:
 //! * an account's problems (sign in again, held deletions, a sync that

@@ -108,6 +108,16 @@ instead of a password.
   recently checked when freeing up iCloud storage. A file of the right
   size is now only counted (`size_matched` with `--json`); missing files
   and wrong sizes are still recorded.
+- A notification made after an account or a user was removed could stay
+  unsent: it was in the notification centre, but it never reached the
+  open pages at once nor any notification channel. New notifications took
+  the ids of those removed with the account or user, at or below the last
+  one the server had sent, and the server sends only those after it. Ids
+  are now never given out again; the upgrade keeps every notification and
+  the record of what was sent. This also keeps a page that still showed a
+  removed notification from marking the new one with its id as read, and
+  a webhook channel's receiver that drops repeats by `webhook-id` from
+  dropping it.
 
 ### Before you upgrade
 
