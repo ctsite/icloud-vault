@@ -15,6 +15,7 @@ import type {
   UserSummary,
 } from '../types'
 
+import type { BackupHealth } from './backup-health'
 import type { AccountFiles, FileCounts, FilesProgress } from './files'
 import type { SharedAlbumsSettings } from './shared-albums'
 
@@ -331,6 +332,8 @@ export interface AccountDetail {
   /** Ids of the viewers who see the files too. */
   fileViewers: string[]
   sharedAlbums: SharedAlbumsSettings
+  /** Its photos and videos: how recently verified, what is missing (docs/api/accounts.md, "Backup health"). */
+  backupHealth: BackupHealth
 }
 
 export interface SyncRunList {

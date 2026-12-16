@@ -90,6 +90,7 @@
   --c-photos: #1d6b65;
   --c-files: #6b5ca5;
   --c-cache: #6f787b;
+  --c-shared: #2f74b5;
   color-scheme: light;
 }
 
@@ -154,6 +155,7 @@
   --c-photos: #5bbdb2;
   --c-files: #a99be0;
   --c-cache: #838d90;
+  --c-shared: #4a8fdb;
   color-scheme: dark;
 }
 
@@ -339,6 +341,7 @@
   --color-c-photos: var(--c-photos);
   --color-c-files: var(--c-files);
   --color-c-cache: var(--c-cache);
+  --color-c-shared: var(--c-shared);
   /* shadcn/ui names used by copied components. */
   --color-secondary: var(--muted);
   --color-secondary-foreground: var(--foreground);
@@ -470,6 +473,12 @@
 }
 @utility shadow-e3 {
   box-shadow: var(--shadow-3);
+}
+
+/* Storage that is not the service's own data ("Other data"): the thumbnails' grey drawn as
+   45-degree lines, 2 px with 3 px between, on the track. Never the only way to tell it apart. */
+@utility hatch-other {
+  background-image: repeating-linear-gradient(135deg, var(--c-cache) 0 2px, transparent 2px 5px);
 }
 
 /* Machine strings only: file names, paths, tokens, URLs, checksums. */

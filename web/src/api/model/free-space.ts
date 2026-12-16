@@ -6,6 +6,8 @@
  */
 import type { UserSummary } from '../types'
 
+import type { BackupHealth } from './backup-health'
+
 import { msg } from '@/i18n/server-messages'
 
 /** Taken more than a year ago, more than two years ago, or between two dates. */
@@ -96,6 +98,8 @@ export interface CandidatePage {
   /** Oldest first. */
   items: FreeSpaceCandidate[]
   next: string | null
+  /** The account's backup health: shown before choosing, not instead of each item's checks. */
+  health: BackupHealth
 }
 
 /** What is chosen: conditions and the items left out, or what a run did not move. */

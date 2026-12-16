@@ -17,6 +17,9 @@ import { queryKeys } from './queries'
 import type {
   AccountDetail,
   AccountList,
+  HealthGroup,
+  RecheckResult,
+  UnrecoverableList,
   AccountUpdate,
   OwnerPreview,
   RemovalPreview,
@@ -36,6 +39,9 @@ export const accountKeys = {
   runs: (id: string) => ['accounts', 'runs', id] as const,
   failures: (id: string) => ['accounts', 'failures', id] as const,
   candidates: (id: string) => ['accounts', 'candidates', id] as const,
+  /** Under `accounts`: reloaded with the account (`account.updated` after checking again). */
+  unrecoverable: (id: string, group: HealthGroup) =>
+    ['accounts', 'unrecoverable', id, group] as const,
   /** Outside `accounts`, so reloading accounts does not ask for it again once it is gone. */
   removal: (id: string) => ['account-removal', id] as const,
   ownerPreview: (id: string, userId: string) => ['account-owner-preview', id, userId] as const,
@@ -112,13 +118,32 @@ export const accountsApi = {
     apiRequest<AccountDetail>('PUT', path(id, '/folder'), { folder }),
   retryFolderMove: (id: string) => apiRequest<AccountDetail>('POST', path(id, '/folder/retry')),
   dismissFolderMove: (id: string) => apiRequest<undefined>('POST', path(id, '/folder/dismiss')),
+  /** The files that can no longer be retrieved from iCloud, a page at a time. */
+  unrecoverable: (
+    id: string,
+    group: HealthGroup,
+    cursor: string | null,
+    options?: RequestOptions,
+  ) => {
+    const query = new URLSearchParams({ group })
+    if (cursor) query.set('cursor', cursor)
+    return apiRequest<UnrecoverableList>(
+      'GET',
+      path(id, `/backup-health/unrecoverable?${query.toString()}`),
+      undefined,
+      options,
+    )
+  },
+  /** Checks those files again (both groups), at most about 200 files or 2 GiB a call. */
+  recheck: (id: string) => apiRequest<RecheckResult>('POST', path(id, '/backup-health/recheck')),
 }
 
 /** Every account, for administrators (to manage, not necessarily to see the photos). */
-export function useManagedAccounts() {
+export function useManagedAccounts(enabled = true) {
   return useQuery({
     queryKey: accountKeys.managed,
     queryFn: ({ signal }) => accountsApi.managed({ signal }),
+    enabled,
   })
 }
 
@@ -144,6 +169,26 @@ export function useAccountFailures(id: string) {
   return useQuery({
     queryKey: accountKeys.failures(id),
     queryFn: ({ signal }) => accountsApi.failures(id, { signal }),
+  })
+}
+
+/** The files of a group that can no longer be retrieved from iCloud, a page at a time. */
+export function useUnrecoverable(id: string, group: HealthGroup, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: accountKeys.unrecoverable(id, group),
+    queryFn: ({ signal, pageParam }) => accountsApi.unrecoverable(id, group, pageParam, { signal }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next,
+    enabled,
+  })
+}
+
+/** Checks the files that could not be retrieved again, after they were put back. */
+export function useRecheck(id: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => accountsApi.recheck(id),
+    onSuccess: () => invalidateAccounts(client, id),
   })
 }
 

@@ -12,6 +12,7 @@ import { http, HttpResponse, type HttpHandler } from 'msw'
 import { lockMinutes, maxFailedSignIns, type MockAccount, type MockDb, type MockUser } from '../db'
 import { areaState, type MockKit } from '../kit'
 
+import { healthOf } from './backup-health'
 import { accountOfAsset, assetsFor, thumbnailSvg, type MockAsset } from './free-space-data'
 import { confirmPasskey } from './passkeys'
 
@@ -105,6 +106,19 @@ export function area(db: MockDb): FreeSpaceState {
 
 function library(state: FreeSpaceState, accountId: string): MockAsset[] {
   return assetsFor(accountId, state.seededAt)
+}
+
+/** An item of the account drawn as `scene`, and its thumbnail's address (for made-up files elsewhere). */
+export function sceneThumbnail(
+  base: string,
+  db: MockDb,
+  accountId: string,
+  scene: number,
+): { id: string; url: string } | null {
+  const asset = library(area(db), accountId).find((a) => a.scene === scene)
+  return asset
+    ? { id: asset.id, url: `${base}/assets/${encodeURIComponent(asset.id)}/thumbnail` }
+    : null
 }
 
 const byIdCache = new WeakMap<MockAsset[], Map<string, MockAsset>>()
@@ -848,6 +862,7 @@ export function handlers(kit: MockKit): HttpHandler[] {
           blocked: result.blocked,
           items: page.map((asset) => candidateBody(base, asset)),
           next: start + limit < result.items.length ? String(start + limit) : null,
+          health: healthOf(found.db, found.account, 'photos'),
         }
         return HttpResponse.json(body)
       }),

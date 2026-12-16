@@ -77,6 +77,26 @@ export const ShieldCheckIcon = createIcon(
 )
 /** A certificate. */
 export const ShieldIcon = createIcon('Shield', 'M12 3l7 3v5.5c0 4.5-3 7.8-7 9.5-4-1.7-7-5-7-9.5V6z')
+/** Backup health: everything verified. */
+export const HealthOkIcon = createIcon(
+  'HealthOk',
+  'M12 3.5l7 2.6v5.4c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.1zM8.7 12l2.3 2.3 4.2-4.5',
+)
+/** Backup health: some still being verified. */
+export const HealthCheckingIcon = createIcon(
+  'HealthChecking',
+  'M12 3.5l7 2.6v5.4c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.1zM12 8.4v3.8l2.4 1.5',
+)
+/** Backup health: files that can no longer be retrieved from iCloud. */
+export const HealthLostIcon = createIcon(
+  'HealthLost',
+  'M12 3.5l7 2.6v5.4c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.1zM12 8.2v4.2M12 15.4v.2',
+)
+/** Backup health: not verified while the account is turned off. */
+export const HealthPausedIcon = createIcon(
+  'HealthPaused',
+  'M12 3.5l7 2.6v5.4c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.1zM10.3 9.2v5.2M13.7 9.2v5.2',
+)
 /** Live Photo: a centre point and two opposite arcs. */
 export const LivePhotoIcon = createIcon(
   'LivePhoto',

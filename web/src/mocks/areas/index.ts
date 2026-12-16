@@ -8,6 +8,7 @@ import type { MockDb } from '../db'
 import type { MockKit } from '../kit'
 
 import * as accounts from './accounts'
+import * as backupHealth from './backup-health'
 import * as albums from './albums'
 import * as downloads from './downloads'
 import * as files from './files'
@@ -38,6 +39,7 @@ const areas = [
   trash,
   downloads,
   viewer,
+  backupHealth,
   accounts,
   link,
   // Before users: its `/users/:id/passkeys` sits beside the users area's paths.

@@ -8,6 +8,7 @@
  */
 
 import type { Message, SyncMode, SyncProgress, SyncWait } from './model/accounts'
+import type { AccountBackupHealth, BackupHealth } from './model/backup-health'
 import type { AccountFiles, VaultFiles } from './model/files'
 
 export * from './model/accounts'
@@ -27,6 +28,7 @@ export * from './model/albums'
 export * from './model/passkeys'
 export * from './model/files'
 export * from './model/shared-albums'
+export * from './model/backup-health'
 
 /** A user's role on the website (the catalog's `role` column). */
 export type Role = 'super_admin' | 'admin' | 'user'
@@ -289,6 +291,8 @@ export interface AccountSummary {
   fileViewers: string[]
   /** The account's folders moving, in brief (docs/api/accounts.md, "The account folder"). */
   folderMove: FolderMoveBrief | null
+  /** Its photos and videos: how recently confirmed, what is missing (docs/api/accounts.md, "Backup health"). */
+  backupHealth: BackupHealth
 }
 
 /** Why an account's folders did not move: `target_exists`, `cross_device`, `symlink`, `name_taken`, `source_missing`, `target_in_use`, `io`, `undo_failed`. */
@@ -338,6 +342,12 @@ export interface VaultSummary {
   trashDays: number
   /** The files of the user's own accounts (addition, docs/api/files.md). */
   files: VaultFiles
+  /**
+   * The backup health of every account whose photos the user sees, and for
+   * administrators of every account (`access: 'none'` where they do not see
+   * its photos): figures only.
+   */
+  backupHealth: AccountBackupHealth[]
 }
 
 /** What needs the signed-in user's attention, for badges in the navigation. */

@@ -57,6 +57,19 @@ function account(id: string, more: Partial<AccountSummary> = {}): AccountSummary
     files: null,
     fileViewers: [],
     folderMove: null,
+    backupHealth: {
+      state: 'ok',
+      recheckDays: 30,
+      files: 1,
+      fullyConfirmedAt: null,
+      recentlyConfirmed: 1,
+      notRecentlyConfirmed: 0,
+      sizeOnly: 0,
+      awaitingDownload: 0,
+      unrecoverable: 0,
+      lastFoundAt: null,
+      coversDriveFiles: false,
+    },
     ...more,
   }
 }

@@ -149,6 +149,9 @@ export const responses: {
   filesEstimate: Fits<Server.FilesEstimateView, Files.FilesEstimate>
   // The storage overview with photos and files apart (docs/api/overview.md).
   storage: Fits<Server.StorageSummary, Web.StorageSummary>
+  // Backup health (docs/api/accounts.md).
+  unrecoverableList: Fits<Server.UnrecoverableList, Web.UnrecoverableList>
+  recheckResult: Fits<Server.RecheckResult, Web.RecheckResult>
 } = {
   session: true,
   currentUser: true,
@@ -240,6 +243,8 @@ export const responses: {
   sharedAlbumsSettings: true,
   filesEstimate: true,
   storage: true,
+  unrecoverableList: true,
+  recheckResult: true,
 }
 
 // What the website sends, as the server reads it.

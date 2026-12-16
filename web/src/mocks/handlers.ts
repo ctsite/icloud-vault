@@ -9,6 +9,7 @@ import { areaHandlers } from './areas'
 import { confirmPasskey, passkeyCount } from './areas/passkeys'
 import { preferencesRefusal } from './areas/personal'
 import { validChat, validEmail } from './areas/system'
+import { healthOf } from './areas/backup-health'
 import { accountFiles, filesProgress } from './areas/files'
 import { expireTrash, vaultSummary } from './areas/trash'
 
@@ -259,6 +260,7 @@ function accountSummary(db: MockDb, user: MockUser, account: MockAccount): Accou
     heldCount: account.detail.held?.count ?? null,
     ...accountFiles(db, user, account),
     folderMove: moveBrief(account),
+    backupHealth: healthOf(db, account, 'photos'),
   }
 }
 

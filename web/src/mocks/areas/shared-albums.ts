@@ -38,6 +38,7 @@ import {
   summary,
   type LibraryState,
 } from './library'
+import { healthOf } from './backup-health'
 import { auditPerAccount, putInTrash } from './trash'
 import { detailOf, typeOf } from './viewer'
 
@@ -275,6 +276,7 @@ export function sharedAlbumsBody(
           ]
         : [],
     ),
+    health: healthOf(db, account, 'shared_albums'),
   }
 }
 

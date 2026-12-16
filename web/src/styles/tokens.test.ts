@@ -64,6 +64,14 @@ describe('colour tokens', () => {
     },
   )
 
+  it.each(['c-photos', 'c-files', 'c-cache', 'c-shared'])(
+    'storage segment %s is 3:1 or more on the track',
+    (name) => {
+      expect(ratio(light, name, 'muted-2')).toBeGreaterThanOrEqual(3)
+      expect(ratio(dark, name, 'muted-2')).toBeGreaterThanOrEqual(3)
+    },
+  )
+
   it('white avatar initials are 5.2:1 or more on every avatar colour', () => {
     for (const name of ['avatar-1', 'avatar-2', 'avatar-3', 'avatar-4']) {
       const colour = light[name]

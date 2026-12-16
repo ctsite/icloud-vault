@@ -7,6 +7,7 @@
  */
 import type { Message } from './accounts'
 import type { AlbumCover } from './albums'
+import type { BackupHealth } from './backup-health'
 
 import { msg } from '@/i18n/server-messages'
 
@@ -179,4 +180,6 @@ export interface SharedAlbumsSettings {
   /** Albums the last sync could not read. */
   failing: number
   held: SharedAlbumHeld[]
+  /** Their files' backup health, apart from the photos (docs/api/accounts.md, "Backup health"). */
+  health: BackupHealth
 }
