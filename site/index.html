@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
-<title>Vault for iCloud: back up iCloud Photos to your own NAS</title>
-<meta name="description" content="Back up your family's iCloud Photos and iCloud Drive to your own NAS or server, and browse them in a private web album. Self-hosted, free and open source.">
+<title>Vault for iCloud: Back Up iCloud Photos &amp; Drive to Your NAS</title>
+<meta name="description" content="Self-hosted Docker &amp; QNAP NAS backup for your family's iCloud Photos and iCloud Drive. Browse in a private web album and free up iCloud storage safely.">
 <link rel="canonical" href="https://icloud-vault.ctsite.cc/">
 <link rel="alternate" hreflang="en" href="https://icloud-vault.ctsite.cc/">
 <link rel="alternate" hreflang="zh-Hant" href="https://icloud-vault.ctsite.cc/zh-Hant/">
@@ -17,8 +17,8 @@
 <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Vault for iCloud">
-<meta property="og:title" content="Vault for iCloud: back up iCloud Photos to your own NAS">
-<meta property="og:description" content="Your family's iCloud photos and files, backed up at home and browsed in a private web album. Self-hosted, free and open source.">
+<meta property="og:title" content="Vault for iCloud: Back Up iCloud Photos &amp; Drive to Your NAS">
+<meta property="og:description" content="Self-hosted Docker &amp; QNAP NAS backup for your family's iCloud Photos and iCloud Drive. Browse in a private web album and free up iCloud storage safely.">
 <meta property="og:url" content="https://icloud-vault.ctsite.cc/">
 <meta property="og:image" content="https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.jpg">
 <meta property="og:image:width" content="1280">
@@ -27,37 +27,138 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="zh_TW">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Vault for iCloud: Back Up iCloud Photos &amp; Drive to Your NAS">
+<meta name="twitter:description" content="Self-hosted Docker &amp; QNAP NAS backup for your family's iCloud Photos and iCloud Drive. Browse in a private web album and free up iCloud storage safely.">
+<meta name="twitter:image" content="https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.jpg">
+<meta name="twitter:image:alt" content="A drawing of a family taking a photo with a phone; it goes up to iCloud and down to a NAS on a bookshelf, under the words: Your family's iCloud photos, backed up at home.">
 <link rel="preload" href="assets/fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/site.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "Vault for iCloud",
-  "alternateName": "icloud-vault",
-  "description": "Back up your family's iCloud Photos and iCloud Drive to your own NAS or server, and browse them in a private web album. Self-hosted, free and open source.",
-  "url": "https://icloud-vault.ctsite.cc/",
-  "image": "https://icloud-vault.ctsite.cc/assets/icons/icon-512.png",
-  "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "Docker (Linux, amd64 or arm64), QNAP QTS 5.0 or later (x86_64)",
-  "inLanguage": "en",
-  "license": ["https://opensource.org/license/mit", "https://www.apache.org/licenses/LICENSE-2.0"],
-  "isAccessibleForFree": true,
-  "publisher": {
-    "@type": "Organization",
-    "name": "ctsite.cc",
-    "url": "https://www.ctsite.cc/"
-  },
-  "video": {
-    "@type": "VideoObject",
-    "name": "Vault for iCloud in 30 seconds",
-    "description": "Your family's iCloud photos, backed up at home: Vault for iCloud keeps the photos, iCloud Drive files and shared albums of every family member on your own storage, and a photo deleted in iCloud stays safe in your vault. Free, open source and self-hosted, with Docker or on a QNAP NAS.",
-    "thumbnailUrl": "https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.jpg",
-    "contentUrl": "https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.mp4",
-    "uploadDate": "2026-12-13T00:00:00+08:00",
-    "duration": "PT30S",
-    "inLanguage": "en"
-  }
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "Vault for iCloud",
+      "alternateName": "icloud-vault",
+      "description": "Self-hosted Docker & QNAP NAS backup for your family's iCloud Photos and iCloud Drive. Browse in a private web album and free up iCloud storage safely.",
+      "url": "https://icloud-vault.ctsite.cc/",
+      "image": "https://icloud-vault.ctsite.cc/assets/icons/icon-512.png",
+      "screenshot": [
+        "https://icloud-vault.ctsite.cc/assets/img/overview.png",
+        "https://icloud-vault.ctsite.cc/assets/img/vault.png",
+        "https://icloud-vault.ctsite.cc/assets/img/backup-health.png",
+        "https://icloud-vault.ctsite.cc/assets/img/free-up-icloud-storage.png",
+        "https://icloud-vault.ctsite.cc/assets/img/viewer.png",
+        "https://icloud-vault.ctsite.cc/assets/img/albums.png",
+        "https://icloud-vault.ctsite.cc/assets/img/files.png"
+      ],
+      "applicationCategory": "UtilitiesApplication",
+      "operatingSystem": "Docker (Linux, amd64 or arm64), QNAP QTS 5.0 or later (x86_64)",
+      "inLanguage": "en",
+      "codeRepository": "https://github.com/ctsite/icloud-vault",
+      "softwareHelp": "https://github.com/ctsite/icloud-vault#documentation",
+      "license": ["https://opensource.org/license/mit", "https://www.apache.org/licenses/LICENSE-2.0"],
+      "isAccessibleForFree": true,
+      "featureList": [
+        "Multi-account iCloud Photos, Shared Albums and iCloud Drive backup to plain date-organized folders",
+        "Vault mode that keeps photos deleted in iCloud, plus optional mirror mode",
+        "Safe iCloud storage cleanup moving verified photos to iCloud Recently Deleted",
+        "Private self-hosted web album with timeline, albums, offline place names and named people search",
+        "Rolling backup integrity verification, backup health summaries and non-destructive restore rehearsals",
+        "Per-disk capacity forecasts, built-in HTTPS, passkeys, two-step verification and audit logs",
+        "Notifications via ntfy, email, Telegram, Discord and webhooks, plus bidirectional analysis integrations"
+      ],
+      "publisher": {
+        "@type": "Organization",
+        "name": "ctsite.cc",
+        "url": "https://www.ctsite.cc/"
+      },
+      "video": {
+        "@type": "VideoObject",
+        "name": "Vault for iCloud in 30 seconds",
+        "description": "Your family's iCloud photos, backed up at home: Vault for iCloud keeps the photos, iCloud Drive files and shared albums of every family member on your own storage, and a photo deleted in iCloud stays safe in your vault. Free, open source and self-hosted, with Docker or on a QNAP NAS.",
+        "thumbnailUrl": "https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.jpg",
+        "contentUrl": "https://icloud-vault.ctsite.cc/assets/video/vault-for-icloud.mp4",
+        "encodingFormat": "video/mp4",
+        "width": 1920,
+        "height": 1080,
+        "uploadDate": "2026-12-13T00:00:00+08:00",
+        "duration": "PT30S",
+        "inLanguage": "en"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "inLanguage": "en",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Is this a backup or a sync?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "A backup with a private web album on top. By default, deletions in iCloud are not followed, which is what makes it safe to free up iCloud storage. Mirror mode, which follows deletions and pauses for unusually large ones, can be turned on per account."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is freeing up iCloud storage safe?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Only photos that are already downloaded, checksum-verified and recently confirmed can be chosen. You can preview the selection with a dry run first, and running it requires three confirmations including typing the count and your password. Moved photos go to iCloud's Recently Deleted for 30 days—never deleted permanently—and stay in your vault."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What happens to my photos if the project disappears?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Nothing. Every photo, video, shared album item and iCloud Drive file is stored as an ordinary file inside plain folders by account and date on your own disk. The catalog adds search and albums, but your files never depend on the program."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can everyone in my family use it privately?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Each family member can sign in with their own account and link their own Apple ID. Everyone—including administrators—sees only the iCloud accounts they own or that were shared with them, and iCloud Drive files can be shared separately from photos."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Which Apple IDs and regions are supported?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Both Global and China mainland iCloud accounts are supported. Each Apple ID needs a trusted Apple device (iPhone, iPad or Mac) for verification codes, Access iCloud Data on the Web enabled, and Advanced Data Protection turned off. Accounts using SMS-only codes or security keys cannot be linked yet."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What happens when Apple asks to sign in again?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Apple expires web sessions from time to time. Syncing pauses for that account while already backed-up photos stay available, and the owner and administrators are notified. If you chose to keep the Apple password encrypted on your host, signing in again only needs the six-digit code from a trusted device."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Do I need a QNAP NAS, or can I run it anywhere?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "You can run Vault for iCloud on any Linux server, home lab or NAS that supports Docker, using the single amd64/arm64 container image. On a QNAP NAS running QTS 5.0 or later (x86_64), the optional QNAP app handles container setup, networking and upgrades from QTS."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is it made by Apple, and how finished is it?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No—Vault for iCloud is an independent, free and open-source project not affiliated with, endorsed by or sponsored by Apple Inc. It is still young, in daily use by its author and actively evolving. Like any backup, it should not be your only copy: back up its folders as well and rehearse a restore with restore-check."
+          }
+        }
+      ]
+    }
+  ]
 }
 </script>
 </head>
@@ -70,8 +171,10 @@
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
       <a href="#get">Get started</a>
+      <a href="#faq">FAQ</a>
       <a href="https://github.com/ctsite/icloud-vault">GitHub</a>
     </nav>
+    <a class="tip" href="https://tasict.bobaboba.me" aria-label="Buy me a boba" title="Buy me a boba"><img src="assets/icons/boba.png" width="22" height="22" alt=""><span>Buy me a boba</span></a>
     <nav class="lang-nav" aria-label="Language"><a href="./" hreflang="en" lang="en" aria-current="page">English</a> <a href="zh-Hant/" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a></nav>
   </div>
 </header>
@@ -80,27 +183,69 @@
   <section class="hero">
     <div class="wrap">
       <div class="text">
-        <p class="eyebrow">Self-hosted · Free and open source</p>
+        <p class="eyebrow">Self-hosted · Docker &amp; QNAP NAS · Free and open source</p>
         <h1>Your family's iCloud photos, backed up at home.</h1>
-        <p class="lead">Vault for iCloud keeps every photo and iCloud Drive file of your family's Apple IDs on your own storage, lets everyone browse theirs in a private web album, and frees up iCloud storage without losing a thing.</p>
+        <p class="lead">Keep every photo, shared album and iCloud Drive file from your family's Apple IDs on your own NAS or server. Browse them in a fast, private web album, verify that your backup is intact, and free up iCloud storage without losing a single memory.</p>
         <div class="actions">
           <a class="btn btn-primary" href="#get">Get started</a>
           <a class="btn btn-line" href="https://github.com/ctsite/icloud-vault">Source code on GitHub</a>
+          <a class="action-link" href="#video">Watch 30-second overview</a>
         </div>
-        <p class="small note">One Docker container for amd64 and arm64, with an app for QNAP NAS. An independent project, not affiliated with Apple.</p>
+        <p class="small note">One Rust + React Docker container for amd64 and arm64, with a dedicated app for QNAP NAS. MIT or Apache-2.0 licensed. Independent project, not affiliated with Apple.</p>
       </div>
+      <ul class="highlights" aria-label="Key benefits">
+        <li>
+          <strong>Stop paying for more iCloud tiers</strong>
+          <span>Move verified photos out of iCloud safely while keeping them in your home vault.</span>
+        </li>
+        <li>
+          <strong>Built for the whole household</strong>
+          <span>Link multiple Apple IDs; each person sees only their own accounts and what is shared with them.</span>
+        </li>
+        <li>
+          <strong>Plain files, zero lock-in</strong>
+          <span>Originals, edits, Live Photos and iCloud Drive sit in ordinary date folders on your own disk.</span>
+        </li>
+        <li>
+          <strong>Verified end to end</strong>
+          <span>Checksum-checked downloads, rolling backup health, disk forecasts and restore rehearsals.</span>
+        </li>
+      </ul>
       <figure class="hero-shot">
-        <div class="frame"><img src="assets/img/overview.png" width="1600" height="1010" fetchpriority="high" alt="The timeline of a family's photos from four iCloud accounts, on a computer and on a phone"></div>
-        <figcaption>Illustrations of the website, with made-up people and photos.</figcaption>
+        <div class="frame"><img src="assets/img/overview.png" width="1600" height="1010" fetchpriority="high" alt="The timeline of a family's photos from multiple iCloud accounts in Vault for iCloud, on a computer and on a phone"></div>
+        <figcaption>Illustrations of the Vault for iCloud web interface, with made-up people and photos.</figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="band" id="video">
+  <section class="band band-tint" id="why" aria-labelledby="h-why">
     <div class="wrap">
       <div class="section-head">
-        <h2>Vault for iCloud in 30 seconds</h2>
-        <p>Your family's iCloud photos, backed up at home; photos, iCloud Drive files and shared albums for every member of the family; and a photo deleted in iCloud, still safe in your vault.</p>
+        <h2 id="h-why">Why a vault on your own hardware?</h2>
+        <p>Syncing a folder is not a backup, and a bare download script leaves you digging through directories. Vault for iCloud combines long-term archiving with a web album made for everyday browsing.</p>
+      </div>
+      <div class="pillars">
+        <div class="pillar">
+          <h3>Keep what iCloud deletes</h3>
+          <p>By default, a photo removed in iCloud stays in your vault, inside its albums and timeline. Free up space on phones or recover from mistakes without worry—or switch any account to mirror mode if you prefer.</p>
+        </div>
+        <div class="pillar">
+          <h3>Backup and web album in one</h3>
+          <p>No glue scripts or separate gallery stack to maintain. One container syncs your libraries, builds previews and serves a responsive web album that installs like an app on your phone.</p>
+        </div>
+        <div class="pillar">
+          <h3>Private by design</h3>
+          <p>No Vault for iCloud server, no analytics and no telemetry. Place names are resolved offline on your own machine, and saved Apple sign-ins are encrypted locally with your own key.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="video" aria-labelledby="h-video">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="h-video">See how it works in 30 seconds</h2>
+        <p>From linking family Apple IDs to browsing photos, shared albums and iCloud Drive on your own NAS—and keeping every photo safe even after it leaves iCloud.</p>
       </div>
       <figure class="film">
         <div class="frame">
@@ -109,145 +254,283 @@
             <a href="assets/video/vault-for-icloud.mp4">Watch Vault for iCloud in 30 seconds (MP4)</a>
           </video>
         </div>
-        <figcaption>30 seconds, with English captions.</figcaption>
+        <figcaption>30-second overview with English captions.</figcaption>
       </figure>
     </div>
   </section>
 
-  <section class="band" id="features">
+  <section class="band band-tint" id="features" aria-labelledby="h-features">
     <div class="wrap">
       <div class="section-head">
-        <h2>Everything in iCloud, on storage you own</h2>
-        <p>Each person links their own Apple ID. Every photo, in every version, is downloaded and checked against iCloud's checksums, then kept in ordinary folders, one for each account, laid out by date. They are yours whatever happens to this program.</p>
+        <h2 id="h-features">Everything in iCloud, on storage you own</h2>
+        <p>Each person links their own Apple ID. Every photo, in every version, is downloaded and checked against iCloud's checksums, then stored in ordinary account folders laid out by date. Your files stay yours whatever happens to this program.</p>
       </div>
       <div class="features">
         <div class="feature">
           <div class="copy">
+            <span class="tag">Vault model</span>
             <h3>A vault, not a mirror</h3>
-            <p>Delete a photo in iCloud and it stays here, in its albums, in the timeline and in search, as it was. Recently deleted in iCloud lists what went in the last 30 days, in case you want it gone here too; what you remove waits 30 days in the trash. An account in mirror mode follows iCloud's deletions instead.</p>
+            <p>Delete a photo in iCloud and it stays right where it belongs—in its albums, in the timeline and in search—with no warning badges getting in the way of browsing.</p>
+            <ul class="points">
+              <li><strong>Recently deleted in iCloud</strong> reviews what left iCloud in the last 30 days, in case you want it removed here too.</li>
+              <li>Items you remove from the vault wait 30 days in a local trash before disk cleanup.</li>
+              <li>Optional <strong>mirror mode</strong> per account follows iCloud deletions and pauses to ask before unusually large deletions.</li>
+            </ul>
           </div>
-          <figure class="frame"><img src="assets/img/vault.png" width="1440" height="1005" loading="lazy" alt="The vault page: 128 GB freed in iCloud, 9,412 photos and 214 files kept only here, per account, with the places to free up iCloud storage, see what was recently deleted in iCloud and empty the trash"></figure>
+          <figure class="frame"><img src="assets/img/vault.png" width="1440" height="1005" loading="lazy" alt="The Vault page showing 128 GB freed in iCloud, 9,412 photos and 214 files kept only in the vault per account, with tools to free up iCloud storage, review recently deleted items and empty the trash"></figure>
         </div>
+
         <div class="feature">
           <div class="copy">
+            <span class="tag">Backup integrity</span>
             <h3>Know your backup is sound</h3>
-            <p>Each sync reads again some of the photos and videos it has not confirmed for 30 days, and each account's backup health says since when every one was verified. Files found missing or damaged are downloaded again while iCloud still has them; those it no longer has are listed with their paths in the account folder, to put back from the NAS's own backup.</p>
-            <p>A backup counts once a restore from it has worked. <code>restore-check</code> tries one on a copy of your backups without restoring anything, and says whether the service could start from it and find every file. It only reads the copy, so the service keeps running.</p>
+            <p>Silent bit rot and missing files shouldn't be discovered after it is too late. Vault for iCloud continuously verifies your archive and lets you rehearse restores before you ever need one.</p>
+            <ul class="points">
+              <li>Each sync re-reads files not confirmed in the last 30 days and updates each account's <strong>Backup health</strong> summary.</li>
+              <li>Missing or damaged files still in iCloud are automatically queued to download again; vault-only files are listed with their exact paths so you can put them back from your NAS backup and re-verify.</li>
+              <li><code>restore-check</code> tests a copy of your backups without stopping the service, checking catalog compatibility, master key decryption, folders and SHA-256 file integrity.</li>
+            </ul>
           </div>
-          <figure class="frame"><img src="assets/img/backup-health.png" width="1440" height="930" loading="lazy" alt="An account's backup health: everything verified, the last full verification 6 days ago, no files waiting to download again or no longer retrievable from iCloud, and every file verified in the last 30 days"></figure>
+          <figure class="frame"><img src="assets/img/backup-health.png" width="1440" height="930" loading="lazy" alt="An account's Backup health card showing everything verified, last full verification 6 days ago, zero files waiting to download again or unrecoverable from iCloud, and 100% verified in the last 30 days"></figure>
         </div>
+
         <div class="feature">
           <div class="copy">
+            <span class="tag">Save on iCloud storage</span>
             <h3>Free up iCloud storage, safely</h3>
-            <p>When iCloud is full, pick photos by age and type, see what will happen, then type the number of photos and your password. Only photos that are downloaded and verified can be chosen. They go to Recently Deleted in iCloud, where iCloud clears them after 30 days, and stay in the vault. A dry run lists them without moving anything.</p>
+            <p>When iCloud fills up, reclaim space on your own terms without risking unverified photos. Only the account's owner can run it—never an administrator on someone else's behalf.</p>
+            <ul class="points">
+              <li>Filter candidates by age, media type and size; favourites and shared library items are left out by default.</li>
+              <li>Only photos already downloaded, checksum-verified and recently confirmed can be chosen; ineligible items are listed with why.</li>
+              <li>Run a <strong>dry run</strong> first, confirm three times (including the exact count and your password), and move photos only to iCloud's 30-day Recently Deleted—never permanently erased.</li>
+            </ul>
           </div>
-          <figure class="frame"><img src="assets/img/free-up-icloud-storage.png" width="1440" height="1075" loading="lazy" alt="Choosing the photos to take out of iCloud: 2,148 photos over a year old, 38.3 GB, with the photos that cannot be chosen yet and why"></figure>
+          <figure class="frame"><img src="assets/img/free-up-icloud-storage.png" width="1440" height="1075" loading="lazy" alt="The Free up iCloud storage wizard choosing 2,148 photos over a year old totaling 38.3 GB, alongside items that cannot be chosen yet and why"></figure>
         </div>
+
         <div class="feature">
           <div class="copy">
+            <span class="tag">Metadata &amp; search</span>
             <h3>Everything iCloud knows about each photo</h3>
-            <p>The original, the edited version and the video of a Live Photo, each checked against iCloud's checksum; the date and time zone, the camera, the title and caption, the keywords and albums. Photos taken somewhere get the place's name, worked out on your own machine: locations are not sent anywhere. The people you named in Photos come along too, so search finds their photos by name.</p>
+            <p>Your archive keeps far more than JPEGs. Every rendition and rich detail from Apple Photos is preserved in a fast, searchable catalog on your own machine.</p>
+            <ul class="points">
+              <li>Downloads the original, the edited version and the Live Photo video, each checked against iCloud's checksum.</li>
+              <li>Preserves dates, time zones, camera EXIF, titles, captions, favourites, keywords, albums and integration labels.</li>
+              <li>Resolves place names <strong>offline</strong> in English and Traditional Chinese (coordinates never leave your host), and imports the people you named in Photos with face boxes—without running face recognition itself.</li>
+            </ul>
           </div>
-          <figure class="frame"><img src="assets/img/viewer.png" width="1440" height="900" loading="lazy" alt="A photo open in the viewer, with its date, place, camera, keywords, albums, labels from an integration, and the original, edited and Live Photo files, each verified"></figure>
+          <figure class="frame"><img src="assets/img/viewer.png" width="1440" height="900" loading="lazy" alt="A photo open in the Vault for iCloud viewer showing its date, offline place name, camera details, keywords, albums, integration labels, and checksum-verified original, edited and Live Photo files"></figure>
         </div>
+
         <div class="feature">
           <div class="copy">
+            <span class="tag">Albums &amp; sharing</span>
             <h3>Albums as you know them from iCloud</h3>
-            <p>Albums and folders in iCloud's order, with their covers; iCloud's shared albums and the iCloud Shared Library; videos, Live Photos, selfies, screenshots, panoramas and the other media types. Hidden photos stay hidden behind your password.</p>
+            <p>Browse your library the way you already organized it in Apple Photos, across computers and phones.</p>
+            <ul class="points">
+              <li>Keeps your albums and nested folders in iCloud's exact order with their covers.</li>
+              <li>Syncs both <strong>iCloud Shared Albums</strong> (owned or subscribed; retained and marked if unshared later) and the <strong>iCloud Shared Library</strong>.</li>
+              <li>Organizes videos, Live Photos, selfies, screenshots, panoramas and other media types, while keeping hidden photos locked behind your password.</li>
+            </ul>
           </div>
-          <figure class="frame"><img src="assets/img/albums.png" width="1440" height="1090" loading="lazy" alt="The albums page: the family's albums and folders with their covers, and the iCloud Shared Library"></figure>
+          <figure class="frame"><img src="assets/img/albums.png" width="1440" height="1090" loading="lazy" alt="The Albums page showing family albums and folders with their covers alongside the iCloud Shared Library"></figure>
         </div>
+
         <div class="feature">
           <div class="copy">
+            <span class="tag">iCloud Drive</span>
             <h3>iCloud Drive, too</h3>
-            <p>Turn it on for an account and its iCloud Drive is backed up folder by folder, to browse, preview and download, a whole folder at once as a ZIP if you like. When a file changes in iCloud, the copy before stays for 30 days.</p>
+            <p>Turn on file backup per account to archive iCloud Drive documents—including app folders like Pages, Numbers and Keynote—right beside your photos.</p>
+            <ul class="points">
+              <li>Mirrors your drive folder by folder with optional top-level folder selection, name exclusions and size limits.</li>
+              <li>Browse, search and preview PDFs, images, videos, audio and text in the browser, or download any folder as a ZIP.</li>
+              <li>When a file changes in iCloud, the previous version stays in the vault for 30 days; deleted files remain safe just like photos.</li>
+            </ul>
           </div>
-          <figure class="frame"><img src="assets/img/files.png" width="1440" height="930" loading="lazy" alt="A folder of iCloud Drive, with the details of a PDF: where it is stored, its checksum and its earlier versions"></figure>
+          <figure class="frame"><img src="assets/img/files.png" width="1440" height="930" loading="lazy" alt="Browsing an iCloud Drive folder in Vault for iCloud with a PDF selected, showing its path, verified checksum, preview and download actions, and earlier versions"></figure>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="band" id="how">
+  <section class="band" id="how" aria-labelledby="h-how">
     <div class="wrap">
       <div class="section-head">
-        <h2>How it works</h2>
+        <h2 id="h-how">How it works</h2>
+        <p>Start the container, link your family's Apple IDs from the web interface, and let scheduled syncs keep your archive up to date.</p>
       </div>
       <ol class="steps">
-        <li><h3>Link an Apple ID</h3><p>On the website, sign in to Apple and type the code from your iPhone, iPad or Mac. Each person can link their own.</p></li>
-        <li><h3>It downloads everything</h3><p>Every version of every photo, and then only what is new, on a schedule: once a day by default.</p></li>
-        <li><h3>Browse, search and download</h3><p>On a computer or a phone. When iCloud is full, move photos that are safely backed up out of iCloud, and keep them here.</p></li>
+        <li>
+          <h3>Link an Apple ID</h3>
+          <p>Sign in to Apple on your own website and enter the six-digit code from your iPhone, iPad or Mac. Each family member can link their own account.</p>
+        </li>
+        <li>
+          <h3>Incremental, verified sync</h3>
+          <p>The first sync downloads every version of every photo while the album fills in live. After that, scheduled syncs (daily by default) fetch only what changed.</p>
+        </li>
+        <li>
+          <h3>Browse, verify and save space</h3>
+          <p>Search by place, person, album or file on desktop or mobile. When iCloud fills up, move verified photos to iCloud's Recently Deleted and keep them safe at home.</p>
+        </li>
       </ol>
-      <p class="only-reads">Vault for iCloud only reads from iCloud. The one exception is Free up iCloud storage, which you start yourself, for your own account, after confirming three times.</p>
+      <p class="only-reads"><strong>Read-only by default:</strong> Vault for iCloud only reads from iCloud. The sole exception is <em>Free up iCloud storage</em>, which only an account's owner can start after three confirmations—and it only moves photos to iCloud's 30-day Recently Deleted.</p>
     </div>
   </section>
 
-  <section class="band" id="more">
+  <section class="band band-tint" id="more" aria-labelledby="h-more">
     <div class="wrap">
       <div class="section-head">
-        <h2>And also</h2>
+        <h2 id="h-more">Built for real self-hosting</h2>
+        <p>The operational details that keep a family photo archive trustworthy year after year.</p>
       </div>
       <div class="facts">
-        <div class="fact"><h3>Users and access</h3><p>Everyone sees their own iCloud accounts and those shared with them, administrators included. The super administrator can sign in as another user, which the audit log records. Sign in with a password and an authenticator app, or a passkey.</p></div>
-        <div class="fact"><h3>Disk space</h3><p>Each disk the vault uses has a forecast of how long its free space lasts at the recent pace. Administrators and the owners of the accounts on it are told when it is expected to be full within 30 days, and again within 7.</p></div>
-        <div class="fact"><h3>Notifications</h3><p>On the website and through ntfy, email, Telegram, Discord or a webhook, when an Apple ID needs signing in again, a disk is running low or a sync has something to report.</p></div>
-        <div class="fact"><h3>Integrations</h3><p>Tells other services when new photos arrive, and lets them add their own information, such as labels, descriptions and faces, back to the catalog.</p></div>
-        <div class="fact"><h3>Upgrades</h3><p>Announced on the website, which installs them itself on QNAP or with the Docker socket mounted, and otherwise shows the two commands to run.</p></div>
-        <div class="fact"><h3>English and Traditional Chinese</h3><p>The website, and the place names it gives your photos: country, region, city or district.</p></div>
-        <div class="fact"><h3>Open source</h3><p>Written in Rust, with a website in React. Free under the MIT or Apache-2.0 license, at your option.</p></div>
+        <div class="fact">
+          <h3>Household access control</h3>
+          <p>Everyone sees only their own iCloud accounts and those shared with them—administrators included. Share photos alone or photos and files. The super administrator can sign in as another user, with every action recorded in the audit log.</p>
+        </div>
+        <div class="fact">
+          <h3>Clean account folders</h3>
+          <p>Each Apple ID writes to its own folder (<code>&lt;owner&gt;/&lt;Apple ID&gt;</code>) split into <code>photos/</code>, <code>files/</code> and <code>shared-albums/</code>, laid out by capture date. Standard files ready for rsync, restic or NAS snapshots.</p>
+        </div>
+        <div class="fact">
+          <h3>Disk capacity forecast</h3>
+          <p>Tracks growth per disk over time and forecasts how many days of free space remain. Alerts administrators and account owners when a disk is projected to fill within 30 days (or under 5% free), and again within 7 days.</p>
+        </div>
+        <div class="fact">
+          <h3>Built-in HTTPS &amp; security</h3>
+          <p>Serve TLS directly with automatic certificate reload and 30-day expiry alerts, or run behind a reverse proxy. Supports passkeys, TOTP two-step verification with recovery codes, and locally encrypted Apple sign-ins.</p>
+        </div>
+        <div class="fact">
+          <h3>Flexible notifications</h3>
+          <p>Get notified in the web UI and via ntfy, email (SMTP), Telegram, Discord or a webhook whenever an Apple ID needs re-authentication, a disk runs low or a sync has something to report.</p>
+        </div>
+        <div class="fact">
+          <h3>Bidirectional integrations</h3>
+          <p>Push signed Standard Webhooks or let external tools pull events, read photos via scoped API tokens (never exposing hidden photos), and write back searchable labels, descriptions, objects and faces. OpenAPI spec and example tagger included.</p>
+        </div>
+        <div class="fact">
+          <h3>Upgrades &amp; mobile PWA</h3>
+          <p>New releases are announced on the website, with self-upgrades and automatic rollback on QNAP or with the Docker socket—otherwise two copyable commands. Works smoothly on phones and installs as a web app.</p>
+        </div>
+        <div class="fact">
+          <h3>Bilingual &amp; open source</h3>
+          <p>Full English and Traditional Chinese interface and offline place names. Written in Rust and React, free and open source under your choice of the MIT or Apache-2.0 license.</p>
+        </div>
       </div>
     </div>
   </section>
 
-  <section class="band" id="before">
+  <section class="band" id="before" aria-labelledby="h-before">
     <div class="wrap">
       <div class="section-head">
-        <h2>Before you start</h2>
-        <p>The limits come from how iCloud works, so they are worth knowing first.</p>
+        <h2 id="h-before">Before you start</h2>
+        <p>These constraints come from how Apple's iCloud web services work, so they are worth knowing up front.</p>
       </div>
       <ul class="limits">
-        <li><strong>Apple offers no public API for iCloud Photos.</strong> Like other tools of its kind, Vault for iCloud uses the same web services as icloud.com, which Apple can change without notice.</li>
-        <li><strong>Accounts with Advanced Data Protection are not supported.</strong> Their photos cannot be read through iCloud on the web, and “Access iCloud Data on the Web” must be on.</li>
-        <li><strong>The Apple ID needs a trusted device</strong> (an iPhone, iPad or Mac) for its verification codes. Accounts that get codes only by text message, or sign in with a security key, cannot be linked yet.</li>
-        <li><strong>It needs storage for the whole library</strong>, plus some for thumbnails and previews.</li>
+        <li><strong>No public Apple API.</strong> Like other iCloud backup tools, Vault for iCloud uses the same web services as icloud.com, which Apple can change without notice. Both Global and China mainland accounts are supported.</li>
+        <li><strong>Advanced Data Protection is not supported.</strong> Accounts with Advanced Data Protection enabled cannot read photos or files over the web, and “Access iCloud Data on the Web” must stay on.</li>
+        <li><strong>A trusted Apple device is required.</strong> Linking and re-signing in use six-digit codes sent to an iPhone, iPad or Mac. Accounts using SMS-only codes or hardware security keys cannot be linked yet.</li>
+        <li><strong>Plan your disk space.</strong> You need storage for the full photo and Drive libraries you back up, plus extra space in <code>/cache</code> for thumbnails, previews and web video renditions.</li>
       </ul>
-      <p class="license-line">More in <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/accounts.md">iCloud accounts</a>.</p>
+      <p class="license-line">Full requirements and edge cases in <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/accounts.md">iCloud accounts documentation</a>.</p>
     </div>
   </section>
 
-  <section class="band" id="get">
+  <section class="band band-tint" id="get" aria-labelledby="h-get">
     <div class="wrap">
       <div class="section-head">
-        <h2>Get started</h2>
-        <p>Run it with Docker on any server, or install the app on a QNAP NAS. Then open its website, enter the setup code, create the first administrator and link an iCloud account.</p>
+        <h2 id="h-get">Get started in minutes</h2>
+        <p>Run one container with Docker on any server, or install the QNAP app on QTS. Open the website, enter the one-time setup code, create your first administrator and link an Apple ID.</p>
       </div>
       <div class="ways">
         <div class="way">
-          <h3>Docker</h3>
-          <p>One image for amd64 and arm64. Docker Compose or <code>docker run</code>, with a folder for its database, one for thumbnails and previews, and one for the backup itself.</p>
-          <pre><code>docker compose up -d</code></pre>
-          <a class="btn btn-primary" href="https://github.com/ctsite/icloud-vault/blob/main/docs/installation.md">Installation guide</a>
+          <h3>Docker (Linux, amd64 &amp; arm64)</h3>
+          <p>One multi-arch image on GitHub Container Registry (<code>ghcr.io/ctsite/icloud-vault</code>) and Docker Hub (<code>ctsite/icloud-vault</code>). Mount three folders: <code>/data</code> for the catalog and keys, <code>/cache</code> for previews, and <code>/icloud</code> for your backup folders.</p>
+          <pre><code>docker compose up -d
+docker compose logs icloud-vault | grep "setup code"</code></pre>
+          <ul>
+            <li>Runs as your chosen <code>PUID</code>/<code>PGID</code>, supports read-only rootfs and built-in health checks.</li>
+            <li>Web UI listens on port <code>8484</code> (HTTP) and <code>8485</code> when built-in HTTPS is enabled.</li>
+          </ul>
+          <div class="way-actions">
+            <a class="btn btn-primary" href="https://github.com/ctsite/icloud-vault/blob/main/docs/installation.md">Installation guide</a>
+            <a href="https://github.com/ctsite/icloud-vault/blob/main/docker/docker-compose.yml">Sample compose.yaml</a>
+          </div>
         </div>
         <div class="way">
-          <h3>QNAP NAS</h3>
-          <p>On QTS 5.0 or later (x86_64), the QNAP app installs Vault for iCloud through Container Station and manages it from a page on the QTS desktop: the website's address, whether it is running, its log, and upgrades.</p>
-          <a class="btn btn-primary" href="https://github.com/ctsite/icloud-vault-qnap">The QNAP app</a>
+          <h3>QNAP NAS (QTS 5.0+, x86_64)</h3>
+          <p>The dedicated QNAP package installs and manages Vault for iCloud through Container Station from a page right on your QTS desktop—no Compose file required.</p>
+          <ul>
+            <li>Supports either the NAS address or a dedicated IP via Container Station's qnet, plus read-only certificate folder mounts.</li>
+            <li>Change ports, view logs, check status and upgrade with automatic rollback right from the web interface.</li>
+            <li>Fresh installs automatically pull the latest compatible release digest from GitHub.</li>
+          </ul>
+          <div class="way-actions">
+            <a class="btn btn-primary" href="https://github.com/ctsite/icloud-vault-qnap">Get the QNAP app</a>
+            <a href="https://github.com/ctsite/icloud-vault-qnap/releases">QPKG releases</a>
+          </div>
         </div>
       </div>
-      <p class="small license-line"><a href="https://github.com/ctsite/icloud-vault/releases">Releases</a> · <a href="https://github.com/ctsite/icloud-vault#documentation">Documentation</a> · <a href="https://github.com/ctsite/icloud-vault/blob/main/CHANGELOG.md">Changelog</a></p>
+      <p class="small license-line"><a href="https://github.com/ctsite/icloud-vault/releases">Service releases</a> · <a href="https://github.com/ctsite/icloud-vault#documentation">Documentation</a> · <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/backup-and-restore.md">Backup &amp; restore</a> · <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/integrations.md">Integrations</a> · <a href="https://github.com/ctsite/icloud-vault/blob/main/CHANGELOG.md">Changelog</a></p>
     </div>
   </section>
 
-  <section class="band" id="faq">
+  <section class="band" id="faq" aria-labelledby="h-faq">
     <div class="wrap">
       <div class="section-head">
-        <h2>Questions</h2>
+        <h2 id="h-faq">Frequently asked questions</h2>
       </div>
       <div class="faq">
-        <div><h3>Is this a backup or a sync?</h3><p>A backup with a web album on top. By default, deletions in iCloud are not followed, which is what makes it safe to free up iCloud storage. Mirror mode, which does follow them, can be turned on per account.</p></div>
-        <div><h3>What happens to my photos if the project disappears?</h3><p>Nothing. Photos and files are stored as plain files in folders by date on your own disk. The catalog adds search and albums, but the files themselves do not depend on the program.</p></div>
-        <div><h3>How finished is it?</h3><p>It is still young: working, in daily use by its author, and changing. Read the installation and troubleshooting guides before trusting it with the only copy of anything, which, like any backup, it should never be. Back up its folders as well, and <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/backup-and-restore.md#rehearsing-a-restore">rehearse a restore</a> from that backup now and then.</p></div>
-        <div><h3>Is it made by Apple?</h3><p>No. Vault for iCloud is an independent project. It is not affiliated with, endorsed by or sponsored by Apple Inc.</p></div>
+        <div class="faq-item">
+          <h3>Is this a backup or a sync?</h3>
+          <p>A backup with a private web album on top. By default, deletions in iCloud are not followed, which is what makes it safe to free up iCloud storage. Mirror mode, which follows deletions and pauses for unusually large ones, can be turned on per account.</p>
+        </div>
+        <div class="faq-item">
+          <h3>Is freeing up iCloud storage safe?</h3>
+          <p>Only photos that are already downloaded, checksum-verified and recently confirmed can be chosen. You can preview the selection with a dry run first, and running it requires three confirmations including typing the count and your password. Moved photos go to iCloud's Recently Deleted for 30 days—never deleted permanently—and stay in your vault.</p>
+        </div>
+        <div class="faq-item">
+          <h3>What happens to my photos if the project disappears?</h3>
+          <p>Nothing. Every photo, video, shared album item and iCloud Drive file is stored as an ordinary file inside plain folders by account and date on your own disk. The catalog adds search and albums, but your files never depend on the program.</p>
+        </div>
+        <div class="faq-item">
+          <h3>Can everyone in my family use it privately?</h3>
+          <p>Yes. Each family member can sign in with their own account and link their own Apple ID. Everyone—including administrators—sees only the iCloud accounts they own or that were shared with them, and iCloud Drive files can be shared separately from photos.</p>
+        </div>
+        <div class="faq-item">
+          <h3>Which Apple IDs and regions are supported?</h3>
+          <p>Both Global and China mainland iCloud accounts are supported. Each Apple ID needs a trusted Apple device (iPhone, iPad or Mac) for verification codes, “Access iCloud Data on the Web” enabled, and Advanced Data Protection turned off. Accounts using SMS-only codes or security keys cannot be linked yet.</p>
+        </div>
+        <div class="faq-item">
+          <h3>What happens when Apple asks to sign in again?</h3>
+          <p>Apple expires web sessions from time to time. Syncing pauses for that account while already backed-up photos stay available, and the owner and administrators are notified. If you chose to keep the Apple password encrypted on your host, signing in again only needs the six-digit code from a trusted device.</p>
+        </div>
+        <div class="faq-item">
+          <h3>Do I need a QNAP NAS, or can I run it anywhere?</h3>
+          <p>You can run Vault for iCloud on any Linux server, home lab or NAS that supports Docker, using the single amd64/arm64 container image. On a QNAP NAS running QTS 5.0 or later (x86_64), the optional QNAP app handles container setup, networking and upgrades from QTS.</p>
+        </div>
+        <div class="faq-item">
+          <h3>Is it made by Apple, and how finished is it?</h3>
+          <p>No—Vault for iCloud is an independent, free and open-source project not affiliated with, endorsed by or sponsored by Apple Inc. It is still young, in daily use by its author and actively evolving. Like any backup, it should not be your only copy: back up its folders as well and <a href="https://github.com/ctsite/icloud-vault/blob/main/docs/backup-and-restore.md#rehearsing-a-restore">rehearse a restore</a> with <code>restore-check</code> now and then.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band band-tint" id="support" aria-labelledby="h-support">
+    <div class="wrap">
+      <div class="support-card">
+        <div class="support-copy">
+          <h2 id="h-support">Support Vault for iCloud</h2>
+          <p>Vault for iCloud is free and open source, with no paid tiers or subscriptions. If it helps keep your family's photos safe or saves you on iCloud storage, your support helps maintain the service and the QNAP app.</p>
+        </div>
+        <div class="support-actions">
+          <div class="actions">
+            <a class="btn btn-primary" href="https://tasict.bobaboba.me"><img src="assets/icons/boba.png" width="24" height="24" alt="">Buy me a boba</a>
+            <a class="btn btn-line" href="https://paypal.me/tasict">Tip with PayPal</a>
+          </div>
+          <p class="small">You can pay for a boba by card without a PayPal account.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -260,6 +543,7 @@
       <a href="https://github.com/ctsite/icloud-vault/releases">Releases</a>
       <a href="https://github.com/ctsite/icloud-vault#documentation">Documentation</a>
       <a href="https://github.com/ctsite/icloud-vault/issues">Report a problem</a>
+      <a href="#support">Support</a>
       <a href="privacy">Privacy</a>
     </nav>
     <nav class="family" aria-label="More from ctsite.cc">
