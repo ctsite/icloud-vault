@@ -150,6 +150,8 @@ describe('notification wording', () => {
     expect(adminText.title).toBe(
       zhText('{path} is on a disk with only {percent}% free', { path: '/icloud', percent: 4 }),
     )
+    // The share is set apart from the Chinese on both sides, as a number is.
+    expect(adminText.title).toMatch(/\p{Script=Han} 4% \p{Script=Han}/u)
     expect(bodyParagraphs(zh, admin, adminText.body)).toHaveLength(1)
   })
 })

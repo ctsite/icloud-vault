@@ -121,6 +121,6 @@
   "{path} is on a disk that may be full within a day": "{path}所在的磁碟一天內就可能會滿",
   "{path} is on a disk that will be full in about {days} day": "{path}所在的磁碟約{days}天後會滿",
   "{path} is on a disk that will be full in about {days} days": "{path}所在的磁碟約{days}天後會滿",
-  "{path} is on a disk with only {percent}% free": "{path}所在的磁碟只剩{percent}%的空間",
+  "{path} is on a disk with only {percent}% free": "{path}所在的磁碟只剩{percent}% 的空間",
   "{path} overlaps another account's folders, so nothing moved. The account syncs in its old place. Choose another account folder.": "{path}和另一個帳號的資料夾重疊，所以什麼都沒有搬，這個帳號照常在原來的位置同步。請選別的帳號資料夾。"
 }

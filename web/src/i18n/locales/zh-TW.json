@@ -2691,7 +2691,7 @@
   "{path} is on a disk that may be full within a day": "{path}所在的磁碟一天內就可能會滿",
   "{path} is on a disk that will be full in about {days} day": "{path}所在的磁碟約{days}天後會滿",
   "{path} is on a disk that will be full in about {days} days": "{path}所在的磁碟約{days}天後會滿",
-  "{path} is on a disk with only {percent}% free": "{path}所在的磁碟只剩{percent}%的空間",
+  "{path} is on a disk with only {percent}% free": "{path}所在的磁碟只剩{percent}% 的空間",
   "{path} is too large to be a certificate or a key.": "{path}太大，不會是憑證或私鑰。",
   "{path} overlaps {other}, which is already allowed.": "{path}和已經允許的{other}互相重疊。",
   "{path}: {photos} of photos and {files} of files used, {free} left": "{path}：照片用了{photos}，檔案用了{files}，還有{free}",
