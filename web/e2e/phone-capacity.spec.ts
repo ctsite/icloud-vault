@@ -62,6 +62,20 @@ test.describe('capacity on a phone', () => {
     await scan(page)
   })
 
+  test('the vault page: a full disk in danger, the tag beside the path', async ({ page }) => {
+    await open(page, '/settings/vault', 'user', 'storage-full')
+    const space = page.getByRole('region', { name: zhT('Space'), exact: true })
+    await space.scrollIntoViewIfNeeded()
+    const tag = space.getByText(zhT('Full', {}, 'disk'), { exact: true })
+    const path = space.getByText('/icloud', { exact: true })
+    const figure = space.getByText(zhT('Only {size} left', { size: '1.8 GB' }), { exact: true })
+    // The tag on the path's line, the figure under it.
+    expect(Math.abs((await box(tag)).y - (await box(path)).y)).toBeLessThan(12)
+    expect((await box(figure)).y).toBeGreaterThan((await box(path)).y)
+    await expectNoHorizontalScroll(page)
+    await scan(page)
+  })
+
   test('the owner’s notice on its page leads to the vault', async ({ page }) => {
     await open(page, '/notifications', 'user', 'storage-low')
     const item = page.getByRole('listitem').filter({ hasText: '/icloud' })

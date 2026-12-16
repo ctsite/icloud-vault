@@ -129,6 +129,12 @@ export interface VaultDisk {
   paths: string[]
   freeBytes: number
   forecast: StorageForecast
+  /**
+   * As the overview's disk: `low` and `urgent` say it is almost full (as the
+   * owners' notice does, never the share free), `full` that a sync stopped
+   * because of it. Missing from a server before it: under 30 days is almost full.
+   */
+  state?: StorageDiskState
   accounts: VaultDiskAccount[]
 }
 

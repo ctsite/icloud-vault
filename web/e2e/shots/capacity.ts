@@ -10,7 +10,7 @@ const vault = '/settings/vault'
  * accounts open, too few days, no growth, almost full by days and by share,
  * full within 7 days, a server from before the forecast), the vault page's
  * space (one disk, two, a disk whose path is not shown, a user's, almost
- * full) and the notices of a disk running low.
+ * full by days and by share, full) and the notices of a disk running low.
  */
 function shots(tr: Translate): ShotTuple[] {
   /** The storage section in view, from its heading. */
@@ -73,6 +73,8 @@ function shots(tr: Translate): ShotTuple[] {
     ['cap-vault-own-disk', `${vault}?tweak=storage-own-disk`, 'super-admin', space],
     ['cap-vault-user', vault, 'user', space],
     ['cap-vault-user-low', `${vault}?tweak=storage-low`, 'user', space],
+    ['cap-vault-user-percent', `${vault}?tweak=storage-low-percent`, 'user', space],
+    ['cap-vault-user-full', `${vault}?tweak=storage-full`, 'user', space],
     ['cap-notifications', `/?tweak=storage-low-percent`, 'super-admin', bell],
     ['cap-notifications-urgent', `/?tweak=storage-urgent`, 'super-admin', bell],
     ['cap-notifications-owner', `/?tweak=storage-low`, 'user', bell],
@@ -90,6 +92,7 @@ export const capacityShots: ShotList = {
     'cap-overview-urgent',
     'cap-vault-two',
     'cap-vault-user-low',
+    'cap-vault-user-full',
     'cap-notifications',
     'cap-notifications-owner',
   ],

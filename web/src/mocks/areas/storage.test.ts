@@ -98,9 +98,32 @@ describe('the vault page space', () => {
     expect(space?.disks).toHaveLength(1)
     const disk = space?.disks[0]
     expect(disk?.paths).toEqual(['/icloud'])
-    expect(Object.keys(disk ?? {}).sort()).toEqual(['accounts', 'forecast', 'freeBytes', 'paths'])
+    expect(Object.keys(disk ?? {}).sort()).toEqual([
+      'accounts',
+      'forecast',
+      'freeBytes',
+      'paths',
+      'state',
+    ])
     expect(disk?.accounts.map((a) => a.id)).toEqual(['a_hua'])
     expect(disk?.accounts[0]?.access).toBe('owner')
+    expect(disk?.state).toBe('ok')
+  })
+
+  it('says a disk is almost full or full as the overview does', async () => {
+    for (const [tweak, state] of [
+      ['storage-low', 'low'],
+      ['storage-low-percent', 'low'],
+      ['storage-urgent', 'urgent'],
+      ['storage-full', 'full'],
+    ] as const) {
+      await as('user', tweak)
+      const disk = (await api.vault.summary()).space?.disks[0]
+      expect(disk?.state, tweak).toBe(state)
+      expect(JSON.stringify(disk), tweak).not.toMatch(/totalBytes|fullAccounts|percent/)
+      await as('super-admin', tweak)
+      expect((await storage()).disks?.[0]?.state, tweak).toBe(state)
+    }
   })
 
   it('lists for an administrator only the accounts shared with them, files only where seen', async () => {

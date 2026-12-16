@@ -11,7 +11,13 @@
  */
 import type { TFunction } from 'i18next'
 
-import type { AccountSummary, StorageDisk, StorageForecast } from '@/api/types'
+import type {
+  AccountSummary,
+  StorageDisk,
+  StorageDiskState,
+  StorageForecast,
+  VaultDisk,
+} from '@/api/types'
 import { formatBytes, formatNumber } from '@/lib/format'
 
 /** Under this share free (percent), a disk is almost full whatever its forecast. */
@@ -89,48 +95,85 @@ export interface Estimate {
   tone: DiskTone
 }
 
+/** A full disk: what is left, in the danger colour; `note` says whose sync it stopped. */
+function fullEstimate(t: TFunction, freeBytes: number, note: string | null): Estimate {
+  return {
+    label: t('Free space'),
+    figure: t('Only {size} left', { size: formatBytes(freeBytes) }),
+    note,
+    tone: 'err',
+  }
+}
+
 /** The disk's estimate, as the overview shows it. */
 export function diskEstimate(t: TFunction, disk: StorageDisk): Estimate {
   if (disk.state === 'full') {
     const names = disk.fullAccounts.map((a) => a.name)
-    return {
-      label: t('Free space'),
-      figure: t('Only {size} left', { size: formatBytes(disk.freeBytes) }),
-      note:
-        names.length === 0
-          ? null
-          : names.length === 1
-            ? t('{account} stopped syncing because of it', { account: names[0] })
-            : t('{n} accounts stopped syncing because of it', {
-                count: names.length,
-                n: formatNumber(names.length),
-              }),
-      tone: 'err',
-    }
+    return fullEstimate(
+      t,
+      disk.freeBytes,
+      names.length === 0
+        ? null
+        : names.length === 1
+          ? t('{account} stopped syncing because of it', { account: names[0] })
+          : t('{n} accounts stopped syncing because of it', {
+              count: names.length,
+              n: formatNumber(names.length),
+            }),
+    )
   }
   return forecastEstimate(t, disk.forecast, disk.freeBytes, shortOfShare(disk))
 }
 
-/** How long a disk lasts, or its free space without a forecast; `short`: under 5% free. */
+/**
+ * A disk's state on the vault page: the server's, or from a server before it,
+ * almost full under 30 days (the share free is not on that page).
+ */
+export function vaultDiskState(disk: Pick<VaultDisk, 'state' | 'forecast'>): StorageDiskState {
+  if (disk.state) return disk.state
+  const days = disk.forecast.state === 'estimate' ? disk.forecast.days : null
+  if (days === null || days >= lowDays) return 'ok'
+  return days < urgentDays ? 'urgent' : 'low'
+}
+
+/** The colour of a disk's state: warning while almost full, danger once full. */
+export function stateTone(state: StorageDiskState): DiskTone {
+  return state === 'full' ? 'err' : state === 'ok' ? null : 'warn'
+}
+
+/**
+ * The disk's estimate, as the vault page shows it: as the overview's, but
+ * without the accounts a full disk stopped (they may be other people's).
+ */
+export function vaultEstimate(t: TFunction, disk: VaultDisk): Estimate {
+  const state = vaultDiskState(disk)
+  if (state === 'full') return fullEstimate(t, disk.freeBytes, null)
+  return forecastEstimate(t, disk.forecast, disk.freeBytes, state !== 'ok')
+}
+
+/**
+ * How long a disk lasts, or its free space without a forecast; `low`: almost
+ * full whatever the forecast says (under 5% free).
+ */
 export function forecastEstimate(
   t: TFunction,
   forecast: StorageForecast,
   freeBytes: number,
-  short: boolean,
+  low: boolean,
 ): Estimate {
   if (forecast.state === 'estimate' && forecast.days !== null) {
     return {
       label: t('At this pace, it lasts'),
       figure: lastsFor(t, forecast.days),
       note: paceLine(t, forecast),
-      tone: forecast.days < lowDays || short ? 'warn' : null,
+      tone: forecast.days < lowDays || low ? 'warn' : null,
     }
   }
   return {
     label: t('Free space'),
     figure: formatBytes(freeBytes),
     note: noForecastLine(t, forecast),
-    tone: short ? 'warn' : null,
+    tone: low ? 'warn' : null,
   }
 }
 

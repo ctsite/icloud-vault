@@ -11,10 +11,13 @@ import {
   segments,
   shortOfShare,
   sparkline,
+  stateTone,
+  vaultDiskState,
+  vaultEstimate,
   whatYouCanDo,
 } from './text'
 
-import type { StorageDisk, StorageForecast } from '@/api/types'
+import type { StorageDisk, StorageForecast, VaultDisk } from '@/api/types'
 import i18n from '@/i18n'
 import zhTW from '@/i18n/locales/zh-TW.json'
 import { fillPlaceholders } from '@/i18n/spacing'
@@ -145,6 +148,57 @@ describe('the estimate', () => {
     expect(diskEstimate(en, disk({ freeBytes: 73 * GB, forecast: flat, state: 'low' })).tone).toBe(
       'warn',
     )
+  })
+})
+
+describe('the vault page’s disk', () => {
+  function vaultDisk(more: Partial<VaultDisk> = {}): VaultDisk {
+    return {
+      paths: ['/icloud'],
+      freeBytes: 384 * GB,
+      forecast: forecast(218),
+      accounts: [],
+      ...more,
+    }
+  }
+
+  it('takes the server’s state: almost full by the share free too, full in danger', () => {
+    // 4% free lasting 41 days: almost full, as the owner's notice says, without the share.
+    const low = vaultDisk({ freeBytes: 73 * GB, forecast: forecast(41), state: 'low' })
+    expect(vaultDiskState(low)).toBe('low')
+    expect(stateTone(vaultDiskState(low))).toBe('warn')
+    expect(vaultEstimate(en, low)).toMatchObject({ figure: 'About 41 days', tone: 'warn' })
+    // Without an estimate, the free space in the warning colour.
+    const flat = forecast(null, { state: 'no_growth', daysUntilEstimate: null, dailyBytes: 0 })
+    expect(vaultEstimate(en, vaultDisk({ forecast: flat, state: 'low' }))).toMatchObject({
+      figure: '384 GB',
+      tone: 'warn',
+    })
+    expect(stateTone(vaultDiskState(vaultDisk({ forecast: forecast(5), state: 'urgent' })))).toBe(
+      'warn',
+    )
+    // Full: what is left, in danger, without whose sync it stopped.
+    const full = vaultDisk({ freeBytes: 1_800_000_000, forecast: forecast(1), state: 'full' })
+    expect(stateTone(vaultDiskState(full))).toBe('err')
+    expect(vaultEstimate(en, full)).toEqual({
+      label: 'Free space',
+      figure: 'Only 1.8 GB left',
+      note: null,
+      tone: 'err',
+    })
+    expect(vaultEstimate(en, vaultDisk({ state: 'ok' }))).toMatchObject({
+      figure: 'About 7 months',
+      tone: null,
+    })
+  })
+
+  it('from a server before the state, is almost full under 30 days only', () => {
+    expect(vaultDiskState(vaultDisk())).toBe('ok')
+    expect(vaultDiskState(vaultDisk({ forecast: forecast(30) }))).toBe('ok')
+    expect(vaultDiskState(vaultDisk({ forecast: forecast(29) }))).toBe('low')
+    expect(vaultDiskState(vaultDisk({ forecast: forecast(6) }))).toBe('urgent')
+    expect(vaultDiskState(vaultDisk({ forecast: forecast(null), freeBytes: GB }))).toBe('ok')
+    expect(vaultEstimate(en, vaultDisk({ forecast: forecast(25) })).tone).toBe('warn')
   })
 })
 

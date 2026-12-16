@@ -291,4 +291,37 @@ test.describe('the vault page’s space', () => {
     )
     await expect(space.getByRole('link', { name: zhT('Trash') })).toHaveAttribute('href', '/trash')
   })
+
+  test('a user’s disk with 4% free: almost full, as their notice says, without the share', async ({
+    page,
+  }) => {
+    await open(page, vault, 'user', 'storage-low-percent')
+    const space = page.getByRole('region', { name: zhT('Space'), exact: true })
+    // It lasts over 30 days, but the disk is almost full.
+    await expect(space.getByText(zhT('About {n} days', { n: 41 }), { exact: true })).toBeVisible()
+    await expect(space).toContainText(zhT('Almost full'))
+    await expect(space).toContainText(
+      zhT('What you can do is empty your own trash. The rest is up to the administrators.'),
+    )
+    await expect(space).not.toContainText('%')
+    await expect(space).not.toContainText(zhT('Only {n}% of the disk is free.', { n: 4 }))
+  })
+
+  test('a full disk: danger, what is left, not whose sync it stopped', async ({ page }) => {
+    await open(page, vault, 'user', 'storage-full')
+    const space = page.getByRole('region', { name: zhT('Space'), exact: true })
+    await expect(space).toContainText(zhT('Full', {}, 'disk'))
+    await expect(space).not.toContainText(zhT('Almost full'))
+    await expect(
+      space.getByText(zhT('Only {size} left', { size: '1.8 GB' }), { exact: true }),
+    ).toBeVisible()
+    await expect(space).not.toContainText(
+      zhT('{size} free on this disk', { size: '1.8 GB' }, 'available'),
+    )
+    await expect(space).not.toContainText(
+      zhT('{account} stopped syncing because of it', { account: "Hua's iCloud" }),
+    )
+    await expect(space.getByRole('link', { name: zhT('Trash') })).toHaveAttribute('href', '/trash')
+    await scan(page)
+  })
 })

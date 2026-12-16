@@ -72,10 +72,11 @@ person as soon as the session is someone else's.
   use there with a line of its last 30 days. A disk within 7 days of full
   is under Needs attention and leads to it. The vault page has a Space
   card with the accounts the reader sees on each disk, the one that fills
-  up first first, without the disk's size. The notices of a disk running
-  low have a disk icon and lead administrators to the overview's storage
-  and owners to the vault page; only the one within 7 days counts as
-  needing action. With an earlier server the storage is shown as before.
+  up first first, without the disk's size; it says when a disk is almost
+  full or full. The notices of a disk running low have a disk icon and
+  lead administrators to the overview's storage and owners to the vault
+  page; only the one within 7 days counts as needing action. With an
+  earlier server the storage is shown as before.
 - Capacity forecast: Vault for iCloud records each day how many bytes
   each account's photos, shared albums, files and thumbnails added and
   removed (the 30 days before the upgrade are filled in from the download

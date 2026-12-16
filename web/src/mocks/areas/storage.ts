@@ -293,7 +293,8 @@ export function storageDisks(db: MockDb): StorageDisk[] | undefined {
 /**
  * `GET /vault/summary` → `space`: the disks holding a folder of an account
  * whose photos the user sees, with only those accounts (administrators too)
- * and never the disk's size, what is used, other data, the cache or the trash.
+ * and their state, and never the disk's size, what is used, other data, the
+ * cache, the trash or whose sync a full disk stopped.
  */
 export function vaultSpace(db: MockDb, user: MockUser): VaultSpace | undefined {
   if (storageState(db).older) return undefined
@@ -337,6 +338,8 @@ export function vaultSpace(db: MockDb, user: MockUser): VaultSpace | undefined {
       paths: [...paths],
       freeBytes: disk.freeBytes,
       forecast: disk.forecast,
+      // As the overview's: that it is almost full or full, never the share free.
+      state: disk.state,
       accounts: accounts.map(({ own: _own, folders: _folders, ...a }) => a),
     })
   }

@@ -1,9 +1,10 @@
 /**
  * The vault page's "Space", for everyone: the disks holding the accounts the
  * reader sees, each with its paths, the free space and how long it lasts,
- * and those accounts' use of it. Never the disk's size, what is used on it
- * or other people's accounts (`GET /vault/summary` does not carry them), so
- * no share of the disk can be worked out from it.
+ * whether it is almost full or full, and those accounts' use of it. Never
+ * the disk's size, what is used on it, its share free or other people's
+ * accounts (`GET /vault/summary` does not carry them), so no share of the
+ * disk can be worked out from it.
  *
  * Each account's bar is scaled to the largest account on the card, so the
  * bars compare across disks. With a single account there is nothing to
@@ -19,9 +20,10 @@ import {
   accountTotal,
   barLabel,
   diskName,
-  forecastEstimate,
-  lowDays,
   segments,
+  stateTone,
+  vaultDiskState,
+  vaultEstimate,
   type UseKind,
 } from './text'
 
@@ -33,12 +35,6 @@ import { PersonAvatar } from '@/components/ui/avatar'
 import { formatBytes, formatNumber } from '@/lib/format'
 import { useIsDesktop } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
-
-/** Under 30 days the disk is almost full; the share free is not on this page. */
-function almostFull(disk: VaultDisk): boolean {
-  const days = disk.forecast.days
-  return disk.forecast.state === 'estimate' && days !== null && days < lowDays
-}
 
 function DiskBlock({
   disk,
@@ -58,11 +54,13 @@ function DiskBlock({
   now: number
 }) {
   const { t } = useTranslation()
-  const low = almostFull(disk)
-  const estimate = forecastEstimate(t, disk.forecast, disk.freeBytes, false)
-  // Without an estimate, the big figure is the free space already.
+  // Almost full (under 30 days or 5% free, as the owners' notice says) or full.
+  const state = vaultDiskState(disk)
+  const tone = stateTone(state)
+  const estimate = vaultEstimate(t, disk)
+  // Without an estimate, or once full, the big figure is the free space already.
   const freeLine =
-    disk.forecast.state === 'estimate'
+    disk.forecast.state === 'estimate' && state !== 'full'
       ? t('{size} free on this disk', { context: 'available', size: formatBytes(disk.freeBytes) })
       : null
   return (
@@ -70,7 +68,7 @@ function DiskBlock({
       {desktop ? (
         <div className="flex flex-wrap items-start gap-x-8 gap-y-3.5">
           <div className="flex min-w-0 flex-[1_1_200px] flex-col gap-2">
-            <DiskPaths paths={disk.paths} tone={low ? 'warn' : null} />
+            <DiskPaths paths={disk.paths} tone={tone} />
             {freeLine ? (
               <p className="text-sm text-muted-foreground tabular-nums">{freeLine}</p>
             ) : null}
@@ -79,14 +77,14 @@ function DiskBlock({
         </div>
       ) : (
         <div className="flex flex-col gap-2.5">
-          <DiskPaths paths={disk.paths} tone={low ? 'warn' : null} />
+          <DiskPaths paths={disk.paths} tone={tone} />
           <EstimateBlock estimate={estimate} align="start" />
           {freeLine ? (
             <p className="text-sm text-muted-foreground tabular-nums">{freeLine}</p>
           ) : null}
         </div>
       )}
-      {low ? (
+      {tone ? (
         <TipLine link={{ to: '/trash', label: t('Trash') }}>
           {t('What you can do is empty your own trash. The rest is up to the administrators.')}
         </TipLine>

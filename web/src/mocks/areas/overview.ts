@@ -8,6 +8,7 @@ import { auditEntries } from './audit'
 import { filesBytes, filesFolderOf } from './files'
 import { sendRunningLow, setFree, startRecordsAnew, storageDisks, storageState } from './storage'
 
+import { accountMessages } from '@/api/model/accounts'
 import { activityMessages } from '@/api/model/overview'
 import type { ActivityItem, StorageSummary } from '@/api/types'
 
@@ -208,6 +209,22 @@ export const tweaks: Record<string, (db: MockDb) => void> = {
     sendRunningLow(db, '/icloud', 'month', { read: true, minutesAgo: 20 * 24 * 60 })
     setFree(db, '/icloud', 9_000_000_000)
     sendRunningLow(db, '/icloud', 'week')
+  },
+  /** As `storage-urgent`, and now full: Hua's first sync stopped because of it. */
+  'storage-full': (db) => {
+    tweaks['storage-urgent']?.(db)
+    const freeBytes = 1_800_000_000
+    setFree(db, '/icloud', freeBytes)
+    const hua = db.accounts.find((a) => a.id === 'a_hua')
+    if (!hua) return
+    hua.status = 'error'
+    hua.statusSince = Date.now() - 40 * 60_000
+    hua.detail.run = null
+    hua.detail.statusDetail = {
+      code: 'sync.disk_full',
+      message: accountMessages.diskFull,
+      args: { freeBytes, failures: 5 },
+    }
   },
   /** As `storage-urgent`, with the notice within 7 days read: the overview still lists the disk. */
   'storage-urgent-read': (db) => {
