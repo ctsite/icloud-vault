@@ -116,11 +116,20 @@ async function renderPage(client: QueryClient, path: string, userId: string) {
   return source
 }
 
-/** The page's text, without the status messages (toasts). */
+/**
+ * The page's text, without the status messages (toasts): their region, and
+ * what Radix reads out for a toast in its first second on the page, outside
+ * that region. A toast can still be on the list when a page is drawn anew
+ * (the one of a test before, or one shown before a fresh load), and then is
+ * read out again.
+ */
 function screenText(): string {
   const copy = document.body.cloneNode(true) as HTMLElement
   for (const region of copy.querySelectorAll('[role="region"]')) {
     if (region.getAttribute('aria-label')?.startsWith('Status messages')) region.remove()
+  }
+  for (const announced of copy.querySelectorAll('[role="status"]')) {
+    if (announced.textContent.startsWith('Status messages')) announced.remove()
   }
   return copy.textContent.replace(/\s+/g, ' ').trim()
 }
