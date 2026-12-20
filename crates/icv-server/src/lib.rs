@@ -474,13 +474,22 @@ fn app(state: &AppState) -> Router {
 
 /// Only text is compressed: JSON, the website's scripts, styles and
 /// documents. Photos, videos and archives are compressed already (and a
-/// byte range of a compressed answer would mean nothing).
+/// byte range of a compressed answer would mean nothing). Answers that have
+/// no content (304, 204, 1xx) are never compressed: compressing their empty
+/// body yields a few bytes, which HTTP/2 sends as a DATA frame that clients
+/// reject as a protocol error.
 fn compressible(
     status: StatusCode,
     _: http::Version,
     headers: &http::HeaderMap,
     _: &http::Extensions,
 ) -> bool {
+    if status == StatusCode::NOT_MODIFIED
+        || status == StatusCode::NO_CONTENT
+        || status.is_informational()
+    {
+        return false;
+    }
     if status == StatusCode::PARTIAL_CONTENT || headers.contains_key(header::CONTENT_RANGE) {
         return false;
     }
@@ -750,4 +759,67 @@ pub fn openapi_json() -> String {
     routes::openapi()
         .to_pretty_json()
         .unwrap_or_else(|_| "{}".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    /// An answer without content stays without content, whatever the
+    /// client accepts: a compressed empty body is not empty, and HTTP/2
+    /// sends it as a DATA frame after the 304.
+    #[tokio::test]
+    async fn answers_without_content_are_not_compressed() {
+        for status in [StatusCode::NOT_MODIFIED, StatusCode::NO_CONTENT] {
+            let app = Router::new()
+                .route(
+                    "/",
+                    axum::routing::get(move || async move {
+                        (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")])
+                    }),
+                )
+                .layer(CompressionLayer::new().compress_when(compressible));
+            for encoding in ["br", "gzip"] {
+                let res = app
+                    .clone()
+                    .oneshot(
+                        http::Request::get("/")
+                            .header(header::ACCEPT_ENCODING, encoding)
+                            .body(axum::body::Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(res.status(), status);
+                assert!(
+                    res.headers().get(header::CONTENT_ENCODING).is_none(),
+                    "{status} {encoding}"
+                );
+                let body = res.into_body().collect().await.unwrap().to_bytes();
+                assert!(body.is_empty(), "{status} {encoding}: {body:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_is_compressed_and_empty_answers_are_not() {
+        let mut text = http::HeaderMap::new();
+        text.insert(
+            header::CONTENT_TYPE,
+            http::HeaderValue::from_static("text/javascript; charset=utf-8"),
+        );
+        let ext = http::Extensions::new();
+        let v = http::Version::HTTP_2;
+        assert!(compressible(StatusCode::OK, v, &text, &ext));
+        for status in [
+            StatusCode::NOT_MODIFIED,
+            StatusCode::NO_CONTENT,
+            StatusCode::CONTINUE,
+            StatusCode::PARTIAL_CONTENT,
+        ] {
+            assert!(!compressible(status, v, &text, &ext), "{status}");
+        }
+    }
 }

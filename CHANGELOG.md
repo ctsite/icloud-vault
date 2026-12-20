@@ -11,6 +11,24 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
+## 0.2.2 - Unreleased
+
+A browser that keeps the website's files and asks whether they changed
+gets a clean answer again over HTTPS. Chrome on iPhone could no longer
+open the website once it had opened it before.
+
+### Fixed
+
+- When a browser asked whether one of the website's files had changed
+  and it had not, the answer (304 Not Modified) was compressed like the
+  file itself. Over HTTP/2 the few bytes of the compressed empty body
+  followed the answer, which HTTP/2 does not allow: Apple's networking
+  and curl take it for a protocol error and drop the connection, so a
+  browser that had the page in its cache failed to load it (Chrome on
+  iPhone showed `ERR_CONNECTION_CLOSED`), while a private window or
+  another browser still could. Answers without content (304, 204) are
+  no longer compressed.
+
 ## 0.2.1 - 2026-12-16
 
 Each iCloud account has a backup health summary: since when every file

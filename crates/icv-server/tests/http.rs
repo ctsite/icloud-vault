@@ -187,11 +187,23 @@ async fn the_website_files_and_its_routes() {
     let r = c.get("/api/v1/whatever").await;
     assert_eq!((r.status, r.code()), (404, "not_found"));
     assert_eq!(c.get("/api").await.status, 404);
-    // Revalidation.
+    // Revalidation. A 304 has no content, so nothing to compress: over
+    // HTTP/2 a compressed empty body would follow it as a DATA frame, which
+    // browsers take for a protocol error.
     let r = c
-        .raw(c.request(Method::GET, "/").header("if-none-match", etag))
+        .raw(c.request(Method::GET, "/").header("if-none-match", &etag))
         .await;
     assert_eq!(r.status, 304);
+    let r = c
+        .raw(
+            c.request(Method::GET, "/")
+                .header("if-none-match", &etag)
+                .header("accept-encoding", "gzip, deflate, br"),
+        )
+        .await;
+    assert_eq!(r.status, 304);
+    assert!(r.header("content-encoding").is_none());
+    assert!(r.text.is_empty());
     // Nothing outside the website's files can be reached.
     for evil in [
         "/../Cargo.toml",
