@@ -11,7 +11,7 @@ About and updates page, so it keeps this form ([docs/releasing.md](docs/releasin
 a heading `## <version> - <date>`, one paragraph that says what is new, then
 the groups `### Added`, `### Fixed` and `### Before you upgrade` as needed.
 
-## 0.2.2 - Unreleased
+## 0.2.2 - 2026-12-20
 
 A browser that keeps the website's files and asks whether they changed
 gets a clean answer again over HTTPS. Chrome on iPhone could no longer
@@ -28,6 +28,8 @@ open the website once it had opened it before.
   iPhone showed `ERR_CONNECTION_CLOSED`), while a private window or
   another browser still could. Answers without content (304, 204) are
   no longer compressed.
+
+Requires package: 0.1.2
 
 ## 0.2.1 - 2026-12-16
 

@@ -49,7 +49,7 @@ paths, `PUID`, `PGID` and `TZ`:
 ```yaml
 services:
   icloud-vault:
-    image: ghcr.io/ctsite/icloud-vault:0.2.1
+    image: ghcr.io/ctsite/icloud-vault:0.2.2
     container_name: icloud-vault
     restart: unless-stopped
     environment:
@@ -72,7 +72,7 @@ docker compose up -d
 docker compose logs icloud-vault | grep "setup code"
 ```
 
-Use a version (`0.2.1`) rather than `latest`, so that an upgrade happens
+Use a version (`0.2.2`) rather than `latest`, so that an upgrade happens
 when you choose it ([upgrades.md](upgrades.md)). The image is also on
 Docker Hub as `ctsite/icloud-vault` when a release says so.
 
@@ -85,7 +85,7 @@ docker run -d --name icloud-vault --restart unless-stopped \
   -e PUID=1000 -e PGID=1000 -e TZ=Europe/London \
   -v "$PWD/data:/data" -v "$PWD/cache:/cache" -v /path/to/icloud:/icloud \
   -p 8484:8484 --stop-timeout 60 \
-  ghcr.io/ctsite/icloud-vault:0.2.1
+  ghcr.io/ctsite/icloud-vault:0.2.2
 docker logs icloud-vault 2>&1 | grep "setup code"
 ```
 

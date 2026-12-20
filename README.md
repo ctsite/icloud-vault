@@ -108,7 +108,7 @@ With Docker Compose ([docker/docker-compose.yml](docker/docker-compose.yml)):
 ```yaml
 services:
   icloud-vault:
-    image: ghcr.io/ctsite/icloud-vault:0.2.1
+    image: ghcr.io/ctsite/icloud-vault:0.2.2
     restart: unless-stopped
     environment:
       PUID: "1000"       # the user and group that own the files
